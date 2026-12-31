@@ -1134,8 +1134,13 @@ fn tab_ink(ink: Hsla, fill: Hsla, minimum: f32) -> Hsla {
         return ink;
     }
     let original = opaque(ink);
-    let readable = olo_theme::readable(original, opaque(fill), minimum);
-    if readable == original { ink } else { style::c(readable) }
+    let background = opaque(fill);
+    if olo_theme::contrast(original, background) >= minimum {
+        return ink;
+    }
+    // Night Light at 3,600 K takes about a sixth of the contrast out
+    // of light text on dark blue. Aim 20% higher for replacements only.
+    style::c(olo_theme::readable(original, background, minimum * 1.2))
 }
 
 /// A label's name (bold capitals) on its colour: the look's ink for it

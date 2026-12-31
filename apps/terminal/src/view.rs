@@ -700,11 +700,12 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> Pa
                 images.push((col, uid, row));
             }
             let (fg, mut bg) = cell_colors(cell);
-            if selected.is_some_and(|(a, z)| a <= col && col <= z) {
-                bg = scheme.selection;
-            }
             let wide = flags.contains(Flags::WIDE_CHAR);
             let width = if wide { 2 } else { 1 };
+            // Copy includes a wide character when either cell is selected.
+            if selected.is_some_and(|(first, last)| first < col + width && col <= last) {
+                bg = scheme.selection;
+            }
             if bg != bg_default {
                 // One rectangle for a stretch of one colour.
                 match (bgs.last_mut(), last_bg) {
@@ -2256,12 +2257,9 @@ mod tests {
         assert!(shell.wait().unwrap().success());
     }
 
-    #[test]
-    fn a_quiet_terminal_window_follows_the_selected_tab_in_both_layouts() {
-        use olo_kit::{View, lint};
-
-        let home = crate::test_dir::new("terminal-title-");
-        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+    fn in_terminal_window_test() -> bool {
+        let home = crate::test_dir::new("terminal-window-");
+        olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
             cmd.env_clear().env("OLO_HEADLESS", "1");
             for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
                 cmd.env(key, home.path());
@@ -2270,8 +2268,71 @@ mod tests {
                 cmd.env("LD_LIBRARY_PATH", path);
             }
         })
-        .is_some()
-        {
+        .is_none()
+    }
+
+    #[test]
+    fn terminal_highlights_both_cells_of_a_copied_wide_character() {
+        use olo_kit::{Element, MouseButton, Styled as _, View, WindowOptions, lint};
+        use std::sync::Mutex;
+
+        if !in_terminal_window_test() {
+            return;
+        }
+        struct Screen(Source, Arc<Mutex<Pane>>);
+        impl View for Screen {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
+                cx.canvas(|screen, g, bounds| {
+                    let p = Paint { source: &screen.0, scheme: &Scheme::light(), metrics: mouse_link_point().0, font: &Fonts::default(), focused: false, hover: None, preedit: None };
+                    paint(g, bounds, p, &screen.1.lock().unwrap());
+                })
+                .size_full()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let (session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "Route 07    東京駅    横浜");
+        let (m, bounds, _) = mouse_link_point();
+        let at = |col: f32| point(px(PAD.0 + col * m.cell.0), px(PAD.1 + m.cell.1 / 2.));
+        let screen = Screen(session.source(), Arc::default());
+        let pane = screen.1.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Selection", 700., 80.), move |_| screen);
+        let mods = Mods::default();
+        // 東 occupies columns 12 and 13. Drag to each half, over only
+        // its second cell, and over the following character alone.
+        for (from, to, text, columns) in [(0.25, 12.75, "Route 07    東", 0..14), (25.75, 13.25, "東京駅    横浜", 12..26), (13.25, 13.75, "東", 12..14), (14.25, 15.75, "京", 14..16)] {
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.down(&session, (&m, bounds, (at(from), PaintedRows::default())), MouseButton::Left, 1, mods, &mut out);
+            mouse.moved(&session, &m, bounds, at(to), true, mods);
+            mouse.up(&session, &m, bounds, at(to), MouseButton::Left, mods);
+            window.update(|_, cx| cx.invalidate());
+            lint::drawn(&window, |_| ());
+            assert_eq!(session.term.lock().selection_to_string().as_deref(), Some(text));
+
+            // Read the rectangles that paint sent to the Kit, independent
+            // of how many adjacent backgrounds were drawn together.
+            let pane = pane.lock().unwrap();
+            let rows = pane.rows.borrow();
+            let rects = &rows.rows[0].as_ref().unwrap().bgs;
+            let chosen = hsla(Scheme::light().selection);
+            for col in 0..26 {
+                let middle = (col as f32 + 0.5) * m.cell.0;
+                let lit = rects.iter().any(|&(x, width, c)| c == chosen && x <= middle && middle < x + width);
+                assert_eq!(lit, columns.contains(&col), "column {col} when copying {text:?}");
+            }
+        }
+        window.close();
+    }
+
+    #[test]
+    fn a_quiet_terminal_window_follows_the_selected_tab_in_both_layouts() {
+        use olo_kit::{View, lint};
+
+        if !in_terminal_window_test() {
             return;
         }
 
