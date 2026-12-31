@@ -14,5 +14,8 @@ chrono = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 libc = "0.2"

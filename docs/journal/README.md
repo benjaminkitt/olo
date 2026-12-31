@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### DiskBackup explains when a folder is missing
+
+*16:49*
+
+The German Destination tab preserves the folder name, including the apostrophe, and explains that the drive may be disconnected. The Key section says where to find the backup key.
+
+![DiskBackup explains when a folder is missing](2026-12-30/164953-diskbackup-explains-when-a-folder-is-missing.png)
+
+### Send stays visible in a narrow Mail reply
+
+*16:49*
+
+In French, Attach File moves to its own row when the three buttons no longer fit together. At 400 points wide, the reply still shows Cc, Bcc, the sender’s name and the original message.
+
+![Send stays visible in a narrow Mail reply](2026-12-30/164953-send-stays-visible-in-a-narrow-mail-reply.png)
+
 ### Dismiss confirms the number of selected items
 
 *16:48*
