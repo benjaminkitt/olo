@@ -253,6 +253,7 @@ impl ArmadaEngine {
         if agent_id.is_empty() || agent_id.contains(['/', '.']) {
             return Vec::new();
         }
+        self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
         self.stood_in.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
         let mut left = temp::remove_from(&self.state_dir.join(AGENTS), agent_id);
         left.extend(self.temp.forget_agent(agent_id));
@@ -516,7 +517,8 @@ mod tests {
         // (What a start waiting out the shared server's hold leaves: its wait, and "Starting".)
         let key = ("website".to_owned(), "w".to_owned());
         let wait = olo_armada_proto::StartWait { at_ms: olo_armada_proto::now_ms() + 60_000, why: "Codex’s shared background server holds its conversation from its last run".into() };
-        eng.start_waits.lock().unwrap().insert(key.clone(), super::super::StartWaiting { ticket: 1, wait: wait.clone(), was: AgentState::Stopped });
+        let waiting = super::super::StartWaiting { pending: eng.pending_start().unwrap(), ticket: 1, wait: wait.clone(), was: AgentState::Stopped };
+        eng.start_waits.lock().unwrap().insert(key.clone(), waiting);
         eng.db.update_agent("website", "w", |a| a.state = AgentState::Starting).unwrap();
         let prune = || ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "website".into(), handle: "w".into(), agent_id: None });
 

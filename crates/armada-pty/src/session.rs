@@ -1495,6 +1495,12 @@ impl PtySession {
         }
     }
 
+    /// A new terminal wakes the watcher for every session. Skip an exit
+    /// it has already claimed, including a failed shell kept for its owner.
+    pub fn end_claimed(&self) -> bool {
+        self.end_claimed.load(Ordering::SeqCst)
+    }
+
     /// Whether a look at its program's end may go on: never while the terminal is being
     /// handed to the daemon's next build, which tells the end instead (handed over as ended:
     /// [`Self::hold_for_handoff`]). A look that `tells` it claims it: the terminal isn't
@@ -2272,6 +2278,20 @@ impl PtyManager {
         let session = self.replace_session((tree_id.to_owned(), handle.to_owned()), pty_id, None)?;
         session.lifetime.finish(TerminalEnd::Replaced);
         Some(session)
+    }
+
+    /// A failed retry can replace the old terminal and then lose its own
+    /// slot when its start cannot be saved. The caller holds that agent's
+    /// run and has verified that its saved start still names the old run.
+    pub fn restore_pending_exit(&self, previous: &Arc<PtySession>) -> bool {
+        if previous.is_alive() || !previous.end_claimed() || previous.personal || previous.job.is_some() {
+            return false;
+        }
+        let key = (previous.tree_id.clone(), previous.handle.clone());
+        let mut sessions = self.keeping_newest(previous, || self.sessions.lock().unwrap_or_else(|e| e.into_inner()));
+        let std::collections::hash_map::Entry::Vacant(slot) = sessions.entry(key) else { return false };
+        slot.insert(Arc::clone(previous));
+        true
     }
 
     /// A new launch refuses a live predecessor. Removal and adoption
