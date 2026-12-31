@@ -34,7 +34,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::CString;
-use std::io::{Read as _, Write as _};
+use std::io::{Read, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::process::{Command, Stdio};
@@ -74,7 +74,7 @@ pub struct SuperviseAsk {
     pub once: bool,
 }
 
-/// How it went: its exit code (-1: it couldn't be run, or ran out of time), and what it said.
+/// The exit code and output. A launch failure, timeout or incomplete reply gives -1.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SuperviseAnswer {
     pub id: u64,
@@ -423,19 +423,40 @@ fn attach(ask: &SuperviseAsk, io: OwnedFd) -> SuperviseAnswer {
     }
 }
 
-/// `ask`'s program run to its end, within the time it is given from its start: its input
-/// written, its output read and its end waited for all at once, under that one deadline.
-/// Past it, its whole process group is ended and what it had said is answered; and so is
-/// what it started that still holds its output when it is answered (it and its readers were
-/// left running, one more each time). Its leader is reaped only after, so the group's number
-/// is no one else's while it is signalled.
+/// Read one available block. Keep draining past the cap so the command can exit,
+/// but a clipped answer must never count as a complete list of screens.
+fn read_output(pipe: &mut Option<impl Read>, kept: &mut Vec<u8>) -> bool {
+    let mut buf = [0u8; 16 * 1024];
+    match pipe.as_mut().unwrap().read(&mut buf) {
+        Ok(0) => {
+            *pipe = None;
+            true
+        }
+        Ok(n) => {
+            let room = MAX_SAID - kept.len();
+            kept.extend_from_slice(&buf[..n.min(room)]);
+            n <= room
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => true,
+        Err(_) => {
+            *pipe = None;
+            false
+        }
+    }
+}
+
+/// Keep the pipes here so they close by the deadline even if a descendant leaves
+/// the command's process group. Keep the leader unreaped until after any signal
+/// to its group, so the kernel cannot give the number to another process.
 fn run(ask: &SuperviseAsk) -> SuperviseAnswer {
     use std::os::unix::process::CommandExt as _;
-    use std::sync::{Arc, Mutex, mpsc};
-    use std::time::Instant;
     let failed = |why: String| SuperviseAnswer { id: ask.id, code: -1, stdout: String::new(), stderr: why };
     let Some((program, args)) = ask.argv.split_first() else { return failed("nothing to run".into()) };
     let deadline = Instant::now() + Duration::from_millis(ask.timeout_ms.max(1));
+    let (finished, notify) = match UnixStream::pair() {
+        Ok(pair) => pair,
+        Err(e) => return failed(e.to_string()),
+    };
     let mut cmd = Command::new(program);
     // (A group of its own: what it starts is ended with it when its time is up.)
     cmd.args(args).envs(ask.env.iter().cloned()).process_group(0).stdin(if ask.stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -444,37 +465,7 @@ fn run(ask: &SuperviseAsk) -> SuperviseAnswer {
         Err(e) => return failed(format!("{program}: {e}")),
     };
     let group = child.id() as libc::pid_t;
-    // (Its input on a thread of its own: a program that reads none of it held this one
-    // in the write, its time never counted.)
-    if let (Some(text), Some(mut input)) = (ask.stdin.clone(), child.stdin.take()) {
-        std::thread::spawn(move || {
-            let _ = input.write_all(text.as_bytes());
-        });
-    }
-    // (What each pipe says, kept as it comes: at the deadline what has come is answered,
-    // though something it started keeps the pipe open.)
-    let (read, reads) = mpsc::channel::<()>();
-    let read_all = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        let said = Arc::new(Mutex::new(Vec::new()));
-        let (kept, read) = (said.clone(), read.clone());
-        std::thread::spawn(move || {
-            if let Some(mut pipe) = pipe {
-                let mut buf = [0u8; 16 * 1024];
-                while let Ok(n @ 1..) = pipe.read(&mut buf) {
-                    let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
-                    let room = MAX_SAID.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
-                }
-            }
-            let _ = read.send(());
-        });
-        said
-    };
-    let stdout = read_all(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-    let stderr = read_all(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-    drop(read);
-    let (ended, ends) = mpsc::channel();
-    std::thread::spawn(move || {
+    let mut waiter = Some(std::thread::spawn(move || {
         // (Its end, with it left unreaped: see above.)
         // SAFETY: a siginfo of ours, filled by waitid for a child of this process.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -487,36 +478,73 @@ fn run(ask: &SuperviseAsk) -> SuperviseAnswer {
                 break -1;
             }
         };
-        let _ = ended.send(code);
-    });
-    let left = || deadline.saturating_duration_since(Instant::now());
-    let code = match ends.recv_timeout(left()) {
-        Ok(code) => code,
-        Err(_) => {
-            // SAFETY: a signal to the group it leads, which holds while any of it is left
-            // (the kernel gives no process that number meanwhile).
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-            let _ = ends.recv_timeout(Duration::from_secs(1));
-            -1
-        }
-    };
-    // (Both pipes to their end, or till the deadline: a second more where it ran out.)
-    let reading_until = deadline.max(Instant::now() + Duration::from_millis(if code == -1 { 1000 } else { 0 }));
-    let mut both_read = true;
-    for _ in 0..2 {
-        if reads.recv_timeout(reading_until.saturating_duration_since(Instant::now())).is_err() {
-            both_read = false;
+        // Closing the peer wakes poll alongside the pipes.
+        drop(notify);
+        code
+    }));
+    let (mut input, mut out, mut err) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let mut bytes = ask.stdin.as_deref().unwrap_or_default().as_bytes();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut complete = true;
+    let mut code = -1;
+    while waiter.is_some() || out.is_some() || err.is_some() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
             break;
         }
+        if bytes.is_empty() || waiter.is_none() {
+            input = None;
+        }
+        let watch = |fd: Option<i32>, events| libc::pollfd { fd: fd.unwrap_or(-1), events, revents: 0 };
+        let mut fds = [
+            watch(waiter.as_ref().map(|_| finished.as_raw_fd()), libc::POLLIN),
+            watch(input.as_ref().map(|p| p.as_raw_fd()), libc::POLLOUT),
+            watch(out.as_ref().map(|p| p.as_raw_fd()), libc::POLLIN),
+            watch(err.as_ref().map(|p| p.as_raw_fd()), libc::POLLIN),
+        ];
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: all four slots and the descriptors still in use live through poll.
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if fds[0].revents != 0 {
+            code = waiter.take().unwrap().join().unwrap_or(-1);
+        } else if fds[1].revents != 0 {
+            // A writable pipe has room for PIPE_BUF. We are its only writer.
+            match input.as_mut().unwrap().write(&bytes[..bytes.len().min(libc::PIPE_BUF)]) {
+                Ok(n @ 1..) => bytes = &bytes[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => input = None,
+            }
+        }
+        if fds[2].revents != 0 {
+            complete &= read_output(&mut out, &mut stdout);
+        }
+        if fds[3].revents != 0 {
+            complete &= read_output(&mut err, &mut stderr);
+        }
     }
-    if !both_read {
-        // SAFETY: as above: its leader isn't reaped yet, so the group is still its own.
+    if waiter.is_some() || out.is_some() || err.is_some() {
+        complete = false;
+        // SAFETY: the unreaped leader still holds the process group number.
         unsafe { libc::kill(-group, libc::SIGKILL) };
     }
-    // (Reaped now, on a thread: a leader killed this moment is gone in a moment.)
-    std::thread::spawn(move || child.wait());
-    let text = |said: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&said.lock().unwrap_or_else(|e| e.into_inner())).into_owned();
-    SuperviseAnswer { id: ask.id, code, stdout: text(&stdout), stderr: text(&stderr) }
+    // A child just killed may take time to exit. No pipes go to the reaper.
+    std::thread::spawn(move || {
+        if let Some(waiter) = waiter {
+            let _ = waiter.join();
+        }
+        child.wait()
+    });
+    if !complete && code == 0 {
+        code = -1;
+        stderr = b"the command's output was incomplete".to_vec();
+    }
+    SuperviseAnswer { id: ask.id, code, stdout: String::from_utf8_lossy(&stdout).into_owned(), stderr: String::from_utf8_lossy(&stderr).into_owned() }
 }
 
 #[cfg(test)]
@@ -546,5 +574,75 @@ mod tests {
         let said = run(&ask(&["/bin/sleep", "8"], Some("x".repeat(1 << 20))));
         assert!(started.elapsed() < Duration::from_secs(5), "input no one read held it {:?}", started.elapsed());
         assert_eq!(said.code, -1);
+    }
+
+    #[test]
+    fn a_supervised_command_closes_the_pipes_a_descendant_keeps() {
+        use std::os::unix::net::UnixDatagram;
+
+        const REPORT: &str = "OLO_TEST_SUPERVISOR_PIPE_REPORT";
+        if let Some(path) = std::env::var_os(REPORT) {
+            // The shell started this copy in the background. Keep all three pipes,
+            // even after the supervisor ends the shell's process group.
+            // SAFETY: only this test child starts a session.
+            assert!(unsafe { libc::setsid() } > 0);
+            let mut pipes = [0, 1, 2].map(|fd| libc::pollfd { fd, events: 0, revents: 0 });
+            let until = Instant::now() + Duration::from_secs(4);
+            let mut closed = 0u8;
+            while closed != 7 && Instant::now() < until {
+                let ms = until.saturating_duration_since(Instant::now()).as_millis() as i32;
+                // SAFETY: the array holds all three descriptors for the call.
+                if unsafe { libc::poll(pipes.as_mut_ptr(), 3, ms) } <= 0 {
+                    break;
+                }
+                for pipe in &mut pipes {
+                    if pipe.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
+                        closed |= 1 << pipe.fd;
+                        pipe.fd = -1;
+                    }
+                }
+            }
+            UnixDatagram::unbound().unwrap().send_to(&[closed], path).unwrap();
+            std::process::exit(0);
+        }
+
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let path = dir.path().join("pipes");
+        let report = UnixDatagram::bind(&path).unwrap();
+        report.set_read_timeout(Some(Duration::from_secs(6))).unwrap();
+        let script = r#"exec 3<&0; "$1" --exact init::tests::a_supervised_command_closes_the_pipes_a_descendant_keeps <&3 3<&- & printf '[]'"#;
+        let answer = run(&SuperviseAsk {
+            id: 1,
+            argv: vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), std::env::current_exe().unwrap().display().to_string()],
+            env: vec![(REPORT.into(), path.display().to_string())],
+            stdin: Some("x".repeat(512 * 1024)),
+            timeout_ms: 1500,
+            attach: false,
+            once: false,
+        });
+        let mut closed = [0];
+        assert_eq!(report.recv(&mut closed).unwrap(), 1);
+        assert_eq!(closed, [7], "the supervisor kept a pipe open");
+        assert_ne!(answer.code, 0, "a missing end of output passed for success");
+    }
+
+    #[test]
+    fn a_supervised_command_cannot_pass_off_a_clipped_list_as_complete() {
+        let ask = SuperviseAsk {
+            id: 7,
+            argv: vec!["/bin/sh".into(), "-c".into(), r#"printf '[]%*s' "$1" ''"#.into(), "sh".into(), (MAX_SAID - 2).to_string()],
+            env: Vec::new(),
+            stdin: None,
+            timeout_ms: 5000,
+            attach: false,
+            once: false,
+        };
+        let whole = run(&ask);
+        assert_eq!((whole.code, whole.stdout.len()), (0, MAX_SAID));
+        let mut longer = ask;
+        longer.argv[2].push_str("; printf extra");
+        let clipped = run(&longer);
+        assert_ne!(clipped.code, 0, "the prefix still parses as an empty screen list");
+        assert!(clipped.stdout.len() <= MAX_SAID);
     }
 }
