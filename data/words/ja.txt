@@ -48657,3 +48657,9 @@ Tabで名前を補完。↑↓で選択。
 
 Enter a host name after “rex://”.
 「rex://」の後にホスト名を入力してください。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker では「{}」が元の項目かどうか確認できませんでした。
+
+A different item now has the name “{}”.
+現在は別の項目に「{}」という名前が付いています。

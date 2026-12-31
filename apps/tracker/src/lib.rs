@@ -118,7 +118,7 @@ pub enum ToHub {
     /// held for them are shown ([`Hub::show_queued`]).
     ShowQueued(u64),
     /// Two edits of the same file can ask for the same name.
-    LocalRename {
+    EditName {
         win: u64,
         path: PathBuf,
         name: String,
@@ -127,8 +127,10 @@ pub enum ToHub {
     /// A remote rename finished off the looper.
     RemoteRenamed {
         win: Option<u64>,
+        attempt: Option<u64>,
         old: PathBuf,
-        result: Result<PathBuf, String>,
+        again: Option<String>,
+        result: Result<(PathBuf, undo::Change), String>,
     },
     /// A worker tried to change a file name or launcher label. Keep
     /// what was typed when the person can correct it and try again.
@@ -137,7 +139,7 @@ pub enum ToHub {
         old: PathBuf,
         current: String,
         again: Option<String>,
-        result: Result<PathBuf, String>,
+        result: Result<(PathBuf, undo::Change), String>,
     },
     /// The display thread has the request to close this warning.
     RenameWarningClosed(bool),
@@ -178,6 +180,10 @@ pub enum ToHub {
 pub fn to_hub(message: impl Into<ToHub>) {
     // (A `ToHub`, always: the looper takes nothing else.)
     let message: ToHub = message.into();
+    // JobDone may already be ahead of this command in the hub’s queue.
+    if matches!(message, ToHub::Asked(FolderAsk::UndoRedo(..))) && HISTORY_BUSY.load(Ordering::Acquire) {
+        return;
+    }
     olo_kit::proxy().send(message);
 }
 
@@ -212,6 +218,10 @@ fn quit() {
 /// The file operations running (Tracker Status shows them; an upgrade
 /// waits for them).
 static JOBS: Mutex<Vec<Arc<ops::Job>>> = Mutex::new(Vec::new());
+
+// The hub publishes this before starting an inverse or Empty Trash.
+// A worker may have moved the files before their history is updated.
+static HISTORY_BUSY: AtomicBool = AtomicBool::new(false);
 
 // An in-place upgrade must wait for a rename to finish, including
 // restoring any folder permissions changed for the move.
@@ -1084,7 +1094,7 @@ impl Hub {
     }
 
     fn open_info(&mut self, e: Entry) {
-        let title = format!("{} info", e.name);
+        let title = olo_kit::tr!("{} Info", e.name);
         let id = self.take_id();
         let window = olo_kit::open_window(WindowOptions::new(title, 360.0, 80.0).min_size(300.0, 80.0).fits_content().floating(), move |cx| InfoWin::new(id, e, cx));
         self.windows.push(Shown { id, win: Win::Info(window), path: None });
@@ -1110,11 +1120,18 @@ impl Hub {
     }
 
     fn reload_all(&mut self) {
+        self.reload_selecting(None, Vec::new());
+    }
+
+    fn reload_selecting(&mut self, origin: Option<u64>, mut returned: Vec<(PathBuf, folder::PutBackIdentity)>) {
         let hidden = hidden();
         for s in &self.windows {
+            // Keep Undo's request and the listing it belongs to on one
+            // window turn. Another refresh or a click can follow at once.
+            let message = if origin == Some(s.id) && !returned.is_empty() { FolderMsg::ReloadPutBack { hidden, items: std::mem::take(&mut returned) } } else { FolderMsg::Reload(hidden) };
             let _ = match &s.win {
-                Win::Folder(f) => f.messenger().send(FolderMsg::Reload(hidden)),
-                Win::Pane(to) => to.send(FolderMsg::Reload(hidden)),
+                Win::Folder(f) => f.messenger().send(message),
+                Win::Pane(to) => to.send(message),
                 Win::Desktop(d) => d.messenger().send(DesktopMsg::Reload),
                 _ => false,
             };
@@ -1237,7 +1254,7 @@ impl Hub {
     /// whether a .desktop file needs a label change or a file rename.
     fn rename(win: Option<u64>, old: PathBuf, name: String, attempt: Option<u64>, desktop: Option<desktop::NameEdit>) {
         let current = fs::leaf_name(&old);
-        let typed = name.trim();
+        let typed = if name == current { name.as_str() } else { name.trim() };
         let launcher = launchers::may_be(&old);
         if typed.is_empty() || (!launcher && typed == current) {
             return;
@@ -1246,19 +1263,28 @@ impl Hub {
         let request = (!fs::is_remote(&old)).then(|| Renaming::start(win.zip(attempt), desktop));
         std::thread::spawn(move || {
             let Some(request) = request else {
-                let result = fs::rename(&old, &typed).map_err(|e| e.to_string());
-                to_hub(ToHub::RemoteRenamed { win, old, result });
+                let (result, again) = match rex::edit_name(&old, &typed) {
+                    Ok(new) => (Ok(new), None),
+                    Err(rex::NameError::Refused(why)) => (Err(why.to_owned()), Some(name)),
+                    Err(rex::NameError::Unconfirmed(why)) => (Err(why), None),
+                };
+                to_hub(ToHub::RemoteRenamed { win, attempt, old, again, result });
                 return;
             };
             #[cfg(test)]
             hosted_tests::before_disk();
+            let previous = undo::Identity::at(&old);
             let (current, result, again) = if launcher {
                 let Some(change) = launchers::rename(&old, &typed) else { return };
                 change
             } else {
                 (current, fs::rename(&old, &typed), true)
             };
-            let again = again.then_some(typed);
+            let result = result.map(|new| {
+                let identity = std::fs::symlink_metadata(&new).ok().filter(|meta| previous.same_local_entry(meta)).map_or(undo::Identity::Unverified, |meta| undo::Identity::local(&meta));
+                (new.clone(), undo::Change::renamed(old.clone(), new, previous, identity))
+            });
+            let again = again.then_some(name);
             to_hub(ToHub::Renamed { request, old, current, again, result: result.map_err(|e| e.to_string()) });
         });
     }
@@ -1266,48 +1292,49 @@ impl Hub {
     /// What renaming `old` (shown as `current`) came to: the new path, or
     /// the failure said, then the name field open again with `again`, what
     /// was typed, where it is given.
-    fn renamed(&mut self, request: &Renaming, old: &Path, current: &str, again: Option<&str>, r: Result<PathBuf, String>) -> Option<PathBuf> {
-        if let Ok(new) = &r
-            && new != old
-        {
-            if let Some(d) = self.desktop() {
-                // A desktop icon keeps its place under its new name.
-                d.messenger().send(DesktopMsg::Renamed(vec![(old.to_owned(), new.clone())]));
+    fn renamed(&mut self, request: &Renaming, old: &Path, current: &str, again: Option<&str>, result: Result<(PathBuf, undo::Change), String>) -> Option<PathBuf> {
+        let result = result.map(|(new, change)| {
+            if new != old {
+                if let Some(d) = self.desktop() {
+                    // A desktop icon keeps its place under its new name.
+                    d.messenger().send(DesktopMsg::Renamed(vec![(old.to_owned(), new.clone())]));
+                }
+                self.done("Rename", change);
             }
-            self.done("Rename", undo::Change::Moved(vec![(old.to_owned(), new.clone())]));
-        }
+            new
+        });
         self.reload_all();
-        match r {
+        match result {
             Ok(new) => Some(new),
             Err(e) => {
-                // (Said as a failure, and once it is read, its name field
-                // open again with what was typed: a clash threw seventy
-                // characters away, to be typed again. QA 004. After the
-                // alert, not under it: the alert takes the keyboard, which
-                // ends an edit by taking its name, and the same failure
-                // was said twice.)
-                let folder = request.folder.and_then(|(win, attempt)| self.folder_messages(win).map(|to| (to, attempt)));
-                let desktop = request.desktop.clone().and_then(|edit| self.desktop().map(|d| (d.messenger(), edit)));
-                let again = again.map(|typed| (old.to_owned(), typed.to_owned()));
                 let why = match e.as_str() {
-                    "a file with that name already exists" => olo_kit::words::tr("That name is already in the destination folder.").to_owned(),
-                    _ => olo_kit::words::of_said(&e),
+                    "a file with that name already exists" => "That name is already in the destination folder.",
+                    _ => &e,
                 };
-                let retry = move || {
-                    let Some((path, typed)) = again else { return };
-                    if let Some((folder, attempt)) = folder {
-                        folder.send(FolderMsg::RetryRename { path, typed, attempt });
-                    } else if let Some((desktop, edit)) = desktop {
-                        desktop.send(DesktopMsg::EditNameAgain(path, typed, edit));
-                    }
-                };
-                let message = olo_kit::tr!("Couldn’t rename “{}”: {}", current, why);
-                self.rename_warnings.push_back(RenameWarning { message, retry: Box::new(retry), _window: olo_kit::expect_window() });
-                if self.rename_warnings.len() == 1 {
-                    self.show_rename_warning();
-                }
+                self.rename_warning(request.folder, request.desktop.clone(), old, current, again, why);
                 None
             }
+        }
+    }
+
+    // Every rename warning takes the keyboard, even a failed request
+    // that cannot be retried. Protect any newer edit as the alert opens.
+    fn rename_warning(&mut self, origin: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>, old: &Path, current: &str, again: Option<&str>, why: &str) {
+        let folder = origin.and_then(|(win, attempt)| self.folder_messages(win).map(|to| (to, attempt)));
+        let desktop = desktop.and_then(|edit| self.desktop().map(|d| (d.messenger(), edit)));
+        let again = again.map(|typed| (old.to_owned(), typed.to_owned()));
+        let retry = move || {
+            let Some((path, typed)) = again else { return };
+            if let Some((folder, attempt)) = folder {
+                folder.send(FolderMsg::RetryRename { path, typed, attempt });
+            } else if let Some((desktop, edit)) = desktop {
+                desktop.send(DesktopMsg::EditNameAgain(path, typed, edit));
+            }
+        };
+        let message = olo_kit::tr!("Couldn’t rename “{}”: {}", current, olo_kit::words::of_said(why));
+        self.rename_warnings.push_back(RenameWarning { message, retry: Box::new(retry), _window: olo_kit::expect_window() });
+        if self.rename_warnings.len() == 1 {
+            self.show_rename_warning();
         }
     }
 
@@ -1412,12 +1439,17 @@ impl Hub {
         let any_remote = sources.iter().any(|s| fs::is_remote(s)) || dest.as_deref().is_some_and(fs::is_remote);
         let same_host_move = kind == ops::Kind::Move && dest.as_deref().and_then(fs::rex_path).is_some_and(|dr| sources.iter().all(|s| fs::rex_path(s).is_some_and(|sr| sr.same_host(&dr))));
         let record = (kind != ops::Kind::EmptyTrash && kind != ops::Kind::Delete && (!any_remote || same_host_move)).then(|| (undo::name_of(kind).to_owned(), undo::Purpose::Do));
-        self.run_job(kind, sources, dest, ops::Targets::Paths(Vec::new()), origin, record);
+        let targets = if kind == ops::Kind::EmptyTrash { undo::emptying(&mut self.history) } else { ops::Targets::Paths(Vec::new()) };
+        self.run_job(kind, sources, dest, targets, origin, record);
     }
 
     /// Edit ▸ Undo (or Redo): the step's inverse run as a job, what it
     /// does then the step for the other way (`undo.rs`).
     fn undo_redo(&mut self, redo: bool, origin: Option<u64>) {
+        // This command may already have been queued when the job started.
+        if HISTORY_BUSY.load(Ordering::Acquire) {
+            return;
+        }
         let step = if redo { self.history.take_redo() } else { self.history.take_undo() };
         let Some(step) = step else { return };
         let purpose = if redo { undo::Purpose::Redo } else { undo::Purpose::Undo };
@@ -1434,9 +1466,9 @@ impl Hub {
                     }
                     self.history.record(purpose, step.name, undo::Change::swapped(moved));
                 }
+                self.refresh_menus();
             }
         }
-        self.refresh_menus();
     }
 
     /// A step done here and now (a rename, a new folder, icons placed: no
@@ -1445,7 +1477,7 @@ impl Hub {
         if change.is_empty() {
             return;
         }
-        self.history.done(name, change);
+        undo::done(&mut self.history, name, change);
         self.refresh_menus();
     }
 
@@ -1457,7 +1489,8 @@ impl Hub {
             Some(what) => format!("{label} {what}"),
             None => label,
         };
-        *shared().undo.lock().unwrap_or_else(|e| e.into_inner()) = [(said(h.undo_label(), h.next_undo()), h.can_undo()), (said(h.redo_label(), h.next_redo()), h.can_redo())];
+        let ready = !HISTORY_BUSY.load(Ordering::Acquire);
+        *shared().undo.lock().unwrap_or_else(|e| e.into_inner()) = [(said(h.undo_label(), h.next_undo()), ready && h.can_undo()), (said(h.redo_label(), h.next_redo()), ready && h.can_redo())];
         self.refresh();
     }
 
@@ -1545,10 +1578,16 @@ impl Hub {
     ) {
         let id = self.next_job;
         self.next_job += 1;
+        if kind == ops::Kind::EmptyTrash || self.undoing.contains_key(&id) {
+            HISTORY_BUSY.store(true, Ordering::Release);
+            self.refresh_menus();
+        }
+        let tracked = record.as_ref().and_then(|_| undo::Tracked::for_move(&mut self.history, kind, &sources));
         if let Some(r) = record {
             self.recording.insert(id, r);
         }
-        let job = Arc::new(ops::start_with(id, kind, sources, dest, targets, password, move |outcome| to_hub(ToHub::JobDone(id, outcome))));
+        let options = ops::JobOptions { password, tracked };
+        let job = Arc::new(ops::start_recorded(id, kind, sources, dest, targets, options, move |outcome| to_hub(ToHub::JobDone(id, outcome))));
         std::thread::spawn(move || {
             std::thread::sleep(STATUS_DELAY);
             to_hub(ToHub::JobSlow(id));
@@ -1569,23 +1608,18 @@ impl Hub {
         // way. A desktop icon moved back by an undone rename keeps its place.
         let undoing = self.undoing.remove(&id);
         if let Some((name, purpose)) = self.recording.remove(&id) {
-            // (What an Undo or a Redo didn't take back and still could —
-            // refused, stopped, part of it failed — stays the next to try:
-            // dropped, the same ⌘Z took back an older step instead.)
-            if let Some(left) = undoing.map(|step| step.left_after(&outcome)).filter(|left| !left.is_empty()) {
-                self.history.put_back(purpose, name.clone(), left);
+            // The worker has already checked each source. A published item
+            // can change hands before this message reaches the hub.
+            if matches!(job.kind, ops::Kind::Move | ops::Kind::PutBack)
+                && !outcome.moved.is_empty()
+                && let Some(d) = self.desktop()
+            {
+                d.messenger().send(DesktopMsg::Renamed(outcome.moved.clone()));
             }
-            if let Some(change) = undo::Change::of(job.kind, &outcome) {
-                if let (undo::Change::Moved(pairs), Some(d)) = (&change, self.desktop()) {
-                    d.messenger().send(DesktopMsg::Renamed(pairs.clone()));
-                }
-                self.history.record(purpose, name, change);
-            }
+            undo::finish(&mut self.history, undoing, purpose, name, job.kind, &outcome);
         }
-        // (The Trash emptied: a step that put things there can't bring
-        // them back, so it is no step any more.)
         if job.kind == ops::Kind::EmptyTrash {
-            self.history.retain(undo::Change::still_in_the_trash);
+            undo::emptied(&mut self.history, &outcome);
         }
         if matches!(job.kind, ops::Kind::Copy | ops::Kind::Move)
             && let Some(Win::Desktop(d)) = origin.and_then(|k| self.shown(k)).map(|s| &s.win)
@@ -1593,13 +1627,35 @@ impl Hub {
             // A stopped job can still have finished some files.
             d.messenger().send(DesktopMsg::DropFinished { job: id, created: outcome.created.clone() });
         }
+        // Another job can finish during an inverse or a second emptying.
+        if self.undoing.is_empty() && !self.jobs.iter().any(|(job, _)| job.kind == ops::Kind::EmptyTrash) {
+            HISTORY_BUSY.store(false, Ordering::Release);
+        }
         self.refresh_menus();
-        self.reload_all();
-        // New items come up selected, as after a drop.
-        if let Some(f) = origin.and_then(|k| self.folder_messages(k))
-            && !outcome.created.is_empty()
-        {
-            f.send(FolderMsg::Select(outcome.created.clone()));
+        if job.kind == ops::Kind::PutBack && outcome.created.first().is_some_and(|p| fs::RexPath::is_rex(p)) {
+            let items = outcome
+                .created
+                .iter()
+                .enumerate()
+                .filter_map(|(i, path)| {
+                    let expected = match (outcome.identities.get(i), outcome.previous.get(i)) {
+                        (Some(undo::Identity::Remote(now)), _) if now.location() == *path => now.selection(true),
+                        // Stop can interrupt the final stat after the move.
+                        (Some(undo::Identity::Unverified), Some(undo::Identity::Remote(before))) => before.selection(false),
+                        _ => return None,
+                    };
+                    Some((path.clone(), expected))
+                })
+                .collect();
+            self.reload_selecting(origin, items);
+        } else {
+            self.reload_all();
+            // New items come up selected, as after a drop.
+            if let Some(f) = origin.and_then(|k| self.folder_messages(k))
+                && !outcome.created.is_empty()
+            {
+                f.send(FolderMsg::Select(outcome.created.clone()));
+            }
         }
         // What an emptying couldn't remove stayed in the Trash, and why: a
         // warning alert over the window it was asked in, always (it is no
@@ -1650,7 +1706,7 @@ impl Hub {
             archives::AskPassword::open(archives::Again { kind: job.kind, sources: job.sources.clone(), dest: job.dest.clone(), origin }, wrong);
         }
         if let Some(e) = outcome.error {
-            if outcome.stale_trash {
+            if outcome.stale_trash || outcome.stale_source {
                 error(e);
                 return;
             }
@@ -1768,18 +1824,27 @@ impl Hub {
             ToHub::RevealPaths(paths) => self.reveal_all(paths, false),
             ToHub::Show(asked, shows, done) => self.show(asked, shows, done),
             ToHub::ShowQueued(asked) => self.show_queued(asked),
-            ToHub::RemoteRenamed { win, old, result } => {
-                self.reload_all();
-                match result {
-                    Ok(new) => {
-                        self.done("Rename", undo::Change::Moved(vec![(old, new.clone())]));
-                        if let Some(f) = win.and_then(|w| self.folder_messages(w)) {
+            ToHub::RemoteRenamed { win, attempt, old, again, result } => match result {
+                Ok((new, change)) => {
+                    self.done("Rename", change);
+                    if let Some(f) = win.and_then(|w| self.folder_messages(w)) {
+                        if let Some(attempt) = attempt {
+                            f.send(FolderMsg::Renamed { attempt, old, new });
+                        } else {
                             f.send(FolderMsg::Select(vec![new]));
                         }
                     }
-                    Err(e) => error(olo_kit::tr!("Couldn’t rename “{}”: {}", fs::leaf_name(&old), e)),
+                    self.reload_all();
                 }
-            }
+                Err(why) => {
+                    self.rename_warning(win.zip(attempt), None, &old, &fs::leaf_name(&old), again.as_deref(), &why);
+                    // After a refusal the original view verifies its listing
+                    // when the alert closes. A lost reply may mean a move.
+                    if again.is_none() || attempt.is_none() {
+                        self.reload_all();
+                    }
+                }
+            },
             ToHub::Asked(FolderAsk::ToggleNavigator) => {
                 let now = !shared().show_navigator.load(Ordering::Relaxed);
                 shared().show_navigator.store(now, Ordering::Relaxed);
@@ -1796,7 +1861,7 @@ impl Hub {
             ToHub::Asked(FolderAsk::Find) => self.open_find(),
             ToHub::Asked(FolderAsk::GoTo(base)) => self.open_go_to(base),
             ToHub::Asked(FolderAsk::Rename { win, path, name }) => Self::rename(win, path, name, None, None),
-            ToHub::LocalRename { win, path, name, attempt } => Self::rename(Some(win), path, name, Some(attempt), None),
+            ToHub::EditName { win, path, name, attempt } => Self::rename(Some(win), path, name, Some(attempt), None),
             ToHub::Renamed { request, old, current, again, result } => {
                 if let Some(new) = self.renamed(&request, &old, &current, again.as_deref(), result)
                     && let Some((win, attempt)) = request.folder
@@ -1836,7 +1901,10 @@ impl Hub {
             }
             ToHub::Asked(FolderAsk::Said(message)) => error(message),
             ToHub::Done(name, change) => self.done(&name, change),
-            ToHub::Asked(FolderAsk::Made(name, made)) => self.done(&name, undo::Change::Made(made)),
+            ToHub::Asked(FolderAsk::Made(name, made)) => {
+                let (paths, identities) = made.into_iter().map(|(path, metadata)| (path, metadata.as_ref().map_or(undo::Identity::Unverified, undo::Identity::local))).unzip();
+                self.done(&name, undo::Change::made(paths, identities));
+            }
             ToHub::Asked(FolderAsk::UndoRedo(redo, origin)) => self.undo_redo(redo, origin),
             ToHub::Asked(FolderAsk::Hidden) => {
                 shared().hidden.fetch_xor(true, Ordering::Relaxed);

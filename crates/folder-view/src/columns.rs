@@ -1124,8 +1124,8 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
         return;
     }
     let gap = px(m::TIGHT);
-    let facts =
-        [("Size:", e.size_text()), ("Created:", fs::format_time(e.shown.created)), ("Modified:", fs::format_time(e.modified))].map(|(k, v)| (olo_kit::words::label_name(olo_kit::words::tr(k)), v));
+    let facts = [("Size:", e.size_text()), ("Created:", crate::info::date_value(e.shown.created)), ("Modified:", crate::info::date_value(e.modified))]
+        .map(|(k, v)| (olo_kit::words::label_name(olo_kit::words::tr(k)), v));
     // Reserve whole points. Subtracting a fractional split from the
     // right edge can lose enough width to cut the M off PM.
     let keys = facts.iter().map(|(k, _)| style::text_width(*k, style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b)).ceil();
@@ -1308,7 +1308,9 @@ mod tests {
             let mut lint = olo_kit::lint::Lint::new();
             for width in [420.0, 640.0] {
                 let root = scratch.path().to_owned();
-                let entry = fs::entry(&path).unwrap();
+                let mut entry = fs::entry(&path).unwrap();
+                // A local filesystem or a remote listing may omit the creation time.
+                entry.shown.created = None;
                 let date = fs::format_time(entry.modified);
                 let tree = lint.tree_after(
                     &olo_kit::WindowOptions::new("Files", width, 380.0),
@@ -1321,6 +1323,7 @@ mod tests {
                         cx.invalidate();
                     },
                 );
+                assert!(tree.iter().any(|n| n.name.as_deref() == Some("Erstellt —") && n.width > 0.0), "missing creation date at {width} pt");
                 let label = format!("Geändert {date}");
                 let row = tree
                     .iter()

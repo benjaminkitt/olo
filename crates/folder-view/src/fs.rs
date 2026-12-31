@@ -62,13 +62,27 @@ pub struct Shown {
     // The column preview and Get Info can draw straight from the
     // listing, even when the item's disk has stopped answering.
     pub(crate) created: Option<SystemTime>,
-    pub(crate) link: Option<std::sync::Arc<PathBuf>>,
+    source: ListingSource,
     /// Local pictures and video frames may change without a new file date.
     pub thumbnail: u64,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
-    // The worker may have started before the setting changed.
-    apps: u64,
+}
+
+// Only local files need launcher settings and a link path. Keep the
+// Rex endpoint and change time inline in the same enum instead of
+// allocating a separate record for each file.
+#[derive(Clone)]
+enum ListingSource {
+    Local { link: Option<std::sync::Arc<PathBuf>>, apps: u64 },
+    Rex { endpoint: std::sync::Arc<str>, seconds: i64, nanos: u32 },
+    RexWithoutTime(std::sync::Arc<str>),
+}
+
+impl Default for ListingSource {
+    fn default() -> Self {
+        Self::Local { link: None, apps: 0 }
+    }
 }
 
 pub struct ShownTexts {
@@ -88,7 +102,7 @@ struct Modified {
 /// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
     fn eq(&self, other: &Shown) -> bool {
-        self.created == other.created && self.link == other.link && self.thumbnail == other.thumbnail
+        self.created == other.created && self.link() == other.link() && self.thumbnail == other.thumbnail && self.rex_endpoint() == other.rex_endpoint() && self.rex_changed() == other.rex_changed()
     }
 }
 
@@ -122,6 +136,37 @@ fn download_name(name: &str) -> Option<&str> {
 }
 
 impl Shown {
+    /// Keep the endpoint and the directory entry's own change time
+    /// from this Rex listing. Never use the target's time for a link.
+    pub fn set_rex_source(&mut self, endpoint: Option<std::sync::Arc<str>>, changed: Option<(i64, u32)>) {
+        self.source = match (endpoint, changed) {
+            (Some(endpoint), Some((seconds, nanos))) => ListingSource::Rex { endpoint, seconds, nanos },
+            (Some(endpoint), None) => ListingSource::RexWithoutTime(endpoint),
+            (None, _) => ListingSource::default(),
+        };
+    }
+
+    pub(crate) fn rex_endpoint(&self) -> Option<&std::sync::Arc<str>> {
+        match &self.source {
+            ListingSource::Rex { endpoint, .. } | ListingSource::RexWithoutTime(endpoint) => Some(endpoint),
+            ListingSource::Local { .. } => None,
+        }
+    }
+
+    pub(crate) fn rex_changed(&self) -> Option<(i64, u32)> {
+        match &self.source {
+            ListingSource::Rex { seconds, nanos, .. } => Some((*seconds, *nanos)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn link(&self) -> Option<&Path> {
+        match &self.source {
+            ListingSource::Local { link, .. } => link.as_deref().map(PathBuf::as_path),
+            _ => None,
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         self.texts.take();
         self.look.take();
@@ -635,7 +680,7 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { created: meta.created().ok(), link, thumbnail, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), source: ListingSource::Local { link, apps: launchers.map_or(0, |read| read.apps) }, thumbnail, ..Default::default() },
     }))
 }
 
@@ -650,10 +695,11 @@ pub fn refresh_launchers<'a>(entries: impl IntoIterator<Item = &'a mut Entry>) -
     let mut changed = false;
     let mut paths = Vec::new();
     for e in entries {
-        if e.shown.apps == apps || e.is_dir || e.broken || !e.name.ends_with(".desktop") || is_remote(&e.path) {
+        let ListingSource::Local { apps: listed, .. } = &mut e.shown.source else { continue };
+        if *listed == apps || e.is_dir || e.broken || !e.name.ends_with(".desktop") || is_remote(&e.path) {
             continue;
         }
-        e.shown.apps = apps;
+        *listed = apps;
         if let Some(l) = &e.launcher {
             if !l.entry.is_otalk() {
                 continue;
@@ -910,14 +956,23 @@ pub use olo_files::trash::{Moved, claim, move_into_free, move_to_trash_in, trash
 
 pub use olo_files::names::{copy_name, copy_target};
 
+/// Metadata travels with each local item only until the holder records Undo.
+/// A remote creation or an unavailable identity has no local metadata.
+pub type Created = (PathBuf, Option<fs::Metadata>);
+
 pub fn new_folder(dir: &Path) -> std::io::Result<PathBuf> {
+    new_folder_recorded(dir).map(|(path, _)| path)
+}
+
+pub fn new_folder_recorded(dir: &Path) -> std::io::Result<Created> {
     if let Some(rex) = rex_path(dir) {
         let (made, _) = crate::remote::mkdir(&rex.join("New Folder"), true).map_err(std::io::Error::other)?;
-        return Ok(made.to_path_buf());
+        return Ok((made.to_path_buf(), None));
     }
     let p = unique(dir, "New Folder");
     fs::create_dir(&p)?;
-    Ok(p)
+    let metadata = fs::symlink_metadata(&p).ok().filter(fs::Metadata::is_dir);
+    Ok((p, metadata))
 }
 
 pub fn rename(path: &Path, name: &str) -> std::io::Result<PathBuf> {
@@ -941,6 +996,12 @@ pub fn rename(path: &Path, name: &str) -> std::io::Result<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(std::io::Error::other("a file with that name already exists")),
         Err(e) => Err(e),
     }
+}
+
+/// The link itself is the item to undo, including a link to a missing file.
+pub(crate) fn recorded_link(path: PathBuf) -> Created {
+    let metadata = fs::symlink_metadata(&path).ok().filter(|m| m.file_type().is_symlink());
+    (path, metadata)
 }
 
 pub fn make_link(path: &Path) -> std::io::Result<PathBuf> {
@@ -972,6 +1033,10 @@ pub fn app_link_into(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
 /// Text dropped on a folder, saved there as a clipping file named after
 /// its first words (BeOS's Tracker made the same).
 pub fn clipping(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
+    clipping_recorded(dir, text).map(|(path, _)| path)
+}
+
+pub(crate) fn clipping_recorded(dir: &Path, text: &str) -> std::io::Result<Created> {
     let first: String = text.split_whitespace().take(6).collect::<Vec<_>>().join(" ");
     let mut name: String = first.chars().filter(|c| *c != '/' && !c.is_control()).take(40).collect();
     name = name.trim_matches(['.', ' ']).to_owned();
@@ -979,26 +1044,30 @@ pub fn clipping(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
         name = "Clipping".into();
     }
     let file_name = format!("{name} clipping.txt");
-    if let Some(rex) = rex_path(dir) {
-        let made = crate::remote::write_file(&rex.join(&file_name), true, text.as_bytes()).map_err(std::io::Error::other)?;
-        return Ok(made.to_path_buf());
-    }
-    write_new(dir, &file_name, text.as_bytes())
+    save_new_recorded(dir, &file_name, text.as_bytes())
 }
 
 /// A file dropped by its contents (`name`, `data`) into `dir`: under its
 /// name, or a free one beside it.
 pub fn save_new(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    save_new_recorded(dir, name, data).map(|(path, _)| path)
+}
+
+pub(crate) fn save_new_recorded(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<Created> {
     if let Some(rex) = rex_path(dir) {
         let made = crate::remote::write_file(&rex.join(name), true, data).map_err(std::io::Error::other)?;
-        return Ok(made.to_path_buf());
+        return Ok((made.to_path_buf(), None));
     }
-    write_new(dir, name, data)
+    olo_files::trash::write_new_recorded(dir, name, data).map(|(path, metadata)| (path, Some(metadata)))
 }
 
 /// A link dropped on a folder: a clipping holding its address, named by
 /// its text (or its site).
 pub fn link_clipping(dir: &Path, url: &str, title: &str) -> std::io::Result<PathBuf> {
+    link_clipping_recorded(dir, url, title).map(|(path, _)| path)
+}
+
+pub(crate) fn link_clipping_recorded(dir: &Path, url: &str, title: &str) -> std::io::Result<Created> {
     let site = url.split_once("://").map_or(url, |(_, r)| r).split(['/', '?', '#']).next().unwrap_or("").trim_start_matches("www.");
     let words = if title.trim().is_empty() || title.trim() == url { site } else { title };
     let mut name: String = words.chars().filter(|c| *c != '/' && !c.is_control()).take(40).collect();
@@ -1008,16 +1077,16 @@ pub fn link_clipping(dir: &Path, url: &str, title: &str) -> std::io::Result<Path
     }
     let file_name = olo_kit::tr!("{} link clipping.txt", name);
     let body = format!("{url}\n");
-    if let Some(rex) = rex_path(dir) {
-        let made = crate::remote::write_file(&rex.join(&file_name), true, body.as_bytes()).map_err(std::io::Error::other)?;
-        return Ok(made.to_path_buf());
-    }
-    write_new(dir, &file_name, body.as_bytes())
+    save_new_recorded(dir, &file_name, body.as_bytes())
 }
 
 /// A picture pasted into a folder (`image/KIND` data from the
 /// clipboard), saved there as "Pasted Picture" of its kind.
 pub fn pasted_picture(dir: &Path, kind: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    pasted_picture_recorded(dir, kind, data).map(|(path, _)| path)
+}
+
+pub(crate) fn pasted_picture_recorded(dir: &Path, kind: &str, data: &[u8]) -> std::io::Result<Created> {
     let ext = match kind.trim_start_matches("x-") {
         "jpeg" | "jpg" | "pjpeg" => "jpg",
         "svg+xml" => "svg",
@@ -1026,11 +1095,7 @@ pub fn pasted_picture(dir: &Path, kind: &str, data: &[u8]) -> std::io::Result<Pa
     };
     let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
     let file_name = olo_kit::tr!("Pasted Picture.{}", if ext.is_empty() { "img" } else { &ext });
-    if let Some(rex) = rex_path(dir) {
-        let made = crate::remote::write_file(&rex.join(&file_name), true, data).map_err(std::io::Error::other)?;
-        return Ok(made.to_path_buf());
-    }
-    write_new(dir, &file_name, data)
+    save_new_recorded(dir, &file_name, data)
 }
 
 /// The name of the application `open` would use, when it is one of ours

@@ -48657,3 +48657,9 @@ Tab completes a name. ↑↓ choose one.
 
 Enter a host name after “rex://”.
 在“rex://”后输入主机名。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker 无法确认“{}”是否仍是原来的项目。
+
+A different item now has the name “{}”.
+“{}”现在是另一个项目的名称。

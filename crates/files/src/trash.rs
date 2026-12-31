@@ -543,7 +543,69 @@ pub struct Receipt {
     linked: Option<Box<LinkedFile>>,
 }
 
+/// The exact item and record held for one move into or out of an
+/// Empty Trash stage. These descriptors never go into Undo history.
+pub struct ReceiptMove {
+    previous: Receipt,
+    item: (File, LinkedFile),
+    record: (File, LinkedFile),
+}
+
+impl ReceiptMove {
+    /// While one name moves, the other must still have its original stamp.
+    pub fn item_unchanged(&self) -> bool {
+        self.item.0.metadata().is_ok_and(|m| Identity::of(&m) == self.previous.item)
+    }
+
+    pub fn record_unchanged(&self) -> bool {
+        self.record.0.metadata().is_ok_and(|m| Identity::of(&m) == self.previous.record)
+    }
+
+    /// Only the move's change times and slot names may differ. Both
+    /// names must still identify the held files after publication.
+    pub fn arrived(self, at: &Path) -> Option<Receipt> {
+        let stamp = |(file, before): &(File, LinkedFile), previous: &Identity| {
+            let m = file.metadata().ok()?;
+            let current = Identity::of(&m);
+            (previous.dev == current.dev && previous.ino == current.ino && previous.created == current.created && LinkedFile::of(&m) == *before).then_some(current)
+        };
+        let item = stamp(&self.item, &self.previous.item)?;
+        let record = stamp(&self.record, &self.previous.record)?;
+        if !item.at(at, None).ok()? {
+            return None;
+        }
+        // Keep the record open while reading it. Release the item first
+        // so a move needs at most two extra descriptors.
+        drop(self.item);
+        let (origin, info) = trash_origin(at).ok()?;
+        if origin.as_os_str() != self.previous.origin.as_os_str() || !item.at(at, None).ok()? || !record.at(&info, None).ok()? {
+            return None;
+        }
+        Some(Receipt { at: at.to_owned(), info, item, record, ..self.previous })
+    }
+}
+
 impl Receipt {
+    /// A folder swap changes the parent path but leaves the two entries
+    /// alone. Check both stamps, including change time, before moving either.
+    pub fn hold_for_move(&self, at: &Path) -> Option<ReceiptMove> {
+        let hold = |path: &Path, expected: &Identity| {
+            let file = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path).ok()?;
+            let m = file.metadata().ok()?;
+            (Identity::of(&m) == *expected).then(|| (file, LinkedFile::of(&m)))
+        };
+        if at.file_name()? != self.at.file_name()? {
+            return None;
+        }
+        let item = hold(at, &self.item)?;
+        let info = at.parent()?.parent()?.join("info").join(self.info.file_name()?);
+        let record = hold(&info, &self.record)?;
+        if record.1.links != 1 || record.1.mode & libc::S_IFMT != libc::S_IFREG {
+            return None;
+        }
+        Some(ReceiptMove { previous: self.clone(), item, record })
+    }
+
     /// Claim only the pair we moved. A missing or replaced entry ends
     /// this Undo step. A busy lock or an I/O error can be tried again.
     pub fn claim(&self) -> io::Result<Option<Claim>> {

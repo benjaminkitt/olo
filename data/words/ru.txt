@@ -50079,3 +50079,9 @@ Tab дополняет имя. Выберите его клавишами ↑↓
 
 Enter a host name after “rex://”.
 Введите имя хоста после «rex://».
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker не смог проверить, тот ли объект сейчас называется «{}».
+
+A different item now has the name “{}”.
+Теперь имя «{}» принадлежит другому объекту.

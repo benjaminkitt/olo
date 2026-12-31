@@ -49131,3 +49131,9 @@ Tab completa el nombre. Elige con ↑↓.
 
 Enter a host name after “rex://”.
 Escribe un nombre de host después de «rex://».
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker no pudo comprobar si «{}» sigue siendo el mismo elemento.
+
+A different item now has the name “{}”.
+Ahora otro elemento se llama «{}».

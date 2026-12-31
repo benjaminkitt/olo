@@ -342,7 +342,7 @@ impl<'a> Control<'a> {
         open().ok()
     }
 
-    // The rename can change ctime. Read it afterwards from the staged
+    // The rename can change ctime. Read it afterward from the staged
     // item held open across the move. Its new name may already be taken.
     fn published(&self, name: &Path, placed: &Path, held: Option<File>) {
         let Some(file) = held else { return };

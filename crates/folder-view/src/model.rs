@@ -13,7 +13,7 @@ use olo_kit_base::list::{ListState, matching_rows};
 
 use crate::{
     ViewMode,
-    folder::{EntryIdentity, FolderMsg, FolderWin, SavedIdentity},
+    folder::{EntryIdentity, FolderMsg, FolderWin, PutBackIdentity, SavedIdentity},
     fs,
     fs::Entry,
     watch,
@@ -32,12 +32,37 @@ pub enum PendingSelection {
         attempt: u64,
         old: PathBuf,
         typed: String,
-        ident: (u64, u64),
+        ident: Option<(u64, u64)>,
+        rex: Option<Box<RexListing>>,
         new: Option<PathBuf>,
     },
     /// Only the response to this guarded listing may select these files.
     Revealed(u64, Vec<PathBuf>),
+    /// A Rex column can be waiting for its parent when Undo finishes.
+    PutBack {
+        root: u64,
+        generation: u64,
+        paths: Vec<PathBuf>,
+        identities: Vec<PutBackIdentity>,
+    },
     Restored(Vec<PathBuf>, Vec<Option<SavedIdentity>>),
+}
+
+/// The host and listing that supplied the row under edit.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RexListing {
+    pub(super) generation: u64,
+    pub(super) endpoint: Option<Arc<str>>,
+    pub(super) changed: Option<(i64, u32)>,
+    pub(super) link: bool,
+    pub(super) directory: bool,
+    pub(super) checking: bool,
+}
+
+impl std::fmt::Debug for RexListing {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("RexListing")
+    }
 }
 
 impl PendingSelection {
@@ -45,7 +70,7 @@ impl PendingSelection {
         match self {
             Self::History(path) | Self::Folder(path) => std::slice::from_ref(path),
             Self::Rename { new, .. } => new.as_slice(),
-            Self::Items(paths) | Self::Revealed(_, paths) | Self::Restored(paths, _) => paths,
+            Self::Items(paths) | Self::Revealed(_, paths) | Self::PutBack { paths, .. } | Self::Restored(paths, _) => paths,
         }
     }
 }
@@ -116,7 +141,7 @@ fn reorder(entries: &mut Vec<Entry>, list: &mut ListState, replacement: Option<V
         *entries = v;
     }
     sort_entries(entries, sort);
-    list.selected = entries.iter().enumerate().filter_map(|(i, e)| keep.get(&e.path)?.is_none_or(|id| id == EntryIdentity::from(e)).then_some(i)).collect();
+    list.selected = entries.iter().enumerate().filter_map(|(i, e)| keep.get(&e.path)?.as_ref().is_none_or(|id| *id == EntryIdentity::from(e)).then_some(i)).collect();
     let row = |item: Option<(PathBuf, EntryIdentity)>| item.and_then(|(p, id)| entries.iter().position(|e| e.path == p && EntryIdentity::from(e) == id));
     list.anchor = row(anchor);
     list.cursor = row(cursor);
@@ -224,6 +249,18 @@ impl FolderWin {
                 p.path.clone()
             }
         };
+        // A successful Rex rename selects only from the first new
+        // listing, never a cached row with the same name.
+        if let Some((_, pending)) = self.pending_select.iter_mut().find(|(dir, _)| *dir == path) {
+            match pending {
+                PendingSelection::Rename { new: Some(_), rex: Some(source), .. } if !source.checking => {
+                    source.generation = generation;
+                    source.checking = true;
+                }
+                PendingSelection::PutBack { generation: expected, .. } if *expected == 0 => *expected = generation,
+                _ => {}
+            }
+        }
         let source = source.map(|(host, files)| {
             self.pending_select.retain(|(dir, _)| dir != &path);
             if !files.is_empty() {
@@ -573,7 +610,7 @@ impl FolderWin {
         let Some(child) = self.panes.get(k) else { return };
         let (entries, loading) = if k == 0 { (&self.entries, self.loading) } else { (&self.panes[k - 1].entries, self.panes[k - 1].loading) };
         match entries.iter().find(|e| e.path == child.path) {
-            Some(e) if e.is_dir && child.identity.is_none_or(|id| id == EntryIdentity::from(e)) => {
+            Some(e) if e.is_dir && child.identity.as_ref().is_none_or(|id| *id == EntryIdentity::from(e)) => {
                 self.panes[k].identity = Some(EntryIdentity::from(e));
                 return;
             }
@@ -737,10 +774,26 @@ impl FolderWin {
         self.request_selection(k, dir, PendingSelection::Items(paths));
     }
 
+    // Undo can put a file back where a different file blocked it.
+    // Wait for the requested listing instead of selecting that old row.
+    pub(super) fn select_put_back(&mut self, items: Vec<(PathBuf, PutBackIdentity)>) {
+        let dir = self.current_dir();
+        if self.editing.is_some() || !fs::RexPath::is_rex(&dir) {
+            return;
+        }
+        let (paths, identities): (Vec<_>, Vec<_>) = items.into_iter().filter(|(path, _)| fs::parent_of(path).as_ref() == Some(&dir)).unzip();
+        if paths.is_empty() {
+            return;
+        }
+        let generation = self.active_pane().map_or(self.root_generation, |p| p.generation);
+        self.pending_select.retain(|(d, _)| *d != dir);
+        self.pending_select.push((dir, PendingSelection::PutBack { root: self.root_generation, generation, paths, identities }));
+    }
+
     // A click can arrive before a saved selection or a renamed item
     // appears in the listing. The new choice takes precedence.
     pub(super) fn cancel_old_selection(&mut self) {
-        self.pending_select.retain(|(_, request)| !matches!(request, PendingSelection::Restored(..) | PendingSelection::Rename { .. }));
+        self.pending_select.retain(|(_, request)| !matches!(request, PendingSelection::Restored(..) | PendingSelection::Rename { .. } | PendingSelection::PutBack { .. }));
     }
 
     pub(super) fn cancel_rename_reply(&mut self) {
@@ -769,7 +822,31 @@ impl FolderWin {
     pub(crate) fn select_pending(&mut self, k: usize, landed: bool) {
         let dir = self.column_at(k).0.to_owned();
         let Some((_, selection)) = self.pending_select.iter().find(|(d, _)| *d == dir).cloned() else { return };
-        if matches!(selection, PendingSelection::Rename { new: None, .. }) {
+        if let PendingSelection::Rename { new, rex, .. } = &selection {
+            if let Some(source) = rex {
+                if !landed {
+                    return;
+                }
+                // A second refresh or another visit invalidates the
+                // reply even if the new host shows identical rows.
+                let generation = if k == 0 { self.root_generation } else { self.panes[k - 1].generation };
+                if !source.checking || source.generation != generation || dir != self.current_dir() {
+                    self.pending_select.retain(|(d, _)| *d != dir);
+                    return;
+                }
+            }
+            if new.is_none() {
+                return;
+            }
+        }
+        if let PendingSelection::PutBack { root, generation, .. } = &selection {
+            if !landed {
+                return;
+            }
+            self.pending_select.retain(|(d, _)| *d != dir);
+            if *root == self.root_generation && dir == self.current_dir() && *generation == self.active_pane().map_or(self.root_generation, |p| p.generation) {
+                self.select_in(k, &selection);
+            }
             return;
         }
         if let PendingSelection::Revealed(generation, _) = &selection {
@@ -825,14 +902,26 @@ impl FolderWin {
     fn select_in(&mut self, k: usize, selection: &PendingSelection) -> bool {
         let paths = selection.as_slice();
         let (_, entries, list) = self.column_at(k);
-        let rows: Vec<usize> = if let PendingSelection::Rename { old, new: Some(new), typed, ident, .. } = selection {
+        let rows: Vec<usize> = if let PendingSelection::Rename { old, new: Some(new), typed, ident, rex, .. } = selection {
             // A filename edit can change the file kind. A trusted
             // launcher label edit keeps the name and replaces the file.
             entries
                 .iter()
-                .position(|e| e.path == *new && if old == new { e.active_launcher().and_then(|l| l.application_name()) == Some(typed.as_str()) } else { e.ident == Some(*ident) })
+                .position(|e| {
+                    if e.path != *new {
+                        return false;
+                    }
+                    if let Some(source) = rex {
+                        // A successful rename can change ctime.
+                        return e.ident == *ident && e.shown.rex_endpoint() == source.endpoint.as_ref() && e.is_link == source.link && e.is_dir == source.directory;
+                    }
+                    if old == new { e.active_launcher().and_then(|l| l.application_name()) == Some(typed.as_str()) } else { e.ident == *ident }
+                })
                 .into_iter()
                 .collect()
+        } else if let PendingSelection::PutBack { identities, .. } = selection {
+            let expected: HashMap<_, _> = paths.iter().zip(identities).collect();
+            entries.iter().enumerate().filter_map(|(i, e)| expected.get(&e.path)?.matches(e).then_some(i)).collect()
         } else if let PendingSelection::Restored(_, identities) = selection {
             let expected: HashMap<_, _> = paths.iter().zip(identities).collect();
             entries.iter().enumerate().filter_map(|(i, e)| expected.get(&e.path)?.as_ref()?.matches(e).then_some(i)).collect()
@@ -940,6 +1029,140 @@ mod tests {
 
     fn names(v: &[Entry]) -> Vec<&str> {
         v.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_rex_rename_refusal_only_restores_the_original_listed_entry() {
+        use crate::{holder::asked, remote::HostState};
+        use olo_kit::{View as _, lint};
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let root = fs::RexPath::new("id:LabOne", "/docs");
+            let dir = root.to_path_buf();
+            let mut lint = lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 620., 380.),
+                move |cx| FolderWin::new(1, dir.clone(), ViewMode::List, false, cx),
+                move |view, cx| {
+                    let file = |name: &str, ino: Option<u64>, endpoint: Option<&str>| {
+                        let mut entry = item(name, false, 1);
+                        entry.path = root.join(name).to_path_buf();
+                        entry.ident = ino.map(|i| (8, i));
+                        entry.shown.set_rex_source(endpoint.map(Arc::from), Some((1_440_000_000, 0)));
+                        entry
+                    };
+                    let draft = file("draft.txt", Some(41), Some("work"));
+                    let other = file("other.txt", Some(42), Some("work"));
+                    let listed = |v: &mut FolderWin, cx: &mut Cx<FolderWin>, entry: &Entry| {
+                        let reply = FolderMsg::Listed {
+                            path: root.to_path_buf(),
+                            generation: v.root_generation,
+                            result: Ok(vec![entry.clone(), other.clone()]),
+                            free_bytes: None,
+                            host_state: Some(HostState::Connected),
+                            resolved: Some((root.to_path_buf(), 0)),
+                        };
+                        v.message(reply, cx);
+                    };
+                    let typed = "  Taken ä.txt  ";
+                    let submit = |v: &mut FolderWin, cx: &mut Cx<FolderWin>| {
+                        v.edit_name(&draft.path, cx);
+                        v.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(typed, cx));
+                        v.end_rename(true, cx);
+                        let (name, attempt) = asked::take_rename(&draft.path).unwrap();
+                        assert_eq!(name, typed);
+                        attempt
+                    };
+                    let refused = |attempt| FolderMsg::RetryRename { attempt, path: draft.path.clone(), typed: typed.into() };
+
+                    // Deliver the listing while still on the window's turn.
+                    // No Rex service is registered in this test.
+                    listed(view, cx, &draft);
+                    let first = submit(view, cx);
+                    let second = submit(view, cx);
+                    view.message(refused(first), cx);
+                    view.message(refused(second), cx);
+                    assert!(view.editing.is_none());
+                    listed(view, cx, &draft);
+                    let field = view.editing.as_ref().unwrap().field.read(cx);
+                    assert_eq!((field.text(), field.selection()), (typed, 0..typed.len()));
+                    view.window_activated(false, cx);
+                    assert!(asked::take_rename(&draft.path).is_none());
+
+                    // An identical name, or matching file numbers on
+                    // another endpoint, do not identify the same file.
+                    let older = file("draft.txt", None, Some("work"));
+                    let missing = file("draft.txt", Some(41), None);
+                    let unverified = file("draft.txt", Some(41), Some("work|unverified"));
+                    let replaced = file("draft.txt", Some(91), Some("work"));
+                    let reconnected = file("draft.txt", Some(41), Some("other"));
+                    let mut reused = draft.clone();
+                    reused.shown.set_rex_source(Some(Arc::from("work")), Some((1_440_000_000, 1)));
+                    let mut undated = draft.clone();
+                    undated.shown.set_rex_source(Some(Arc::from("work")), None);
+                    for (shown, now) in
+                        [(&draft, &replaced), (&draft, &reconnected), (&draft, &reused), (&draft, &undated), (&undated, &undated), (&older, &older), (&missing, &missing), (&unverified, &unverified)]
+                    {
+                        listed(view, cx, shown);
+                        let sent = submit(view, cx);
+                        view.message(refused(sent), cx);
+                        listed(view, cx, now);
+                        assert!(view.editing.is_none());
+                    }
+
+                    // While the host checks the item, another selection wins.
+                    listed(view, cx, &draft);
+                    let sent = submit(view, cx);
+                    view.message(refused(sent), cx);
+                    view.select_paths(std::slice::from_ref(&other.path));
+                    listed(view, cx, &draft);
+                    assert!(view.editing.is_none());
+                    assert_eq!(view.selected_paths(), [other.path.clone()]);
+
+                    // The reply to a newer refresh cannot stand in for
+                    // the request that checked the original item.
+                    let sent = submit(view, cx);
+                    view.message(refused(sent), cx);
+                    view.request(None);
+                    listed(view, cx, &draft);
+                    assert!(view.editing.is_none());
+
+                    // Even an older host's alert must leave a later draft alone.
+                    listed(view, cx, &older);
+                    let sent = submit(view, cx);
+                    view.edit_name(&draft.path, cx);
+                    view.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("pending.txt", cx));
+                    view.message(FolderMsg::RenameWarning(true), cx);
+                    view.window_activated(false, cx);
+                    view.message(FolderMsg::RenameWarning(false), cx);
+                    view.message(refused(sent), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().text(cx), "pending.txt");
+                    assert!(asked::take_rename(&draft.path).is_none());
+                    view.end_rename(false, cx);
+
+                    // A confirmed rename can still be selected when
+                    // ctime changed or the helper omitted it.
+                    for (before, after) in [(&older, &older), (&draft, &reused), (&undated, &undated)] {
+                        listed(view, cx, before);
+                        let sent = submit(view, cx);
+                        let mut renamed = after.clone();
+                        renamed.path = root.join(typed.trim()).to_path_buf();
+                        renamed.name = typed.trim().to_owned();
+                        view.message(FolderMsg::Renamed { attempt: sent, old: draft.path.clone(), new: renamed.path.clone() }, cx);
+                        view.request(None);
+                        listed(view, cx, &renamed);
+                        assert_eq!(view.selected_paths(), [renamed.path]);
+                    }
+
+                    let spaced = file("Draft ", Some(41), Some("work"));
+                    listed(view, cx, &spaced);
+                    view.edit_name(&spaced.path, cx);
+                    view.window_activated(false, cx);
+                    assert!(asked::take_rename(&spaced.path).is_none());
+                },
+            );
+        });
     }
 
     #[test]
@@ -1150,40 +1373,151 @@ mod tests {
         });
     }
 
-    /// A name with a line break in it is drawn on one line in each view.
+    /// Measure the single-line editor without losing the real line break.
     #[test]
     fn a_name_with_a_line_break_is_drawn_on_one_line_in_each_view() {
+        use olo_kit::lint;
+
         crate::test_language::in_language("en", || {
-            let mut lint = olo_kit::lint::Lint::new();
+            let _lint = lint::Lint::new();
             let dir = crate::test_dir::new("line-break-");
+            std::fs::write(dir.path().join("First\nSecond"), b"").unwrap();
             for view in [ViewMode::List, ViewMode::Icons, ViewMode::MiniIcons, ViewMode::Columns] {
                 let path = dir.path().to_owned();
-                let entries = vec![Entry { path: path.join("First\nSecond"), ..item("First\nSecond", false, 1) }];
+                let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 820., 380.), move |cx| FolderWin::new(1, path, view, false, cx));
+                lint::until_drawn(&window, "the file with a line break", |v, _| !v.loading && v.entries.len() == 1);
+                let names = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().filter_map(|n| n.name).filter(|n| n.contains("First")).collect::<Vec<_>>());
+                assert!(!names.is_empty() && names.iter().all(|n| !n.contains('\n')), "{view:?}: {names:?}");
+                window.update(|v, cx| {
+                    v.list.select(0);
+                    v.run("rename", cx);
+                });
+                lint::until_drawn(&window, "the visible single-line name field", |_, cx| {
+                    cx.agent_nodes().iter().any(|n| n.role == "TextInput" && n.focused && n.value.as_ref().is_some_and(|value| value.as_str() == "First Second") && !n.bounds.is_empty())
+                });
                 let (send, edited) = mpsc::channel();
-                let nodes = lint.tree_after(
-                    &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
-                    move |cx| FolderWin::new(1, path.clone(), view, false, cx),
-                    move |v, cx| {
-                        v.root_generation += 1;
-                        v.loading = false;
-                        v.entries = entries;
-                        if view == ViewMode::List {
-                            let path = v.entries[0].path.clone();
-                            v.edit_name(&path, cx);
-                            let rename = v.editing.as_ref().unwrap();
-                            send.send((rename.field.read(cx).text().to_owned(), rename.text(cx))).unwrap();
-                            v.end_rename(false, cx);
+                window.update(move |v, cx| {
+                    send.send(v.editing.as_ref().unwrap().text(cx)).unwrap();
+                    v.end_rename(false, cx);
+                });
+                assert_eq!(edited.recv_timeout(lint::DRAWN_GUARD).unwrap(), "First\nSecond");
+                window.close();
+            }
+        });
+    }
+
+    #[test]
+    fn rex_undo_selects_the_restored_file_after_a_name_collision() {
+        use crate::remote::HostState;
+        use olo_kit::{View as _, lint};
+
+        crate::test_language::in_language("en", || {
+            for columns in [false, true] {
+                let docs = fs::RexPath::new("id:LabOne", "/docs");
+                let root = if columns { fs::RexPath::new("id:LabOne", "/").to_path_buf() } else { docs.to_path_buf() };
+                let mode = if columns { ViewMode::Columns } else { ViewMode::List };
+                lint::Lint::new().tree_after(
+                    &olo_kit::WindowOptions::new("Files", 720., 380.),
+                    move |cx| FolderWin::new(1, root.clone(), mode, false, cx),
+                    move |view, cx| {
+                        // Deliver each listing on this window turn. In Columns,
+                        // the child request waits for its parent's response.
+                        let list = |v: &mut FolderWin, cx: &mut Cx<FolderWin>, k: usize, entries| {
+                            let generation = if k == 0 { v.root_generation } else { v.panes[k - 1].generation };
+                            let path = v.column_at(k).0.to_owned();
+                            v.message(
+                                FolderMsg::Listed { path: path.clone(), generation, result: Ok(entries), free_bytes: None, host_state: Some(HostState::Connected), resolved: Some((path, 0)) },
+                                cx,
+                            );
+                        };
+                        let mut folder = Entry { path: docs.to_path_buf(), ident: Some((8, 5)), ..item("docs", true, 1) };
+                        folder.shown.set_rex_source(Some(Arc::from("work")), None);
+                        if columns {
+                            list(view, cx, 0, vec![folder.clone()]);
+                            view.select_paths(std::slice::from_ref(&folder.path));
                         }
-                        cx.invalidate();
+                        let file = |name, ino| {
+                            let mut entry = Entry { path: docs.join(name).to_path_buf(), ident: Some((8, ino)), ..item(name, false, 1) };
+                            entry.shown.set_rex_source(Some(Arc::from("work")), Some((1_440_000_001, 23)));
+                            entry
+                        };
+                        let (blocked, moved, restored, other) = (file("draft.txt", 71), file("final.txt", 41), file("draft.txt", 41), file("other.txt", 43));
+                        let k = usize::from(columns);
+                        let expected = PutBackIdentity { endpoint: Arc::from("work"), file: (8, 41), changed: Some((1_440_000_001, 23)) };
+                        let reload = || FolderMsg::ReloadPutBack { hidden: false, items: vec![(restored.path.clone(), expected.clone())] };
+                        let land = |v: &mut FolderWin, cx: &mut Cx<FolderWin>, target: &Entry| {
+                            if columns {
+                                list(v, cx, 0, vec![folder.clone()]);
+                            }
+                            list(v, cx, k, vec![target.clone(), other.clone()]);
+                        };
+                        for case in ["undo", "choose another", "refresh", "superseded"] {
+                            list(view, cx, k, vec![blocked.clone(), moved.clone(), other.clone()]);
+                            let initial = if case == "refresh" { &blocked } else { &moved };
+                            view.select_paths(std::slice::from_ref(&initial.path));
+                            if case == "refresh" {
+                                view.message(FolderMsg::Reload(false), cx);
+                            } else {
+                                view.message(reload(), cx);
+                                assert_eq!(view.selected_paths(), [moved.path.clone()], "the old occupant was selected");
+                            }
+                            if case == "choose another" {
+                                view.message(FolderMsg::Step(1), cx);
+                            } else if case == "superseded" {
+                                view.message(FolderMsg::Reload(false), cx);
+                            }
+                            land(view, cx, &restored);
+                            match case {
+                                "undo" => {
+                                    assert_eq!(view.selected_paths(), [restored.path.clone()]);
+                                    assert_eq!(view.selected_entries()[0].ident, Some((8, 41)));
+                                }
+                                "choose another" => assert_eq!(view.selected_paths(), [other.path.clone()]),
+                                _ => assert!(view.selected_paths().is_empty(), "{case} passed a selection to a replacement"),
+                            }
+                        }
+
+                        // Only the first fresh listing may satisfy the job.
+                        // Another occupant must leave an unrelated choice alone.
+                        let mut reused = restored.clone();
+                        reused.shown.set_rex_source(Some(Arc::from("work")), Some((1_440_000_001, 24)));
+                        let mut reconnected = restored.clone();
+                        reconnected.shown.set_rex_source(Some(Arc::from("home")), expected.changed);
+                        let mut unknown = restored.clone();
+                        unknown.shown = Default::default();
+                        for target in [&blocked, &reused, &reconnected, &unknown] {
+                            view.select_paths(std::slice::from_ref(&other.path));
+                            view.message(reload(), cx);
+                            land(view, cx, target);
+                            assert_eq!(view.selected_paths(), [other.path.clone()]);
+                            view.message(FolderMsg::Reload(false), cx);
+                            land(view, cx, &restored);
+                            assert_eq!(view.selected_paths(), [other.path.clone()]);
+                        }
+                        let mut older = restored.clone();
+                        older.shown.set_rex_source(Some(Arc::from("work")), None);
+                        view.message(reload(), cx);
+                        land(view, cx, &older);
+                        assert_eq!(view.selected_paths(), [older.path]);
+
+                        // Even an ordinary refresh can reconnect to a different
+                        // endpoint with the same device and file numbers.
+                        view.message(FolderMsg::Reload(false), cx);
+                        land(view, cx, &reconnected);
+                        assert!(view.selected_paths().is_empty());
+                        if columns {
+                            // A changed parent also invalidates a pending
+                            // selection and the previous child listing.
+                            let generation = view.panes[0].generation;
+                            view.message(reload(), cx);
+                            let mut replacement = folder.clone();
+                            replacement.shown.set_rex_source(Some(Arc::from("home")), None);
+                            list(view, cx, 0, vec![replacement]);
+                            view.listed(&folder.path, generation, Ok(vec![restored]), None, None, None);
+                            assert!(view.panes.is_empty() && view.pending_select.is_empty() && view.selected_paths().is_empty());
+                        }
                     },
                 );
-                let names: Vec<_> = nodes.iter().filter_map(|n| n.name.clone()).filter(|n| n.contains("First")).collect();
-                assert!(!names.is_empty() && names.iter().all(|n| !n.contains('\n')), "{view:?}: {names:?}");
-                if view == ViewMode::List {
-                    let (shown, accepted) = edited.try_recv().unwrap();
-                    assert_eq!(shown, "First Second");
-                    assert_eq!(accepted, "First\nSecond");
-                }
             }
         });
     }
@@ -1310,6 +1644,26 @@ mod tests {
         assert_eq!((list.anchor, list.cursor), (None, None));
         replace_entries(&mut entries, &mut list, read(), None, &mut vec![archive]);
         assert_eq!(list.selected.iter().copied().collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn rex_selection_survives_an_edit_but_not_a_change_of_connection() {
+        let file = |endpoint: Option<&str>, seconds| {
+            let path = fs::RexPath::new("id:LabOne", "/docs/final.txt").to_path_buf();
+            let mut entry = Entry { path, ident: Some((8, 41)), ..item("final.txt", false, 1) };
+            entry.shown.set_rex_source(endpoint.map(Arc::from), Some((seconds, 0)));
+            entry
+        };
+        let work = Some("work");
+        for (before, after) in [(work, work), (None, None), (work, None), (None, work), (work, Some("home"))] {
+            let mut entries = vec![file(before, 1)];
+            let mut list = ListState::default();
+            list.select(0);
+            replace_entries(&mut entries, &mut list, vec![file(after, 2)], None, &mut Vec::new());
+            let selected = (before == after).then_some(0);
+            assert_eq!(list.selected.first().copied(), selected);
+            assert_eq!((list.anchor, list.cursor), (selected, selected));
+        }
     }
 
     #[test]

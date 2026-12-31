@@ -49131,3 +49131,9 @@ Tab नाम पूरा करता है। ↑↓ से चुनें�
 
 Enter a host name after “rex://”.
 “rex://” के बाद होस्ट का नाम डालें।
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker इस बात की पुष्टि नहीं कर सका कि “{}” वही आइटम है।
+
+A different item now has the name “{}”.
+अब किसी दूसरे आइटम का नाम “{}” है।
