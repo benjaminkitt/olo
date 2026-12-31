@@ -31766,6 +31766,21 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Tracker kept an old preview after a quick save and could finish a
+  rename during a sort or drag.**~~ Tracker now notices rewrites and
+  replacements even when the file has its previous date. Sorting,
+  moving a column or scrolling keeps the name field active. Dragging
+  inside the name selects text. A short preview shows whole rows, and
+  the date column leaves room for the last letter. All 17 stale
+  previews updated across the private replays (`ae1dafbfe`).
+- ~~**English file errors in translated windows.**~~ Screenshot names
+  the folder that prevented a save and keeps the preview for another
+  try. StyledEdit explains why it couldn’t store a picture. Tracker
+  translates the system Trash title and preserves folder names. In
+  German, five failed saves left the files alone and each retry wrote
+  the original preview. Command diagnostics stay in English
+  (`653b4397f`).
+
 - ~~**To-Do lists in Trash (`3eb67b308`, QA 022).**~~ To-Do’s
   Undo and Tracker’s Restore recovered the original list folders
   and contents in English and German. The naming tests also cover
