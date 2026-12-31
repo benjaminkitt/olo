@@ -26,18 +26,21 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Calendar and Get Info after a scale change.** The same event
-  editor can grow from 602 to 604 points high even when its fields
-  still fit. A Get Info window grew from 226 to 228.
-- **Viewer after a tile change.** Start editing a video, tile the
-  window and click Done. Restore can keep the extra 138 points
-  that the timeline needed. Check PDF Presentation too.
+- **Kept Core settings changed by hand.** A repair can overwrite
+  a custom service setting or remove it on Undo. Check older
+  saved fixes and a temporarily unreadable file as well.
+- **Local model speed with Kept Core ([#351](https://github.com/benmyles/olo/issues/351)).**
+  Ollama can start ten workers when only nine processors are
+  available. The report says seven worked well on that laptop.
+  The number of available fast cores varies by machine and
+  by service.
 - **Activity in a short Token Manager window.** When the gateway
   stops, its warning can push the graph and table headings below
   the window. Check the top third of a 1,280 × 800 desktop.
   In the narrowest tile the focus ring can touch the border and
   Service can shorten the running count even with room to show it.
-
+  A 440-point German window can hide the port number that
+  was visible at 434 points.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -31838,6 +31841,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Viewer’s window size (`5ab095e98`).**~~ Leaving PDF
+  Presentation restores the original dimensions, even after a
+  display scale change. Done in the video editor gives back the
+  space used by the timeline unless you resized the window. If you
+  switch modes while tiled, Viewer waits until Restore finishes
+  before deciding which size to use. Next File no longer saves the
+  old slide width for a picture.
+- ~~**Fitted dialogs (`75c449a38`).**~~ Changing scale could
+  make an unchanged Calendar editor two points taller or add
+  a scroll bar when the contents already fit. Keep the original
+  width when a shorter display needs a height change. Get Info
+  follows the same rule.
 
 - ~~**Direct connections in Activity (`8d4e5dbf7`).**~~ A notice
   about a request sent outside Token Manager can arrive during an
