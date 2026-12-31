@@ -1547,7 +1547,7 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
         let n = gc["entries_unreclaimable"].as_u64().unwrap_or(0);
         let detail = r.describe("kache:over-limit", Phrase(
             en!("Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders."),
-            vec![Gigabytes(held), Entries(n), Gigabytes(limit), Menu(&["Kache", "Settings", "Idle target folders"])],
+            vec![Gigabytes(held), Entries(n), Gigabytes(limit), Menu(&["Kache", "Settings", "Store", "Clean when idle"])],
         ));
         r.findings.push(Finding { id: "kache:over-limit".into(), severity: Severity::Advice, title: en!("The build cache can't keep under its limit").into(), detail, fix: open() });
     } else {
@@ -8646,7 +8646,7 @@ mod tests {
             start_up_chime(&roots, &mut r);
             kache(&roots, &processes(&fs), &mut r);
             let ja = crate::app::shown(&r, "ja");
-            for (id, path) in [("start-up-chime", &["Preferences", "Sound"][..]), ("kache:over-limit", &["Kache", "Settings", "Idle target folders"][..])] {
+            for (id, path) in [("start-up-chime", &["Preferences", "Sound"][..]), ("kache:over-limit", &["Kache", "Settings", "Store", "Clean when idle"][..])] {
                 assert!(r.find(id).unwrap().detail.contains(&path.join(" ▸ ")), "{id}");
                 assert!(ja.contains(&words::menu_path(path)), "{id} in {ja}");
             }
