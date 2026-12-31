@@ -80,6 +80,9 @@ struct Live {
     dirty_slots: bool,
     unread: bool,
     projects: HashMap<String, FullSnapshot>,
+    /// Once the row is gone it can no longer reject old updates. Keep its
+    /// ID in this project until the project or this connection goes away.
+    removed: HashMap<String, HashMap<String, Removal>>,
     loading: HashMap<String, HashMap<Part, Box<ServerPush>>>,
     terminals: HashMap<String, ProjectTerminals>,
     #[cfg(test)]
@@ -326,7 +329,42 @@ impl Host {
     }
 }
 
+enum Removal {
+    Pruned,
+    Terminal { updated_at: i64, view_order: u64 },
+}
+
 impl Live {
+    /// Check pushes in wire order, including those that arrived during the first listing.
+    /// A handle can already belong to another agent by the time an update arrives.
+    fn accepts(&mut self, push: &ServerPush) -> bool {
+        match push {
+            ServerPush::AgentRemoved { tree_id, agent_id, .. } => {
+                self.removed.entry(tree_id.clone()).or_default().insert(agent_id.clone(), Removal::Pruned);
+            }
+            ServerPush::AgentUpdated(a) => {
+                match self.removed.get(&a.tree_id).and_then(|ids| ids.get(&a.agent_id)) {
+                    Some(Removal::Pruned) => return false,
+                    Some(Removal::Terminal { updated_at, view_order }) => {
+                        // Closing a shell removes its record. Only an ordered
+                        // host can show a later save of that same terminal.
+                        if !self.payload.status.ordered_views || a.updated_at < *updated_at || (a.updated_at == *updated_at && a.view_order <= *view_order) {
+                            return false;
+                        }
+                    }
+                    None => {}
+                }
+                if closed_terminal(a) {
+                    let ended = Removal::Terminal { updated_at: a.updated_at, view_order: a.view_order };
+                    self.removed.entry(a.tree_id.clone()).or_default().insert(a.agent_id.clone(), ended);
+                }
+            }
+            ServerPush::TreesUpdated(trees) => self.removed.retain(|id, _| trees.iter().any(|tree| &tree.tree_id == id)),
+            _ => {}
+        }
+        true
+    }
+
     fn update_project(&mut self, push: &ServerPush) {
         let (tree, part) = match push {
             ServerPush::TreesUpdated(trees) => {
@@ -359,6 +397,9 @@ impl Live {
 
     fn apply(snap: &mut FullSnapshot, push: &ServerPush, ordered: bool) {
         match push {
+            ServerPush::AgentUpdated(a) if closed_terminal(a) => {
+                snap.agents.retain(|old| old.agent_id != a.agent_id || (ordered && a.older_than(old)));
+            }
             ServerPush::AgentUpdated(a) => {
                 if let Some(old) = snap.agents.iter_mut().find(|old| old.agent_id == a.agent_id) {
                     if !ordered || !a.older_than(old) {
@@ -396,6 +437,7 @@ impl Live {
         let snap = &mut self.payload.snapshot;
         let ours = |tree: &str| snap.active_tree.as_deref() == Some(tree);
         match push {
+            ServerPush::AgentUpdated(ref view) if ours(&view.tree_id) && closed_terminal(view) => Self::apply(snap, &push, self.payload.status.ordered_views),
             ServerPush::AgentUpdated(view) if ours(&view.tree_id) => {
                 if let Some(old) = snap.agents.iter_mut().find(|a| a.agent_id == view.agent_id) {
                     if !self.payload.status.ordered_views || !view.older_than(old) {
@@ -848,6 +890,7 @@ impl ArmadaApp {
                     dirty_slots: false,
                     unread: false,
                     projects: HashMap::new(),
+                    removed: HashMap::new(),
                     recolouring: HashMap::new(),
                 });
                 let listing = &live.payload.snapshot;
@@ -890,6 +933,7 @@ impl ArmadaApp {
                     );
                 }
                 if active {
+                    heard.retain(|push| live.accepts(push));
                     for push in &heard {
                         self.signing.observe(&id, &live.payload.conn, push, cx);
                         live.remember(push);
@@ -1048,6 +1092,9 @@ impl ArmadaApp {
         let front = self.foreground_host(id);
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
+        if !live.accepts(&push) {
+            return;
+        }
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         live.update_project(&push);

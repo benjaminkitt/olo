@@ -4193,6 +4193,15 @@ enum ActionRefresh {
     JobsDirty { project_gen: u64 },
 }
 
+/// A terminal that failed at launch keeps its screen for inspection.
+fn failed_at_launch(view: &AgentView) -> bool {
+    view.has_pty && matches!(view.state, AgentState::Exited { code } if code != 0)
+}
+
+fn closed_terminal(view: &AgentView) -> bool {
+    view.role.as_deref() == Some(TERMINAL_ROLE) && !view.state.is_live() && !failed_at_launch(view)
+}
+
 /// Whether any field visible outside the selected agent's header (sidebar row,
 /// badges, provider faults, countdown, or Fleet state) changed between two
 /// snapshots of the same agent. Used to skip full-window repaints on volatile
@@ -8624,18 +8633,18 @@ impl ArmadaApp {
                     // and here: what is shown moves on to the first of its tree left. But
                     // one that failed as it started keeps its screen there, saying why, and
                     // stays here to show it.)
-                    let failed_at_once = view.has_pty && matches!(view.state, AgentState::Exited { code } if code != 0);
                     // (The terminal shown failed as it started: the status line says so too.)
                     if let AgentState::Exited { code } = view.state
-                        && failed_at_once
+                        && failed_at_launch(&view)
                         && view.role.as_deref() == Some(TERMINAL_ROLE)
                         && self.selected_agent.as_deref() == Some(view.handle.as_str())
                         && self.active_tree.as_deref() == Some(view.tree_id.as_str())
                     {
-                        self.say(olo_kit::tr!("{} failed as it started (exit {}).", view.handle, code), true, cx);
+                        let ended = if code == -1 { olo_kit::tr!("{} stopped running", view.handle) } else { olo_kit::tr!("{} failed as it started (exit {}).", view.handle, code) };
+                        self.say(ended, true, cx);
                     }
                     let mut should_invalidate = !self.helm.active;
-                    if view.role.as_deref() == Some(TERMINAL_ROLE) && !view.state.is_live() && !failed_at_once {
+                    if closed_terminal(&view) {
                         // (By its tree too: every tree's first terminal is "term-1", and one
                         // ending in another tree put "No agent selected." in place of this one.)
                         let was_shown = self.selected_agent.as_deref() == Some(view.handle.as_str()) && self.active_tree.as_deref() == Some(view.tree_id.as_str());
@@ -11749,6 +11758,8 @@ fn agent_attention(agent: &AgentView) -> Option<String> {
         AgentState::Starting if agent.start_waits.is_some() => agent.start_waits.as_ref().map(|wait| olo_kit::tr!("Waits for Codex until {}", start_wait_time(wait))).unwrap_or_default(),
         // (Stopped, its conversation unsure: a person's to choose before it starts again.)
         state if !state.is_live() && agent.lineage.unsure.is_some() => olo_kit::tr!("Its conversation to choose").to_owned(),
+        // A restart or a missing wait status can leave the daemon without an exit code.
+        AgentState::Exited { code: -1 } => olo_kit::words::tr("Exited").into(),
         // (A terminal kept after it failed as it started: kept for that alone.)
         AgentState::Exited { code } if *code != 0 && agent.role.as_deref() == Some(TERMINAL_ROLE) && agent.has_pty => olo_kit::tr!("Failed as it started (exit {})", code),
         AgentState::Exited { code } if *code != 0 => olo_kit::tr!("Exited ({})", code),
@@ -23649,8 +23660,9 @@ mod heard_while_listed {
         let dir = crate::test_dir::TestDir::new("pruned-elsewhere-test");
         let sock = dir.join("d.sock");
         let removed = |handle: &str| ServerPush::AgentRemoved { tree_id: "t".into(), agent_id: handle.into(), handle: handle.into() };
-        // (Once its agents, a and c, were read: b made, and c pruned.)
-        let push = host(&sock, true, Vec::new(), vec![ServerPush::AgentUpdated(working("b", "made while listed", 3)), removed("c")], Vec::new());
+        // The update to c was already in flight when the host pruned it.
+        let then = vec![removed("c"), ServerPush::AgentUpdated(working("c", "before pruning", 1)), ServerPush::AgentUpdated(working("b", "made while listed", 3))];
+        let push = host(&sock, true, Vec::new(), then, Vec::new());
         let window = window_of(vec![local("box", &sock)]);
         assert!(comes_saying(&window, "a", "as listed", || ()), "the host wasn't listed");
         assert!(comes_saying(&window, "b", "made while listed", || ()), "an agent made as its host was listed was lost");
@@ -23667,7 +23679,61 @@ mod heard_while_listed {
         }
         assert_eq!(row(&window, "a"), None, "an agent its host said was pruned is still listed");
         assert_eq!(ask(&window, |app, _| app.selected_agent.clone()).as_deref(), Some("b"), "the row in the place of the agent shown and pruned isn't shown");
+
+        // A different agent can take the same handle. The next update
+        // to b confirms the window has heard both updates to a.
+        let mut replacement = working("a", "replacement", 1);
+        replacement.agent_id = "new-a".into();
+        push(ServerPush::AgentUpdated(replacement));
+        push(ServerPush::AgentUpdated(working("a", "late update", 4)));
+        push(ServerPush::AgentUpdated(working("b", "heard", 5)));
+        assert!(comes_saying(&window, "b", "heard", || ()));
+        assert!(row(&window, "a").is_some_and(|r| r.contains("replacement")));
+        assert_eq!(olo_kit::lint::nodes(&window).iter().filter(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("a "))).count(), 1);
+
+        // A new connection has its own listing and order.
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        ask(&window, |app, cx| app.lost("box", app.connections.generation("box").unwrap(), "disconnected", cx));
+        await_host(&window, "box", true);
+        push(ServerPush::AgentUpdated(working("a", "reconnected", 6)));
+        assert!(comes_saying(&window, "a", "reconnected", || ()));
         window.close();
+    }
+
+    #[test]
+    fn a_late_update_cannot_reopen_a_closed_terminal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("closed-terminal-test");
+        for (name, today) in [("today", true), ("older", false)] {
+            let sock = dir.join(format!("{name}.sock"));
+            let push = host(&sock, today, Vec::new(), Vec::new(), Vec::new());
+            let window = window_of(vec![local(name, &sock)]);
+            assert!(comes_saying(&window, "a", "as listed", || ()));
+            ask(&window, |app, cx| app.message(Msg::SidebarShowStopped(true), cx));
+            let shell =
+                |note: &str, at, order| AgentView { role: Some(TERMINAL_ROLE.into()), cli: CliKind::Command, has_pty: true, view_order: if today { order } else { 0 }, ..working("shell", note, at) };
+            let running = shell("running", 3, 1);
+            assert!(comes_saying(&window, "shell", "running", || push(ServerPush::AgentUpdated(running.clone()))));
+            let ended = if today { AgentState::Stopped } else { AgentState::Exited { code: 0 } };
+            push(ServerPush::AgentUpdated(AgentView { state: ended, has_pty: false, ..shell("", 8, 5) }));
+            push(ServerPush::AgentUpdated(running));
+            if today {
+                push(ServerPush::AgentUpdated(shell("same save", 8, 4)));
+            }
+            push(ServerPush::AgentUpdated(working("a", "heard", 9)));
+            assert!(comes_saying(&window, "a", "heard", || ()));
+            assert_eq!(row(&window, "shell"), None, "{name} brought back a closed terminal");
+            if today {
+                // A later save can still show a failed launch and its screen.
+                push(ServerPush::AgentUpdated(AgentView { state: AgentState::Exited { code: 1 }, ..shell("", 9, 6) }));
+                push(ServerPush::AgentUpdated(working("a", "failed", 10)));
+                assert!(comes_saying(&window, "a", "failed", || ()));
+                assert!(row(&window, "shell").is_some(), "the retained screen was lost");
+                push(ServerPush::AgentUpdated(shell("restarted", 10, 7)));
+                assert!(comes_saying(&window, "shell", "restarted", || ()));
+            }
+            window.close();
+        }
     }
 
     /// A host the window left for another tells it nothing more: an agent it pushes after
