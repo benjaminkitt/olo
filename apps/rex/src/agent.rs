@@ -952,6 +952,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_codex_edit_gets_a_new_deadline_when_its_destination_changes() {
+        let edit = |folder: &str| {
+            format!(
+                "  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /work/{folder}/notes.txt\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"
+            )
+        };
+        let (first, next) = (edit("one"), edit("two"));
+        let start = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let mut watch = Watch::new(start);
+        watch.looked(Some(Agent::Codex), &first, &help, after, start);
+        let mut redrawn = watch.clone();
+        let changed = start + Duration::from_secs(25);
+        redrawn.looked(Some(Agent::Codex), &first, &help, after, changed);
+        assert_eq!(redrawn.due(&help, &first, &going(""), start + after), Some(Do::Return));
+        assert_eq!(watch.clone().due(&help, &next, &going(""), start + after), None, "the destination changed at the final check");
+        watch.looked(Some(Agent::Codex), &next, &help, after, changed);
+        assert_eq!(watch.due(&help, &next, &going(""), start + after), None);
+        assert_eq!(watch.due(&help, &next, &going(""), changed + after), Some(Do::Return));
+    }
+
     /// A question Auto Approve may answer is answered Yes once its time
     /// has come, if it is still the one asked; not before.
     #[test]

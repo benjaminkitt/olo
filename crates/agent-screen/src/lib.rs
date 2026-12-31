@@ -4152,6 +4152,16 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
                 }
             }
         }
+        // Codex puts the destination below its edit question. Include
+        // every continuation row so a different file gets its own timer.
+        if agent == Agent::Codex
+            && let Some(at) = between_slice.iter().position(|l| l.trim_start().starts_with("Destination:"))
+        {
+            for row in between_slice[at..].iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
+                subject.push(row);
+                row.hash(&mut h);
+            }
+        }
     }
 
     let subject = (!subject.is_empty()).then(|| subject.join("\n"));
@@ -5303,7 +5313,16 @@ mod tests {
         // (2026-12-08; only the folder's name is another): no command of its own, the
         // file under "Destination", and a choice that changes the mode.
         let edit = "› Write notes.txt.\n\n\n• Added notes.txt (+1 -0)\n    1 +A line written by the mock, once approved.\n    + Show details\n\n\n  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /home/sam/work/notes.txt\n\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for these files (a)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
-        assert_eq!(approvable_for(Agent::Codex, edit).map(|a| a.question), Some("Would you like to make the following edits?".into()));
+        let editing = |screen: &str| approvable_for(Agent::Codex, screen).expect("Codex's edit");
+        let first = editing(edit);
+        assert_eq!(first.question, "Would you like to make the following edits?");
+        assert_eq!(editing(&edit.replace("  Destination:", "\n    Destination:")), first, "the same edit redrawn");
+        let changed = editing(&edit.replace("/work/notes.txt", "/other/notes.txt"));
+        assert_ne!(changed.key, first.key, "a different file kept the original countdown");
+        assert_ne!(changed.request_key, first.request_key);
+        assert_eq!(changed.choices_key, first.choices_key);
+        let wrapped = |dir: &str| editing(&edit.replace("/work/notes.txt", &format!("/\n    {dir}/notes.txt")));
+        assert_ne!(wrapped("work").key, wrapped("other").key, "the destination wraps after its parent folder");
         assert_eq!(classify(Agent::Codex, edit), State::Blocked);
         assert!(approvable(" Edit file\n src/main.rs\n Do you want to make this edit to main.rs?\n ❯ 1. Yes\n   2. Yes, allow all edits during this session (shift+tab)\n   3. No\n").is_some());
         assert!(approvable("Would you like to run the following command?\n  $ cargo test\n› 1. Yes, proceed (y)\n  2. No (esc)\n").is_some());
