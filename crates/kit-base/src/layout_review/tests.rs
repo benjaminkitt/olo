@@ -165,6 +165,23 @@ fn words_squeezed_into_their_band_are_found() {
     assert_eq!(found(&cells, 2.0).len(), 1);
 }
 
+#[test]
+fn a_whole_icon_is_measured_against_its_full_row_in_a_short_list() {
+    let view = Rect::from_min_size(pos2(20., 20.), 180., 80.);
+    let row = |top| Control { rect: Rect::from_min_size(pos2(20., top), 180., 42.), clip: view, role: "Row".into(), name: "Item".into(), clickable: true, element: None };
+    let icon = |top| Icon { rect: Rect::from_min_size(pos2(28., top), 32., 32.), texture: None, whole: true };
+    let mut p = Parts { controls: vec![row(20.), row(62.)], icons: vec![icon(25.), icon(67.)], whole_covers: vec![Rect::from_min_size(view.min, 194., 80.)], scrolls: vec![view], ..Parts::default() };
+    let found = |p: &Parts| review(p, 400., 300., 1.).into_iter().filter(|f| f.kind == "off-centre").map(|f| (f.y, f.height)).collect::<Vec<_>>();
+    assert!(found(&p).is_empty());
+    // The bottom four points are clipped. Centering in the visible
+    // part puts the second icon two points too high.
+    p.icons[1] = icon(65.);
+    assert_eq!(found(&p), [(62., 42.)]);
+    p.icons[1] = icon(67.);
+    p.whole_covers.push(Rect::from_min_size(pos2(25., 62.), 38., 38.));
+    assert_eq!(found(&p), [(62., 38.)], "the button face inside the row still counts");
+}
+
 /// Two characters on one key, one over the other, are centred on it
 /// together: neither is found by itself. The two set low are, and so
 /// is one alone where the lower of two stands.

@@ -247,15 +247,21 @@ fn the_item_list_leaves_room_for_wrapped_filters() {
     let Some(main) = start_own(std::thread::current().name().unwrap(), [920, 580]) else { return };
     // In French, the Has menu wraps below Tag when the sidebar is visible.
     olo_kit::words::set("fr");
-    hold(&[item("Sample", ItemCategory::SecureNote, vec![])]);
+    hold(&[login("Sample"), login("Zebra")]);
     let first = row(&main, "Sample");
     let filter = node(&main, "the Has filter", named("ComboBox", olo_kit::words::tr("Has")));
     assert!(first.y >= filter.y + filter.height, "the first item covers the Has menu");
 
     // In a horizontal third, a third row of menus left only the top of the item visible.
     drawn(&main, |cx| cx.resize_window(size(px(1254.0), px(226.0))));
-    lint::until_drawn(&main, "the short window", |_, cx| cx.viewport_size().height == px(226.0));
+    lint::until_drawn(&main, "the short window and its list and header icons", |_, cx| {
+        cx.viewport_size().height == px(226.0) && [32., 48.].into_iter().all(|side| olo_kit::icons::bitmap(view::icon(ItemCategory::Login), (side * cx.scale_factor()).round() as u32).is_some())
+    });
     assert_eq!(row(&main, "Sample").height, first.height, "the first item is cut off");
+    node(&main, "the selected login", named("Heading", "Sample"));
+    let reviews = olo_kit::commands::review(std::process::id()).expect("Passwords did not answer the review");
+    let short = reviews.iter().find(|w| (w.width, w.height) == (1254, 226)).expect("the short Passwords window");
+    assert!(short.findings.iter().all(|f| f.kind != "off-centre"), "{:?}", short.findings);
 }
 
 #[test]
