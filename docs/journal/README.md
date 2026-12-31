@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Trying a resolution in Display
+
+*18:53*
+
+Keep saves the preview. Revert and the countdown restore the previous mode unless you’ve made another choice since the preview began.
+
+![Trying a resolution in Display](2026-12-30/185329-trying-a-resolution-in-display.png)
+
+### Display lists the monitor’s available resolutions
+
+*18:53*
+
+The test display offers six choices, including its original 3840 × 2560 mode.
+
+![Display lists the monitor’s available resolutions](2026-12-30/185329-display-lists-the-monitor-s-available-resolution.png)
+
 ### Coordinates in Add Place
 
 *18:50*

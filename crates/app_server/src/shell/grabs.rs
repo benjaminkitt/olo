@@ -104,6 +104,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     /// ended; its own neighbours are let go of; and another resize of it
     /// may begin.
     pub(crate) fn put_down(&mut self, window: &WindowElement) {
+        // Minimize, closing and a null buffer all end the wait for this window.
+        self.felt.parked(window.id());
         self.snap_discard(window);
         self.auto_stop_moving(window);
         if window.meta().ghost.replace(false) {

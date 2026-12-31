@@ -52,6 +52,21 @@ pub enum Target {
     Workspace(u32),
 }
 
+/// A screen can reuse its Output after unplug. Keep a separate lifetime
+/// for capture sources, including ones that have no open session.
+#[derive(Default)]
+struct Attachment(std::cell::RefCell<std::rc::Rc<()>>);
+struct SourceAttachment(std::rc::Weak<()>);
+
+pub(crate) fn attach_source(source: &ImageCaptureSource, output: &Output) {
+    let attached = output.user_data().get_or_insert(Attachment::default);
+    source.user_data().insert_if_missing(|| SourceAttachment(std::rc::Rc::downgrade(&attached.0.borrow())));
+}
+
+pub(crate) fn still_attached(source: &ImageCaptureSource) -> bool {
+    source.user_data().get::<SourceAttachment>().is_some_and(|origin| origin.0.upgrade().is_some())
+}
+
 /// In a window source's user data: which window.
 pub struct WindowSource(pub u64);
 
@@ -205,6 +220,7 @@ where
                 // (A display gone already: a source of nothing, whose
                 // sessions stop.)
                 if let Some(output) = Output::from_resource(&output) {
+                    attach_source(&made, &output);
                     made.user_data().insert_if_missing(|| WorkspaceSource { output: output.downgrade(), index: workspace });
                 }
             }
@@ -727,14 +743,29 @@ impl Captures {
 
     /// Stop the sessions of window `id` (it went).
     pub fn window_gone(&mut self, id: u64) {
-        let gone = |s: &SessionRef| matches!(target(s), Some((Target::Window(w), _)) if w == id);
-        let (stopped, kept): (Vec<Cast>, Vec<Cast>) = std::mem::take(&mut self.casts).into_iter().partition(|c| gone(&c.session.as_ref()));
-        self.casts = kept;
-        // (This tells their frames so.)
-        for c in stopped {
-            c.session.stop();
+        self.stop_shares(|s| matches!(target(s), Some((Target::Window(w), _)) if w == id));
+    }
+
+    /// An output or workspace share belongs to this display, including
+    /// a fitted copy. A shared window can follow its move to another one.
+    pub(crate) fn output_gone(&mut self, output: &Output) -> bool {
+        if let Some(attached) = output.user_data().get::<Attachment>() {
+            attached.0.replace(std::rc::Rc::new(()));
         }
+        self.stop_shares(|s| matches!(target(s), Some((_, Some(o))) if o == *output))
+    }
+
+    fn stop_shares(&mut self, gone: impl Fn(&SessionRef) -> bool) -> bool {
+        // Dropping the sessions fails their active frames as Stopped.
+        // Release our frames and their fence watches even if the GPU
+        // never signals after unplug.
+        let before = self.casts.len();
+        self.casts.retain(|c| !gone(&c.session));
         self.pending.retain(|(s, _)| !gone(s));
+        let drawn = self.drawn.len();
+        self.drawn.retain(|d| !gone(&d.session));
+        self.drawn_changed |= drawn != self.drawn.len();
+        before != self.casts.len()
     }
 
     /// Only frames submitted to the GPU have a fence to watch. A request
@@ -1243,25 +1274,27 @@ mod tests {
             image_copy_capture::v1::client::{
                 ext_image_copy_capture_frame_v1::{Event, ExtImageCopyCaptureFrameV1 as Frame},
                 ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 as Copier,
-                ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1 as Session,
+                ext_image_copy_capture_session_v1::{Event as SessionEvent, ExtImageCopyCaptureSessionV1 as Session},
             },
         };
 
         #[derive(Default)]
         pub struct Viewer {
-            pub output: Option<WlOutput>,
+            pub outputs: Vec<WlOutput>,
             pub shm: Option<WlShm>,
             pub sources: Option<Sources>,
             pub copier: Option<Copier>,
             pub synced: usize,
             pub ready: usize,
+            pub failed: usize,
+            pub stopped: usize,
         }
 
         impl Dispatch<wl_registry::WlRegistry, ()> for Viewer {
             fn event(v: &mut Self, registry: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
                 let wl_registry::Event::Global { name, interface, .. } = event else { return };
                 match interface.as_str() {
-                    "wl_output" => v.output = Some(registry.bind(name, 1, qh, ())),
+                    "wl_output" => v.outputs.push(registry.bind(name, 1, qh, ())),
                     "wl_shm" => v.shm = Some(registry.bind(name, 1, qh, ())),
                     "ext_output_image_capture_source_manager_v1" => v.sources = Some(registry.bind(name, 1, qh, ())),
                     "ext_image_copy_capture_manager_v1" => v.copier = Some(registry.bind(name, 1, qh, ())),
@@ -1281,11 +1314,19 @@ mod tests {
         delegate_noop!(Viewer: ignore Sources);
         delegate_noop!(Viewer: ignore Source);
         delegate_noop!(Viewer: ignore Copier);
-        delegate_noop!(Viewer: ignore Session);
+        impl Dispatch<Session, ()> for Viewer {
+            fn event(v: &mut Self, _: &Session, event: SessionEvent, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+                if matches!(event, SessionEvent::Stopped) {
+                    v.stopped += 1;
+                }
+            }
+        }
         impl Dispatch<Frame, ()> for Viewer {
             fn event(v: &mut Self, _: &Frame, event: Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-                if matches!(event, Event::Ready) {
-                    v.ready += 1;
+                match event {
+                    Event::Ready => v.ready += 1,
+                    Event::Failed { .. } => v.failed += 1,
+                    _ => {}
                 }
             }
         }
@@ -1328,7 +1369,14 @@ mod tests {
     }
 
     #[cfg(feature = "udev")]
+    #[test]
+    fn removing_a_display_stops_only_its_shares_even_while_the_gpu_is_busy() {
+        test_frame("capture::tests::removing_a_display_stops_only_its_shares_even_while_the_gpu_is_busy", FrameTest::Unplug);
+    }
+
+    #[cfg(feature = "udev")]
     enum FrameTest {
+        Unplug,
         Dmabuf { export: bool, cancel: bool },
         SwitchRenderer,
         Reuse,
@@ -1427,7 +1475,7 @@ mod tests {
             conn.display().get_registry(&qh, ());
             sync(&mut rig, &mut viewer);
 
-            let source = viewer.sources.as_ref().unwrap().create_source(viewer.output.as_ref().unwrap(), &qh, ());
+            let source = viewer.sources.as_ref().unwrap().create_source(viewer.outputs.last().unwrap(), &qh, ());
             let share = viewer.copier.as_ref().unwrap().create_session(&source, Options::empty(), &qh, ());
             let file = tempfile::tempfile().unwrap();
             file.set_len((WIDTH * HEIGHT * 4) as u64).unwrap();
@@ -1437,6 +1485,62 @@ mod tests {
             asked.attach_buffer(&buffer);
             asked.capture();
             sync(&mut rig, &mut viewer);
+
+            if matches!(test, FrameTest::Unplug) {
+                // One consumer waits for the GPU, a second for new content.
+                // A third is watching the other display.
+                let (session, frame) = rig.state.captures.pending.pop().unwrap();
+                let gone = super::target(&session).unwrap().1.unwrap();
+                let (fd, signal) = UnixStream::pair().unwrap();
+                rig.state.captures.wait_for_gpu(Drawn { session, frame, sync: SyncPoint::from(TestFence(fd, true)), damage: Vec::new(), presented: Duration::ZERO });
+                let mut fences = crate::udev::CaptureFences::default();
+                fences.after_dispatch(&mut rig.state);
+                let other = viewer.sources.as_ref().unwrap().create_source(&viewer.outputs[0], &qh, ());
+                let copier = viewer.copier.clone().unwrap();
+                for source in [&source, &other] {
+                    let session = copier.create_session(source, Options::empty(), &qh, ());
+                    let file = tempfile::tempfile().unwrap();
+                    file.set_len((WIDTH * HEIGHT * 4) as u64).unwrap();
+                    let pool = viewer.shm.as_ref().unwrap().create_pool(file.as_fd(), WIDTH * HEIGHT * 4, &qh, ());
+                    let frame = session.create_frame(&qh, ());
+                    frame.attach_buffer(&pool.create_buffer(0, WIDTH, HEIGHT, WIDTH * 4, Format::Xrgb8888, &qh, ()));
+                    frame.capture();
+                }
+                sync(&mut rig, &mut viewer);
+                assert_eq!((viewer.failed, viewer.stopped, viewer.ready), (0, 0, 0));
+                rig.detach(&gone.name());
+                // A hotplug can reuse the connector before clients or
+                // the fence watch see the removal.
+                let replacement = rig.attach_as(&gone.name(), 2 * WIDTH, 2 * HEIGHT, ("Other", "Panel", "3"));
+                assert_ne!(replacement, gone);
+                fences.after_dispatch(&mut rig.state);
+                sync(&mut rig, &mut viewer);
+                assert_eq!((viewer.failed, viewer.stopped, viewer.ready), (2, 2, 0));
+                assert!(ready(signal.as_raw_fd(), 0), "the removed display kept its fence watch");
+                let (session, frame) = rig.state.captures.pending.pop().expect("the surviving share");
+                assert_ne!(super::target(&session).unwrap().1.unwrap(), gone);
+                frame.success(Transform::Normal, Vec::new(), Duration::ZERO);
+                // The client kept its source and the test still holds the old Output.
+                let _late = copier.create_session(&source, Options::empty(), &qh, ());
+                sync(&mut rig, &mut viewer);
+                assert_eq!((viewer.failed, viewer.stopped, viewer.ready), (2, 3, 1));
+
+                // A headless screen reuses the Output itself when it
+                // comes back. Only its newly advertised source may start.
+                let new_source = viewer.sources.as_ref().unwrap().create_source(viewer.outputs.last().unwrap(), &qh, ());
+                sync(&mut rig, &mut viewer);
+                rig.state.plug_display(&replacement.name(), false).unwrap();
+                rig.state.plug_display(&replacement.name(), true).unwrap();
+                sync(&mut rig, &mut viewer);
+                let _stale = copier.create_session(&new_source, Options::empty(), &qh, ());
+                sync(&mut rig, &mut viewer);
+                assert_eq!(viewer.stopped, 4, "a retained source followed a removed display");
+                let fresh = viewer.sources.as_ref().unwrap().create_source(viewer.outputs.last().unwrap(), &qh, ());
+                let _current = copier.create_session(&fresh, Options::empty(), &qh, ());
+                sync(&mut rig, &mut viewer);
+                assert_eq!(viewer.stopped, 4, "refused the new display's source");
+                return;
+            }
 
             if matches!(test, FrameTest::Reuse) {
                 use super::Resource;

@@ -1238,9 +1238,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// `surface`'s window, up from subsurfaces and pop-ups as
-    /// `pointer_misses` goes, marked in use. A layer has none.
     fn surface_reached(&self, surface: &crate::focus::WlSurface) {
+        if let Some(w) = self.input_window(surface) {
+            w.meta().in_use.set(true);
+        }
+    }
+
+    /// The window under a key or click, including its subsurfaces and popups.
+    pub(crate) fn input_window(&self, surface: &crate::focus::WlSurface) -> Option<crate::shell::WindowElement> {
         let mut s = surface.clone();
         for _ in 0..16 {
             if let Some(parent) = smithay::wayland::compositor::get_parent(&s) {
@@ -1251,30 +1256,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 break;
             }
         }
-        if let Some(w) = self.window_for_surface(&s) {
-            w.meta().in_use.set(true);
-        }
+        self.window_for_surface(&s)
     }
 
     /// A key or a button press handed to `surface`'s program is followed
     /// to the display (`felt`): `time` is the device's stamp on it.
     fn follow_to_display(&mut self, what: crate::felt::What, surface: &crate::focus::WlSurface, time: InputTime) {
         let now = std::time::Instant::now();
-        if !self.felt.would_follow(now) {
+        if !self.felt.would_follow(now) || self.space.outputs().next().is_none() {
             return;
         }
         let Some(client) = surface.client() else { return };
         let now_us = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
         let to_here = crate::felt::since_stamp(time.micros(), now_us);
-        let app = || {
-            let mut root = surface.clone();
-            while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
-                root = parent;
-            }
-            self.window_for_surface(&root).map(|w| w.app_id()).filter(|id| !id.is_empty()).unwrap_or_else(|| "a program".to_owned())
-        };
-        let app = app();
-        self.felt.pressed(what, client.id(), || app, to_here, now);
+        let window = self.input_window(surface);
+        let app = || window.as_ref().map(|w| w.app_id()).filter(|id| !id.is_empty()).unwrap_or_else(|| "a program".to_owned());
+        self.felt.pressed_in(what, client.id(), window.as_ref().map(|w| w.id()), app, to_here, now);
     }
 
     /// Only an input moving the pointer can tell a newly focused window

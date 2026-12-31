@@ -72,7 +72,10 @@ mod handlers;
 pub(crate) mod xdg;
 
 use std::mem;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use crate::{
     output::{Inner, Mode, Output, Scale, Subpixel, WeakOutput},
@@ -105,13 +108,17 @@ pub struct OutputManagerState {
     xdg_output_manager: Option<GlobalId>,
 }
 
+/// A panel can be published again while an old bind is in flight.
+#[derive(Default)]
+struct PublicationGeneration(AtomicU64);
+
 /// Internal data of a wl_output global
 #[derive(Debug)]
 pub struct WlOutputData {
     output: Output,
     // Two bindings of one global share this token. If the lid reopens
     // and the compositor publishes the panel again, it gets a new one.
-    publication: Arc<()>,
+    publication: Arc<u64>,
 }
 
 /// Events initiated by the clients interacting with outputs
@@ -152,7 +159,7 @@ impl OutputManagerState {
 #[derive(Debug)]
 pub struct OutputUserData {
     pub(crate) output: WeakOutput,
-    publication: Arc<()>,
+    publication: Arc<u64>,
     last_client_scale: AtomicF64,
     client_scale: Arc<AtomicF64>,
 }
@@ -217,9 +224,28 @@ impl Output {
             4,
             WlOutputData {
                 output: self.clone(),
-                publication: Arc::new(()),
+                publication: Arc::new(self.publication_generation().load(Ordering::Acquire)),
             },
         )
+    }
+
+    fn publication_generation(&self) -> &AtomicU64 {
+        &self
+            .user_data()
+            .get_or_insert_threadsafe(PublicationGeneration::default)
+            .0
+    }
+
+    /// Retire all bindings when withdrawing this display from the registry.
+    /// The compositor disables the old globals immediately and removes them
+    /// later. Reusing this Output must not revive old wl_output or xdg_output
+    /// resources, including a bind that arrives before the old name expires.
+    pub fn withdraw_bindings(&self) {
+        self.leave_all();
+        let mut inner = self.inner.0.lock().unwrap();
+        self.publication_generation().fetch_add(1, Ordering::Release);
+        inner.instances.clear();
+        inner.xdg_output = None;
     }
 
     pub(crate) fn same_global(a: &WlOutput, b: &WlOutput) -> bool {
@@ -231,7 +257,9 @@ impl Output {
 
     /// Attempt to retrieve a [`Output`] from an existing resource
     pub fn from_resource(output: &WlOutput) -> Option<Output> {
-        output.data::<OutputUserData>().and_then(|ud| ud.output.upgrade())
+        let data = output.data::<OutputUserData>()?;
+        let current = data.output.upgrade()?;
+        (current.publication_generation().load(Ordering::Acquire) == *data.publication).then_some(current)
     }
 
     pub(crate) fn wl_change_current_state(

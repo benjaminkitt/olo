@@ -2720,7 +2720,7 @@ fn fastest(screen: &Screen, limit: Duration) {
                 break;
             }
             let config = olo_protocol::OutputConfig { mode: Some(best.clone()), ..Default::default() };
-            if let Err(e) = screen.request_timeout(&Request::ConfigureOutput { name: o.name.clone(), config }, left) {
+            if let Err(e) = screen.request_timeout(&Request::ConfigureOutput { mode_preview: None, name: o.name.clone(), config }, left) {
                 tracing::warn!("screen {}: its display stays at {} Hz: {e}", screen.name, now.refresh / 1000);
             }
         }

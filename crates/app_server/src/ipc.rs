@@ -1671,7 +1671,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Ok
             }
-            Request::ConfigureOutput { name, config } => match self.configure_output(&name, config) {
+            Request::ConfigureOutput { name, config, mode_preview } => match self.configure_output_request(&name, config, mode_preview) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },

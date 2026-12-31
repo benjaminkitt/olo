@@ -12,7 +12,7 @@ pub(crate) mod pager;
 pub(crate) mod settings_writer;
 
 use olo_protocol::shortcuts::{COMMANDS_ON, CommandShortcut, KeysOn, cannot_lock, commands_on, name_as, name_commands, read_commands};
-use olo_protocol::{Event, KeyboardSettings, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
+use olo_protocol::{Event, KeyboardSettings, ModePreview, NightLightMode, OutputConfig, OutputInfo, Settings, ThemePreference, WindowInfo};
 use olo_theme::ThemeMode;
 use smithay::{
     backend::renderer::Color32F,
@@ -59,9 +59,34 @@ impl Joined {
     }
 }
 
-/// A test screen's `wl_output` global, taken away while it's unplugged
-/// (`plug_display`).
+/// The registry name clients use for this publication of a display.
 pub struct OutputGlobal(pub RefCell<Option<smithay::reexports::wayland_server::backend::GlobalId>>);
+
+impl OutputGlobal {
+    /// Stop advertising the output now. A bind can already be in the
+    /// client's queue, so leave the old name inert for a few seconds.
+    /// A reconnected panel gets a new name and an independent lifetime.
+    pub(crate) fn withdraw<B: Backend + 'static>(
+        output: &Output,
+        display: &smithay::reexports::wayland_server::DisplayHandle,
+        events: &smithay::reexports::calloop::LoopHandle<'static, AnvilState<B>>,
+    ) {
+        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+
+        let Some(id) = output.user_data().get::<Self>().and_then(|g| g.0.borrow_mut().take()) else { return };
+        output.withdraw_bindings();
+        display.disable_global::<AnvilState<B>>(id.clone());
+        let old = id.clone();
+        let timer = Timer::from_duration(std::time::Duration::from_secs(5));
+        if let Err(error) = events.insert_source(timer, move |_, _, state| {
+            state.display_handle.remove_global::<AnvilState<B>>(old.clone());
+            TimeoutAction::Drop
+        }) {
+            warn!(%error, "could not schedule wl_output removal");
+            display.remove_global::<AnvilState<B>>(id);
+        }
+    }
+}
 
 /// What a window stays centred on while it sizes itself.
 #[derive(Clone, Copy)]
@@ -2078,6 +2103,20 @@ fn entry_mirrors(display: &olo_protocol::DisplaySettings, output: &Output) -> bo
     display.config(&display_key(output), &output.name()).is_some_and(|c| c.mirror.as_ref().is_some_and(|m| !m.is_empty()))
 }
 
+/// Keep the saved resolution when a display returns with different
+/// timings. Match Display preferences by choosing the higher rate on a tie.
+/// The choice on disk stays intact for the original connection.
+pub(crate) fn saved_resolution<M: Copy + Into<smithay::output::Mode>>(saved: &olo_protocol::Mode, modes: impl IntoIterator<Item = M>) -> Option<M> {
+    modes
+        .into_iter()
+        .filter_map(|candidate| {
+            let mode = candidate.into();
+            ((mode.size.w, mode.size.h) == (saved.width, saved.height)).then_some((candidate, mode.refresh))
+        })
+        .min_by_key(|&(_, rate)| (rate.abs_diff(saved.refresh), std::cmp::Reverse(rate)))
+        .map(|(candidate, _)| candidate)
+}
+
 /// Where `output`'s settings are kept: its monitor, else its connector.
 pub fn display_key(output: &Output) -> String {
     if let Some(Identity(told)) = output.user_data().get::<Identity>()
@@ -2105,6 +2144,86 @@ pub fn display_identity(output: &Output) -> (String, String, String) {
     (p.make, p.model, p.serial_number)
 }
 
+/// A mode accepted through Display while this output awaited its EDID.
+/// A later identification must not undo that choice or an active preview.
+#[derive(Default)]
+struct ModeChosen {
+    chosen: RefCell<Option<olo_protocol::Mode>>,
+    preview: RefCell<Option<PreviewedMode>>,
+    /// A choice on a monitor set up from the last monitor's EDID.
+    /// Only the display connected now can claim it.
+    waiting: Cell<bool>,
+    /// Before the first display settings edit while the EDID was missing.
+    before_edit: RefCell<Option<HashMap<String, olo_protocol::Mode>>>,
+}
+
+pub(crate) fn waiting_mode(output: &Output) -> Option<olo_protocol::Mode> {
+    let choice = output.user_data().get::<ModeChosen>()?;
+    if !choice.waiting.get() {
+        return None;
+    }
+    choice.chosen.borrow().clone()
+}
+
+pub(crate) fn forget_mode_choice(output: &Output) {
+    if let Some(mode) = output.user_data().get::<ModeChosen>() {
+        mode.preview.take();
+        mode.waiting.set(false);
+        mode.before_edit.take();
+        mode.chosen.take();
+    }
+}
+
+fn mode_chosen(output: &Output) -> bool {
+    output.user_data().get::<ModeChosen>().is_some_and(|m| m.chosen.borrow().is_some())
+}
+
+/// One question per output. Its previous mode belongs to this connection
+/// of the monitor, even when another monitor uses the port next.
+#[derive(Clone)]
+struct PreviewedMode {
+    id: [u8; 16],
+    key: String,
+    tried: olo_protocol::Mode,
+    before: olo_protocol::Mode,
+    saved: Option<olo_protocol::Mode>,
+    chosen: bool,
+    identified: bool,
+}
+
+fn protocol_mode(m: smithay::output::Mode) -> olo_protocol::Mode {
+    olo_protocol::Mode { width: m.size.w, height: m.size.h, refresh: m.refresh }
+}
+
+impl PreviewedMode {
+    fn active(output: &Output, settings: &Settings, id: [u8; 16], in_rescue: bool) -> Option<Self> {
+        let choice = output.user_data().get::<ModeChosen>()?;
+        let question = choice.preview.borrow();
+        let current = question.as_ref()?;
+        let pending = waiting_mode(output);
+        let (key, saved) = if let Some(mode) = pending.as_ref() { (output.name(), Some(mode)) } else { (display_key(output), settings.display.outputs.get(&current.key)?.mode.as_ref()) };
+        if current.id != id || current.key != key || (!in_rescue && output.current_mode().map(protocol_mode).as_ref() != Some(&current.tried)) || saved != Some(&current.tried) {
+            return None;
+        }
+        Some(current.clone())
+    }
+
+    fn restore(&self, output: &Output) -> (olo_protocol::Mode, Option<olo_protocol::Mode>) {
+        let modes = output.modes();
+        let available = |m| saved_resolution(m, modes.iter().copied()).map(protocol_mode);
+        // A newly identified monitor has a profile of its own. Otherwise
+        // go back to what worked, preserving any separate startup choice.
+        if self.identified
+            && let Some(found) = self.saved.as_ref().and_then(available)
+        {
+            return (found.clone(), Some(found));
+        }
+        let live = available(&self.before).unwrap_or_else(|| self.before.clone());
+        let saved = if self.saved.as_ref() == Some(&self.before) { Some(live.clone()) } else { self.saved.clone() };
+        (live, saved)
+    }
+}
+
 /// On a display set up without an EDID as the monitor last seen on its
 /// connector (`udev::seen_monitors`): true until an EDID says whether it
 /// is that monitor (`monitor_confirmed`).
@@ -2115,7 +2234,7 @@ pub fn guess_monitor(output: &Output) {
     output.user_data().insert_if_missing(|| Guessed(Cell::new(true)));
 }
 
-fn guessed(output: &Output) -> bool {
+pub(crate) fn guessed(output: &Output) -> bool {
     output.user_data().get::<Guessed>().is_some_and(|g| g.0.get())
 }
 
@@ -4373,7 +4492,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The computer's displays now: in the layout, mirroring, switched
     /// off, or out of it for a closed lid or a remote session. (One can
     /// come twice.)
-    fn displays_here(&self) -> impl Iterator<Item = &Output> {
+    pub(crate) fn displays_here(&self) -> impl Iterator<Item = &Output> {
         self.space.outputs().chain(&self.mirrors).chain(&self.displays_off).chain(&self.lid_hidden).chain(&self.remote_desktop.hidden)
     }
 
@@ -4442,10 +4561,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.space.unmap_output(panel);
                 }
                 crate::render::set_mirror_source(panel, None);
-                panel.leave_all();
-                if let Some(id) = panel.user_data().get::<OutputGlobal>().and_then(|g| g.0.borrow_mut().take()) {
-                    self.display_handle.remove_global::<Self>(id);
-                }
+                OutputGlobal::withdraw(panel, &self.display_handle, &self.handle);
             }
             self.space.refresh();
             self.move_auto_layers(&panels);
@@ -4489,15 +4605,27 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// A future display with this name can belong to another connection.
     pub(crate) fn end_display_captures(&mut self, output: &Output) {
-        self.ipc.end_display_captures(&output.name());
+        let name = output.name();
+        self.felt.display_gone(&name);
+        self.ipc.end_display_captures(&name);
         self.captures.stop_cursors_on(output);
+    }
+
+    /// Only removal ends ordinary shares. A remote takeover can keep
+    /// the same display, and a sleeping panel can wake again.
+    pub(crate) fn retire_display_captures(&mut self, output: &Output) {
+        self.end_display_captures(output);
+        self.sight_changed |= self.captures.output_gone(output);
+        self.forget_ended_captures();
     }
 
     /// A test screen unplugged, its windows and layers gone to the rest,
     /// the rest not yet settled (`displays_settled`): several of them
     /// leave as a whole card or dock does.
     pub(crate) fn test_display_gone(&mut self, output: &Output) {
-        self.end_display_captures(output);
+        self.retire_display_captures(output);
+        // The test backend reuses its Output after an unplug.
+        forget_mode_choice(output);
         if self.space.output_geometry(output).is_some() {
             self.display_leaving(output);
         }
@@ -4509,9 +4637,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.unmap_output(output);
         self.space.refresh();
         self.move_auto_layers(std::slice::from_ref(output));
-        if let Some(id) = output.user_data().get::<OutputGlobal>().and_then(|g| g.0.borrow_mut().take()) {
-            self.display_handle.remove_global::<Self>(id);
-        }
+        OutputGlobal::withdraw(output, &self.display_handle, &self.handle);
     }
 
     /// After displays came or went (a connector, a whole card or dock, a
@@ -4651,7 +4777,6 @@ impl<B: Backend + 'static> AnvilState<B> {
                     rotation,
                     config.as_ref(),
                 );
-                let to_mode = |m: smithay::output::Mode| olo_protocol::Mode { width: m.size.w, height: m.size.h, refresh: m.refresh };
                 let source = crate::render::mirror_source(o);
                 let _mirror = source.is_some();
                 let placed = source.as_ref().unwrap_or(o);
@@ -4663,8 +4788,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     make,
                     model,
                     physical_size_mm: (props.size.w, props.size.h),
-                    modes: o.modes().into_iter().map(to_mode).collect(),
-                    current_mode: o.current_mode().map(to_mode),
+                    modes: o.modes().into_iter().map(protocol_mode).collect(),
+                    current_mode: o.current_mode().map(protocol_mode),
                     scale: o.current_scale().fractional_scale(),
                     position: (loc.x, loc.y),
                     rotation,
@@ -4723,11 +4848,42 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
             }
         }
-        // Numbered from the main display, once all are known.
-        for i in 0..infos.len() {
+        // Number from the main display once all are known. A recalled
+        // identity guides placement. Until the EDID confirms it, clients
+        // must let this display acquire its own name.
+        for (i, output) in self.space.outputs().chain(self.mirrors.iter()).enumerate() {
+            let info = &mut infos[i];
+            if guessed(output) {
+                info.key.clone_from(&info.name);
+                info.make = "Unknown".into();
+                info.model = "Unknown".into();
+            }
+            if self.rescue.is_some()
+                && let Some(mode) = waiting_mode(output)
+            {
+                info.current_mode = Some(mode);
+            }
             infos[i].number = olo_protocol::display_number(&infos, &infos[i].name);
         }
         infos
+    }
+
+    /// Only the confirmed monitor's own saved resolution can replace a
+    /// startup mode. A connector entry can belong to a previous monitor.
+    fn identified_mode(&self, output: &Output, key: &str) -> Option<(smithay::output::Mode, smithay::output::Mode)> {
+        if self.rescue.is_some()
+            || olo_protocol::is_connector_key(key)
+            || (!guessed(output) && !olo_protocol::is_connector_key(&display_key(output)))
+            || mode_chosen(output)
+            || !self.backend_data.output_on(output)
+            || self.remote_desktop.scale_of(output).is_some()
+        {
+            return None;
+        }
+        let config = self.settings.display.outputs.get(key).filter(|c| c.enabled != Some(false))?;
+        let current = output.current_mode()?;
+        let next = saved_resolution(config.mode.as_ref()?, output.modes())?;
+        (next != current && self.backend_data.supports_mode(output, next)).then_some((current, next))
     }
 
     /// `output`'s monitor told who it is only after the display was set up
@@ -4737,11 +4893,62 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// monitor when it was last unplugged come back to it too.
     pub fn display_identified(&mut self, output: &Output, make: String, model: String, serial: String) {
         let key = olo_protocol::display_key(&output.name(), &make, &model, &serial);
+        // Move only a choice made on this connection. A guess can have a
+        // previous monitor's full name, so it holds the mode on the Output.
+        let port = output.name();
+        let selected = output.user_data().get::<ModeChosen>().and_then(|choice| {
+            let chosen = choice.chosen.borrow().clone()?;
+            let on_port = !choice.waiting.replace(false);
+            if on_port && (key == port || display_key(output) != port) {
+                return None;
+            }
+            let display = self.rescue.as_mut().map_or(&mut self.settings.display, |r| &mut r.real.display);
+            // Remove only the port mode this choice actually saved.
+            if on_port && display.outputs.get_mut(&port).and_then(|c| c.mode.take_if(|m| *m == chosen)).is_none() {
+                forget_mode_choice(output);
+                return None;
+            }
+            // A more recent edit to the confirmed monitor's own mode wins.
+            if let Some(previous) = choice.before_edit.take()
+                && previous.get(&key) != display.outputs.get(&key).and_then(|c| c.mode.as_ref())
+            {
+                forget_mode_choice(output);
+                if on_port {
+                    self.settings_changed();
+                }
+                return None;
+            }
+            Some(chosen)
+        });
+        if let Some(mode) = selected {
+            let display = self.rescue.as_mut().map_or(&mut self.settings.display, |r| &mut r.real.display);
+            let target = display.outputs.entry(key.clone()).or_default();
+            // Revert must use the profile we are replacing now. The
+            // preview may have started before the monitor had a name.
+            if let Some(choice) = output.user_data().get::<ModeChosen>()
+                && let Some(question) = choice.preview.borrow_mut().as_mut()
+                && question.key == port
+                && question.tried == mode
+            {
+                question.key.clone_from(&key);
+                if !question.chosen {
+                    question.saved.clone_from(&target.mode);
+                    question.identified = true;
+                }
+            }
+            target.mode = Some(mode);
+            self.settings_changed();
+        }
+        let restore = self.identified_mode(output, &key);
+        let recalled = guessed(output);
         let other = self.monitor_confirmed(output, &key);
         // (All three, not the key: a monitor with no serial number has its
         // connector's key, and its make and model are still news.)
         let who = (make, model, serial);
-        if !other && display_identity(output) == who {
+        if !other && restore.is_none() && display_identity(output) == who {
+            if recalled {
+                self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
+            }
             info!(output = output.name(), "the display told who it is: the monitor it was taken for");
             return;
         }
@@ -4749,6 +4956,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         let was = self.showing_raw(output);
         // Its saved workspace, switched to from the one it showed.
         let saved = self.known_as(output, who);
+        if let Some((old, next)) = restore {
+            match self.backend_data.set_mode(output, next) {
+                Ok(()) => {
+                    self.backend_data.reset_buffers(output);
+                    if is_internal(&output.name()) {
+                        self.panel_mode_chosen(&output.name());
+                    }
+                    if old.size != next.size {
+                        B::output_configuration_committed(self, output, old, true);
+                    }
+                }
+                Err(e) => warn!(output = output.name(), "can't restore the saved mode: {e}"),
+            }
+        }
         // Its saved place, Off or mirroring and the main role are kept
         // under its monitor's name, not its port's, so they apply only now.
         // The windows that left it when it was unplugged come back now too
@@ -5133,8 +5354,42 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    pub fn configure_output(&mut self, name: &str, mut config: OutputConfig) -> Result<(), String> {
+    pub fn configure_output(&mut self, name: &str, config: OutputConfig) -> Result<(), String> {
+        self.configure_output_request(name, config, None)
+    }
+
+    pub(crate) fn configure_output_request(&mut self, name: &str, mut config: OutputConfig, mode_preview: Option<ModePreview>) -> Result<(), String> {
         let output = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == name).cloned().ok_or_else(|| format!("no output named {name}"))?;
+        // Even if the previous monitor appears on another port, keep the
+        // choice here until this monitor reports its own identity.
+        let pending = waiting_mode(&output);
+        let waiting = guessed(&output) || pending.is_some();
+        let mut preview = None;
+        let mut restore = None;
+        if let Some(question) = mode_preview {
+            // In Rescue, Display edits the mode that will take effect on
+            // exit. The safe mode on screen is independent of those edits.
+            let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+            let active = PreviewedMode::active(&output, settings, question.id, self.rescue.is_some());
+            if question.revert {
+                let Some(active) = active else { return Ok(()) };
+                let (mode, saved) = if self.rescue.is_some() { (active.before, active.saved) } else { active.restore(&output) };
+                config = OutputConfig { mode: Some(mode), ..Default::default() };
+                restore = Some((saved, active.chosen));
+            } else if let Some(tried) = config.mode.as_ref() {
+                let mut first = match active {
+                    Some(first) => first,
+                    None => {
+                        let key = if waiting { name.to_owned() } else { display_key(&output) };
+                        let saved = if waiting { pending } else { settings.display.config(&key, name).and_then(|c| c.mode) };
+                        let before = self.rescue.as_ref().and(saved.clone()).or_else(|| output.current_mode().map(protocol_mode)).ok_or_else(|| format!("no current mode on {name}"))?;
+                        PreviewedMode { id: question.id, key, tried: tried.clone(), before, saved, chosen: mode_chosen(&output), identified: false }
+                    }
+                };
+                first.tried.clone_from(tried);
+                preview = Some(first);
+            }
+        }
         let before = self.space.output_geometry(&output);
         // A choice in Preferences takes over immediately, including
         // while the accelerometer is waiting for its first stable reading.
@@ -5156,6 +5411,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         let want = config.mode.as_ref().map(|mode| smithay::output::Mode { size: (mode.width, mode.height).into(), refresh: mode.refresh });
         if let Some(mode) = want
+            && (restore.is_none() || self.rescue.is_none())
             && !self.backend_data.supports_mode(&output, mode)
         {
             return Err(format!("{name} doesn't offer {}×{} at {} Hz", mode.size.w, mode.size.h, f64::from(mode.refresh) / 1000.0));
@@ -5165,9 +5421,40 @@ impl<B: Backend + 'static> AnvilState<B> {
         if config.vrr.is_some() && was.1.is_none() {
             return Err(format!("{name} can't vary its refresh rate"));
         }
+        let update = |display: &mut olo_protocol::DisplaySettings| {
+            if waiting {
+                let mut rest = config.clone();
+                rest.mode = None;
+                if rest != OutputConfig::default() {
+                    update_entry(display.outputs.entry(display_key(&output)).or_default(), &rest);
+                }
+            } else {
+                let entry = display.config_mut(&display_key(&output), name);
+                update_entry(entry, &config);
+                if let Some((saved, _)) = &restore {
+                    entry.mode.clone_from(saved);
+                }
+            }
+        };
+        let accepted = |preview| {
+            let Some(mode) = config.mode.as_ref() else { return };
+            // Only a successful choice, even of the same size, supersedes
+            // the previous question.
+            let choice = output.user_data().get_or_insert(ModeChosen::default);
+            *choice.preview.borrow_mut() = preview;
+            let chosen = restore.as_ref().is_none_or(|(_, chosen)| *chosen);
+            if restore.is_none() || !chosen {
+                choice.before_edit.take();
+            }
+            choice.waiting.set(waiting && chosen);
+            if waiting || olo_protocol::is_connector_key(&display_key(&output)) {
+                *choice.chosen.borrow_mut() = chosen.then(|| mode.clone());
+            }
+        };
         // In Rescue only change the settings to apply on exit.
         if let Some(r) = &mut self.rescue {
-            update_entry(r.real.display.config_mut(&display_key(&output), name), &config);
+            update(&mut r.real.display);
+            accepted(preview);
             self.display_change_saved(&config);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
@@ -5189,7 +5476,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 next.main = self.main_output().as_ref().map(display_key);
             }
         }
-        update_entry(next.config_mut(&display_key(&output), name), &config);
+        update(&mut next);
         let saved = std::mem::replace(&mut self.settings.display, next);
         if let Some(mode) = want
             && was.0 != Some(mode)
@@ -5214,8 +5501,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
 
         // Only an accepted choice can replace the mode to restore after Saver.
-        if want.is_some() && crate::power::is_internal(name) {
-            self.panel_mode_chosen(name);
+        if want.is_some() {
+            accepted(preview);
+            if crate::power::is_internal(name) {
+                self.panel_mode_chosen(name);
+            }
         }
         if config.sdr_nits.is_some() {
             self.sdr_white_set(&output);
@@ -5486,6 +5776,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         settings.tiling.layouts = own.tiling.layouts.clone();
         settings.tiling.main_counts = own.tiling.main_counts.clone();
         settings.tiling.auto.clear();
+        // A successful settings edit can replace a monitor's resolution
+        // before its EDID arrives. Ignore temporary changes made by Rescue.
+        for output in self.displays_here() {
+            if let Some(choice) = output.user_data().get::<ModeChosen>()
+                && choice.chosen.borrow().is_some()
+                && (choice.waiting.get() || display_key(output) == output.name())
+                && own.display.outputs != settings.display.outputs
+            {
+                choice.before_edit.borrow_mut().get_or_insert_with(|| own.display.outputs.iter().filter_map(|(key, c)| c.mode.clone().map(|m| (key.clone(), m))).collect());
+            }
+        }
         if let Some(r) = &mut self.rescue {
             keep_brightness(&mut settings, &r.real);
             r.real = settings;

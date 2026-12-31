@@ -1556,7 +1556,7 @@ where
 
 /// A screenshot keeps the mapping from the GPU that copied its pixels.
 /// The renderer is borrowed only while starting or finishing a batch.
-struct ShotBatch<M> {
+pub(crate) struct ShotBatch<M> {
     context: smithay::backend::renderer::ErasedContextId,
     shots: Vec<crate::screenshot::Pending<M>>,
     fence: SyncPoint,
@@ -1565,7 +1565,7 @@ struct ShotBatch<M> {
 }
 
 impl<M> ShotBatch<M> {
-    fn new<S: 'static, R: ExportMem<TextureMapping = M>>(handle: &LoopHandle<'static, S>, renderer: &R, shots: Vec<crate::screenshot::Pending<M>>, fence: SyncPoint) -> Self
+    pub(crate) fn new<S: 'static, R: ExportMem<TextureMapping = M>>(handle: &LoopHandle<'static, S>, renderer: &R, shots: Vec<crate::screenshot::Pending<M>>, fence: SyncPoint) -> Self
     where
         R::TextureId: 'static,
     {
@@ -1573,13 +1573,13 @@ impl<M> ShotBatch<M> {
         Self { context: renderer.context_id().erased(), shots, fence, watch, deadline: Instant::now() + Duration::from_secs(10) }
     }
 
-    fn timeout(&self, idle: Duration) -> Duration {
+    pub(crate) fn timeout(&self, idle: Duration) -> Duration {
         let left = self.deadline.saturating_duration_since(Instant::now());
         // As for screen sharing, check only a fence without a usable fd.
         idle.min(if self.watch.get().is_some() { left } else { left.min(Duration::from_millis(8)) })
     }
 
-    fn ready(&self) -> bool {
+    pub(crate) fn ready(&self) -> bool {
         (self.watch.get().is_none() && self.fence.is_reached()) || Instant::now() >= self.deadline
     }
 
@@ -1592,7 +1592,7 @@ impl<M> ShotBatch<M> {
         }
     }
 
-    fn finish<S: 'static, R: ExportMem<TextureMapping = M>>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, renderer: Option<&mut R>)
+    pub(crate) fn finish<S: 'static, R: ExportMem<TextureMapping = M>>(self, handle: &LoopHandle<'static, S>, ipc: &mut crate::ipc::IpcState, renderer: Option<&mut R>)
     where
         R::TextureId: 'static,
         R::Error: std::fmt::Display,
@@ -1613,7 +1613,7 @@ impl<M> ShotBatch<M> {
     }
 }
 
-fn shot_fence(renderer: &mut GlesRenderer) -> Option<SyncPoint> {
+pub(crate) fn shot_fence(renderer: &mut GlesRenderer) -> Option<SyncPoint> {
     if !renderer.capabilities().contains(&Capability::ExportFence) {
         return None;
     }
@@ -2237,6 +2237,7 @@ pub type GbmDrmCompositor = DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmDevice<D
 
 struct SurfaceData {
     dh: DisplayHandle,
+    loop_handle: LoopHandle<'static, AnvilState<UdevData>>,
     device_id: DrmNode,
     render_node: Option<DrmNode>,
     output: Output,
@@ -2375,10 +2376,7 @@ fn cancel_look(handle: &smithay::reexports::calloop::LoopHandle<'static, AnvilSt
 
 impl Drop for SurfaceData {
     fn drop(&mut self) {
-        self.output.leave_all();
-        if let Some(global) = self.output.user_data().get::<crate::desktop::OutputGlobal>().and_then(|g| g.0.borrow_mut().take()) {
-            self.dh.remove_global::<AnvilState<UdevData>>(global);
-        }
+        crate::desktop::OutputGlobal::withdraw(&self.output, &self.dh, &self.loop_handle);
     }
 }
 
@@ -2972,15 +2970,7 @@ fn prepare_output(
     let allowed = || modes.iter().copied().filter(|mode| tile_only.is_none_or(|tile| mode_fits_tile(*mode, tile)));
     let preferred = preferred_mode(allowed())?;
     let native = WlMode::from(preferred);
-    let selected = config
-        .and_then(|c| c.mode.as_ref())
-        .and_then(|m| {
-            allowed().find(|d| {
-                let w = WlMode::from(*d);
-                (w.size.w, w.size.h, w.refresh) == (m.width, m.height, m.refresh)
-            })
-        })
-        .unwrap_or(preferred);
+    let selected = config.and_then(|c| c.mode.as_ref()).and_then(|m| crate::desktop::saved_resolution(m, allowed())).unwrap_or(preferred);
     let mode = WlMode::from(selected);
     // Tell clients the configured subpixel order, while keeping what
     // the monitor reported for Preferences.
@@ -3230,9 +3220,8 @@ impl AnvilState<UdevData> {
                     .is_some_and(|surface| surface.drm_modes.refresh(&output, handle, modes))
             });
             self.backend_data.seen_monitors.saw(&output.name(), &who, modes.as_deref().unwrap_or_default());
-            // An identity change already announces the display. The EDID
-            // can also confirm the guessed monitor with a different list.
-            let only_modes = refreshed && crate::desktop::display_identity(&output) == who;
+            // A newly confirmed identity already announces the display.
+            let only_modes = refreshed && !crate::desktop::guessed(&output) && crate::desktop::display_identity(&output) == who;
             let (make, model, serial) = who;
             self.display_identified(&output, make, model, serial);
             if only_modes {
@@ -3503,6 +3492,7 @@ impl AnvilState<UdevData> {
 
             let surface = SurfaceData {
                 dh: self.display_handle.clone(),
+                loop_handle: self.handle.clone(),
                 device_id: node,
                 render_node: device.render_node,
                 output,
@@ -4715,7 +4705,7 @@ fn retire_display<B: Backend + 'static>(state: &mut AnvilState<B>, output: &Outp
 }
 
 fn unmap_display<B: Backend + 'static>(state: &mut AnvilState<B>, output: &Output) {
-    state.end_display_captures(output);
+    state.retire_display_captures(output);
     state.space.unmap_output(output);
     state.mirrors.retain(|m| m != output);
     state.displays_off.retain(|o| o != output);
@@ -5122,6 +5112,36 @@ mod tests {
                     assert_eq!(pixels.get_pixel(32, 24).0, pixel);
                 }
 
+                // On a headless display the second client's picture must
+                // arrive even if the first notification never comes.
+                let mut readbacks = crate::headless::Readbacks::default();
+                let (slow, waiting) = start(&rig, &mut gpu, "held.png", red);
+                let (gate, mut release) = UnixStream::pair().unwrap();
+                readbacks.submit(&rig.state.handle, &mut gpu, &mut rig.state.ipc, vec![slow], |r| Some(Held(gate, shot_fence(r).unwrap()).into()));
+                let (fast, later) = start(&rig, &mut gpu, "ready.png", blue);
+                readbacks.submit(&rig.state.handle, &mut gpu, &mut rig.state.ipc, vec![fast], shot_fence);
+                rig.until("the later screenshot waited for the first notification", |rig| {
+                    readbacks.finish(&rig.state.handle, &mut gpu, &mut rig.state.ipc);
+                    ready(later.as_raw_fd(), 0)
+                });
+                assert_eq!(answer(&mut rig, later), Reply::Ok);
+                assert_eq!(image::open(folder.join("ready.png")).unwrap().to_rgba8().get_pixel(32, 24).0, [0, 0, 255, 255]);
+                assert!(!ready(waiting.as_raw_fd(), 0));
+                release.write_all(&[1]).unwrap();
+                rig.until("the delayed screenshot never answered", |rig| readbacks.finish(&rig.state.handle, &mut gpu, &mut rig.state.ipc));
+                assert_eq!(answer(&mut rig, waiting), Reply::Ok);
+                assert_eq!(image::open(folder.join("held.png")).unwrap().to_rgba8().get_pixel(32, 24).0, [255, 0, 0, 255]);
+
+                // A software renderer can finish before the loop asks
+                // for a fence. The picture needs neither a timer nor a repaint.
+                let (done, peer) = start(&rig, &mut gpu, "done.png", red);
+                let copied = shot_fence(&mut gpu).unwrap();
+                rig.until("the software copy never finished", |_| copied.is_reached());
+                readbacks.submit(&rig.state.handle, &mut gpu, &mut rig.state.ipc, vec![done], |_| Some(SyncPoint::signaled()));
+                let idle = Duration::from_secs(1);
+                assert_eq!(readbacks.timeout(idle), idle, "a completed copy scheduled another wake");
+                assert_eq!(answer(&mut rig, peer), Reply::Ok);
+
                 let (lost, peer) = start(&rig, &mut gpu, "gone.png", red);
                 let (gate, signal) = UnixStream::pair().unwrap();
                 let sync = Held(gate, shot_fence(&mut gpu).unwrap());
@@ -5319,6 +5339,37 @@ mod tests {
             assert!(rig.state.ipc.pending_screenshots.is_empty());
             assert!(!rig.state.mirrors.contains(mirror));
             assert!(crate::render::mirror_source(mirror).is_none());
+        });
+    }
+
+    #[test]
+    fn a_replacement_display_cannot_finish_a_click_sent_to_its_predecessor() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{HEIGHT, Rig, WIDTH, isolated};
+        use olo_protocol::{Reply, Request, SyntheticEvent as S};
+
+        isolated("udev::tests::a_replacement_display_cannot_finish_a_click_sent_to_its_predecessor", || {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 1);
+            let old = rig.panels[1].clone();
+            assert!(rig.state.synthetic_input(S::Move { x: f64::from(WIDTH + WIDTH / 2), y: f64::from(HEIGHT / 2) }));
+            for pressed in [true, false] {
+                assert!(rig.state.synthetic_input(S::Button { button: 0x110, pressed }));
+            }
+            app.title(&mut rig, "Frame submitted");
+            rig.state.space.refresh();
+            crate::state::felt_framed(&mut rig.state.felt, &rig.state.space, &old);
+            assert!(rig.state.felt.awaits_show());
+
+            rig.detach(&old.name());
+            let new = rig.attach_as(&old.name(), WIDTH, HEIGHT, ("Other", "Monitor", "2"));
+            assert_ne!(old, new);
+            let state = &mut rig.state;
+            let arrived = super::frame_arrived(&state.space, &state.mirrors, &state.remote_desktop.hidden, &mut state.felt, |o| o == &new);
+            assert_eq!(arrived.unwrap().0, new);
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let Some(Reply::Timings { timings }) = state.handle_ipc(Request::Timings { quiet: true }, &conn) else { panic!("missing timings") };
+            assert!(timings.felt.is_empty(), "the disconnected display never presented the frame");
         });
     }
 
@@ -5536,7 +5587,14 @@ mod tests {
         assert_eq!(selected, modes[0]);
         assert_eq!(output.current_mode(), Some(selected.into()));
         assert_eq!(native, modes[1].into());
-        // A saved mode the monitor has withdrawn cannot be selected.
+        // The saved size still works after a dock changes the available rates.
+        let faster = test_mode((1280, 720, 1650, 750, 92_813, 0));
+        let nearer = test_mode((1280, 720, 1650, 750, 74_176, 0));
+        let (output, selected, native) = probe(&[faster, modes[1], nearer]).unwrap();
+        assert_eq!(selected, nearer);
+        assert_eq!(output.current_mode(), Some(nearer.into()));
+        assert_eq!(native, modes[1].into());
+        // Without the saved size, start at the preferred mode.
         let (output, selected, _) = probe(&modes[1..]).unwrap();
         assert_eq!(selected, modes[1]);
         assert_eq!(output.current_mode(), Some(modes[1].into()));
@@ -5594,6 +5652,254 @@ mod tests {
             assert!(asleep.frame_for(panel).is_none() && asleep.frame_for(monitor).is_none());
             let awake = super::fallback_frames(false, &Default::default(), screens);
             assert!(awake.frame_for(panel).is_some() && awake.frame_for(monitor).is_some());
+        });
+    }
+
+    #[test]
+    fn late_monitor_identity_restores_its_resolution_unless_a_new_choice_was_made() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::late_monitor_identity_restores_its_resolution_unless_a_new_choice_was_made", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let saved = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            let manual = super::WlMode { size: (1920, 1080).into(), refresh: 60_000 };
+            rig.state.settings.display.outputs.insert("Studio Panel 17".into(), configured_mode(saved));
+
+            for (serial, chose) in [("18", false), ("17", false), ("17", true)] {
+                let output = rig.attach_as("DP-1", 3840, 2560, ("Unknown", "Unknown", "Unknown"));
+                let native = output.current_mode().unwrap();
+                output.add_mode(saved);
+                output.add_mode(manual);
+                if chose {
+                    rig.state.configure_output("DP-1", configured_mode(manual)).unwrap();
+                }
+                rig.state.display_identified(&output, "Studio".into(), "Panel".into(), serial.into());
+                let expected = if chose {
+                    manual
+                } else if serial == "17" {
+                    saved
+                } else {
+                    native
+                };
+                assert_eq!(output.current_mode(), Some(expected));
+                let settings = &rig.state.settings.display;
+                let restart = settings.config("Studio Panel 17", "DP-1").unwrap();
+                assert_eq!(restart.mode, configured_mode(if chose { manual } else { saved }).mode);
+                if chose {
+                    assert!(settings.config("Studio Panel 18", "DP-1").and_then(|c| c.mode).is_none());
+                }
+                rig.detach("DP-1");
+            }
+        });
+    }
+
+    #[test]
+    fn reverting_before_identification_does_not_replace_the_monitors_saved_resolution() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::reverting_before_identification_does_not_replace_the_monitors_saved_resolution", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let saved = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            let trial = super::WlMode { size: (1920, 1080).into(), refresh: 60_000 };
+            let edit = super::WlMode { size: (1680, 1050).into(), refresh: 60_000 };
+            for (undo, change_again) in [(false, false), (true, false), (true, true)] {
+                rig.state.settings.display.outputs.insert("Studio Panel 17".into(), configured_mode(saved));
+                let output = rig.attach_as("DP-1", 3840, 2560, ("Unknown", "Unknown", "Unknown"));
+                let start = output.current_mode().unwrap();
+                for mode in [saved, trial, edit] {
+                    output.add_mode(mode);
+                }
+                let question = |revert| olo_protocol::ModePreview { id: [7; 16], revert };
+                rig.state.configure_output_request("DP-1", configured_mode(trial), Some(question(false))).unwrap();
+                // Selecting the startup size by hand and clicking Revert look
+                // alike on screen. Only Revert gives the monitor its profile.
+                rig.state.configure_output_request("DP-1", configured_mode(start), undo.then(|| question(true))).unwrap();
+                assert_eq!(output.current_mode(), Some(start));
+                if change_again {
+                    rig.state.configure_output("DP-1", configured_mode(edit)).unwrap();
+                }
+                rig.state.display_identified(&output, "Studio".into(), "Panel".into(), "17".into());
+                let expected = if change_again {
+                    edit
+                } else if undo {
+                    saved
+                } else {
+                    start
+                };
+                assert_eq!(output.current_mode(), Some(expected));
+                assert_eq!(rig.state.settings.display.outputs["Studio Panel 17"].mode, configured_mode(expected).mode);
+                rig.detach("DP-1");
+            }
+        });
+    }
+
+    #[test]
+    fn reverting_a_preview_respects_the_choice_made_after_the_output_reply() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{ModePreview, Reply, Request};
+        isolated("udev::tests::reverting_a_preview_respects_the_choice_made_after_the_output_reply", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let (panel, _panel_peer) = crate::ipc::Conn::test_pair();
+            let (other, _other_peer) = crate::ipc::Conn::test_pair();
+            let saved = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            let trial = super::WlMode { size: (1920, 1080).into(), refresh: 60_000 };
+            let edit = super::WlMode { size: (1680, 1050).into(), refresh: 60_000 };
+            let request = |mode, mode_preview| Request::ConfigureOutput { name: "DP-1".into(), config: configured_mode(mode), mode_preview };
+            let question = |revert| Some(ModePreview { id: [23; 16], revert });
+            let mut wrong = Vec::new();
+            for case in ["manual", "same", "another preview", "late profile", "later settings", "later settings then identity"] {
+                rig.state.settings.display.outputs.remove("DP-1");
+                rig.state.settings.display.outputs.insert("Studio Panel 17".into(), configured_mode(saved));
+                let output = rig.attach_as("DP-1", 3840, 2560, ("Unknown", "Unknown", "Unknown"));
+                let start = output.current_mode().unwrap();
+                for mode in [saved, trial, edit] {
+                    output.add_mode(mode);
+                }
+                assert_eq!(rig.state.handle_ipc(request(trial, question(false)), &panel), Some(Reply::Ok));
+                assert!(matches!(rig.state.handle_ipc(Request::Outputs, &panel), Some(Reply::Outputs { .. })));
+                let (key, live, stored) = match case {
+                    "late profile" => {
+                        // The display now has a more recent profile than the panel saw.
+                        rig.state.settings.display.outputs.insert("Studio Panel 17".into(), configured_mode(edit));
+                        rig.state.display_identified(&output, "Studio".into(), "Panel".into(), "17".into());
+                        ("Studio Panel 17", edit, edit)
+                    }
+                    "later settings" | "later settings then identity" => {
+                        let mut settings = rig.state.told_settings();
+                        settings.display.outputs.insert("DP-1".into(), configured_mode(edit));
+                        assert_eq!(rig.state.handle_ipc(Request::SetSettings { settings }, &other), Some(Reply::Ok));
+                        if case == "later settings" {
+                            ("DP-1", trial, edit)
+                        } else {
+                            // An imported port setting is not the mode chosen on this monitor.
+                            rig.state.display_identified(&output, "Studio".into(), "Panel".into(), "17".into());
+                            ("Studio Panel 17", saved, saved)
+                        }
+                    }
+                    _ => {
+                        let chosen = if case == "manual" { edit } else { trial };
+                        let later = (case == "another preview").then_some(ModePreview { id: [24; 16], revert: false });
+                        assert_eq!(rig.state.handle_ipc(request(chosen, later), &other), Some(Reply::Ok));
+                        ("DP-1", chosen, chosen)
+                    }
+                };
+                let answer = rig.state.handle_ipc(request(start, question(true)), &panel);
+                let mode = rig.state.settings.display.outputs.get(key).and_then(|c| c.mode.clone());
+                if answer != Some(Reply::Ok) || output.current_mode() != Some(live) || mode != configured_mode(stored).mode {
+                    wrong.push((case, answer, output.current_mode(), mode));
+                }
+                rig.detach("DP-1");
+            }
+            assert!(wrong.is_empty(), "a stale Revert changed the display or its saved profile: {wrong:?}");
+        });
+    }
+
+    #[test]
+    fn a_resolution_chosen_before_edid_belongs_only_to_the_confirmed_monitor() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_resolution_chosen_before_edid_belongs_only_to_the_confirmed_monitor", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let old = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            let trial = super::WlMode { size: (1920, 1080).into(), refresh: 60_000 };
+            let actual = super::WlMode { size: (1680, 1050).into(), refresh: 60_000 };
+            let mut wrong = Vec::new();
+            for case in ["unplug", "same", "other", "other port", "revert before", "revert after"] {
+                let settings = &mut rig.state.settings.display.outputs;
+                settings.remove("DP-1");
+                settings.insert("Studio Panel 17".into(), configured_mode(old));
+                settings.insert("Studio Panel 18".into(), configured_mode(actual));
+                let output = rig.attach_as("DP-1", old.size.w, old.size.h, ("Studio", "Panel", "17"));
+                crate::desktop::guess_monitor(&output);
+                let shown = rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap();
+                assert_eq!((shown.key.as_str(), shown.make.as_str(), shown.model.as_str()), ("DP-1", "Unknown", "Unknown"));
+                output.add_mode(trial);
+                output.add_mode(actual);
+                let question = |revert| Some(olo_protocol::ModePreview { id: [42; 16], revert });
+                let preview = case.starts_with("revert");
+                rig.state.configure_output_request("DP-1", configured_mode(trial), if preview { question(false) } else { None }).unwrap();
+                assert_eq!(output.current_mode(), Some(trial));
+                let pending = rig.state.settings.display.outputs["Studio Panel 17"].mode.clone();
+                if case == "revert before" {
+                    rig.state.configure_output_request("DP-1", configured_mode(old), question(true)).unwrap();
+                    assert_eq!(output.current_mode(), Some(old));
+                }
+                if case == "other port" {
+                    // The real Panel 17 has arrived on another connector.
+                    let other = rig.attach_as("DP-2", old.size.w, old.size.h, ("Studio", "Panel", "17"));
+                    assert!(rig.state.monitor_confirmed(&other, "Studio Panel 17"));
+                    rig.detach("DP-2");
+                }
+                if case != "unplug" {
+                    let serial = if case == "same" { "17" } else { "18" };
+                    rig.state.display_identified(&output, "Studio".into(), "Panel".into(), serial.into());
+                    if case == "revert after" {
+                        rig.state.configure_output_request("DP-1", configured_mode(old), question(true)).unwrap();
+                    }
+                }
+                let mode = output.current_mode();
+                rig.detach("DP-1");
+                let profiles = &rig.state.settings.display.outputs;
+                let original = profiles["Studio Panel 17"].mode.clone();
+                let confirmed = profiles["Studio Panel 18"].mode.clone();
+                let first = if case == "same" { trial } else { old };
+                let second = if matches!(case, "other" | "other port") { trial } else { actual };
+                if pending != configured_mode(old).mode
+                    || original != configured_mode(first).mode
+                    || confirmed != configured_mode(second).mode
+                    || profiles.get("DP-1").and_then(|c| c.mode.as_ref()).is_some()
+                    || mode != Some(if preview { actual } else { trial })
+                {
+                    wrong.push((case, pending, original, confirmed, mode));
+                }
+            }
+            assert!(wrong.is_empty(), "the wrong profile owns the choice: {wrong:?}");
+        });
+    }
+
+    #[test]
+    fn only_an_import_changing_the_confirmed_monitors_mode_supersedes_a_waiting_choice() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{ModePreview, Reply, Request};
+        isolated("udev::tests::only_an_import_changing_the_confirmed_monitors_mode_supersedes_a_waiting_choice", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let (other, _peer) = crate::ipc::Conn::test_pair();
+            let old = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            let trial = super::WlMode { size: (1920, 1080).into(), refresh: 60_000 };
+            let imported = super::WlMode { size: (1680, 1050).into(), refresh: 60_000 };
+            for (guessed, changed) in [(true, "Studio Panel 17"), (true, "Studio Panel 18"), (false, "Studio Panel 17"), (false, "Studio Panel 18")] {
+                let settings = &mut rig.state.settings.display.outputs;
+                settings.remove("DP-1");
+                for key in ["Studio Panel 17", "Studio Panel 18"] {
+                    settings.insert(key.into(), configured_mode(old));
+                }
+                let identity = if guessed { ("Studio", "Panel", "17") } else { ("Unknown", "Unknown", "Unknown") };
+                let output = rig.attach_as("DP-1", old.size.w, old.size.h, identity);
+                if guessed {
+                    crate::desktop::guess_monitor(&output);
+                }
+                output.add_mode(trial);
+                output.add_mode(imported);
+                let preview = ModePreview { id: [55; 16], revert: false };
+                rig.state.configure_output_request("DP-1", configured_mode(trial), Some(preview)).unwrap();
+                let before = rig.state.told_settings();
+                let mut settings = before.clone();
+                settings.display.outputs.insert(changed.into(), configured_mode(imported));
+                settings.display.outputs.get_mut("Studio Panel 18").unwrap().scale = Some(1.5);
+                let request = if changed == "Studio Panel 17" { Request::SetSettings { settings } } else { Request::EditSettings { before: Box::new(before), settings: Box::new(settings) } };
+                assert_eq!(rig.state.handle_ipc(request, &other), Some(Reply::Ok));
+                rig.state.display_identified(&output, "Studio".into(), "Panel".into(), "18".into());
+                let expected = if changed == "Studio Panel 17" { trial } else { imported };
+                let settings = &rig.state.settings.display.outputs;
+                assert_eq!(settings[changed].mode, configured_mode(imported).mode, "the imported change to {changed} was lost");
+                assert!(settings.get("DP-1").and_then(|c| c.mode.as_ref()).is_none(), "the trial stayed on the port");
+                assert_eq!(settings["Studio Panel 18"].scale, Some(1.5));
+                assert_eq!(settings["Studio Panel 18"].mode, configured_mode(expected).mode);
+                assert_eq!(output.current_mode(), Some(expected));
+                rig.detach("DP-1");
+            }
         });
     }
 

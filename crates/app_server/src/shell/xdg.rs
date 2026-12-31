@@ -447,6 +447,12 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         self.leave_fullscreen_inner(surface, None);
     }
 
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if let Some(window) = self.window_for_surface(surface.wl_surface()) {
+            self.minimize_window(&window);
+        }
+    }
+
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         if let Some(window) = self.window_for_surface(surface.wl_surface()) {
             self.zoom_window(&window);

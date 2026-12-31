@@ -14052,6 +14052,21 @@ lint at a time).
   else the connector; `OutputInfo::key`), so they follow a monitor to
   another port; always go through `DisplaySettings::config` /
   `config_mut`, which also read and migrate older connector entries.
+  When Preferences previews a resolution or refresh rate, it gives
+  the question an ID in `ConfigureOutput.mode_preview`. Revert and
+  the timeout send that ID back. The window server checks it on the
+  same display and restores the previous mode only if no later choice
+  took its place. That includes another choice of the same resolution.
+  Rescue tracks the mode to use on exit separately from its safe mode.
+  The ID stays out of saved settings. Older clients omit the field
+  and older servers use the fallback mode sent with the request.
+
+  A dock can report a monitor's identity after supplying its modes.
+  While Olo has only a guess based on the last monitor on that port,
+  it holds a new choice on the connected display. Only the monitor
+  that confirms its identity can save that choice. Revert preserves
+  the profile that was there before the preview.
+
   In Preferences ▸ Display, “Use as” offers “Off” when another screen
   can stay on. Send `ConfigureOutput` with `enabled: false` and an empty
   mirror name to switch a screen off. Use `enabled: true` to bring it
@@ -22600,17 +22615,16 @@ loop 5.3–5.5 ms either way, 3.5 of them waiting on the GPU in
 `map_texture` and 1.5 copying 33 MB to the heap, so the round trip is
 the same 32 ms (the file written on a thread). The 18–21 ms this was
 about was the M2's Mesa freeing such buffers inside the renderer's next
-bind (gone since `dmabuf_check`, 2026-11-02). So the headless backend
-(agent screens' looks, tsession's shots) doesn't wait for the GPU: a shot
-is drawn and its read-back queued in the frame (`screenshot::start`,
-`render::offscreen_start`), an EGL native fence after it, and the fence's
-fd in the event loop finishes it when it signals (`headless::read_back`,
-`screenshot::finish`: mapped without waiting, copied, saved on a thread;
-with no fence to make, at once as before). DRM batches a display's screenshots
-behind one EGL fence. A native file descriptor wakes the event loop.
-For a fence without one, the loop checks at most every 8 ms. A missing
-or replaced renderer or a 10 s timeout returns an error. Drivers
-without EGL sync support still map the pixels immediately.
+bind (gone since `dmabuf_check`, 2026-11-02). For offscreen screenshots,
+`screenshot::start` queues the readback as it draws the picture.
+DRM batches one display's shots behind an EGL fence. Headless
+desktops give each turn's shots their own fence (`headless::Readbacks`).
+A later batch can finish while an earlier one waits. A native file
+descriptor wakes the loop. For a fence without one, the loop checks
+at most every 8 ms. Once the fence signals, `screenshot::finish` maps
+and copies the pixels and a worker saves the file. A missing or
+replaced renderer or a 10 s timeout returns an error. Drivers without
+EGL sync support still map the pixels immediately.
 The measurements above were on the headless backend. The frame's part 5.3–5.5
 → 0.35 ms (slowest 0.4), the read-back's 1.6 ms when the fence signals
 (the copy; slowest 1.95), so a shot holds the loop about 2 ms rather than
@@ -24152,7 +24166,13 @@ olo-portal doesn't wait for it then.
   once and reports the whole picture as damage. A session stays until
   the client has destroyed it and its last frame has come or gone
   (`forget_ended_captures`), so a client may end a share as soon as it
-  has asked for the last frame.
+  has asked for the last frame. Removing a display stops its screen
+  and workspace shares, including fitted copies. app_server fails
+  their pending frames and releases any fence watches. A shared
+  window can follow a move to another display. After unplugging
+  a display, the client needs a fresh screen or workspace source
+  even if the same headless screen returns. Sleeping or closing
+  the lid keeps those sources.
   A headless software display can lend its texture instead for an
   unscaled, cursorless screen share. The share still builds its own picture.
   Its visible elements and their commits, placement, scale and background

@@ -417,6 +417,9 @@ pub enum Request {
     ConfigureOutput {
         name: String,
         config: OutputConfig,
+        /// Absent for a direct choice, even when choosing the same mode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode_preview: Option<ModePreview>,
     },
     /// The pointing devices plugged in: touchpads (with the kind of pad and
     /// the profile that suits it) and mice.
@@ -2331,6 +2334,14 @@ pub enum ImageFormat {
     /// straight (not premultiplied) RGBA, top first: no encoding, for a
     /// live view.
     Rgba,
+}
+
+/// One Display confirmation. A second change under the same question
+/// keeps the original mode. Only its last accepted preview can revert.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModePreview {
+    pub id: [u8; 16],
+    pub revert: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -6158,6 +6169,26 @@ mod tests {
         drop(peer);
         writer.join().unwrap();
         assert!(matches!(result, Ok(Err(ClientError::Io(e))) if e.kind() == io::ErrorKind::TimedOut), "write did not respect the handshake deadline");
+    }
+
+    #[test]
+    fn restoring_an_unidentified_display_keeps_the_old_mode_request_compatible() {
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum OlderRequest {
+            ConfigureOutput { name: String, config: OutputConfig },
+        }
+        let old = r#"{"type":"configure_output","name":"DP-1","config":{"mode":{"width":1920,"height":1200,"refresh":60000}}}"#;
+        let mut request: Request = serde_json::from_str(old).unwrap();
+        assert!(matches!(&request, Request::ConfigureOutput { mode_preview: None, .. }));
+        assert!(serde_json::to_value(&request).unwrap().get("mode_preview").is_none());
+        let Request::ConfigureOutput { mode_preview, .. } = &mut request else { unreachable!() };
+        *mode_preview = Some(ModePreview { id: [23; 16], revert: true });
+        let bytes = serde_json::to_vec(&request).unwrap();
+        assert_eq!(serde_json::from_slice::<Request>(&bytes).unwrap(), request);
+        let OlderRequest::ConfigureOutput { name, config } = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(name, "DP-1");
+        assert_eq!(config.mode, Some(Mode { width: 1920, height: 1200, refresh: 60_000 }));
     }
 
     /// Close All reaches an app_server from before `CloseAll` (an upgrade

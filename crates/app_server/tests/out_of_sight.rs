@@ -824,7 +824,7 @@ fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
 /// A real pixel painted at the same position must always reach it.
 fn check_still_display(server: Server, warm: bool) {
     use zwlr_layer_surface_v1::Anchor;
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
     let mut app = App::connect(&server, 6);
     let qh = app.queue.handle();
     let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
@@ -1493,7 +1493,7 @@ fn a_cursor_frame_outlives_its_session() {
         app.sync();
     }
 
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.0), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.0), ..Default::default() } });
     let frame = share.create_frame(&qh, ());
     app.capture(&frame, &good);
     assert_eq!(app.captured(), Err(WEnum::Value(frame::FailureReason::BufferConstraints)));
