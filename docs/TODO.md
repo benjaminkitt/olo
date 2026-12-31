@@ -18079,7 +18079,8 @@ spaces when another filter changes. Four tests, each failing on main
      confirmed that Force Close closed only the child tab
      (`3145f2327`).
   1b05. [x] **BUG-32 (done 2026-12-01, bundle 1)**: Tracker's Undo keeps a step it couldn't do (QA 020), names the item it takes back, records a move that happened but left part of its source and says it plainly (QA 021), and drops steps the emptied Trash ended (QA 023).
-  1b1. [ ] **BUG-30: the Trash can't say where an item came from, what is left** (QA 018, 022): done 2026-12-01 (bundle 2): Get Info says where it came from and when it was deleted. Left: the preview pane, List View's two columns in the Trash (read from the records once, as the window lists them), and QA 022 (a deleted To-Do list shows as "list-fdad417c": trash it under its title, its record still pointing at the list's folder).
+  1b1. [ ] **BUG-30. Show the original folder and deletion date in the Trash** (QA 018). Get Info has shown both since 2026-12-01 (bundle 2). The preview pane and two List View columns still need them. Read each Trash record once as Tracker lists the items.
+  1b11. [x] **BUG-30. Show deleted To-Do lists by title in the Trash** (QA 022). The Trash adds a number to repeated titles. The Trash record keeps the original folder path so To-Do’s Undo and Tracker’s Restore bring back the right list.
   1b2. [x] **BUG-31 (done 2026-12-01, bundle 1)**: a move's progress counts what was chosen and knows its bytes before it starts (QA 019). BUG-27's note (a mixed Rex/local Move counts a local copy's bytes twice) stays with BUG-27.
   1b25. [x] **BUG-35 (done 2026-12-01, bundle 1)**: an item moved into the folder it is already in is left as it is (QA 025).
   1b3. [x] **BUG-33 (done 2026-12-01, bundle 1)**: long names are cut in the middle in List and Column View (QA 024).
@@ -19856,7 +19857,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **P3 (design/UX) · Name an imported StyledEdit copy from its source file instead of `"Untitled"`:** Currently an imported copy of e.g. `"Letter to the council.docx"` is titled `"Untitled"` in its tab, Deskbar, and Save All list. Explore naming a copy from its source across all places its name appears in its own dedicated design item.
 - **P3 (design/UX) · Tracker's column preview pane is blank when several files are selected:** Consider showing a multi-selection summary (item count, combined size) when more than one item is selected.
 - **P3 (feature follow-up, from Ben) · Clickable URLs in Armada Agent Pins (`apps/armada/src/pins.rs`):** Agent Pins currently paints `"text"`, `"list"`, `"table"`, `"steps"`, `"callout"`, and `"facts"` via non-clickable `StringView` labels (unlike Activity preview's `TextView::links(true)`). Make URLs in Agent Pins clickable (opening in Browser / default browser) and/or add a dedicated link block once confirmed with Ben.
-- Additional detail (code review): `fs::write` on `.part` (`pictures.rs:184-185`) and `.saving` (`pictures.rs:475-477`) also follows a pre-existing symlink; use exclusively created (`O_CREAT | O_EXCL` / `create_new(true)`) per-writer temp files distinct from the destination.
 - **P3 (pre-existing rustfmt drift, review, `apps/armada`) · `olo-armada` has 624 rustfmt hunks across 60 files at base `6dd66d6d0`:** Clean up formatting in a dedicated formatting pass so `cargo fmt -p olo-armada -- --check` passes cleanly.
 - **P3 (privacy enhancement follow-up, design review, `apps/phone/src/service.rs:2567,2602,2887-2900` & `apps/chrome/extension/background.js:547`) · Private `Check for Codes` to Phone from an incognito tab:** Phone currently places the reported host in agent-code notifications and appends host/title to `actions.jsonl`, so `#203` keeps incognito `Check for Codes` local to Passwords; add an end-to-end non-persisting private Phone request path if wanted.
 - **P3 (privacy enhancement follow-up, design review, `apps/chrome/extension/background.js:1078-1158`) · Incognito download progress on Deskbar:** `#203` filters `d.incognito` from `tellDownloads`/`tellHeld`/finished notifications so private download URLs never reach native host or notification history; optional future design could show anonymous Deskbar progress with no URL and no notification.
@@ -23700,8 +23700,9 @@ spaces when another filter changes. Four tests, each failing on main
   task lists); to-dos due on a day shown in Calendar on that day (the
   item as first written said "in Calendar once that is there"); a
   to-do that repeats (RRULE: Calendar's engine reads them); several
-  to-dos chosen at once (to move, to check off); weekdays' and months'
-  names in the person's language (with Calendar's: Language, below).
+  to-dos chosen at once (to move, to check off). To-Do shows weekday
+  and month names in the chosen language. Quick entry still recognizes
+  only English names.
   (Done 2026-11-24: ↑ and ↓ on a board down a lane, ← → across.)
 
 - **The chord panel in the menu's words** (2026-11-20; both reviewers
@@ -31647,6 +31648,9 @@ people.
   The median was 27 µs and the 99th percentile was 210 µs, below
   the 4 ms warning threshold. One report took 96 ms. The later
   ThinkPad sample had no reports and its filter was off.
+  A tap can include the time a finger rests on the pad. The old
+  sample did not identify the event type. The motion counter now
+  excludes buttons and still reports a delayed move.
   On a physical touchpad, capture `Request::Frames` and compositor
   timings together when the delay recurs. Check what held up the
   main thread. The optional input thread is available in Preferences
@@ -31761,6 +31765,49 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**To-Do lists in Trash (`3eb67b308`, QA 022).**~~ To-Do’s
+  Undo and Tracker’s Restore recovered the original list folders
+  and contents in English and German. The naming tests also cover
+  two identical titles, blank titles and long names.
+- ~~**A changing Display menu (#224, `1a8b67d3d`).**~~ A resolution
+  choice uses refresh rates the monitor still offers. A replacement
+  display on the same connector never receives the old choice.
+  The original missing resolution needs a check on the affected
+  computer.
+- ~~**Remote Desktop replies (#323, `a0adbd556`).**~~ A rejected
+  clipboard request waits for earlier text. If the graphics channel
+  closes, an open session can send a picture of a still desktop as
+  a bitmap. In the private tests the two IronRDP ends exchanged
+  Unicode in both directions. Thincast and TailRemote remain open.
+- ~~**Playback and power controls.**~~ Sound follows an output’s
+  card when the device address is missing (`6e707b549`). The
+  startup chime skips the Dummy and Loopback drivers (`0642799c2`).
+  Doctor checks every controller and hub power control before it
+  offers to keep a dock awake (`168bdac51`). These checks used
+  simulated devices.
+
+- ~~**Phone builds (`3f45dbc37`).**~~ The app and service now use
+  the Bluetooth error type from Olo’s system library. The test build
+  had a dependency the two programs couldn’t use.
+- ~~**Held pictures in StyledEdit (`1f292a86a`).**~~ A failed paste
+  leaves no temporary file. When StyledEdit repairs a short copy,
+  it keeps the existing permissions. The private test recovered the
+  original PNG after a failed save, retry and window server reload.
+- ~~**Token Manager after a handover (`e55271519`).**~~ A late
+  request counts toward the day it finished. It leaves newer
+  requests in the history. A five-hour reset preserves a weekly
+  refusal unless the grant covers that limit too.
+- ~~**Pointer fences and delayed motion (`05219240c`,
+  `50dc81d6c`).**~~ A window can confine the pointer when it enters
+  a region by absolute motion. The cursor thread reuses positions
+  while the window server catches up. A synthetic backlog of 700
+  moves took 700 steps, down from 245,272. Tap duration stays out
+  of the motion latency sample.
+- ~~**Browser starting in software (#241, `a4f8f5e11`).**~~ On
+  an Intel desktop, Ladybird keeps the driver filter even when the
+  only device offering XR24 is a second GPU. The physical laptop
+  check stays open.
 
 - ~~**Phone messages after a reconnect (`f0c95e012`).**~~ Phone
   honors the message and preview settings on the low energy link.

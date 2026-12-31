@@ -6372,11 +6372,16 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         }
         hubs.sort();
         let sys = PathBuf::from("/sys/bus/pci/devices").join(&controller.address);
-        controls.push(sys.join("power/control"));
-        awake &= controller.power_control.as_deref() == Some("on");
-        for hub in hubs {
-            controls.push(sys.join(&hub).join("power/control"));
-            awake &= read(&controller.dir.join(hub).join("power/control")).as_deref() == Some("on");
+        // Read the controller again with its hubs. A missing control
+        // cannot be written or restored, even if the PCI scan saw it.
+        let hubs = hubs.into_iter().map(|hub| PathBuf::from(hub).join("power/control"));
+        for relative in std::iter::once(PathBuf::from("power/control")).chain(hubs) {
+            match read(&controller.dir.join(&relative)).as_deref() {
+                Some("on") => {}
+                Some("auto") => awake = false,
+                _ => return,
+            }
+            controls.push(sys.join(relative));
         }
     }
     let rule = std::fs::read_to_string(roots.fs.join(THUNDERBOLT_USB_RULE_PATH)).ok().as_deref() == Some(THUNDERBOLT_USB_RULE);
@@ -9213,14 +9218,22 @@ mod tests {
         let (fs, roots) = two_thunderbolt5_controllers();
         let pcis = pci_devices(&roots.fs);
         let second = fs.join("sys/bus/pci/devices/0000:b9:00.0");
-        // The controller disappeared after the PCI scan and before
-        // Doctor could list its hubs. No permissions or delays required.
+        let incomplete = || {
+            let mut report = Report::default();
+            thunderbolt_usb2(&roots, &pcis, &mut report);
+            assert!(report.fine.is_empty(), "Doctor reported success without checking every power control");
+            assert!(report.undo.is_empty());
+            assert!(report.findings.iter().all(|f| f.fix.is_none()), "Doctor offered to write a missing power control");
+        };
+        // The PCI snapshot still says the controller is awake.
+        for relative in ["usb7/power/control", "power/control"] {
+            let file = second.join(relative);
+            std::fs::remove_file(&file).unwrap();
+            incomplete();
+            std::fs::write(file, "on").unwrap();
+        }
         std::fs::rename(second, fs.join("unplugged")).unwrap();
-        let mut report = Report::default();
-        thunderbolt_usb2(&roots, &pcis, &mut report);
-        assert!(report.fine.is_empty(), "Doctor reported success without checking every root hub");
-        assert!(report.undo.is_empty());
-        assert!(report.findings.iter().all(|f| f.fix.is_none()));
+        incomplete();
     }
 
     /// Barlow Ridge's USB controller found: said, with a fix keeping it and
@@ -9239,6 +9252,8 @@ mod tests {
         }
         w(&format!("{dev}/usb5/speed"), "480");
         w(&format!("{dev}/usb6/speed"), "20000");
+        w(&format!("{dev}/usb5/power/control"), "auto");
+        w(&format!("{dev}/usb6/power/control"), "auto");
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("said");
         let paths: Vec<String> = f

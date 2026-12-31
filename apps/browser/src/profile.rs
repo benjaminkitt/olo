@@ -313,9 +313,9 @@ impl Profile {
         // Tabs wait for that answer before starting a worker.
         let backend = preferences::backend();
         let olo_kit::ExternalLayouts { mut modifiers, gpu, bitmap_only } = layouts;
-        // Hardware Agent Screens follow the desktop path. Only a deliberate
-        // software screen can start without GPU buffers. Chromium also needs
-        // the device number from version 4 of linux-dmabuf.
+        // Only a bitmap-only compositor can take a software request.
+        // A failed query or a GPU without XR24 cannot authorize one.
+        // Chromium also needs the device number from linux-dmabuf v4.
         let software = bitmap_only && (self.agent || std::env::var("OLO_HEADLESS_RENDERER").as_deref() == Ok("software"));
         if !software && (modifiers.is_empty() || backend == Backend::Chromium && gpu.is_none()) {
             return Err(io::Error::other(gpu_start_error()));

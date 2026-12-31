@@ -1102,8 +1102,21 @@ impl Window {
     }
 
     pub(crate) fn confine(&mut self, rig: &mut Rig) -> ZwpConfinedPointerV1 {
+        self.confine_in(rig, None)
+    }
+
+    pub(crate) fn confine_in(&mut self, rig: &mut Rig, rect: Option<(i32, i32, i32, i32)>) -> ZwpConfinedPointerV1 {
+        let qh = self.queue.handle();
+        let region = rect.map(|(x, y, width, height)| {
+            let region = self.client.compositor.as_ref().unwrap().create_region(&qh, ());
+            region.add(x, y, width, height);
+            region
+        });
         let pointer = self.client.pointer.as_ref().unwrap();
-        let fence = self.client.constraints.as_ref().unwrap().confine_pointer(&self._surface, pointer, None, Lifetime::Persistent, &self.queue.handle(), ());
+        let fence = self.client.constraints.as_ref().unwrap().confine_pointer(&self._surface, pointer, region.as_ref(), Lifetime::Persistent, &qh, ());
+        if let Some(region) = region {
+            region.destroy();
+        }
         self.sync(rig);
         fence
     }

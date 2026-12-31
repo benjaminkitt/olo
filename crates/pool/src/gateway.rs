@@ -249,6 +249,15 @@ struct RecentReset {
 }
 
 impl Pool {
+    fn finished(&mut self, served: Served) {
+        self.activity.record(&served.request);
+        let at = self.served.partition_point(|s| s.request.at <= served.request.at);
+        self.served.insert(at, served);
+        while self.served.len() > 50 {
+            self.served.pop_front();
+        }
+    }
+
     fn record_reset(&mut self, id: &str, at: i64, credit: Option<&crate::model::ResetCredit>, scope: ClearedScope) {
         *self.resets.entry(id.to_owned()).or_default() += 1;
         let Some(credit) = credit else {
@@ -2719,7 +2728,7 @@ impl Shared {
                 w.used = 0.0;
             }
         }
-        a.model_cooldowns.retain(|k, _| stands(model_at.get(k).copied()) || !scope.covers_model(k));
+        a.model_cooldowns.retain(|k, until| stands(model_at.get(k).copied()) || !scope.covers_model_hold(provider, &a.windows, credit, k, *until));
         a.model_paid.retain(|k, paid| (recovered && paid.at_ms() >= sent) || !scope.covers_model_paid(provider, credit, k, &paid.meter));
         let ClearedScope { cleared_models, cleared_windows, .. } = scope;
         a.buckets_given_back(cleared_shared, &cleared_windows, sent);
@@ -3830,6 +3839,8 @@ async fn capture_now(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
 /// The pool for agents and the command line: no sign-ins.
 pub fn status_json(p: &Pool) -> Value {
     let t = now();
+    let day = today();
+    let none = Usage::default();
     // (An account the pool no longer serves — Antigravity's, dormant in an
     // older build's vault — is in nothing it says of itself.)
     let accounts: Vec<Value> = p
@@ -3847,7 +3858,7 @@ pub fn status_json(p: &Pool) -> Value {
                 // credits until then: the last the pool turns to.)
                 "paid_until": a.paid_until("", t),
                 "model_paid": a.model_paid.iter().filter(|(_, p)| p.until > t).map(|(family, p)| (family.clone(), p.until)).collect::<std::collections::BTreeMap<_, _>>(),
-                "windows": a.windows, "today": a.today.1, "total": a.total,
+                "windows": a.windows, "today": if a.today.0 == day { &a.today.1 } else { &none }, "total": a.total,
                 "in_flight": p.in_flight.get(&a.id).copied().unwrap_or(0),
                 "last_used": a.last_used, "synced": a.synced, "recent": a.recent,
             })
@@ -5705,17 +5716,13 @@ impl Shared {
                 }
                 if let Some(a) = p.account_mut(&id).filter(|a| a.provider == provider) {
                     if passed {
-                        a.record(&usage, &today(), request.at);
+                        a.record(&usage, &request.local_day(), request.at);
                     }
                     a.finished(request.clone());
                 } else {
                     return false;
                 }
-                p.activity.record(&request);
-                p.served.push_back(Served { account: name, account_id: id, provider, request });
-                while p.served.len() > 50 {
-                    p.served.pop_front();
-                }
+                p.finished(Served { account: name, account_id: id, provider, request });
             }
             Late::Seen { id, at, mut windows, cooldown, model_cooldown, paid, bucket } => {
                 let to_ms = |v: i64| if v > 0 && v < 10_000_000_000 { v.saturating_mul(1000) } else { v };
@@ -5735,7 +5742,7 @@ impl Shared {
                         meters.any(current)
                     } else {
                         !resets().any(|r| match model {
-                            Some(family) => r.scope.covers_model(family),
+                            Some(family) => r.scope.covers_model_hold(a.provider, &a.windows, &r.credit, family, until),
                             None => r.scope.covers_account_hold(a, &r.credit, Some(until)),
                         })
                     }
@@ -6056,7 +6063,7 @@ impl Drop for Finish {
             let current = p.still(&self.id, self.revision, self.identity);
             if let Some(a) = p.account_mut(&self.id) {
                 if passed {
-                    a.record(&usage, &today(), t);
+                    a.record(&usage, &request.local_day(), t);
                 }
                 if current && agy_consumed_credits {
                     let family = request_family(self.provider, &self.model);
@@ -6112,11 +6119,7 @@ impl Drop for Finish {
                 }
                 a.finished(request.clone());
             }
-            p.activity.record(&request);
-            p.served.push_back(Served { account: self.name.clone(), account_id: self.id.clone(), provider: self.provider, request: request.clone() });
-            while p.served.len() > 50 {
-                p.served.pop_front();
-            }
+            p.finished(Served { account: self.name.clone(), account_id: self.id.clone(), provider: self.provider, request: request.clone() });
             if let Some((windows, paid)) = late_paid {
                 s.tell_late(&mut p, || Late::Seen { id: self.id.clone(), at: self.dispatched_at, windows, cooldown: None, model_cooldown: None, paid: Some(paid), bucket: None });
             }
@@ -7236,6 +7239,43 @@ mod tests {
     }
 
     #[test]
+    fn reset_scope_keeps_a_weekly_model_refusal_after_a_short_reset() {
+        let (provider, t) = (Provider::Claude, now());
+        let (short, week) = (t + 3 * 3600, t + 4 * 86400);
+        let mut headers = HeaderMap::new();
+        headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-representative-claim", "seven_day_opus".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-reset", week.to_string().parse().unwrap());
+        let (windows, rejection) = upstream::header_windows(&headers, provider, "opus", 429, t);
+        let mut pool = Pool { loaded: true, ..Pool::default() };
+        pool.saved.accounts.push(Account::new("a".into(), "Work".into(), provider));
+        let seen = json!({"late":"seen","id":"a","at":now_ms(),"windows":windows,"model_cooldown":["opus",rejection.unwrap().until]});
+        assert!(Shared::apply_late(&mut pool, serde_json::from_value(seen).unwrap()));
+
+        // The new report shows a sliver of weekly allowance. Its reset
+        // time still matches the refusal, unlike the five-hour meter's.
+        let report = json!({"five_hour_opus":{"utilization":100,"resets_at":short},"seven_day_opus":{"utilization":99.5,"resets_at":week}});
+        let mut account: Account = serde_json::from_slice(&serde_json::to_vec(pool.account("a").unwrap()).unwrap()).unwrap();
+        account.merge_windows(upstream::parse_usage(provider, &report).0);
+        assert_eq!(schedule::blocked_until(&account, "opus", t), Some(week));
+        for both in [false, true] {
+            let mut a = account.clone();
+            let mut clears = vec!["five_hour_opus"];
+            if both {
+                clears.push("seven_day_opus");
+            }
+            let grants = json!({"cedar_ember":{"eligible":true,"grants":[{"id":"grant","usable_now":true,"resets_left":1,"clears":clears}]}});
+            a.credits = upstream::parse_credits(provider, &grants);
+            let grant = a.manual_credit(t).unwrap().clone();
+            let offered = a.claim_for("opus", t).is_some();
+            let promised = crate::told::more(std::slice::from_ref(&a), provider, "opus", Some("a"), t, |_| true);
+            let sent = a.model_cooldown_at["opus"] + 1;
+            Shared::apply_grant(&mut a, &grant, sent, false);
+            assert_eq!((offered, promised, schedule::blocked_until(&a, "opus", t)), (both, both, (!both).then_some(week)));
+        }
+    }
+
+    #[test]
     fn reset_scope_keeps_a_sparse_handover_refusal_with_another_deadline() {
         let t = now();
         let week = t + 5 * 86400;
@@ -7399,6 +7439,28 @@ mod tests {
         let usage = Usage { requests: 1, input_tokens: 11, output_tokens: 4 };
         let request = Request { at: now(), model: "gpt-5".into(), client: "codex".into(), outcome: Outcome::Completed, status: 200, ms: 5, usage: usage.clone() };
         serde_json::json!({"late":"turn","id":"a","name":"A","provider":Provider::Codex,"usage":usage,"passed":true,"request":request})
+    }
+
+    #[test]
+    fn handover_counts_a_late_turn_on_the_day_it_finished() {
+        let mut pool = Pool { loaded: true, ..Pool::default() };
+        pool.saved.accounts.push(Account::new("a".into(), "Work".into(), Provider::Codex));
+        let midnight = chrono::NaiveDate::from_ymd_opt(2024, 1, 10).unwrap().and_hms_opt(0, 0, 0).unwrap().and_local_timezone(chrono::Local).earliest().unwrap().timestamp();
+        let mut turn = previous_turn();
+        // Both lists are full when the last turn from the previous day arrives.
+        for at in (midnight..midnight + 50).chain([midnight - 1]) {
+            turn["request"]["at"] = at.into();
+            assert!(Shared::apply_late(&mut pool, serde_json::from_value(turn.clone()).unwrap()));
+        }
+        let account: Account = serde_json::from_slice(&serde_json::to_vec(pool.account("a").unwrap()).unwrap()).unwrap();
+        assert_eq!((account.total.requests, account.today.0.as_str(), account.today.1.requests), (51, "2024-01-10", 50));
+        assert_eq!(account.last_used, Some(midnight + 49));
+        assert_eq!(account.recent.front().unwrap().at, midnight + 50 - crate::model::RECENT as i64);
+        assert_eq!(pool.served.front().unwrap().request.at, midnight);
+        // The status command can run days after the account's last request.
+        let status = status_json(&pool);
+        assert_eq!(status["accounts"][0]["today"]["requests"], 0);
+        assert_eq!(status["accounts"][0]["total"]["requests"], 51);
     }
 
     #[test]

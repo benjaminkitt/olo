@@ -68,6 +68,15 @@ describe the incidents in which they were used.
   whose `profile.test` is true. `tools/dev/stay-home` runs each test
   binary in an empty home by default. Pass `--populated` for a seeded home.
 
+- **Keep Jato’s build environment separate from a test’s private home.**
+  Give each test a private home and sockets through Cargo’s target
+  runner. Make the scratch directory private when you create it.
+  Restore the build shell’s usual file creation mask and `TMPDIR`
+  before starting Jato. On this host those were `0022` and `/var/tmp`.
+  A shell that kept `0077` for the build changed the cache lookups
+  across the dependency tree. The next run with the original mask
+  reused those dependencies without clearing the cache.
+
 - **Keep the screenshot tools' Python paths local to the test.**
   On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
   before `jato dev test` changed the inputs of the compiler and the

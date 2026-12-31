@@ -155,10 +155,10 @@ impl Dmabufs {
     }
 
     pub(super) fn layouts(&self, fourcc: u32) -> ExternalLayouts {
-        match self.layouts.of.get(&fourcc) {
-            Some(modifiers) => ExternalLayouts { modifiers: modifiers.clone(), gpu: self.gpu, bitmap_only: false },
-            None => ExternalLayouts::default(),
-        }
+        // A valid main tranche still identifies the desktop when the
+        // requested format is missing. Never substitute another GPU's layouts.
+        let gpu = self.gpu.filter(|_| !self.layouts.known.is_empty());
+        ExternalLayouts { modifiers: self.layouts.of.get(&fourcc).cloned().unwrap_or_default(), gpu, bitmap_only: false }
     }
 
     /// A layout as version 3 says it.
@@ -347,7 +347,7 @@ mod tests {
         assert_eq!(dmabufs.layouts(XR24), known(&[1, 2], Some(INTEL)), "as it was until done");
         tell(&mut dmabufs, [Event::Done]);
         assert_eq!(dmabufs.layouts(XR24), known(&[9], Some(NVIDIA)));
-        assert_eq!(dmabufs.layouts(NV12), known(&[], None), "a format it no longer takes");
+        assert_eq!(dmabufs.layouts(NV12), known(&[], Some(NVIDIA)), "the new device no longer takes this format");
 
         // And back, with no new table: the last one still counts.
         tell(&mut dmabufs, [main(INTEL)]);

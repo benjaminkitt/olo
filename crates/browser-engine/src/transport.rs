@@ -373,8 +373,13 @@ fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32)
         launch.profile = dir.path().join("Profile");
     }
     let (parent, child_socket) = wire::pair()?;
-    let desktop = launch.gpu.filter(|_| !launch.modifiers.is_empty());
-    let mut process = worker_command(launch.backend, &launch.root, desktop, Path::new("/"), |name| std::env::var_os(name));
+    // Ladybird probes Vulkan even on a software launch. The loader can
+    // use the desktop's identity, but a bitmap request carries no device.
+    let mut process = worker_command(launch.backend, &launch.root, launch.gpu, Path::new("/"), |name| std::env::var_os(name));
+    let software = launch.software.unwrap_or(false);
+    if software {
+        launch.gpu = None;
+    }
     if launch.agent {
         process.env("OLO_BROWSER_MASK_FIELDS", "1");
     }
@@ -484,7 +489,7 @@ fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32)
         announced = true;
         // Browser explains a missing GPU feature or a failed GPU startup.
         // Only an engine in the requested mode can receive page commands.
-        let ready = matches!(event.change, Change::Ready { gpu, .. } if gpu != launch.modifiers.is_empty());
+        let ready = matches!(event.change, Change::Ready { gpu, .. } if gpu != software);
         if !deliver(event) {
             return Ok(());
         }

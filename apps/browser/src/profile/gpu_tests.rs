@@ -122,9 +122,11 @@ impl Dispatch<ZwpLinuxDmabufV1, ()> for Desktop {
             zwp_linux_dmabuf_v1::Request::CreateParams { params_id } => drop(init.init(params_id, ())),
             zwp_linux_dmabuf_v1::Request::GetDefaultFeedback { id } => {
                 let feedback = init.init(id, ());
-                let entry = |modifier: u64| [&XR24.to_ne_bytes()[..], &[0; 4], &modifier.to_ne_bytes()].concat();
-                let table = [NVIDIAS_OWN].iter().chain(&desktop.layouts).flat_map(|&modifier| entry(modifier)).collect::<Vec<_>>();
-                let intels = (1..=desktop.layouts.len() as u16).collect::<Vec<_>>();
+                let entry = |code: &[u8; 4], modifier: u64| [&code[..], &[0; 4], &modifier.to_ne_bytes()].concat();
+                let mut table = [NVIDIAS_OWN].iter().chain(&desktop.layouts).flat_map(|&modifier| entry(b"XR24", modifier)).collect::<Vec<_>>();
+                // A valid main tranche even when only the other GPU reads XR24.
+                table.extend(entry(b"AR24", TILED));
+                let intels = (1..=desktop.layouts.len() as u16 + 1).collect::<Vec<_>>();
                 let mut file = tempfile::tempfile().unwrap();
                 file.write_all(&table).unwrap();
                 feedback.format_table(file.as_fd(), table.len() as u32);
@@ -219,6 +221,16 @@ fn the_engine_is_told_the_desktops_gpu_and_the_layouts_that_gpu_reads() {
     let launch = launch.unwrap();
     assert_eq!(launch.software, Some(false));
     assert_eq!((launch.gpu, launch.modifiers), (Some(INTEL), vec![0, TILED]));
+}
+
+/// Intel offers AR24. Only the other GPU offers XR24. Even a software
+/// setting left in the environment cannot turn this into a bitmap screen.
+#[test]
+fn another_gpus_xr24_layouts_cannot_start_a_software_page() {
+    let Some(launch) = launched("profile::gpu_tests::another_gpus_xr24_layouts_cannot_start_a_software_page", 4, vec![], true, Backend::Ladybird) else { return };
+    let layouts = olo_kit::external_layouts(XR24);
+    assert_eq!(layouts, olo_kit::ExternalLayouts { gpu: Some(INTEL), modifiers: vec![], bitmap_only: false });
+    assert_eq!(launch.err().unwrap().to_string(), gpu_start_error());
 }
 
 /// Ladybird can use the layouts from linux-dmabuf v3 even though that

@@ -1371,17 +1371,22 @@ that `ladybird-video` uses the same GPU. Check which device files open
 at startup and during playback. Engine counters alone cannot show
 whether a driver opened a second card to list the available devices.
 
-When the desktop reports an Intel DRM device with DMA-BUF layouts,
-Browser sets `VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*` for the Ladybird
-worker before its first Vulkan lookup. This skips NVIDIA's standard
-manifests. A device or driver choice in the launch environment, including
-`OLO_RENDER_NODE`, or a Vulkan loader settings file suppresses the filter.
-Browser still keeps driver and layer paths out of the worker environment.
+When the desktop names an Intel DRM device, Browser sets
+`VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*` for the Ladybird worker before
+its first Vulkan lookup. Ladybird also probes Vulkan on a software
+launch. If Browser knows the desktop device, it uses it for this filter
+and leaves the device out of the bitmap request. The filter skips
+NVIDIA's standard manifests. A device or driver choice in the launch
+environment, including `OLO_RENDER_NODE`, or a Vulkan loader settings
+file suppresses the filter. Browser keeps driver and layer paths out
+of the worker environment.
 
 Older loaders can ignore the filter. A renamed manifest or another
 driver probing DRM render nodes can also open the second card.
-Hardware screens still require DMA-BUF frames. If Ladybird cannot
-recover GPU painting, Browser offers Reload.
+A compositor can identify its main GPU even if only a second GPU
+offers XR24. Browser cannot use the second GPU's layouts. If the main
+GPU lacks XR24, Browser explains the startup failure and offers Reload.
+It never retries a hardware launch in software.
 
 ## Release a matched set
 

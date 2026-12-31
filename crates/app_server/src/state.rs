@@ -927,20 +927,42 @@ impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<Backen
     }
 }
 
-impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData> {
-    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
-        // XXX region
-        let Some(current_focus) = pointer.current_focus() else {
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// A window can ask for a lock or fence before the pointer enters
+    /// its surface or the region it specified within that surface.
+    pub(crate) fn activate_pointer_constraint(&mut self, pointer: &PointerHandle<Self>, location: Point<f64, Logical>, requested: Option<&WlSurface>) {
+        let Some((PointerFocusTarget::WlSurface(surface), origin)) = pointer.current_focus_at() else {
+            self.pointer_constrained = false;
             return;
         };
-        if current_focus.wl_surface().as_deref() == Some(surface) {
-            with_pointer_constraint(surface, pointer, |constraint| {
-                constraint.unwrap().activate();
-            });
+        if requested.is_some_and(|s| s != &surface) {
+            return;
         }
+        self.pointer_constrained = with_pointer_constraint(&surface, pointer, |constraint| {
+            let Some(constraint) = constraint else { return false };
+            if constraint.is_active() {
+                return true;
+            }
+            if constraint.region().is_some_and(|r| !r.contains((location - origin).to_i32_round())) {
+                return false;
+            }
+            constraint.activate();
+            true
+        });
+    }
+}
+
+impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData> {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        self.activate_pointer_constraint(pointer, pointer.current_location(), Some(surface));
     }
 
     fn remove_constraint(&mut self, _surface: &WlSurface, pointer: &PointerHandle<Self>, constraint_remove: ConstraintRemove) {
+        // Dropping a pending request on another surface leaves the active one alone.
+        if matches!(&constraint_remove, ConstraintRemove::Destroyed(c) if !c.is_active()) {
+            return;
+        }
+        self.pointer_constrained = false;
         // Clear cursor_position_hint to prevent a oneshot PointerLocked constraint
         // from causing this function to be called again during PointerLeave and
         // unexpectedly changing the cursor position.

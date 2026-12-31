@@ -20083,15 +20083,16 @@ hub, 2026-11-01: frames of 67, 10, 50 px with reports 1 ms apart, and
 "stuck for a second" after a pause). No frame can make up for a report
 that never came.
 
-The touchpad's reports are watched as they reach app_server
-(`touch_health::Track`, `TouchHealth` in `{"type":"frames"}`, Activity
-Monitor ▸ Displays' Touchpad card): reports a second and, over the last
-minute, each one's latency from the kernel's time on it to app_server
-handling it (libinput's work, Olo's touch filter and its palm model,
-and any wait for the main thread, which draws too), typically, at the
-99th percentile and the longest; whether the filter and the person's
-palm model are in use (its training date and test numbers); and the
-main thread's nice, realtime or not and `uclamp.min`. Noting a report
+Activity Monitor ▸ Inputs shows the touchpad's motion, scroll, swipe
+and pinch updates (`touch_health::Track`, `TouchHealth` in
+`{"type":"frames"}`). A tap can carry the time the finger first
+touched the pad. Button events count toward clicks and stay out of
+the latency sample. The card shows reports per second and the last
+minute's median, 99th percentile and longest delay. Each delay runs
+from the kernel timestamp through libinput, the touch filter and its
+palm model to the main thread. The card also shows the filter and
+model in use, training date and test results, and the main thread's
+nice value, realtime status and `uclamp.min`. Noting a report
 is 21 ns (`note_cost`; 15 on a performance core); the minute's figures, 44–68 µs on the ThinkPad (one computation, cold; 33 when first measured, 2026-11-03, the code the same), are made when
 asked. A 99th percentile over 4 ms (half a 120 Hz frame) is shown red:
 touches waiting on frames being drawn.
@@ -20189,8 +20190,12 @@ pointer also ended up short of where the hand took it.
 - A motion the loop hasn't handled after 12 ms (`TAKE_OVER`): the thread
   moves the plane to where the loop will put the pointer (its last place
   and the motion since, kept on the screens as the loop keeps it, on the
-  display it's on, turned as the display is) with the kernel's legacy
-  cursor move, which keeps the plane's buffer and takes the CRTC's locks
+  display it's on, turned as the display is). The thread remembers the
+  position after each outstanding motion. It drops the prefix the loop
+  handled and recomputes the remaining path only if the pointer moved
+  elsewhere or the screens changed. It releases the shared lock before
+  predicting positions. It uses the kernel's legacy cursor move, which
+  keeps the plane's buffer and takes the CRTC's locks
   and none of the GPU's; at most every 4 ms (it shows at a vblank). The
   loop catches up from the same events and draws it there; when it has,
   it wakes the thread, which lets go ("the loop caught up: the input
@@ -21700,8 +21705,10 @@ certificate would change the fingerprint every device saved.
   ready, an acknowledgment, the end) is made under its lock. A device
   without EGFX gets bitmaps. When the negotiated EGFX version or
   flags rule out H.264, Olo declines that channel before confirming it
-  and sends bitmaps immediately. A bitmap connection reactivates at
-  the new size before sending a resized image. The pointer travels
+  and sends bitmaps immediately. If the device closes the graphics
+  channel but stays connected, Olo sends a bitmap even when nothing
+  on the desktop has changed. A bitmap connection reactivates at the
+  new size before sending a resized image. The pointer travels
   separately.
 - **Sound.** While a device is in the person's session and “Play sound
   on the other device” is ticked, the computer's speakers are silent:
@@ -21752,8 +21759,9 @@ certificate would change the fingerprint every device saved.
   formats and reports that it can't supply Unicode, Olo requests
   `CF_TEXT` once while the same copy is current. Olo has no code
   page for other characters in this format.
-  A clipboard reply carries neither the format nor a request ID. Olo
-  asks for one copy at a time and keeps only the newest waiting offer.
+  A clipboard reply carries neither the format nor a request ID.
+  The clipboard thread answers requests in order, including refusals.
+  Olo asks for one copy at a time and keeps only the newest waiting offer.
   If the client never replies, further copies from that client wait
   until the connection ends. An `rd-clipboard-put` thread puts the
   device's text on the session's clipboard (`hold_on_while`). A slow
@@ -42453,8 +42461,11 @@ test -p olo-todo`):
   is when it reminds.
 - **`store`**: `Book` (every list and to-do; `load`, and `refresh(root,
   changed)` reading only the folders and files that changed),
-  `create_list`, `change_list`, `trash_list` and `untrash_list`. A
-  deleted list moves aside as a whole so Undo can bring it back.
+  `create_list`, `change_list`, `trash_list` and `untrash_list`.
+  To-Do moves the whole list to the Trash under its title. It uses
+  the folder name if the title is missing or blank. The Trash record
+  keeps the original path so To-Do’s Undo and Tracker’s Restore can
+  bring the list back to the same folder.
   The reader opens regular files for tasks and list details. A
   pipe with a task’s name cannot stall a list or the reminder service.
   `change(item, todo)` reads the file again and applies the fields the

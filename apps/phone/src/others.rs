@@ -241,11 +241,11 @@ impl Others {
         }
     }
 
-    pub(crate) fn write_failed(&mut self, number: Option<u64>, error: &zbus::Error, now: Instant) -> Vec<Effect> {
+    pub(crate) fn write_failed(&mut self, number: Option<u64>, error: &olo_system::Error, now: Instant) -> Vec<Effect> {
         tracing::info!("phone: it didn't take a question of its notifications: {error}");
         // BlueZ explicitly refused this lookup. A removal alone, or a
         // transport error, cannot tell us whether an answer is on its way.
-        if number == Some(self.number) && !self.reader.waiting() && matches!(error, zbus::Error::MethodError(name, ..) if name.as_str() == "org.bluez.Error.InvalidArguments") {
+        if number == Some(self.number) && !self.reader.waiting() && matches!(error, olo_system::Error::MethodError(name, ..) if name.as_str() == "org.bluez.Error.InvalidArguments") {
             if let Some((_, question)) = self.asked.take() {
                 self.abandon(question);
             }
