@@ -917,8 +917,25 @@ fn move_by(to: &Path, (pid, start): Seen, started: impl Fn(i32) -> std::io::Resu
 /// can't be read (which isn't "none").
 pub fn empty(from: &Path, to: &Path) -> Option<usize> {
     let list = || fs::read_to_string(from.join("cgroup.procs")).ok();
-    for pid in list()?.split_ascii_whitespace() {
-        let _ = fs::OpenOptions::new().write(true).truncate(true).open(to.join("cgroup.procs")).and_then(|mut f| f.write_all(pid.as_bytes()));
+    // The list can change while we read it or return an earlier process.
+    // Confirm membership between observing the process and move_to's
+    // identity checks. An unreadable member can be retried on the next pass.
+    let relative = from.strip_prefix(crate::session_groups::MOUNT).ok();
+    for number in list()?.split_ascii_whitespace() {
+        let Ok(pid) = number.parse::<u32>() else { continue };
+        if pid == 0 || pid > i32::MAX as u32 {
+            continue;
+        }
+        let Some(start) = started(pid) else { continue };
+        let here = match relative {
+            Some(group) => crate::session_groups::of(pid).is_some_and(|path| Path::new(path.trim_start_matches('/')) == group),
+            // With a different mount the kernel's reported paths cannot
+            // be compared to ours. Ask the group itself again.
+            None => list().is_some_and(|members| members.split_ascii_whitespace().any(|p| p == number)),
+        };
+        if here {
+            let _ = move_to(to, (pid, start));
+        }
     }
     Some(list()?.split_ascii_whitespace().count())
 }
@@ -2148,9 +2165,10 @@ mod tests {
         assert!(swap_free(&bg));
         assert_eq!(clear_if_unkept(&groups, &lock_file), Cleared::Nothing);
         // Someone still in it (a plain file keeps naming it: said as left).
-        fs::write(bg.join("cgroup.procs"), "4242\n").unwrap();
+        let member = std::process::id().to_string();
+        fs::write(bg.join("cgroup.procs"), &member).unwrap();
         assert_eq!(clear_if_unkept(&groups, &lock_file), Cleared::Done { lifted: false, left: Some(1) });
-        assert_eq!(fs::read_to_string(desk.join("cgroup.procs")).unwrap(), "4242");
+        assert_eq!(fs::read_to_string(desk.join("cgroup.procs")).unwrap(), member);
         // A list that can't be read isn't an empty group: cleared as far
         // as it can be, and how many are left not claimed.
         fs::remove_file(bg.join("cgroup.procs")).unwrap();
@@ -2199,6 +2217,39 @@ mod tests {
         );
         assert!(swap_free(&bg), "nothing of the keeper's stands without a guard");
         assert!(keeper.stop().lifted);
+    }
+
+    #[test]
+    fn empty_does_not_return_a_process_that_left_the_group_during_the_read() {
+        let dir = crate::test_dir::new("background-drain-");
+        let (bg, desk) = (dir.path().join("bg"), dir.path().join("desk"));
+        fs::create_dir(&bg).unwrap();
+        fs::create_dir(&desk).unwrap();
+        let source = bg.join("cgroup.procs");
+        let destination = desk.join("cgroup.procs");
+        fs::write(&destination, "").unwrap();
+
+        // Keep the old list open until the process has left the group.
+        let path = std::ffi::CString::new(source.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a new pipe in this test's private group.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (writer, opened) = mpsc::channel();
+        let pipe = source.clone();
+        std::thread::spawn(move || {
+            let _ = writer.send(fs::File::options().write(true).open(pipe));
+        });
+        let (sent, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(empty(&bg, &desk));
+        });
+        let mut old = opened.recv_timeout(HANG_GUARD).expect("waiting for the membership read").unwrap();
+        writeln!(old, "{}", std::process::id()).unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::write(&source, "").unwrap();
+        drop(old);
+
+        assert_eq!(result.recv_timeout(HANG_GUARD).expect("emptying the background group"), Some(0));
+        assert_eq!(fs::read_to_string(destination).unwrap(), "");
     }
 
     #[test]
