@@ -4635,11 +4635,17 @@ without case, memchr-fast for ASCII (`in_text`, `is`, `starts`, `find`,
 weight)])` ranks (whole field 8, its start 4, a word's start 2,
 anywhere 1, times the weight) to put the best first.
 
-The field: a magnifier, the text with filters' keys in blue and
-left-out parts in red, a clear button, and while typing a list under it
-of the filters and values that fit the word at the caret: ↑↓ choose,
-Tab takes the chosen or first, Return the chosen, Escape closes the
-list, then clears, then lets go. The filter bar: a pill per facet
+The search field has a magnifier and a clear button. It shows filter
+keys in blue and excluded terms in red. As you type, it suggests filters
+and values for the word at the caret. The list opens below the field,
+or above it if the suggestions need more room and that side has more.
+In a short window, the list shows whole rows. Use the wheel, the scroll
+buttons or ↑ and ↓ to reach the other suggestions. Tab takes the chosen
+item or the first visible one. Return takes the chosen item. Escape
+closes the list, then clears the field, then gives up the keyboard.
+Agents can read and click the visible rows and the scroll buttons.
+
+The filter bar has a pill per facet
 (`Facet::typed_only` keeps one out), "Label: Any ▾" or what's chosen
 (bold, tinted), whose menu has Any and each value with its count where
 a shortcut would be; choosing one rewrites the query's text
@@ -4656,7 +4662,7 @@ the data changes.
 
 In the kit: `search_field(cx, hint)` makes a `Child<SearchField>`
 (colored filters through `TextField::set_colors`, suggestions drawn
-over what's below); it emits `SearchEvent::Changed` and
+over the window's other controls); it emits `SearchEvent::Changed` and
 `Entered` (`cx.subscribe`); `set_facets(Rc<Vec<Facet>>)` (drawn again only when the
 filters or their values change, not their counts, which change with
 every new list), `set_text` (no event), `choose` (set, and said as

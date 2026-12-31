@@ -601,7 +601,7 @@ pub fn body(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
                 .into_element(),
         )
     };
-    let mut col = div().size_full().flex().flex_col().gap(px(m::SPACING)).children((!unread).then_some(header));
+    let mut col = div().size_full().flex().flex_col().gap(px(m::SPACING)).children((!unread && !app.compact_search(cx)).then_some(header));
     if let Some(b) = crate::release::waiting_banner(app, cx) {
         col = col.child(b);
     }
@@ -702,10 +702,27 @@ fn list_view(app: &mut OsUpdates, cx: &mut Cx<OsUpdates>) -> Element {
         let keys = v.u.selected_keys(&v.updates);
         let Some(first) = menu_rows.get(row).and_then(|i| v.updates.updates.get(*i)).map(|u| u.new.name.clone()) else { return };
         let n = keys.len();
-        let label = |verb: &str| if n == 1 { format!("{verb} {first}…") } else { format!("{verb} {} Packages…", n) };
-        let m = olo_kit::Menu::new("Update").item(label("Update Only"), "update-selected");
-        let m = m
-            .item(label("Reinstall"), "reinstall-selected")
+        let (update, reinstall) = if n == 1 {
+            // Keep the verbs visible in languages that put them after the
+            // package. Only the name in the menu can be shortened.
+            let labels = |name: &str| (olo_kit::tr!("Update Only {}…", name), olo_kit::tr!("Reinstall {}", name));
+            let (update, reinstall) = labels("");
+            let font = style::ui_font(FontWeight::NORMAL);
+            let width = |text| style::text_width(text, style::PLAIN_SIZE, font.clone());
+            let verbs = width(update).max(width(olo_kit::tr!("{}…", reinstall)));
+            let screen = cx.display_bounds().map_or(px(olo_kit::SMALLEST_SCREEN_WIDTH), |b| b.size.width);
+            let room = screen - px(2.0 * m::WINDOW_INSET + m::SPACING) - verbs;
+            let shown = style::fit_middle_with(cx.text_system(), first.into(), style::PLAIN_SIZE, &font, room);
+            labels(&shown)
+        } else {
+            (
+                olo_kit::words::count(n as u64, "Update Only 1 Package…", "Update Only {n} Packages…"),
+                olo_kit::words::count_keyed("Reinstall {n} packages", n as u64, "Reinstall 1 Package", "Reinstall {n} Packages"),
+            )
+        };
+        let m = olo_kit::Menu::new("Update")
+            .item(update, "update-selected")
+            .item(olo_kit::tr!("{}…", reinstall), "reinstall-selected")
             .separator()
             .item(olo_kit::words::count(n as u64, "Choose", "Choose These {n}"), "choose-selected")
             .item(olo_kit::words::count(n as u64, "Don’t Choose", "Choose None of These {n}"), "unchoose-selected")
@@ -1011,9 +1028,43 @@ mod tests {
     use olo_kit::{MouseButton, WindowOptions, lint, point};
 
     #[test]
-    fn a_scrolled_check_box_toggles_the_package_under_it() {
+    fn a_long_package_name_keeps_both_actions_on_screen() {
+        let name = format!("fonts-{}-regular", "wide-".repeat(42));
         let mut fixture = None;
-        if !lint::own_program_in_own_state("updates::tests::a_scrolled_check_box_toggles_the_package_under_it", |child| {
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
+            let root = fixture.insert(crate::test_dir::new("olo-update-menu-")).path();
+            olo_pacman::fake::installed(root, &[(&name, "1-1", &[])]);
+            olo_pacman::fake::repository(root, &[(&name, "2-1", "", &[])]);
+            std::fs::rename(root.join("repo/core.db"), root.join("repo/test.db")).unwrap();
+            std::fs::write(root.join("etc/pacman.conf"), format!("[options]\nArchitecture = x86_64\n[test]\nServer = file://{}/repo\n", root.display())).unwrap();
+            child.env("OLO_LANGUAGE", "de").env("OLO_PACMAN_ROOT", root).env("OLO_UPDATES_HELPER", "off").env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", root.display()));
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("OS Updates", 1080., 420.), OsUpdates::new);
+        lint::until_drawn(&window, "the long package", |app, _| app.loading.is_none());
+        let at = lint::drawn(&window, move |cx| {
+            let check = agent::tree(cx).nodes.into_iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(name.as_str())).unwrap();
+            point(px(check.x + 54.), px(check.y + check.height / 2.))
+        });
+        for down in [true, false] {
+            lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+        }
+        lint::drawn(&window, |cx| {
+            let menu = menu::shown(cx).expect("the package menu");
+            for (id, start, end) in [("update-selected", "Nur fonts-", "-regular aktualisieren …"), ("reinstall-selected", "fonts-", "-regular neu installieren …")] {
+                let label = &menu.find_action(id).unwrap().label;
+                assert!(label.starts_with(start) && label.ends_with(end), "{label}");
+                assert!(style::text_width(label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)) < px(olo_kit::SMALLEST_SCREEN_WIDTH), "{label}");
+            }
+        });
+        window.close();
+    }
+
+    fn private_updates() -> bool {
+        let mut fixture = None;
+        lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
             let root = fixture.insert(crate::test_dir::new("olo-update-checks-")).path();
             let names: Vec<_> = (0..24).map(|i| format!("package-{i:02}")).collect();
             let files: &[&str] = &[];
@@ -1022,8 +1073,40 @@ mod tests {
             // A repository of our own keeps even a missed click from fetching Arch's changelog.
             std::fs::rename(root.join("repo/core.db"), root.join("repo/test.db")).unwrap();
             std::fs::write(root.join("etc/pacman.conf"), format!("[options]\nArchitecture = x86_64\n[test]\nServer = file://{}/repo\n", root.display())).unwrap();
-            child.env("OLO_PACMAN_ROOT", root).env("OLO_UPDATES_HELPER", "off").env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", root.display()));
-        }) {
+            child.env("OLO_LANGUAGE", "de").env("OLO_PACMAN_ROOT", root).env("OLO_UPDATES_HELPER", "off").env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", root.display()));
+        })
+    }
+
+    #[test]
+    fn the_smallest_window_still_shows_a_package_and_the_update_button() {
+        if !private_updates() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("OS Updates", crate::MIN_WIDTH, crate::MIN_HEIGHT), OsUpdates::new);
+        lint::until_drawn(&window, "the test packages", |app, _| app.loading.is_none());
+        let search = lint::drawn(&window, |cx| {
+            let nodes = agent::tree(cx).nodes;
+            let visible = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && !n.offscreen && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap();
+            let field = visible("TextInput", "");
+            let package = visible("CheckBox", "package-");
+            let update = visible("Button", "24 Pakete aktualisieren");
+            assert!(field.y + field.height <= package.y && package.height >= m::MARK_SIZE - 1.);
+            assert!(package.y + package.height <= update.y && update.height >= m::CONTROL_HEIGHT - 1.);
+            point(px(field.x + field.width / 2.), px(field.y + field.height / 2.))
+        });
+        lint::drawn(&window, move |cx| cx.headless_click(search)).recv_timeout(lint::HANG_GUARD).unwrap();
+        lint::drawn(&window, |cx| cx.headless_key("r->r")).recv_timeout(lint::HANG_GUARD).unwrap();
+        lint::drawn(&window, |cx| {
+            let row = cx.agent_nodes().into_iter().find(|n| n.role == "MenuItem" && n.name.as_deref().is_some_and(|s| s.starts_with("repo:"))).expect("the repository filter");
+            assert!(row.bounds.right() <= cx.viewport_size().width, "the repository label is cut off");
+        });
+        window.close();
+    }
+
+    #[test]
+    fn a_scrolled_check_box_toggles_the_package_under_it() {
+        if !private_updates() {
             return;
         }
         let _lint = lint::Lint::new();
@@ -1047,6 +1130,17 @@ mod tests {
             lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
         }
         let (_, after) = check();
+        // The context menu must still refer to the package under the pointer.
+        let package = point(at.x + px(48.), at.y);
+        for down in [true, false] {
+            lint::drawn(&window, move |cx| cx.headless_button(package, MouseButton::Right, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+        }
+        lint::drawn(&window, |cx| {
+            let menu = menu::shown(cx).expect("the package menu");
+            let label = |id: &str| menu.find_action(id).unwrap().label.to_string();
+            assert_eq!(label("update-selected"), "Nur package-19 aktualisieren …");
+            assert_eq!(label("reinstall-selected"), "package-19 neu installieren …");
+        });
         window.close();
         assert_eq!((checked, after), (Some(true), Some(false)));
     }

@@ -1671,6 +1671,107 @@ impl View for Searches {
 }
 
 #[test]
+fn a_short_window_shows_and_takes_the_last_search_suggestion() {
+    use olo_kit::{lint, point, search};
+    struct Filter(Child<search::SearchField>, f32);
+    impl View for Filter {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().relative().child(div().absolute().top(px(self.1)).right(px(m::WINDOW_INSET)).w(px(200.)).child(&self.0))
+        }
+    }
+    #[derive(Clone, Copy)]
+    enum By {
+        Click,
+        FirstPage,
+        ScrollButtons,
+        Wheel,
+        Keys,
+    }
+    let _lint = Lint::new();
+    // The same room as OS Updates, Activity Monitor and Armada's two filter positions.
+    for (height, top, by) in [(198., 16., By::Click), (162., 16., By::FirstPage), (162., 16., By::ScrollButtons), (223., 94., By::Wheel), (223., 94., By::Keys), (270., 230., By::Click)] {
+        let window = olo_kit::open_window(WindowOptions::new("Searches", 346., height), move |cx| {
+            let search = search::search_field(cx, "Search");
+            let repos = (1..=8).fold(search::Facet::new("repo", "Repository"), |f, i| f.value(format!("studio-{i}"), format!("Studio {i}"), Some(i)));
+            search.update(cx, |s, cx| s.set_facets(std::rc::Rc::new(vec![repos]), cx));
+            Filter(search, top)
+        });
+        let field = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput").unwrap().bounds);
+        let click = |at| lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+        let key = |key: &'static str| lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::HANG_GUARD).unwrap();
+        click(field.center());
+        window.update(|view, cx| view.0.update(cx, |s, cx| s.set_text("repo:", cx)));
+        let rows = || {
+            lint::drawn(&window, move |cx| {
+                let size = cx.viewport_size();
+                let rows: Vec<_> = cx.agent_nodes().into_iter().filter(|n| n.role == "MenuItem").collect();
+                assert!(!rows.is_empty(), "no search suggestions at {height}");
+                assert!(rows.windows(2).all(|pair| pair[0].bounds.bottom() <= pair[1].bounds.top() + px(0.01)));
+                for row in &rows {
+                    let b = row.bounds;
+                    assert!(b.left() >= px(0.) && b.right() <= size.width && b.top() >= px(0.) && b.bottom() <= size.height, "{row:?} in {size:?}");
+                    assert!(b.size.height >= px(m::LABEL_ROW - 0.5));
+                    assert!(if top > 200. { b.bottom() <= field.top() } else { b.top() >= field.bottom() });
+                }
+                rows
+            })
+        };
+        let initial = rows();
+        assert_eq!(initial[0].name.as_ref().map(|s| &s[..]), Some("Studio 1 1"));
+        if matches!(by, By::Click) {
+            assert_eq!(initial.len(), 8);
+        } else {
+            assert!(initial.len() < 8);
+        }
+        match by {
+            By::Click | By::FirstPage => {}
+            By::ScrollButtons => {
+                for _ in initial.len()..8 {
+                    let at = lint::drawn(&window, |cx| {
+                        cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().map(|s| &s[..]) == Some(olo_kit::words::tr("Scroll Down"))).unwrap().bounds.center()
+                    });
+                    click(at);
+                }
+            }
+            By::Wheel => {
+                let at = initial[0].bounds.center();
+                lint::drawn(&window, move |cx| cx.headless_wheel(at, point(px(0.), px(180.)))).recv_timeout(lint::HANG_GUARD).unwrap();
+            }
+            By::Keys => {
+                for _ in 0..8 {
+                    key("down");
+                }
+                assert_eq!(rows().last().unwrap().selected, Some(true));
+                for _ in 0..7 {
+                    key("up");
+                }
+                let first = rows();
+                assert_eq!(first[0].name.as_ref().map(|s| &s[..]), Some("Studio 1 1"));
+                assert_eq!(first[0].selected, Some(true));
+                for _ in 0..7 {
+                    key("down");
+                }
+            }
+        }
+        let visible = rows();
+        let last = visible.last().unwrap();
+        let index = if matches!(by, By::FirstPage) { initial.len() } else { 8 };
+        assert_eq!(&last.name.as_ref().unwrap()[..], format!("Studio {index} {index}"));
+        if matches!(by, By::Keys) {
+            assert_eq!(last.selected, Some(true));
+            key("tab");
+        } else {
+            click(last.bounds.center());
+        }
+        let text = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput").unwrap().value.unwrap());
+        window.close();
+        assert_eq!(text.trim(), format!("repo:studio-{index}"));
+    }
+}
+
+#[test]
 fn a_disabled_search_field_is_not_enabled_to_agents() {
     let mut lint = Lint::new();
     let options = WindowOptions::new("Searches", 260.0, 80.0);

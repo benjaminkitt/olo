@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The last repository fits in a short window
+
+*17:52*
+
+At the smallest window size, Search sits beside the section menu. The arrow keys and the pointer can reach the eighth repository and its package count.
+
+![The last repository fits in a short window](2026-12-30/175235-the-last-repository-fits-in-a-short-window.png)
+
+### OS Updates names the selected package in Japanese
+
+*17:52*
+
+Both commands name atlas-fonts. A long package name shortens in the middle so the action stays visible.
+
+![OS Updates names the selected package in Japanese](2026-12-30/175234-os-updates-names-the-selected-package-in-japanes.png)
+
+### OS Updates counts selected packages in German
+
+*17:52*
+
+The menu offers to update or reinstall all three selected packages. The button below the list still applies to all 38 packages.
+
+![OS Updates counts selected packages in German](2026-12-30/175234-os-updates-counts-selected-packages-in-german.png)
+
 ### Why an Agent Screen stopped
 
 *17:43*

@@ -19529,6 +19529,9 @@ Sélectionnez un élément ci-dessus pour voir son fichier, son épingle, sa que
 Select an item to read it whole.
 Sélectionnez un élément pour le lire en entier.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Sélectionnez une mise à jour pour voir les versions, les changements et les paquets requis.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Sélectionnez une mise à jour pour en savoir plus : ses versions, pourquoi elle est sortie, ce qui a changé.
 

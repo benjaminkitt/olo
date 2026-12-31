@@ -19529,6 +19529,9 @@ Wählen Sie oben ein Objekt, um Datei, Pin, Frage, Job oder Text hier zu sehen.
 Select an item to read it whole.
 Wählen Sie einen Eintrag, um ihn ganz zu lesen.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Wählen Sie ein Update, um die Versionen, Änderungen und benötigten Pakete zu sehen.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Wählen Sie eine Aktualisierung, um darüber zu lesen: ihre Versionen, warum sie erschien, was sich geändert hat.
 

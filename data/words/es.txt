@@ -19529,6 +19529,9 @@ Selecciona un elemento arriba para previsualizar aquí su archivo, pin, pregunta
 Select an item to read it whole.
 Selecciona un elemento para leerlo entero.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Selecciona una actualización para ver las versiones, los cambios y los paquetes necesarios.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Selecciona una actualización para leer sobre ella: sus versiones, por qué salió, qué cambió.
 

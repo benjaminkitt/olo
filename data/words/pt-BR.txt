@@ -19529,6 +19529,9 @@ Selecione um item acima para ver aqui o arquivo, pin, pergunta, job ou texto.
 Select an item to read it whole.
 Selecione um item para lê-lo inteiro.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Selecione uma atualização para ver as versões, as alterações e os pacotes necessários.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Selecione uma atualização para ver as versões, o motivo e o que mudou.
 
