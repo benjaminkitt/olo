@@ -2752,10 +2752,21 @@ impl Doc {
                 _ => None,
             };
             if let Some(command) = command {
-                self.run(command, cx);
+                if !e.is_held || key == "escape" {
+                    self.run(command, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
+        }
+        // Holding a menu shortcut should not switch modes on each repeat.
+        // Look up the command so a reassigned key behaves the same way.
+        if e.is_held
+            && (!plain || olo_protocol::shortcuts::assignable_alone(cx.physical_keycode().unwrap_or_else(|| olo_kit::keys::evdev(key))))
+            && matches!(olo_kit::menu::shortcut_command(cx, &e.keystroke).as_deref(), Some("fullscreen" | "presentation"))
+        {
+            cx.stop_propagation();
+            return;
         }
         match &self.content {
             // An arrow scrolls what's shown where it's larger than the
@@ -6206,6 +6217,51 @@ mod key_tests {
         window.close();
         let holds = holding.iter().fold((0, 0), |(b, a), (nb, na)| (b + nb, a + na));
         assert_eq!(holds, (1, 0), "b.pdf's failed write, then a.pdf's, said after c.pdf is shown");
+    }
+
+    #[test]
+    fn holding_a_viewer_key_toggles_once_but_still_turns_pages() {
+        if olo_kit::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        olo_kit::keys::use_command_profile(APP_ID);
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-key-repeat-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 3);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let hold = |stroke: &'static str| {
+            for is_held in [false, true] {
+                let event = KeyDownEvent { keystroke: olo_kit::Keystroke::parse(stroke).unwrap(), is_held };
+                ask(&window, Box::new(move |cx| cx.headless_key_event(event)));
+                olo_kit::lint::settle(&window);
+            }
+            ask(&window, Box::new(move |cx| cx.headless_key_event(olo_kit::KeyUpEvent { keystroke: olo_kit::Keystroke::parse(stroke).unwrap() })));
+        };
+        let size_now = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::drawn(&window, |cx| cx.viewport_size())
+        };
+        let normal = size(px(800.), px(560.));
+        window.update(move |_, cx| cx.resize_window(normal));
+        assert_eq!(size_now(), normal);
+        for enter in ["p", "ctrl-shift-p"] {
+            hold(enter);
+            assert_eq!(size_now(), size(px(420.), px(560.)), "{enter}");
+            hold("right");
+            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Page" && !n.offscreen && n.name.as_deref() == Some("Page 3")));
+            hold("left");
+            press(&window, enter);
+            assert_eq!(size_now(), normal, "{enter}");
+        }
+        // This display does not acknowledge Full Screen. The menu
+        // still shows whether Viewer has requested it.
+        let choice = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("fullscreen")).unwrap().label.to_string()).unwrap());
+        let enter = choice();
+        hold("f");
+        assert_ne!(choice(), enter);
+        window.close();
     }
 
     #[test]
