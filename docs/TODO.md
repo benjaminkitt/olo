@@ -26,45 +26,17 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Tracker history while a job runs.** A second Undo can take
-  the previous step before the first move finishes. Empty Trash can
-  also put a file out of reach until Stop returns it. Check a stopped
-  job that had already staged more than eight items, including a
-  return under a numbered name.
-- **A folder and its child can both change drives.** Rename a file,
-  move its folder to a second drive, then move the file back by
-  itself. Undoing both moves returns the file to the right place,
-  but Tracker can then refuse to undo the rename.
-- **Selection after a delayed Undo in a Rex folder.** If a file at
-  the original name blocks Undo, freeing that name lets the move
-  finish. The new listing can lose the selection and preview.
-- **Missing information in Tracker.** Without a creation time the
-  preview can show an empty Created row. Get Info also keeps
-  “info” in English in its title when the window is translated.
-- **Terminal titles and colors.** Repeating an unchanged title
-  still makes Terminal redraw the pane. A dark background set by
-  the running program can also leave the active tab’s name and
-  Close button hard to see.
-- **An expired retry can hide a Rex refusal.** When a retry is
-  still in the local queue at its deadline, the service can lose
-  the first reply and fail to recover the next tab.
-- **Kache’s restart hint and Doctor’s advice.** Save can show two
-  reminders to restart Kache. Doctor still points to a setting
-  named “Idle target folders” that moved to the Store tab.
-- **Unfinished renames on Rex hosts.** A name collision throws away
-  the attempted name and shows an English explanation in a German
-  window. A delayed warning sent a half-typed name without Return.
-  Restore an edit only when the same file, host and selection are
-  still current. A lost reply doesn’t establish whether the move ran.
-- **Edit Name can change a filename without typing.** Return or a
-  click elsewhere removed leading or trailing spaces. F2 on a name
-  containing a line break hit the single-line drawing assertion in
-  a debug build. Both failures affected folders and the desktop.
-- **Tracker Undo can act on a replacement.** In local and Rex folders,
-  Undo Rename moved another file that had taken the new name. On a
-  local drive, Undo Duplicate and Redo Move to Trash put replacement
-  files in the Trash. Keep edited originals, occupied destinations
-  and genuine replacements separate, including in a partial job.
+- **The clock in Tracker’s column preview.** At 420 points wide
+  in German, the end of the time can disappear from a file’s dates.
+  The accessibility label still gives the whole date and time.
+  In file windows, dates before 1970 can also appear as the start
+  of 1970. Preserve the actual time, including fractional seconds
+  before the Unix epoch.
+- **Custom Terminal tabs under Night Light.** When a program sets
+  a dark blue background, the corrected tab passes the contrast
+  check in the window. The default display filter can still leave
+  the title and Close mark dim. Keep readable custom colors intact.
+
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -18165,8 +18137,12 @@ spaces when another filter changes. Four tests, each failing on main
      slow even though my desktop display itself uses intel and cpu is
      fine. root cause and fix"). app_server spent 200 to 700 ms in
      `look (whole)` even though each timed part finished quickly.
-     Time both paths that can submit a DRM frame, `queue_frame`
-     and `frame_submitted`, alongside the input thread. Running
+     Both DRM calls that can submit a frame now have their own
+     timings (`0775e966b`). In a Fedora guest with a software
+     renderer, two repaints recorded nine calls each to
+     `queue_frame` and `frame_submitted`. Earlier results omitted
+     both. These are counts from the guest. The physical stall
+     remains unexplained. Running
      the NVIDIA card at 100% for 90 seconds by itself did not
      reproduce the stall.
      The optional input thread used to replay the whole pointer
@@ -21820,7 +21796,8 @@ spaces when another filter changes. Four tests, each failing on main
     for an unfinished numbered choice to finish drawing. Leave the
     question to the person if the selection or the answer list
     changes, or if the pane accepts input from a person. Connecting
-    or reading leaves the timer alone.
+    or reading leaves the timer alone. A change to a wrapped last
+    answer also stops the countdown (`2d92dffbd`).
   - Should an edit showing only a filename or a trust prompt
     with no folder path count down? Both do today.
   - The agents service also needs the input signal described in
@@ -21993,13 +21970,16 @@ spaces when another filter changes. Four tests, each failing on main
 - **Agents service follow-ups from the Update 11 reviews.**
   - **Rex launch receipts.** A command too large for Rex never
     enters its send queue. That refusal no longer blocks recovery
-    of the next launch (`8708b4541`). When both replies were lost in the
-    private check, the service recovered one start from the creating
+    of the next launch (`8708b4541`). If a retry expires before
+    it leaves the local queue, the original refusal still counts
+    (`2d92dffbd`). When both replies were lost in the private
+    check, the service recovered one start from the creating
     client’s ID, the new window and the matching session revision.
     A disconnect, missing ownership evidence or overlapping starts
     can still leave a tab unclaimed. Ask Rex for a way to look up
-    the result by the original request ID. A matching title cannot
-    identify that request.
+    the result by the original creation key. The two attempts
+    have separate request IDs. A matching title cannot identify
+    that start.
   - **Approval arrows.** A visible reversal stops approval. Decide
     whether to wait for each move to appear when a program redraws
     only once for several arrows. That program can hide a backward
@@ -22022,7 +22002,9 @@ spaces when another filter changes. Four tests, each failing on main
   checks the visible draft again before Return (`710fd4c39`).
   During a partial redraw, new and cached status replies keep
   the same confirmed draft while the key hints remain visible.
-  Compare those cases with a real report after removing private text.
+  A quoted prompt inside a draft no longer hides the offer above
+  it (`2d92dffbd`). Compare these cases with a real report after
+  removing private text.
 
 - **Rex server limits in Host settings.** The described Apply and
   Put Back problems have fixes (`7e8e71d46`, `10f7c586c`,
@@ -22491,11 +22473,13 @@ spaces when another filter changes. Four tests, each failing on main
      In a private DRM guest, app_server reported an unusable EGL
      renderer at startup and exited with status 1 without panicking.
      In a test with two simulated display controllers, removing
-     one left their shared renderer available. Check an adapter
-     that borrows the primary GPU if that GPU leaves. Try a wake, a
-     pending screenshot and input on a remaining display.
-     (f) Prepare the driver report for Ben to send. A low-priority
-     queue can wait for seconds even when the firmware is working.
+     one left their shared renderer available. When a simulated
+     primary GPU disappeared, a USB display’s pending screenshot
+     ended and another display still accepted input. Check wake
+     and removal with physical adapters too.
+     (f) The [Intel xe report](reports/xe-queue-timeouts.md) is
+     ready for Ben to review. It covers the November 20 resets and
+     the separate queue delay measurement. Nothing has been sent.
      (g) If another program's low-priority queue can still cause a
      reset, review a kernel patch with Astra at maximum effort, as
      Ben requested.
@@ -22686,13 +22670,10 @@ spaces when another filter changes. Four tests, each failing on main
     real bursts; and Doctor and Preferences saying which of the two a
     session has, and a kernel too old for any (TUNING.md has the
     list).
-    Left besides: a shell's output that changes
-    nothing to see (a title alone) still wakes its window's threads
-    (0.1% of a processor for a spinner: small); programs on other
-    desktops (agent screens, test sessions) wake for writes in the
-    runtime folder's `olo-state` while their own file there isn't
-    yet (a watch of a path that isn't follows its folder: 56 wake-ups
-    a second each during the storm, none at rest);
+    Repeated shell titles and update reports on other desktops
+    have separate checks below. Atomic saves can still wake the
+    shared watch thread. It filters unrelated filenames before it
+    tells the window.
   - from the looks: a "Check for Updates" button in the box's "not
     checked yet" state; Olo Doctor's cards with nothing to press
     start their label where a mark would be (a gap at their left)
@@ -31831,6 +31812,32 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Tracker renames and Undo (`db997425b`).**~~ A refused rename
+  leaves the attempted name selected. Leaving Edit Name alone keeps
+  spaces and line breaks. Undo and Redo check which file is there,
+  keep earlier steps while a job runs and follow a move between
+  drives. Private checks included a replacement with the same name,
+  a partially emptied Trash and two nested moves between drives.
+  All 46 Rex cases passed. Get Info uses the desktop language and
+  marks a missing date with a dash.
+- ~~**Rex replies and questions (`2d92dffbd`).**~~ A retry that
+  expires in the local queue keeps the first refusal. A quoted
+  prompt no longer hides a feedback question. Changing the last
+  line of a wrapped answer stops Auto Approve.
+- ~~**Terminal tabs (`998e6a33f`, `470d231f3`).**~~ The window title
+  follows the active tab even when neither shell prints anything.
+  Repeating a title 108 times no longer redraws the pane. Custom
+  backgrounds get a legible title and Close mark. The display
+  filter still needs the separate check above.
+- ~~**Update reports and Kache settings (`1fb441f4e`,
+  `a30eec751`).**~~ About and Armada follow the update report for
+  their installation. Doctor points to Clean when idle on Kache’s
+  Store tab. Saving the settings shows one restart reminder.
+- ~~**Display diagnostics (`0775e966b`, `5eb21a22f`).**~~ Both
+  ways of submitting a DRM frame now have timings in the compositor.
+  The private Fedora checks passed all six pixel comparisons.
+  The hardware stall still needs a trace on the affected computer.
 
 - ~~**Copy, extraction and Rex file details for Tracker Undo
   (`75c4c9784`, `bebcd7e1b`).**~~ Files and Archive can now tell
