@@ -4076,13 +4076,13 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
             let key = approval_pane(&hub, reason, ctrl.clone());
             let block = hub.state.lock().unwrap().blocks[&key].clone();
             hub.inner.agent_look(&key);
-            let (owner, screen) = {
+            let (owner, screen, epoch) = {
                 let mut pane = block.lock().unwrap();
                 pane.watch.pending.as_mut().unwrap().due = Instant::now();
-                (pane.frame.owner, pane.agent_screen().1)
+                (pane.frame.owner, pane.agent_screen().1, pane.input_epoch)
             };
             let task = async {
-                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None);
+                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None, epoch);
                 let server = async {
                     let (request, answer) = wire.recv().await.unwrap();
                     assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
@@ -4138,12 +4138,12 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             pane.terminal.vt_write(question.as_bytes());
         }
         hub.inner.agent_look(&key);
-        let (owner, pid) = {
+        let (owner, pid, epoch) = {
             let mut pane = block.lock().unwrap();
             let pending = pane.watch.pending.as_mut().expect("the question 35 rows above the footer");
             assert_eq!(pending.question, "Do you want to proceed?");
             pending.due = Instant::now();
-            (pane.frame.owner, pane.agent_pid())
+            (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
         };
         let screen = block.lock().unwrap().agent_screen().1;
         let server = async {
@@ -4154,7 +4154,7 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             answer.send(json!({})).unwrap();
         };
         tokio::time::timeout(Duration::from_secs(3), async {
-            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server)
+            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server)
         }).await.expect("the question at the end of the countdown was never answered");
         HELP.lock().unwrap().remove(&key);
     });
@@ -4178,7 +4178,7 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
         let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
         let mut outcomes = Vec::new();
         for next in [draft, chooser, field("my new draft"), format!("Which project?\r\n{}", field("")), field(""), field(&says)] {
-            let (owner, pid) = {
+            let (owner, pid, epoch) = {
                 let mut pane = block.lock().unwrap();
                 pane.process = Some(demo_process("claude"));
                 pane.terminal.resize(90, 40, 8, 16).unwrap();
@@ -4186,7 +4186,7 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
                 let past = Instant::now() - going().quiet - Duration::from_secs(1);
                 pane.watch = crate::agent::Watch::new(past);
                 pane.watch.looked(Some(Agent::Claude), &field(""), &help, auto_approve_after(), past);
-                (pane.frame.owner, pane.agent_pid())
+                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
             };
             let server = async {
                 let (request, answer) = wire.recv().await.unwrap();
@@ -4194,7 +4194,9 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
                 block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{next}").as_bytes());
                 answer.send(json!({})).unwrap();
             };
-            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server) }).await.expect("the idle prompt never got its message");
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server) })
+                .await
+                .expect("the idle prompt never got its message");
             let sent = tokio::time::timeout(Duration::from_millis(400), wire.recv()).await;
             if let Ok(Some((request, answer))) = sent {
                 assert_eq!(request["payload"]["args"]["data"], "\r");

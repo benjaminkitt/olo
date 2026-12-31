@@ -3561,6 +3561,11 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
     let dialog_add_dir_header = dialog_lower.contains("adding a new directory") && (dialog_lower.contains("yes, add") || dialog_lower.contains("is this a directory you created or one you trust"));
     let dialog_codex_access = dialog_lower.contains("folder access") && dialog_lower.contains("trust this folder");
     let dialog_codex_trust = (dialog_lower.contains("do you trust the contents of this directory") && dialog_lower.contains("yes, continue")) || dialog_codex_access;
+    // A later Codex prompt owns Return, even when the transcript still
+    // shows the folder and both answers from a trust dialog.
+    if dialog_codex_trust && codex_dialog_ended(&lines[last_choice_idx + 1..]) {
+        return None;
+    }
     let asked = dialog_add_dir_header
         || dialog_codex_trust
         || dialog_lower.contains("is this a project you created or one you trust")
@@ -3868,9 +3873,15 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // (a code review's 29: "constrain footer candidates to the actual
     // menu").
     let last_answer = answers.last().map_or(0, |a| a.0);
-    // A command can itself print a prompt. Keep all the command text
-    // and the checks for nested choices above the last answer.
-    if agent == Agent::Codex && codex_dialog_ended(&rest[last_answer + 1..]) {
+    // A command can quote a prompt above the answers. Check only below
+    // them. For Antigravity, require a complete chat box holding a draft.
+    let below = &rest[last_answer + 1..];
+    let in_history = match agent {
+        Agent::Codex => codex_dialog_ended(below),
+        Agent::Claude => claude_field_row(below).is_some_and(|i| !boxed_choice(below[i])),
+        Agent::Antigravity => agy_input_box(below).is_some_and(|(top, bottom, chat)| chat && !agy_chat_text(&below[top + 1..bottom]).is_some_and(|text| text.is_empty() || agy_mode_hint(text))),
+    };
+    if in_history {
         return None;
     }
     // (No further in than the answers' own column: a row of a last answer's
@@ -7834,15 +7845,18 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         let lock = include_str!("../tests/fixtures/codex-0.174.0-open-elsewhere.txt");
         let review = include_str!("../tests/fixtures/codex-0.174.0-hooks-review.txt");
         let page = include_str!("../tests/fixtures/codex-0.174.0-hooks-review-page.txt");
+        let access = include_str!("../tests/fixtures/codex-0.174.0-folder-access.txt").trim_end();
         let command = "  Would you like to run the following command?\n\n  $ make pears\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
         let work = "◦ Working (42s • esc to interrupt)";
         let field = "──────────────────\n› Ask Codex to do anything\n──────────────────\n  GPT-5.5 default · ~/orchard";
         let mut mistaken = Vec::new();
-        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command)] {
+        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command), ("folder", access)] {
             for (place, below, state) in [("work", work, State::Working), ("field", field, State::Idle), ("unruled", "› ", State::Idle)] {
                 let screen = format!("• The manual shows this example.\n{quote}\n{below}");
                 if codex_open_elsewhere(&screen).is_some()
                     || codex_hooks_review(&screen).is_some()
+                    || parse_folder_trust_for(Agent::Codex, &screen).is_some()
+                    || approvable_for(Agent::Codex, &screen).is_some()
                     || parse_approval(Agent::Codex, &screen).is_some()
                     || has_approval_fragment(Agent::Codex, &screen)
                     || parse_question(Agent::Codex, &screen).is_some()
@@ -7854,8 +7868,30 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             }
         }
         assert!(mistaken.is_empty(), "quoted Codex dialogs read as live: {mistaken:?}");
+        let draft = format!("{access}\n› Keep my edits\n  GPT-5.5 default · ~/orchard");
+        assert_eq!(field_text(Agent::Codex, &draft).as_deref(), Some("Keep my edits"));
+        assert!(!field_empty(Agent::Codex, &draft));
+        assert!(approvable_for(Agent::Codex, &draft).is_none());
+        let current = format!("{field}\n{access}");
+        assert_eq!(approvable_for(Agent::Codex, &current).map(|ask| ask.down), Some(0));
         let live = format!("{work}\n{command}");
         assert_eq!(parse_approval(Agent::Codex, &live).unwrap().command.as_deref(), Some("make pears"));
+    }
+
+    #[test]
+    fn a_complete_draft_below_a_tool_menu_owns_return() {
+        let claude = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel";
+        let agy = agy_asking();
+        for (agent, menu, mark) in [(Agent::Claude, claude, '❯'), (Agent::Antigravity, agy.trim_end(), '>')] {
+            let field = format!("{AGY_RULE}\n{mark} Keep my edits\n{AGY_RULE}\n  ? for shortcuts");
+            let draft = format!("{menu}\n{field}");
+            assert!(field_span(agent, &draft).is_some());
+            assert!(!field_empty(agent, &draft));
+            assert!(parse_approval(agent, &draft).is_none(), "{draft}");
+            assert!(approvable_for(agent, &draft).is_none(), "{draft}");
+            let current = format!("{field}\n{menu}");
+            assert_eq!(approvable_for(agent, &current).map(|ask| ask.down), Some(0), "{current}");
+        }
     }
 
     /// Antigravity at its prompt under its notice of auto mode ("esc to dismiss") asks

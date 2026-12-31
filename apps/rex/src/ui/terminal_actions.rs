@@ -441,7 +441,9 @@ impl OrderedCommand {
         let weak = Arc::downgrade(hub);
         // A physical key counts as soon as the writer accepts it. A queued
         // paste can still lose its target or change modes before dispatch.
-        let queued = hub.queue_terminal_action(&key, &control, key_press && permit.is_none(), async move {
+        let typed = key_press && permit.is_none();
+        let user_paste = matches!(self, Self::Paste { programmatic: false, .. });
+        let command = async move {
             let Some(hub) = weak.upgrade() else { return };
             if tx.is_closed() {
                 return;
@@ -502,7 +504,8 @@ impl OrderedCommand {
                 }
                 Ok(answer.payload)
             }));
-        });
+        };
+        let queued = if user_paste { hub.queue_user_paste(&key, &control, owner, command) } else { hub.queue_terminal_action(&key, &control, typed, command) };
         if !queued {
             return ProviderRun::refused("The terminal is not ready for input.");
         }
@@ -913,12 +916,30 @@ mod tests {
         assert!(counting(), "the writer discarded the paste without sending any text");
         assert!(hub.help(&key).theirs.is_none());
 
-        paste("current");
+        // Hold Auto Approve's last read while a paste enters the same
+        // FIFO. A rejected paste must let it read again at the same
+        // deadline. A valid one takes the question before Return.
+        let due = Instant::now();
+        block.lock().unwrap().watch.pending.as_mut().unwrap().due = due;
+        hub.set_help(&key, |h| h.auto_approve = true);
+        for rejected in [true, false] {
+            let (request, reply) = hub.rt.block_on(async { tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap() });
+            assert_eq!(request["method"], "com.superlogical.terminal.format");
+            let screen = block.lock().unwrap().terminal.active_bottom_text(u16::MAX, |_| true);
+            paste(if rejected { "stale" } else { "current" });
+            if rejected {
+                block.lock().unwrap().terminal.vt_write(b"\x1b[?2004h");
+            }
+            assert!(counting());
+            assert_eq!(block.lock().unwrap().watch.pending.as_ref().unwrap().due, due);
+            reply.send(json!({"content":screen})).unwrap();
+        }
         hub.rt.block_on(async {
             let (request, reply) = tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
             assert_eq!(request["method"], "com.superlogical.terminal.write");
-            assert_eq!(request["payload"]["args"]["data"], "current");
-            reply.send(json!({"bytes_written":7})).unwrap();
+            let data = "\x1b[200~current\x1b[201~";
+            assert_eq!(request["payload"]["args"]["data"], data);
+            reply.send(json!({"bytes_written":data.len()})).unwrap();
         });
         assert!(!counting());
         assert!(hub.help(&key).theirs.is_some());

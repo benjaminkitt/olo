@@ -8627,6 +8627,25 @@ impl RexHub {
         self.writer_for_key(key, Some(control)).is_some_and(|tx| self.queue_input(key, tx, HostInputOp::Otalk(Box::pin(command)), typed))
     }
 
+    /// Give a pending user paste priority over Return. Only the writer
+    /// knows whether the paste still belongs to this pane at dispatch.
+    pub(crate) fn queue_user_paste(&self, key: &BlockKey, control: &ControlClient, owner: u64, paste: impl Future<Output = ()> + Send + 'static) -> bool {
+        let Some(tx) = self.writer_for_key(key, Some(control)) else { return false };
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(block) = st.blocks.get(key) else { return false };
+        let mut g = block.lock().unwrap_or_else(|e| e.into_inner());
+        if !g.input_ready
+            || !g.data_connected
+            || g.frame.owner != owner
+            || !st.hosts.get(&key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|q| q.same_channel(&tx))
+            || tx.send(HostInputOp::Otalk(Box::pin(paste))).is_err()
+        {
+            return false;
+        }
+        g.input_epoch = g.input_epoch.wrapping_add(1);
+        true
+    }
+
     pub(crate) fn queue_otalk(&self, key: &BlockKey, control: &ControlClient, paste: impl Future<Output = ()> + Send + 'static) -> bool {
         self.writer_for_key(key, Some(control)).is_some_and(|tx| tx.send(HostInputOp::Otalk(Box::pin(paste))).is_ok())
     }
@@ -11771,6 +11790,7 @@ impl RexHubInner {
     /// Read the question at the front of the same queue that delivers
     /// clicks and keys. Until then a click can still stop the countdown.
     fn agent_due(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, owner: u64, pid: Option<u32>) {
+        let epoch = br.lock().unwrap_or_else(|e| e.into_inner()).input_epoch;
         let (ctrl, tx) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(host) = st.hosts.get(&bk.host_key) else { return };
@@ -11780,7 +11800,7 @@ impl RexHubInner {
         let (inner, bk, br) = (Arc::downgrade(self), bk.clone(), br.clone());
         let _ = tx.send(HostInputOp::Otalk(Box::pin(async move {
             if let Some(inner) = inner.upgrade() {
-                inner.agent_send(&bk, &br, &ctrl, owner, pid).await;
+                inner.agent_send(&bk, &br, &ctrl, owner, pid, epoch).await;
             }
         })));
     }
@@ -11790,7 +11810,7 @@ impl RexHubInner {
         st.blocks.get(bk).is_some_and(|live| Arc::ptr_eq(live, br)) && st.hosts.get(&bk.host_key).and_then(|h| h.control.as_ref()).is_some_and(|live| live.same_connection(ctrl))
     }
 
-    async fn agent_send(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient, owner: u64, pid: Option<u32>) {
+    async fn agent_send(self: &Arc<Self>, bk: &BlockKey, br: &Arc<Mutex<BlockRuntime>>, ctrl: &ControlClient, owner: u64, pid: Option<u32>, epoch: u64) {
         if !self.same_input_target(bk, br, ctrl) {
             return;
         }
@@ -11801,13 +11821,13 @@ impl RexHubInner {
             if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
                 return;
             }
-            g.watch.pending.as_ref().filter(|p| !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| (p.clone(), g.input_epoch, g.watch.agent, g.terminal.size()))
+            g.watch.pending.as_ref().filter(|p| g.input_epoch == epoch && !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| (p.clone(), g.watch.agent, g.terminal.size()))
         };
-        let check = if let Some((pending, epoch, agent, size)) = due {
+        let check = if let Some((pending, agent, size)) = due {
             let read = ctrl.terminal_screen_tail(&bk.session_id, &bk.block_id, size.1);
             let screen = tokio::time::timeout(Duration::from_secs(2), read).await.ok().and_then(Result::ok);
             let ask = screen.and_then(|s| olo_agent_screen::approvable_for(agent?, &s.payload));
-            Some((pending, epoch, agent, size, ask))
+            Some((pending, agent, size, ask))
         } else {
             None
         };
@@ -11821,13 +11841,21 @@ impl RexHubInner {
                 return;
             }
             let mut help = help_of(bk);
+            if g.input_epoch != epoch {
+                // A paste can lose its target before dispatch. Check again
+                // behind the input, keeping the original countdown deadline.
+                drop(g);
+                drop(st);
+                self.agent_schedule(bk, br, &help);
+                return;
+            }
             let Some(agent) = g.watch.agent else { return };
             let question = g.watch.pending.as_ref().map(|p| p.key);
             // A timer which was only for Keep It Going cannot answer a
             // question that came due while it waited for the lock.
             help.auto_approve &= check.is_some();
-            let (due, screen) = if let Some((pending, epoch, started, size, remote)) = check {
-                if !help.auto_approve || g.input_epoch != epoch || started != Some(agent) || g.watch.pending.as_ref() != Some(&pending) {
+            let (due, screen) = if let Some((pending, started, size, remote)) = check {
+                if !help.auto_approve || started != Some(agent) || g.watch.pending.as_ref() != Some(&pending) {
                     return;
                 }
                 let (here, screen) = g.agent_screen();
