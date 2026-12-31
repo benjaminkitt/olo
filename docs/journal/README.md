@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### A wrapped path in a narrow Rex pane
+
+*03:26*
+
+The proposed path wraps in the middle of a folder name. Rex shows 17 seconds left to stop Auto Approve.
+
+![A wrapped path in a narrow Rex pane](2026-12-31/032640-a-long-filename-in-a-narrow-rex-pane.png)
+
+### The timer keeps counting
+
+*03:26*
+
+The wider pane shows the same path with a different line break. Ten seconds remain.
+
+![The timer keeps counting](2026-12-31/032640-the-timer-keeps-counting.png)
+
+### A new folder gets its own countdown
+
+*03:26*
+
+The filename stayed the same, but the proposed edit moved to another folder. Rex starts a fresh 18 seconds.
+
+![A new folder gets its own countdown](2026-12-31/032640-a-new-folder-gets-its-own-countdown.png)
+
+### The group keeps its conversation
+
+*03:26*
+
+The phone reused a message ID after reconnecting. The original group still shows Maya’s text, and Sam’s new message stays unread in a separate conversation.
+
+![The group keeps its conversation](2026-12-31/032639-the-group-keeps-its-conversation.png)
+
+### A separate private reply
+
+*03:26*
+
+Opening Sam’s message marks it as read and opens a reply field for Sam alone.
+
+![A separate private reply](2026-12-31/032639-a-separate-private-reply.png)
+
 ### Stop in a narrow pane
 
 *02:39*
