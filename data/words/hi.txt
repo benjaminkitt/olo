@@ -49049,3 +49049,85 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 नेटवर्क कनेक्शन न होने के कारण RPM Fusion के रिपॉज़िटरी तक नहीं पहुँचा जा सका।
+
+Markdown document
+Markdown दस्तावेज़
+
+OpenDocument presentation
+OpenDocument प्रस्तुति
+
+{} source
+{} स्रोत कोड
+
+{} (start shown)
+{} (शुरुआत दिखाई गई है)
+
+PowerPoint presentation
+PowerPoint प्रस्तुति
+
+OpenDocument spreadsheet
+OpenDocument स्प्रेडशीट
+
+Excel spreadsheet
+Excel स्प्रेडशीट
+
+{n} pages
+one: {n} पृष्ठ
+other: {n} पृष्ठ
+
+{n} slides
+one: {n} स्लाइड
+other: {n} स्लाइडें
+
+{n} sheets
+one: {n} शीट
+other: {n} शीटें
+
+{n} glyphs
+one: {n} ग्लिफ़
+other: {n} ग्लिफ़
+
+{} audio
+{} ऑडियो
+
+MPEG-4 file
+MPEG-4 फ़ाइल
+
+Matroska file
+Matroska फ़ाइल
+
+{} video, {} × {}
+{} वीडियो, {} × {}
+
+Archive (no preview for this format)
+संग्रह (इस प्रारूप का पूर्वावलोकन उपलब्ध नहीं है)
+
+{}, protected by a password
+{}, पासवर्ड से सुरक्षित
+
+{} unpacked
+निकालने के बाद {}
+
+{} archive
+{} संग्रह
+
+Disc image
+डिस्क इमेज
+
+Compressed file
+संपीड़ित फ़ाइल
+
+mastered to {} cd/m²
+{} cd/m² पर मास्टर किया गया
+
+Album cover
+एल्बम का कवर
+
+This archive can’t be read ({}).
+यह संग्रह पढ़ा नहीं जा सकता ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab नाम पूरा करता है। ↑↓ से चुनें।
+
+Enter a host name after “rex://”.
+“rex://” के बाद होस्ट का नाम डालें।

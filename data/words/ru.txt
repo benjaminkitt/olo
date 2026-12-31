@@ -49989,3 +49989,93 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 Репозиторий RPM Fusion недоступен из-за отсутствия подключения к сети.
+
+Markdown document
+Документ Markdown
+
+OpenDocument presentation
+Презентация OpenDocument
+
+{} source
+Исходный код на {}
+
+{} (start shown)
+{} (показано начало)
+
+PowerPoint presentation
+Презентация PowerPoint
+
+OpenDocument spreadsheet
+Таблица OpenDocument
+
+Excel spreadsheet
+Таблица Excel
+
+{n} pages
+one: {n} страница
+few: {n} страницы
+many: {n} страниц
+other: {n} страницы
+
+{n} slides
+one: {n} слайд
+few: {n} слайда
+many: {n} слайдов
+other: {n} слайда
+
+{n} sheets
+one: {n} лист
+few: {n} листа
+many: {n} листов
+other: {n} листа
+
+{n} glyphs
+one: {n} глиф
+few: {n} глифа
+many: {n} глифов
+other: {n} глифа
+
+{} audio
+Аудио {}
+
+MPEG-4 file
+Файл MPEG-4
+
+Matroska file
+Файл Matroska
+
+{} video, {} × {}
+Видео {}, {} × {}
+
+Archive (no preview for this format)
+Архив (для этого формата нет предпросмотра)
+
+{}, protected by a password
+{} (защита паролем)
+
+{} unpacked
+{} после распаковки
+
+{} archive
+Архив {}
+
+Disc image
+Образ диска
+
+Compressed file
+Сжатый файл
+
+mastered to {} cd/m²
+мастеринг при {} кд/м²
+
+Album cover
+Обложка альбома
+
+This archive can’t be read ({}).
+Не удалось прочитать архив ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab дополняет имя. Выберите его клавишами ↑↓.
+
+Enter a host name after “rex://”.
+Введите имя хоста после «rex://».

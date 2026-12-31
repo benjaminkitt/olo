@@ -49049,3 +49049,85 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 De pakketbron van RPM Fusion is zonder netwerkverbinding niet bereikbaar.
+
+Markdown document
+Markdown-document
+
+OpenDocument presentation
+OpenDocument-presentatie
+
+{} source
+{}-broncode
+
+{} (start shown)
+{} (alleen het begin)
+
+PowerPoint presentation
+PowerPoint-presentatie
+
+OpenDocument spreadsheet
+OpenDocument-spreadsheet
+
+Excel spreadsheet
+Excel-spreadsheet
+
+{n} pages
+one: {n} pagina
+other: {n} pagina’s
+
+{n} slides
+one: {n} dia
+other: {n} dia’s
+
+{n} sheets
+one: {n} werkblad
+other: {n} werkbladen
+
+{n} glyphs
+one: {n} glief
+other: {n} gliefen
+
+{} audio
+{}-audio
+
+MPEG-4 file
+MPEG-4-bestand
+
+Matroska file
+Matroska-bestand
+
+{} video, {} × {}
+{}-video, {} × {}
+
+Archive (no preview for this format)
+Archief (geen voorvertoning voor dit type)
+
+{}, protected by a password
+{}, beveiligd met een wachtwoord
+
+{} unpacked
+{} uitgepakt
+
+{} archive
+{}-archief
+
+Disc image
+Schijfkopie
+
+Compressed file
+Gecomprimeerd bestand
+
+mastered to {} cd/m²
+gemasterd op {} cd/m²
+
+Album cover
+Albumhoes
+
+This archive can’t be read ({}).
+Dit archief kan niet worden gelezen ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab vult de naam aan. Kies met ↑↓.
+
+Enter a host name after “rex://”.
+Voer na ‘rex://’ een hostnaam in.

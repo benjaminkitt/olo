@@ -16191,3 +16191,29 @@ Couldn’t restart {}. {}
 Couldn’t start {}. {}
 {} failed to start. Run “{}” to see why.
 RPM Fusion’s repository couldn’t be reached: no network.
+Markdown document
+OpenDocument presentation
+{} source
+{} (start shown)
+PowerPoint presentation
+OpenDocument spreadsheet
+Excel spreadsheet
+{n} pages
+{n} slides
+{n} sheets
+{n} glyphs
+{} audio
+MPEG-4 file
+Matroska file
+{} video, {} × {}
+Archive (no preview for this format)
+{}, protected by a password
+{} unpacked
+{} archive
+Disc image
+Compressed file
+mastered to {} cd/m²
+Album cover
+This archive can’t be read ({}).
+Tab completes a name. ↑↓ choose one.
+Enter a host name after “rex://”.

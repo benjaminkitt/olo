@@ -48579,3 +48579,81 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 未連上網路，無法存取 RPM Fusion 軟體庫。
+
+Markdown document
+Markdown 文件
+
+OpenDocument presentation
+OpenDocument 簡報
+
+{} source
+{} 原始碼
+
+{} (start shown)
+{}（僅顯示開頭）
+
+PowerPoint presentation
+PowerPoint 簡報
+
+OpenDocument spreadsheet
+OpenDocument 試算表
+
+Excel spreadsheet
+Excel 試算表
+
+{n} pages
+other: {n} 頁
+
+{n} slides
+other: {n} 張投影片
+
+{n} sheets
+other: {n} 張工作表
+
+{n} glyphs
+other: {n} 個字形
+
+{} audio
+{} 音訊
+
+MPEG-4 file
+MPEG-4 檔案
+
+Matroska file
+Matroska 檔案
+
+{} video, {} × {}
+{} 影片，{} × {}
+
+Archive (no preview for this format)
+壓縮檔（無法預覽此格式）
+
+{}, protected by a password
+{}，受密碼保護
+
+{} unpacked
+解壓縮後 {}
+
+{} archive
+{} 壓縮檔
+
+Disc image
+光碟映像檔
+
+Compressed file
+壓縮檔案
+
+mastered to {} cd/m²
+以 {} cd/m² 製作母帶
+
+Album cover
+專輯封面
+
+This archive can’t be read ({}).
+無法讀取此壓縮檔（{}）。
+
+Tab completes a name. ↑↓ choose one.
+按 Tab 補齊名稱，按 ↑↓ 選取。
+
+Enter a host name after “rex://”.
+在「rex://」後輸入主機名稱。

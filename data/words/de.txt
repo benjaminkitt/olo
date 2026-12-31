@@ -49049,3 +49049,85 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 Das Repository von RPM Fusion ist ohne Netzwerkverbindung nicht erreichbar.
+
+Markdown document
+Markdown-Dokument
+
+OpenDocument presentation
+OpenDocument-Präsentation
+
+{} source
+{}-Quelltext
+
+{} (start shown)
+{} (Anfang angezeigt)
+
+PowerPoint presentation
+PowerPoint-Präsentation
+
+OpenDocument spreadsheet
+OpenDocument-Tabelle
+
+Excel spreadsheet
+Excel-Tabelle
+
+{n} pages
+one: {n} Seite
+other: {n} Seiten
+
+{n} slides
+one: {n} Folie
+other: {n} Folien
+
+{n} sheets
+one: {n} Blatt
+other: {n} Blätter
+
+{n} glyphs
+one: {n} Glyphe
+other: {n} Glyphen
+
+{} audio
+{}-Audio
+
+MPEG-4 file
+MPEG-4-Datei
+
+Matroska file
+Matroska-Datei
+
+{} video, {} × {}
+{}-Video, {} × {}
+
+Archive (no preview for this format)
+Archiv (keine Vorschau für dieses Format)
+
+{}, protected by a password
+{}, passwortgeschützt
+
+{} unpacked
+{} entpackt
+
+{} archive
+{}-Archiv
+
+Disc image
+Datenträgerabbild
+
+Compressed file
+Komprimierte Datei
+
+mastered to {} cd/m²
+gemastert für {} cd/m²
+
+Album cover
+Albumcover
+
+This archive can’t be read ({}).
+Dieses Archiv kann nicht gelesen werden ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab ergänzt den Namen. Mit ↑↓ wählen Sie aus.
+
+Enter a host name after “rex://”.
+Geben Sie nach „rex://“ einen Hostnamen ein.

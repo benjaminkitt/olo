@@ -48579,3 +48579,81 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 未连接到网络，无法访问 RPM Fusion 软件仓库。
+
+Markdown document
+Markdown 文档
+
+OpenDocument presentation
+OpenDocument 演示文稿
+
+{} source
+{} 源代码
+
+{} (start shown)
+{}（仅显示开头）
+
+PowerPoint presentation
+PowerPoint 演示文稿
+
+OpenDocument spreadsheet
+OpenDocument 电子表格
+
+Excel spreadsheet
+Excel 电子表格
+
+{n} pages
+other: {n} 页
+
+{n} slides
+other: {n} 张幻灯片
+
+{n} sheets
+other: {n} 张工作表
+
+{n} glyphs
+other: {n} 个字形
+
+{} audio
+{} 音频
+
+MPEG-4 file
+MPEG-4 文件
+
+Matroska file
+Matroska 文件
+
+{} video, {} × {}
+{} 视频，{} × {}
+
+Archive (no preview for this format)
+压缩包（无法预览此格式）
+
+{}, protected by a password
+{}，受密码保护
+
+{} unpacked
+解压后 {}
+
+{} archive
+{} 压缩包
+
+Disc image
+光盘映像
+
+Compressed file
+压缩文件
+
+mastered to {} cd/m²
+按 {} cd/m² 制作母版
+
+Album cover
+专辑封面
+
+This archive can’t be read ({}).
+无法读取此压缩包（{}）。
+
+Tab completes a name. ↑↓ choose one.
+按 Tab 补全名称，按 ↑↓ 选择。
+
+Enter a host name after “rex://”.
+在“rex://”后输入主机名。

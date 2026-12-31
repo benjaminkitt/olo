@@ -48579,3 +48579,81 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 네트워크에 연결되어 있지 않아 RPM Fusion 저장소에 접근할 수 없습니다.
+
+Markdown document
+Markdown 문서
+
+OpenDocument presentation
+OpenDocument 프레젠테이션
+
+{} source
+{} 소스 코드
+
+{} (start shown)
+{}(앞부분만 표시)
+
+PowerPoint presentation
+PowerPoint 프레젠테이션
+
+OpenDocument spreadsheet
+OpenDocument 스프레드시트
+
+Excel spreadsheet
+Excel 스프레드시트
+
+{n} pages
+other: {n}페이지
+
+{n} slides
+other: 슬라이드 {n}개
+
+{n} sheets
+other: 시트 {n}개
+
+{n} glyphs
+other: 글리프 {n}개
+
+{} audio
+{} 오디오
+
+MPEG-4 file
+MPEG-4 파일
+
+Matroska file
+Matroska 파일
+
+{} video, {} × {}
+{} 비디오, {} × {}
+
+Archive (no preview for this format)
+압축 파일(이 형식은 미리 볼 수 없음)
+
+{}, protected by a password
+{}(암호로 보호됨)
+
+{} unpacked
+압축 해제 후 {}
+
+{} archive
+{} 압축 파일
+
+Disc image
+디스크 이미지
+
+Compressed file
+압축 파일
+
+mastered to {} cd/m²
+{} cd/m²로 마스터링됨
+
+Album cover
+앨범 표지
+
+This archive can’t be read ({}).
+이 압축 파일을 읽을 수 없습니다({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab으로 이름을 완성하고 ↑↓로 선택하세요.
+
+Enter a host name after “rex://”.
+“rex://” 뒤에 호스트 이름을 입력하세요.

@@ -48579,3 +48579,81 @@ Couldn’t start {}. {}
 
 RPM Fusion’s repository couldn’t be reached: no network.
 ネットワークに接続されていないため、RPM Fusion のリポジトリにアクセスできませんでした。
+
+Markdown document
+Markdown書類
+
+OpenDocument presentation
+OpenDocumentプレゼンテーション
+
+{} source
+{}のソースコード
+
+{} (start shown)
+{}（冒頭のみ表示）
+
+PowerPoint presentation
+PowerPointプレゼンテーション
+
+OpenDocument spreadsheet
+OpenDocumentスプレッドシート
+
+Excel spreadsheet
+Excelスプレッドシート
+
+{n} pages
+other: {n}ページ
+
+{n} slides
+other: スライド{n}枚
+
+{n} sheets
+other: {n}シート
+
+{n} glyphs
+other: {n}グリフ
+
+{} audio
+{}オーディオ
+
+MPEG-4 file
+MPEG-4ファイル
+
+Matroska file
+Matroskaファイル
+
+{} video, {} × {}
+{}ビデオ、{} × {}
+
+Archive (no preview for this format)
+アーカイブ（この形式はプレビューできません）
+
+{}, protected by a password
+{}（パスワード保護あり）
+
+{} unpacked
+展開後 {}
+
+{} archive
+{}アーカイブ
+
+Disc image
+ディスクイメージ
+
+Compressed file
+圧縮ファイル
+
+mastered to {} cd/m²
+{} cd/m²でマスタリング
+
+Album cover
+アルバムカバー
+
+This archive can’t be read ({}).
+このアーカイブを読み込めません（{}）。
+
+Tab completes a name. ↑↓ choose one.
+Tabで名前を補完。↑↓で選択。
+
+Enter a host name after “rex://”.
+「rex://」の後にホスト名を入力してください。
