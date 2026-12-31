@@ -276,8 +276,7 @@ pub fn doing_line_of(agent: olo_agent_screen::Agent, screen_text: &str) -> Optio
     }
 }
 
-/// What is said of a tab in which nothing has been drawn yet: at work,
-/// but not yet on anything.
+/// The tab is open, but the agent has yet to draw its own screen.
 pub const STARTING: &str = "starting";
 
 /// What is said of a box at the bottom of a child's screen that couldn't
@@ -290,10 +289,6 @@ pub const UNREAD_BOX: &str = "a box Olo can't read";
 /// What is said of an agent at rest at its own prompt (its field
 /// drawn, nothing asked): it is up, and what is sent to it is read.
 pub const AT_PROMPT: &str = "at prompt";
-
-/// How long a child whose own screen isn't drawn yet is not said to be
-/// at rest (the tab's shell has the screen first).
-pub const UNDRAWN_MS: u64 = 15_000;
 
 /// What a child was given to work on and has not yet been seen at work
 /// on: a prompt at its start, or a message sent and submitted while it
@@ -483,24 +478,10 @@ pub enum Rest {
     Kept { until_ms: u64 },
 }
 
-/// Whether a child read at rest *now* is told to be so.
-///
-/// A rest is a turn's end, and is told as one, except where it can't be
-/// one yet: (1) the child was given work it has not been seen at
-/// ([`Expected`]): what it shows is the rest before that turn (the
-/// ShiftUp lead's item 27, 2026-11-26: "tell no turn's end until the
-/// prompt's own turn has ended"), unless its conversation's file says
-/// the turn is over (a turn too quick to be seen, or one the screen
-/// never said was on: the file has grown since it was given; or, where
-/// its length then isn't known, a new child's, it was written since
-/// and has a message of the agent's to give), or its time is up (it
-/// never came to it: told as it stands).
-/// (2) It has never worked and what is on its screen isn't its own
-/// prompt: the tab's shell, before the agent has drawn anything, for
-/// [`UNDRAWN_MS`]. A child started with nothing to do, at its own
-/// prompt, is at rest and is told so at once: it is up, and whoever
-/// waits to send to it waits on that.
-pub fn rest_now(now_ms: u64, started_ms: u64, seen_working: bool, at_prompt: bool, expected: Option<Expected>, transcript: Option<Written>) -> Rest {
+/// A prompt can still show the previous turn's result. Wait for the
+/// requested turn to finish or for its deadline. A new child without
+/// a request can rest as soon as its own prompt appears.
+pub fn rest_now(now_ms: u64, expected: Option<Expected>, transcript: Option<Written>) -> Rest {
     if let Some(x) = expected {
         // The turn it was given is over, by its file: the file's last
         // turn is over and **began no earlier than it was given**
@@ -527,9 +508,6 @@ pub fn rest_now(now_ms: u64, started_ms: u64, seen_working: bool, at_prompt: boo
         }
         return if now_ms < x.until_ms { Rest::Kept { until_ms: x.until_ms } } else { Rest::Told { answered: None } };
     }
-    if !seen_working && !at_prompt && now_ms < started_ms + UNDRAWN_MS {
-        return Rest::Kept { until_ms: started_ms + UNDRAWN_MS };
-    }
     Rest::Told { answered: None }
 }
 
@@ -547,6 +525,13 @@ pub fn classify_screen_rich(cli: AgentCli, activity: Activity, screen_text: &str
             in_turn: false,
         };
     }
+    classify_live_screen(cli, activity, screen_text, false)
+}
+
+/// A new agent with no initial request may still be showing its shell.
+/// Wait for the agent's prompt or evidence of a turn, however long it
+/// takes the host to start the program.
+pub fn classify_live_screen(cli: AgentCli, activity: Activity, screen_text: &str, awaiting_agent: bool) -> ScreenClassification {
     let last_nonempty = || screen_text.lines().rev().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned);
     // A plain command (`start --command`): running until it exits, and
     // nothing read into what it prints.
@@ -748,9 +733,12 @@ pub fn classify_screen_rich(cli: AgentCli, activity: Activity, screen_text: &str
         Activity::Idle => {
             if screen_text.trim().is_empty() || (agent == olo_agent_screen::Agent::Antigravity && olo_agent_screen::is_agy_signing_in(screen_text)) {
                 (SubagentLiveState::Working, Some(STARTING.into()))
+            } else if olo_agent_screen::at_prompt(agent, screen_text) {
+                (SubagentLiveState::Idle, Some(AT_PROMPT.into()))
+            } else if awaiting_agent {
+                (SubagentLiveState::Working, Some(STARTING.into()))
             } else {
-                let summary = if olo_agent_screen::at_prompt(agent, screen_text) { Some(AT_PROMPT.into()) } else { last_nonempty() };
-                (SubagentLiveState::Idle, summary)
+                (SubagentLiveState::Idle, last_nonempty())
             }
         }
     };

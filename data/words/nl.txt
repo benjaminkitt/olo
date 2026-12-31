@@ -19550,6 +19550,9 @@ Selecteer hierboven een onderdeel om bestand, pin, vraag, job of tekst hier te b
 Select an item to read it whole.
 Selecteer een item om het helemaal te lezen.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Selecteer een update om de versies, wijzigingen en vereiste pakketten te bekijken.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Selecteer een update voor de versies, de reden voor de uitgave en de wijzigingen.
 

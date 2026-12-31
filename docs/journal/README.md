@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Copy Mode in a narrow Rex window
+
+*18:16*
+
+Both pane titles fit. The highlighted character remains legible, and the Copy Mode indicator has room below the terminal.
+
+![Copy Mode in a narrow Rex window](2026-12-30/181606-copy-mode-in-a-narrow-rex-window.png)
+
+### Copy a reference from another Rex session
+
+*18:16*
+
+The Sessions menu lists the tabs and their panes. The selected session keeps the keyboard while the list loads.
+
+![Copy a reference from another Rex session](2026-12-30/181606-copy-a-reference-from-another-rex-session.png)
+
+### Choose a pane in a split Rex tab
+
+*18:16*
+
+The tab menu lists the panes in their order on screen. It also includes panes hidden by zoom.
+
+![Choose a pane in a split Rex tab](2026-12-30/181606-choose-a-pane-in-a-split-rex-tab.png)
+
+### Copy a pane reference from its header
+
+*18:16*
+
+The button beside Split copies the address of this pane. Right-click the header for the same command in a narrow pane.
+
+![Copy a pane reference from its header](2026-12-30/181606-copy-a-pane-reference-from-its-header.png)
+
 ### Deskbar checks the dock’s current route
 
 *18:03*
@@ -77,6 +109,30 @@ The CPU breakdown layer put CPU, System and I/O wait on the top graph. The other
 Both previews use the same sample readings. The proposal leaves User out of the graph and legend. The four core charts and load figures stay the same.
 
 ![Compare the agent’s CPU graph before accepting](2026-12-30/180343-compare-the-agent-s-cpu-graph-before-accepting.png)
+
+### The last repository fits in a short window
+
+*17:52*
+
+At the smallest window size, Search sits beside the section menu. The arrow keys and the pointer can reach the eighth repository and its package count.
+
+![The last repository fits in a short window](2026-12-30/175235-the-last-repository-fits-in-a-short-window.png)
+
+### OS Updates names the selected package in Japanese
+
+*17:52*
+
+Both commands name atlas-fonts. A long package name shortens in the middle so the action stays visible.
+
+![OS Updates names the selected package in Japanese](2026-12-30/175234-os-updates-names-the-selected-package-in-japanes.png)
+
+### OS Updates counts selected packages in German
+
+*17:52*
+
+The menu offers to update or reinstall all three selected packages. The button below the list still applies to all 38 packages.
+
+![OS Updates counts selected packages in German](2026-12-30/175234-os-updates-counts-selected-packages-in-german.png)
 
 ### Why an Agent Screen stopped
 

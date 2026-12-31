@@ -3,6 +3,17 @@
 use super::*;
 use olo_rex_client::{BlobReadResponse, ProcessOwner, ProgramResumeRecord, RpcResult, TerminalModes, TerminalPwd, TerminalTitle};
 
+// Some shells keep their own logical path. A plain report from one of
+// those shells may be the only useful location after its process exits.
+#[derive(Default)]
+enum FolderEvidence {
+    #[default]
+    ReportOnly,
+    Matched,
+    Conflicting,
+    Rechecked(Box<str>),
+}
+
 #[derive(Default)]
 pub(super) struct Metadata {
     title_seq: u64,
@@ -10,6 +21,7 @@ pub(super) struct Metadata {
     pwd_seq: u64,
     pwd_owner: Option<ProcessOwner>,
     folder_label: Option<String>,
+    folder_evidence: FolderEvidence,
     modes: Option<RpcResult<TerminalModes>>,
     input_seq: u64,
     process_generation: Option<u64>,
@@ -29,17 +41,17 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub(super) async fn read(ctrl: &ControlClient, sid: &str, bid: &str, changed: Option<&str>, had_resume: bool) -> Self {
-        if crate::alternate::profile().is_none() {
-            return Self::default();
-        }
+        // A program can set its title once, before Olo connects. Read
+        // it with the other pane details on attach and after a gap.
+        let hosted = crate::alternate::profile().is_some();
         let wants = |name| changed.is_none_or(|event| event == name);
         // The resume list can include arguments and environment variables. Read it only
         // to repair a dropped event or refresh a list the host has already sent us.
-        let resume = ctrl.api_revision() >= 24 && (changed == Some("program_resume_changed") || (changed.is_none() && had_resume));
+        let resume = hosted && ctrl.api_revision() >= 24 && (changed == Some("program_resume_changed") || (changed.is_none() && had_resume));
         let (title, pwd, modes, resume) = tokio::join!(
             async { if wants("title_changed") { ctrl.terminal_title(sid, bid).await.ok() } else { None } },
-            async { if wants("pwd_changed") { ctrl.terminal_pwd(sid, bid).await.ok() } else { None } },
-            async { if wants("modes_changed") { ctrl.terminal_modes(sid, bid).await.ok() } else { None } },
+            async { if hosted && wants("pwd_changed") { ctrl.terminal_pwd(sid, bid).await.ok() } else { None } },
+            async { if hosted && wants("modes_changed") { ctrl.terminal_modes(sid, bid).await.ok() } else { None } },
             async { if resume { read_resume(ctrl, sid, bid).await } else { None } },
         );
         Self { title, pwd, modes, resume }
@@ -84,6 +96,33 @@ pub(super) fn browser_folder(ctrl: &ControlClient, creator: &str) -> bool {
 }
 
 impl RexHubInner {
+    /// New Tab and Split already ask the host for the process directory.
+    /// After conflicting reports, keep that newer answer for the next tab
+    /// if the original program exits before we can ask again.
+    pub(super) async fn creation_folders(&self, host: &str, ctrl: &ControlClient, sid: &str, bid: &str) -> Vec<String> {
+        let key = BlockKey { host_key: host.into(), session_id: sid.into(), block_id: bid.into() };
+        let pending = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.blocks.get(&key).and_then(|pane| {
+                let block = pane.lock().unwrap_or_else(|e| e.into_inner());
+                matches!(block.metadata.folder_evidence, FolderEvidence::Conflicting | FolderEvidence::Rechecked(_)).then(|| (pane.clone(), block.frame.owner, block.metadata.pwd_seq))
+            })
+        };
+        let Ok(reply) = ctrl.terminal_process(sid, bid).await else { return Vec::new() };
+        if let Some((pane, owner, seq)) = pending
+            && let Some(dir) = process_cwd(&reply.payload)
+            && !ctrl.is_closed()
+            && self.attach_still_wanted(ctrl, &key, &pane)
+        {
+            let mut block = pane.lock().unwrap_or_else(|e| e.into_inner());
+            if block.shell_provider() && !block.has_ended() && block.frame.owner == owner && block.metadata.pwd_seq == seq && reply.seq >= seq.max(block.process_seq) {
+                block.metadata.pwd_seq = reply.seq;
+                block.metadata.folder_evidence = FolderEvidence::Rechecked(dir.into());
+            }
+        }
+        cwds_from_process(Some(&reply.payload))
+    }
+
     /// A file browser may present a terminal grid while the shell's
     /// qualified pwd method still belongs only to the shell provider.
     pub(super) async fn refresh_browser_folder(&self, ctrl: &ControlClient, key: &BlockKey, pane: &Arc<Mutex<BlockRuntime>>) {
@@ -128,9 +167,40 @@ impl RexHubInner {
     }
 }
 
-// The file browser reports its working folder as a file URI. Keep the
-// original for the provider and decode a copy only for the labels.
-fn browser_folder_label(raw: &str) -> Option<String> {
+impl RexHub {
+    // Reset clears the server's directory report without a pwd_changed
+    // event. Ask for the live process directory off the input queue. A
+    // subsequent prompt or a replacement pane wins over this reply.
+    pub(crate) fn refresh_reset_folder(&self, key: BlockKey, ctrl: ControlClient, owner: u64, reset: u64) {
+        let inner = self.inner.clone();
+        self.spawn(async move {
+            let query = ctrl.terminal_process(&key.session_id, &key.block_id);
+            let Ok(Ok(process)) = tokio::time::timeout(CREATE_WINDOW_CWD_TIMEOUT, query).await else { return };
+            let changed = {
+                let state = inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !state.hosts.get(&key.host_key).and_then(|h| h.control.as_ref()).is_some_and(|live| live.same_connection(&ctrl) && !ctrl.is_closed()) {
+                    return;
+                }
+                let Some(pane) = state.blocks.get(&key) else { return };
+                let mut block = pane.lock().unwrap_or_else(|e| e.into_inner());
+                if !block.shell_provider() || block.frame.owner != owner || block.metadata.pwd_seq > reset || block.process_seq > reset {
+                    return;
+                }
+                let old = std::mem::take(&mut block.pwd);
+                let cwd = cwds_from_process(Some(&process.payload)).into_iter().next().unwrap_or_default();
+                block.process_folder(reset, cwd);
+                old != block.pwd
+            };
+            if changed {
+                (inner.notify)(HubNotice::StateChanged);
+            }
+        });
+    }
+}
+
+// The browser and shells can report a file URI. Decode a copy for display.
+// The original stays intact for the provider and path resolution.
+fn reported_folder_label(raw: &str) -> Option<String> {
     if !raw.starts_with("file://") || raw.chars().any(char::is_control) || raw.contains('\\') {
         return None;
     }
@@ -149,7 +219,25 @@ fn browser_folder_label(raw: &str) -> Option<String> {
 
 impl BlockRuntime {
     pub(crate) fn folder_label(&self) -> &str {
-        if self.creator_name == "com.superlogical.fs" { self.metadata.folder_label.as_deref().unwrap_or(&self.pwd) } else { &self.pwd }
+        // A shell can also name another host. Keep that authority visible.
+        if self.creator_name == "com.superlogical.fs" || (self.shell_provider() && self.pwd.starts_with("file:///")) { self.metadata.folder_label.as_deref().unwrap_or(&self.pwd) } else { &self.pwd }
+    }
+
+    // Keep the original report for display, even when it can no longer
+    // choose the working folder for a new tab.
+    pub(crate) fn cached_cwd(&self) -> &str {
+        if !self.shell_provider() {
+            return &self.pwd;
+        }
+        if let Some(dir) = self.process.as_ref().and_then(process_cwd) {
+            return dir;
+        }
+        match &self.metadata.folder_evidence {
+            FolderEvidence::Rechecked(dir) => dir,
+            FolderEvidence::Matched => self.folder_label(),
+            FolderEvidence::ReportOnly if !self.pwd.starts_with("file://") => &self.pwd,
+            _ => "",
+        }
     }
 
     pub(super) fn shell_provider(&self) -> bool {
@@ -206,10 +294,21 @@ impl BlockRuntime {
         if let Some(pwd) = update.pwd
             && pwd.seq >= self.metadata.pwd_seq
         {
+            let same = pwd.payload.pwd.as_deref() == Some(self.pwd.as_str());
             self.metadata.pwd_seq = pwd.seq;
             self.metadata.pwd_owner = pwd.payload.owner;
             self.pwd = pwd.payload.pwd.unwrap_or_else(|| self.process.as_ref().and_then(|p| p.foreground.as_ref().or(p.child.as_ref())).and_then(|p| p.cwd.clone()).unwrap_or_default());
-            self.metadata.folder_label = browser_folder_label(&self.pwd);
+            self.metadata.folder_label = reported_folder_label(&self.pwd);
+            if !self.shell_provider() || self.pwd.is_empty() {
+                self.metadata.folder_evidence = FolderEvidence::ReportOnly;
+            } else if self.process.as_ref().and_then(process_cwd) == Some(self.folder_label()) {
+                self.metadata.folder_evidence = FolderEvidence::Matched;
+            } else if !same && !matches!(self.metadata.folder_evidence, FolderEvidence::ReportOnly) {
+                // A report that contradicts a previously confirmed location
+                // must not become the launch path when child_exited clears
+                // the process. This applies to plain paths and URIs alike.
+                self.metadata.folder_evidence = FolderEvidence::Conflicting;
+            }
         }
         if let Some(modes) = update.modes
             && self.metadata.modes.as_ref().is_none_or(|old| old.seq <= modes.seq)
@@ -249,6 +348,9 @@ impl BlockRuntime {
             self.metadata.pwd_owner = None;
             self.pwd = cwd;
             self.metadata.folder_label = None;
+            if !matches!(self.metadata.folder_evidence, FolderEvidence::ReportOnly) {
+                self.metadata.folder_evidence = FolderEvidence::Matched;
+            }
         }
     }
 

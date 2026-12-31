@@ -96,7 +96,8 @@ impl RexHub {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 let key = BlockKey { host_key: host.to_owned(), session_id: pin.session.clone(), block_id: id.clone() };
                 let runtime = st.blocks.get(&key)?.lock().unwrap_or_else(|e| e.into_inner());
-                is_usable_cwd(&runtime.pwd).then(|| runtime.pwd.clone())
+                let cwd = runtime.cached_cwd();
+                is_usable_cwd(cwd).then(|| cwd.to_owned())
             });
             self.local_shell_opts(host, cwd)
         } else {
@@ -157,11 +158,7 @@ impl RexHubInner {
     /// A pane can change folders without sending another prompt. Read
     /// the live process on its own host, then verify the original tab.
     pub(super) async fn split_options(&self, host: &str, ctrl: &ControlClient, sid: &str, tab: &str, anchor: &str, options: Option<Value>) -> Result<(SessionView, Option<Value>), String> {
-        let dirs = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || async {
-            let Ok(status) = ctrl.terminal_process(sid, anchor).await else { return Vec::new() };
-            cwds_from_process(Some(&status.payload))
-        })
-        .await;
+        let dirs = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || self.creation_folders(host, ctrl, sid, anchor)).await;
         let latest = ctrl.session_view(sid).await.map_err(|e| e.to_string())?.payload;
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let local = state.hosts.get(host).filter(|h| h.control.as_ref().is_some_and(|c| c.same_connection(ctrl))).and_then(|h| h.sessions.get(sid));
@@ -1333,7 +1330,7 @@ mod move_tests {
     #[test]
     fn a_queued_new_tab_rechecks_its_source_without_following_later_focus() {
         let hub = RexHub::test_offline(|_| {});
-        for case in ["gone", "event", "moved", "reconnect", "focus"] {
+        for case in ["gone", "event", "moved", "reconnect", "focus", "exit", "unverified", "plain", "stale", "legacy", "logical", "later", "checked", "superseded"] {
             hub.rt.block_on(async {
                 tokio::time::timeout(Duration::from_secs(4), create_while_moving(&hub, case)).await.unwrap_or_else(|_| panic!("Timed out in {case}"));
             });
@@ -1357,6 +1354,48 @@ mod move_tests {
         host.session_summaries.push(SessionSummary { session_id: "s".into(), label: "Test".into() });
         host.window_tx = Some(send);
         hub.state.lock().unwrap().hosts.insert("lab".into(), host);
+        let exited = matches!(case, "exit" | "unverified" | "plain" | "stale" | "legacy" | "logical" | "later" | "checked" | "superseded");
+        if exited {
+            let key = BlockKey { host_key: "lab".into(), session_id: "s".into(), block_id: "a".into() };
+            let mut pane = BlockRuntime::new(40, 12, &TerminalTheme::default());
+            let process = |cwd: &str| json!({"foreground":{"pid":123,"name":"shell","cwd":cwd}});
+            if case != "legacy" {
+                pane.process_snapshot(olo_rex_client::RpcResult { seq: 0, payload: serde_json::from_value(process("/work/With space")).unwrap() });
+            }
+            let first = match case {
+                "exit" | "unverified" => "file:///work/With%20space",
+                "legacy" | "logical" => "/work/Logical",
+                _ => "/work/With space",
+            };
+            pane.metadata_event(0, "pwd_changed", &json!({"pwd":first}));
+            if matches!(case, "unverified" | "stale" | "later" | "checked" | "superseded") {
+                let old = if case == "unverified" { "file:///work/Elsewhere" } else { "/work/Elsewhere" };
+                pane.metadata_event(0, "pwd_changed", &json!({"pwd":old}));
+            }
+            if case == "later" {
+                pane.process_snapshot(olo_rex_client::RpcResult { seq: 3, payload: serde_json::from_value(process("/work/Newer")).unwrap() });
+                pane.metadata_event(2, "pwd_changed", &json!({"pwd":"/work/Elsewhere"}));
+            }
+            let pane = Arc::new(Mutex::new(pane));
+            hub.state.lock().unwrap().blocks.insert(key, pane.clone());
+            if matches!(case, "checked" | "superseded") {
+                let split = hub.inner.split_options("lab", &ctrl, "s", "work", "a", None);
+                let server = async {
+                    let (query, answer) = wire.recv().await.unwrap();
+                    assert_eq!(query["method"], "com.superlogical.terminal.process");
+                    if case == "superseded" {
+                        pane.lock().unwrap().process_snapshot(olo_rex_client::RpcResult { seq: 3, payload: serde_json::from_value(process("/work/Newer")).unwrap() });
+                    }
+                    answer.send(process("/work/Checked")).unwrap();
+                    let (query, answer) = wire.recv().await.unwrap();
+                    assert_eq!(query["method"], "session.view");
+                    answer.send(json!(initial)).unwrap();
+                };
+                let (result, ()) = tokio::join!(split, server);
+                result.unwrap();
+            }
+            pane.lock().unwrap().metadata_event(4, "child_exited", &json!({"exit_code":0}));
+        }
         let _answer = hub.new_workspace_tab("lab", &initial);
         let HostWindowOp::CreateWindow { session_id, explicit_cwd, source_root_id, active_block_id, known_cwds, base_opts, feedback, permit, source, .. } = queue.try_recv().unwrap() else { panic!() };
         let work = hub.inner.start_create_window("lab", &ctrl, &endpoint, &session_id, explicit_cwd, source_root_id.as_deref(), active_block_id, known_cwds, base_opts, feedback, permit, source);
@@ -1384,21 +1423,29 @@ mod move_tests {
                     } else if case == "reconnect" {
                         host.control = Some(other.clone());
                     }
-                    json!({"foreground":{"pid":123,"name":"shell","cwd":"/work/active"}})
+                    if exited { json!({"last_exit":{"exit_code":0}}) } else { json!({"foreground":{"pid":123,"name":"shell","cwd":"/work/active"}}) }
                 }
                 "session.view" => json!(latest),
                 "session.new_window" => {
-                    assert_eq!(case, "focus", "New Tab used a stale source");
                     assert!(!created);
                     created = true;
-                    assert_eq!(call["payload"]["layout"]["block"]["options"]["cwd"], "/work/active");
+                    let cwd = &call["payload"]["layout"]["block"]["options"]["cwd"];
+                    match case {
+                        "focus" => assert_eq!(cwd, "/work/active"),
+                        "exit" | "plain" => assert_eq!(cwd, "/work/With space"),
+                        "legacy" | "logical" => assert_eq!(cwd, "/work/Logical"),
+                        "later" | "superseded" => assert_eq!(cwd, "/work/Newer"),
+                        "checked" => assert_eq!(cwd, "/work/Checked"),
+                        "unverified" | "stale" => assert!(cwd.is_null(), "{case} chose {cwd}"),
+                        _ => panic!("New Tab used a stale source"),
+                    }
                     json!({"window_id":"new","block_ids":["born"]})
                 }
                 _ => panic!("Unexpected request {call}"),
             };
             reply.send(result).unwrap();
         };
-        assert_eq!(created, case == "focus");
+        assert_eq!(created, case == "focus" || exited);
         assert_eq!(result.and_then(|(tab, _)| tab).as_deref(), created.then_some("new"));
         assert!(wire.try_recv().is_err());
     }

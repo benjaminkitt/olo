@@ -185,6 +185,20 @@ impl RexHub {
         })
     }
 
+    /// Keep the clicked pane and connection through the folder lookup.
+    pub(crate) fn reveal_path_in_tracker(&self, key: &BlockKey, shown: &Arc<Mutex<BlockRuntime>>, path: String, feedback: Feedback) {
+        let pane = self.file_pane(key).and_then(|pane| if Arc::ptr_eq(&pane.block, shown) { Ok(pane) } else { Err(CHANGED.into()) });
+        self.spawn(async move {
+            let result = match pane {
+                Ok(pane) => pane.reveal_link(path, olo_kit_base::tracker::open_uri).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                feedback.problem("Couldn’t open in Tracker.", error);
+            }
+        });
+    }
+
     pub(crate) fn stop_transfer(&self, key: &BlockKey, id: Uuid) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(block) = st.blocks.get(key) {
@@ -337,8 +351,47 @@ impl Pane {
     }
 
     fn pwd(&self) -> String {
-        let b = self.block.lock().unwrap_or_else(|e| e.into_inner());
-        b.process.as_ref().and_then(|p| p.foreground.as_ref()?.cwd.clone()).filter(|s| s.starts_with('/')).unwrap_or_else(|| b.pwd.clone())
+        self.block.lock().unwrap_or_else(|e| e.into_inner()).cached_cwd().to_owned()
+    }
+
+    async fn reveal_link(self, path: String, open: impl FnOnce(&str) -> std::io::Result<()> + Send + 'static) -> Result<(), String> {
+        self.check()?;
+        if !self.on_server {
+            return Err("Tracker can’t reach this pane’s host. Use Quick Look to copy the file here.".into());
+        }
+        let home = path == "~" || path.starts_with("~/");
+        let explicit = path.starts_with(olo_kit_base::tracker::REX_SCHEME);
+        let resolved = if explicit || path.starts_with('/') || (home && !self.local) {
+            path
+        } else if home {
+            preview::resolve(&path, "", local_home().as_deref())?
+        } else {
+            // The current program and its parent can both disagree with a
+            // late directory report. Ask the host that owns the terminal.
+            let live = self.ctrl.terminal_process(&self.key.session_id, &self.key.block_id);
+            let reply = tokio::time::timeout(CREATE_WINDOW_CWD_TIMEOUT, live).await.ok().and_then(Result::ok);
+            self.check()?;
+            let cwd = reply.as_ref().and_then(|r| process_cwd(&r.payload)).map(str::to_owned).unwrap_or_else(|| self.pwd());
+            preview::resolve(&path, &cwd, None)?
+        };
+        let target = if self.local || explicit {
+            resolved
+        } else {
+            let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !crate::files_sock::tracker_reaches(&st, &self.key.host_key) {
+                return Err(tracker_unreachable_reason(&st, &self.key.host_key).into());
+            }
+            // Tracker can start its lookup after this connection has gone.
+            // Carry the original host through its first directory listing.
+            let host = st.hosts.get(&self.key.host_key).and_then(crate::files_sock::reveal_host).ok_or(CHANGED)?;
+            olo_kit_base::tracker::RexPath::new(host, &resolved).to_uri()
+        };
+        tokio::task::spawn_blocking(move || {
+            self.check()?;
+            open(&target).map_err(message)
+        })
+        .await
+        .map_err(message)?
     }
 
     async fn transfer<T>(&self, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {

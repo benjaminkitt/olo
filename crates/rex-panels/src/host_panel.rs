@@ -2328,7 +2328,7 @@ mod tests {
         // Remove All… takes off: its accounts' sign-ins go with it),
         // from an older Olo, stopped, turned off.
         use crate::records::PoolStands;
-        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false };
+        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false, update_available: None };
         let s = of(&h, &shown, HostThing::Pool);
         assert_eq!((said(&s), s.can, s.busy), ((Light::Waiting, "Asking…", None), None, true));
         h.pool = Some(Err("no route to host".into()));
@@ -2349,6 +2349,15 @@ mod tests {
         h.pool = Some(Ok(PoolStands { running: false, accounts: None, ..ours.clone() }));
         let s = of(&h, &shown, HostThing::Pool);
         assert_eq!((said(&s), s.can), ((Light::Down, "Stopped", None), Some((HostOp::Install, true))));
+        // An older Rex sends only the build ID comparison. Newer Rex
+        // can tell Preferences that the host already has a newer release.
+        let mut report = serde_json::to_value(&ours).unwrap();
+        report["current"] = false.into();
+        h.pool = Some(Ok(serde_json::from_value(report.clone()).unwrap()));
+        assert!(of(&h, &shown, HostThing::Pool).behind);
+        report["update_available"] = false.into();
+        h.pool = Some(Ok(serde_json::from_value(report).unwrap()));
+        assert!(!of(&h, &shown, HostThing::Pool).behind);
         h.pool = Some(Ok(PoolStands { off: true, ..ours }));
         assert_eq!(said(&of(&h, &shown, HostThing::Pool)), (Light::Off, "Off", Some("2 accounts")));
 

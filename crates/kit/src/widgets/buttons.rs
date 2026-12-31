@@ -585,6 +585,8 @@ pub enum Glyph {
     /// pane made small): a line at the glyph's foot, level with a
     /// close ×'s beside it.
     Minimize,
+    /// Copy to the clipboard.
+    Copy,
     /// Split what it is set against, side by side.
     SplitRight,
     /// Split it, one above the other.
@@ -701,6 +703,7 @@ impl IntoElement for GlyphButton {
                 Glyph::Plus => style::plus_mark(g, center, GLYPH_PLUS, 1.0, ink),
                 Glyph::Close => style::close_mark(g, center, 7.0, ink),
                 Glyph::Minimize => style::minimize_mark(g, center, 8.0, ink),
+                Glyph::Copy => style::copy_mark(g, center, ink),
                 Glyph::SplitRight => style::split_mark(g, center, false, ink),
                 Glyph::SplitDown => style::split_mark(g, center, true, ink),
             }
@@ -837,6 +840,7 @@ pub fn glyph_inset(glyph: Glyph) -> f32 {
         Glyph::Plus => GLYPH_PLUS,
         Glyph::Close => 7.0,
         Glyph::Minimize => 8.0,
+        Glyph::Copy => 10.0,
         Glyph::SplitRight | Glyph::SplitDown => 11.0,
     };
     ((GLYPH_BUTTON.0 - mark) / 2.0).floor()

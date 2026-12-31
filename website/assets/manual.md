@@ -229,9 +229,11 @@ Set up **DiskBackup** for automatic hourly backups (versioned, deduplicated, and
 
 *Page 14*
 
-Olo integrates **Claude Code**, **Codex**, **Antigravity** (`agy`) and **Pi** directly into the desktop. Every agent’s state (working, waiting for approval, retrying capacity, idle or done) appears directly in **Olo Agent Armada**, in **Deskbar**, and in clickable notifications that jump straight to the lane that needs you, whether it is running on your laptop or on a remote server.
+**Olo Agent Armada** and **Deskbar** show when **Claude Code**, **Codex**, **Antigravity** (`agy`) or **Pi** is working, waiting for approval, retrying, idle or done. Click a notification to open the local or remote agent.
 
 For shared terminals, enable OTalk in Preferences ▸ Experimental. Pick an unused folder such as `~/rex-demo`. In Terminal, run `olo-otalk --profile ~/rex-demo demo rex`. To return, replace `demo rex` with `open rex`. Both commands use your real Rex server.
+
+In **Olo Rex Client**, right-click a pane header or tab and choose **Copy Reference**. Pick a pane if asked. Paste the reference into a request to an agent on another connected host.
 
 **In This Chapter**
 

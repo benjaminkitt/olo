@@ -33,7 +33,7 @@ fn request(id: &str, target: Option<&str>) -> ClientPerformRequested {
         block_id: Some("block:same".into()),
         session_id: Some("one".into()),
         args: Some(match target {
-            Some(target) => json!({"target":target, "text":"Checked once", "wait":0, "json":true}),
+            Some(target) => json!(AgentTell::parse(&[target.into(), "Checked once".into(), "--wait".into(), "0".into(), "--json".into()]).unwrap()),
             None => json!({"json":true}),
         }),
         ..Default::default()
@@ -44,7 +44,11 @@ fn request(id: &str, target: Option<&str>) -> ClientPerformRequested {
 }
 
 fn sender(req: &ServiceRequest) -> BridgeResponse {
-    assert_eq!(req.host, "east");
+    sender_on(req, "east")
+}
+
+fn sender_on(req: &ServiceRequest, host: &str) -> BridgeResponse {
+    assert_eq!(req.host, host);
     assert_eq!(req.op, "tell-origin");
     assert_eq!(req.args, json!({"pid":420}));
     BridgeResponse { ok: true, data: Some(json!({"verified":true,"desktop":"inherit","reply":true,"name":"Ben's agent"})), ..Default::default() }
@@ -62,6 +66,15 @@ fn connected_agent_targets_and_replies_use_the_host_and_the_whole_pane_id() {
         empty.control = Some(idle);
         hub.state.lock().unwrap().hosts.insert("quiet".into(), empty);
         let capture = |req: &ClientPerformRequested| Delivery::receive(&mut hub.state.lock().unwrap(), "east", &east, req);
+        let rename = |host: &str, label: &str| hub.state.lock().unwrap().hosts.get_mut(host).unwrap().label = label.into();
+        rename("west", "Studio");
+        // The sender opened the program in a shell. Both hosts use
+        // the same block ID, and both sessions in East have a tab W.
+        let source = BlockKey { host_key: "east".into(), session_id: "one".into(), block_id: "block:same".into() };
+        let title = "Check / status 42%?";
+        hub.state.lock().unwrap().blocks[&source].lock().unwrap().title = title.into();
+        let copied = hub.resolve_reference(&hub.pane_reference(&source, title).unwrap()).unwrap();
+        assert_eq!(copied, "rex-agent://id%3Aeast/block:same?name=Check%20%2F%20status%2042%25%3F");
         let list = capture(&request("list", None)).unwrap().unwrap();
         let answer = list.send(&hub.state, |req| std::future::ready(sender(&req))).await;
         let result: Value = serde_json::from_str(answer.stdout.as_deref().unwrap()).unwrap();
@@ -72,44 +85,79 @@ fn connected_agent_targets_and_replies_use_the_host_and_the_whole_pane_id() {
         assert_eq!(result["hosts"][0]["host"], "id:east");
         assert_eq!(result["hosts"][0]["sessions"][0]["label"], "No windows");
         assert_eq!(result["hosts"][0]["sessions"][0]["agents"], json!([]));
+        assert_eq!(result["hosts"][0]["sessions"][1]["agents"][0]["reference"], copied);
         let reference = result["hosts"][1]["sessions"][0]["agents"][0]["reference"].as_str().unwrap();
         assert_eq!(reference, "rex-agent://id%3Awest/block:same?name=Fix%20it%20%26%20reply");
-        for (id, address) in [("ambiguous", "rex-agent://Lab/block:same"), ("unknown", "rex-agent://west/block:same"), ("missing", "rex-agent://id%3Awest/block:absent")] {
+        // Copy while the label is unique, then give it to a different
+        // host with the same block ID before sending the message.
+        let key = BlockKey { host_key: "west".into(), session_id: "two".into(), block_id: "block:same".into() };
+        let selection = hub.pane_reference(&key, "Fix it & reply").unwrap();
+        let mut address = hub.resolve_reference(&selection).unwrap();
+        assert_eq!(address, reference);
+        rename("west", "Lab");
+        for (id, address) in
+            [("ambiguous", "rex-agent://Lab/block:same"), ("unknown", "rex-agent://west/block:same"), ("missing", "rex-agent://id%3Awest/block:absent"), ("prefix", "rex-agent://id%3Awest/block:sam")]
+        {
             let call = capture(&request(id, Some(address))).unwrap().unwrap();
-            let result = call.send(&hub.state, |req| std::future::ready(sender(&req))).await;
+            let send = call.send(&hub.state, |req| std::future::ready(sender(&req)));
+            let result = tokio::time::timeout(Duration::from_secs(3), send).await.expect("Rex did not reject the invalid address");
             assert!(!result.ok);
             assert!(remote_requests.try_recv().is_err() && idle_requests.try_recv().is_err());
         }
         let mut forged = request("forged", Some(reference));
         forged.args.as_mut().unwrap()["session"] = json!("one");
         assert!(capture(&forged).unwrap().is_err());
-        let req = request("cross", Some(reference));
-        let delivery = capture(&req).unwrap().unwrap();
-        assert!(capture(&req).is_none(), "a replay cannot deliver twice");
-        let mut told = Vec::new();
-        let send = delivery.send(&hub.state, |request| {
-            if request.op == "tell-origin" {
-                return std::future::ready(sender(&request));
+        rename("west", "Workshop");
+        rename("east", "Studio");
+
+        for (origin, ctrl, sid, destination, target_sid, wire) in [("east", &east, "one", "west", "two", &mut remote_requests), ("west", &west, "two", "east", "one", &mut local_requests)] {
+            let capture = |id: &str| {
+                let mut req = request(id, Some(&address));
+                req.session_id = Some(sid.into());
+                Delivery::receive(&mut hub.state.lock().unwrap(), origin, ctrl, &req)
+            };
+            if origin == "west" {
+                assert!(capture("denied").unwrap().is_err(), "a reply address cannot grant permission");
+                hub.state.lock().unwrap().settings.host_policies.entry("west".into()).or_default().allow_ui_remote_control = true;
             }
-            told.push(request);
-            std::future::ready(BridgeResponse { ok: true, ..Default::default() })
-        });
-        let inspect = async {
-            let (call, reply) = tokio::time::timeout(Duration::from_secs(3), remote_requests.recv()).await.unwrap().unwrap();
-            assert_eq!(call["method"], "com.superlogical.terminal.process");
-            assert_eq!(call["payload"]["session_id"], "two");
-            assert_eq!(call["payload"]["block_id"], "block:same");
-            reply.send(json!({"child":{"name":"sh","pid":11},"foreground":{"name":"claude","pid":23}})).unwrap();
-        };
-        let (answer, ()) = tokio::join!(send, inspect);
-        assert!(answer.ok, "{answer:?}");
-        assert_eq!(told.len(), 1);
-        assert_eq!(told[0].host, "west");
-        assert_eq!(told[0].op, "tell-routed");
-        assert_eq!(told[0].args["from"], "rex-agent://id%3Aeast/block:same?name=Ben%27s%20agent");
-        assert_eq!(told[0].args["session"], "two");
-        assert_eq!(told[0].args["message"]["text"], "Checked once");
-        assert!(local_requests.try_recv().is_err());
+            let delivery = capture("cross").unwrap().unwrap();
+            assert!(capture("cross").is_none(), "a replay cannot deliver twice");
+            let mut told = Vec::new();
+            let send = delivery.send(&hub.state, |request| {
+                if request.op == "tell-origin" {
+                    let mut response = sender_on(&request, origin);
+                    if origin == "east" {
+                        response.data.as_mut().unwrap()["name"] = Value::Null;
+                    }
+                    return std::future::ready(response);
+                }
+                told.push(request);
+                std::future::ready(BridgeResponse { ok: true, ..Default::default() })
+            });
+            let inspect = async {
+                let (call, reply) = wire.recv().await.unwrap();
+                assert_eq!(call["method"], "com.superlogical.terminal.process");
+                assert_eq!(call["payload"]["session_id"], target_sid);
+                assert_eq!(call["payload"]["block_id"], "block:same");
+                reply.send(json!({"child":{"name":"sh","pid":11},"foreground":{"name":"claude","pid":23}})).unwrap();
+            };
+            let (answer, ()) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(send, inspect) }).await.expect("Rex did not finish routing the message");
+            assert!(answer.ok, "{answer:?}");
+            assert_eq!(told.len(), 1);
+            assert_eq!(told[0].host, destination);
+            assert_eq!(told[0].op, "tell-routed");
+            assert_eq!(told[0].args["session"], target_sid);
+            assert_eq!(told[0].args["block"], "block:same");
+            assert_eq!(told[0].args["message"]["target"], address);
+            assert_eq!(told[0].args["message"]["text"], "Checked once");
+            address = told[0].args["from"].as_str().unwrap().to_owned();
+            if origin == "east" {
+                assert_eq!(address, copied);
+            } else {
+                assert_eq!(address, "rex-agent://id%3Awest/block:same?name=Ben%27s%20agent");
+            }
+        }
+        assert!(local_requests.try_recv().is_err() && remote_requests.try_recv().is_err());
     });
 }
 
@@ -186,6 +234,8 @@ fn a_bridge_message_never_follows_a_replacement_or_a_revoked_grant() {
             }
             assert_eq!(req.host, "east");
             assert_eq!(req.args["session"], "other");
+            assert_eq!(req.args["block"], "block:second");
+            assert_eq!(req.args["from"], "rex-agent://id%3Aeast/block:same?name=Ben%27s%20agent");
             std::future::ready(BridgeResponse { ok: true, ..Default::default() })
         });
         let inspect = async {
@@ -219,9 +269,21 @@ fn a_bridged_message_stays_with_the_coding_program_the_desktop_saw() {
         let (east, _local) = hub.test_requests().await;
         let (west, mut remote) = hub.test_requests().await;
         install(&hub, &east, &west);
-        let reference = Some("rex-agent://id%3Awest/block:same");
-        for (agent, expected) in [("codex", false), ("claude", true)] {
-            let message = request(agent, reference);
+        hub.state.lock().unwrap().hosts.get_mut("west").unwrap().label = "Studio".into();
+        let mut writes = hub.test_terminal_writes("west");
+        for (agent, expected) in [("codex", false), ("claude", true), ("bash", false)] {
+            let reference = if agent == "bash" {
+                let key = BlockKey { host_key: "west".into(), session_id: "two".into(), block_id: "block:same".into() };
+                let pane = hub.state.lock().unwrap().blocks[&key].clone();
+                let shell = olo_rex_client::ProcessInfo { pid: 23, name: agent.into(), ..Default::default() };
+                pane.lock().unwrap().process = Some(TerminalProcessSnapshot { child: Some(shell), ..Default::default() });
+                let selection = hub.pane_reference(&key, "Shell").unwrap();
+                hub.resolve_reference(&selection).unwrap()
+            } else {
+                // Older clients used the host's unique label.
+                "rex-agent://Studio/block:same".to_owned()
+            };
+            let message = request(agent, Some(&reference));
             let delivery = Delivery::receive(&mut hub.state.lock().unwrap(), "east", &east, &message).unwrap().unwrap();
             let mut sent = Vec::new();
             let send = delivery.send(&hub.state, |req| {
@@ -232,11 +294,14 @@ fn a_bridged_message_stays_with_the_coding_program_the_desktop_saw() {
                 std::future::ready(BridgeResponse { ok: true, ..Default::default() })
             });
             let inspect = async {
-                let (_, reply) = tokio::time::timeout(Duration::from_secs(3), remote.recv()).await.unwrap().unwrap();
-                reply.send(json!({"foreground":{"name":agent,"pid":23}})).unwrap();
+                let (call, reply) = remote.recv().await.unwrap();
+                assert_eq!(call["method"], "com.superlogical.terminal.process");
+                let field = if agent == "bash" { "child" } else { "foreground" };
+                reply.send(json!({(field):{"name":agent,"pid":23}})).unwrap();
             };
-            let (answer, ()) = tokio::join!(send, inspect);
+            let (answer, ()) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(send, inspect) }).await.expect("Rex did not finish checking the program");
             assert_eq!((answer.ok, sent.len()), (expected, usize::from(expected)), "{agent}");
+            assert!(writes().is_empty(), "Rex must leave terminal input to the receiving service");
             if expected {
                 assert_eq!(sent[0]["program"], "claude");
             }

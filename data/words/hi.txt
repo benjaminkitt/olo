@@ -19550,6 +19550,9 @@ Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
 पूरा पढ़ने के लिए कोई आइटम चुनें।
 
+Select an update to read about it: its versions, what changed, what it needs.
+संस्करण, बदलाव और ज़रूरी पैकेज देखने के लिए कोई अपडेट चुनें।
+
 Select an update to read about it: its versions, why it came out, what changed.
 संस्करण, जारी होने का कारण और बदलाव देखने के लिए अपडेट चुनें।
 

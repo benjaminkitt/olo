@@ -19550,6 +19550,9 @@ Seleziona un elemento sopra per vedere qui file, pin, domanda, job o testo.
 Select an item to read it whole.
 Seleziona un elemento per leggerlo per intero.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Seleziona un aggiornamento per vedere le versioni, le modifiche e i pacchetti richiesti.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Seleziona un aggiornamento per vedere le versioni, il motivo del rilascio e le novità.
 

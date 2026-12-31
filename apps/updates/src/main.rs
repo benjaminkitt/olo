@@ -393,6 +393,12 @@ impl OsUpdates {
         f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET - SIDEBAR - m::SPACING >= CONTENT_LEAST
     }
 
+    /// In a short window, separate rows of filters can leave no room
+    /// to select a package. Search still suggests every filter.
+    fn compact_search(&self, cx: &Cx<Self>) -> bool {
+        self.section == Section::Updates && self.read() && self.details_at(cx) == DetailsAt::Gone && cx.viewport_size().height < px(320.)
+    }
+
     /// How wide the section beside the sidebar is (the window's width,
     /// less the sidebar where it shows).
     pub fn content_width(&self, cx: &Cx<Self>) -> f32 {
@@ -697,6 +703,12 @@ impl View for OsUpdates {
                 }
             })))
         });
+        let section = if self.compact_search(cx) {
+            // The suggestions open at the field's left edge and can be wider than the field.
+            Some(div().flex().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(self.u.search.element())).children(section).into_element())
+        } else {
+            section
+        };
         let row = div()
             .flex_1()
             .min_h_0()

@@ -80,9 +80,9 @@ pub enum SearchEvent {
 /// A search field: a magnifier, the query (filters coloured, ones left
 /// out in red), a clear button, and while typing a list under it of the
 /// filters and values that fit ([`suggest`]): ↑ and ↓ choose, Tab or
-/// Return takes one (Tab the first), Escape closes the list, then clears,
+/// Return takes one (Tab the first visible), Escape closes the list, then clears,
 /// then lets go. Made with [`search_field`]; its list is drawn over what's
-/// below it (`InteractiveElement::raised`).
+/// below it (`InteractiveElement::raised`), or above near the foot of the window.
 pub struct SearchField {
     field: Child<TextField>,
     facets: Rc<Vec<Facet>>,
@@ -94,6 +94,11 @@ pub struct SearchField {
     closed_for: Option<String>,
     /// What's offered now, as last shown.
     list: Vec<Suggestion>,
+    /// Where the field sits in the window, including when no list is open.
+    well: Bounds<Pixels>,
+    /// The whole rows exposed to the pointer, keyboard and agent tree.
+    shown: Range<usize>,
+    wheel: f32,
     /// The pointer is over the clear button.
     over_clear: bool,
     focused: bool,
@@ -122,7 +127,20 @@ pub fn search_field<V: View>(cx: &mut Cx<V>, hint: impl Into<SharedString>) -> C
             TextFieldEvent::Entered => cx.emit(SearchEvent::Entered),
             TextFieldEvent::Typed(_) => {}
         });
-        SearchField { field, facets: Rc::default(), chosen: None, hover: None, closed_for: None, list: Vec::new(), over_clear: false, focused: false, enabled: true }
+        SearchField {
+            field,
+            facets: Rc::default(),
+            chosen: None,
+            hover: None,
+            closed_for: None,
+            list: Vec::new(),
+            well: Bounds::default(),
+            shown: 0..0,
+            wheel: 0.,
+            over_clear: false,
+            focused: false,
+            enabled: true,
+        }
     })
 }
 
@@ -242,7 +260,11 @@ impl SearchField {
         if !self.enabled || !self.field.is_focused(cx) || s.start != s.end || self.closed_for.as_deref() == Some(f.text()) {
             return Vec::new();
         }
-        suggest(f.text(), s.end, &self.facets)
+        let choices = suggest(f.text(), s.end, &self.facets);
+        if !choices.is_empty() && self.list_room(cx, choices.len()).0 < m::LABEL_ROW + 2.0 * m::TIGHT {
+            return Vec::new();
+        }
+        choices
     }
 
     /// Takes suggestion `s`: its text in, the caret after it.
@@ -290,22 +312,74 @@ impl SearchField {
             }
             return true;
         }
+        let first = self.shown.start.min(list.len() - 1);
         match key {
-            "down" => self.chosen = Some(self.chosen.map_or(0, |k| (k + 1).min(list.len() - 1))),
-            "up" => self.chosen = self.chosen.and_then(|k| k.checked_sub(1)),
+            "down" => self.chosen = Some(self.chosen.map_or(first, |k| (k + 1).min(list.len() - 1))),
+            "up" => self.chosen = self.chosen.unwrap_or(first).checked_sub(1),
             // Tab takes the first suggestion (the one chosen) while they
             // show, rather than the keyboard to the next control; Return
             // the one chosen with the arrows (else it's the field's).
             "tab" | "enter" if key == "tab" || self.chosen.is_some() => {
-                let s = list[self.chosen.unwrap_or(0)].clone();
+                let s = list[self.chosen.unwrap_or(first).min(list.len() - 1)].clone();
                 self.take(&s, cx);
                 return true;
             }
             "escape" => self.closed_for = Some(self.text(cx).to_owned()),
             _ => return false,
         }
+        self.hover = None;
+        self.wheel = 0.;
         cx.invalidate();
         true
+    }
+
+    fn list_room(&self, cx: &WindowCx, count: usize) -> (f32, bool, f32) {
+        // Reserve the same whole device pixels for the gap on either side.
+        let scale = cx.scale_factor();
+        let gap = (2. * scale).round();
+        let room = |distance: Pixels| ((f32::from(distance) * scale).round() - gap) / scale;
+        let below = room(cx.viewport_size().height - self.well.bottom());
+        let above = room(self.well.top());
+        let up = below < count as f32 * m::LABEL_ROW + 2. * m::TIGHT && above > below;
+        (if up { above } else { below }, up, gap / scale)
+    }
+
+    fn padding(room: f32, scrolling: bool) -> f32 {
+        if scrolling { m::SPACING.min((room - m::LABEL_ROW) / 2.) } else { m::TIGHT }
+    }
+
+    fn row(&self, frame: Bounds<Pixels>, k: usize) -> Bounds<Pixels> {
+        let height = f32::from(frame.size.height);
+        let pad = Self::padding(height, self.shown.len() < self.list.len());
+        let pitch = (height - 2. * pad) / self.shown.len() as f32;
+        let y = pad + (k - self.shown.start) as f32 * pitch;
+        Bounds { origin: point(frame.left() + px(1.), frame.top() + px(y)), size: size(frame.size.width - px(2.), px(pitch)) }
+    }
+
+    fn row_at(&self, frame: Bounds<Pixels>, at: Point<Pixels>) -> Option<usize> {
+        self.shown.clone().find(|&k| {
+            let row = self.row(frame, k);
+            row.contains(&at) && at.y < row.bottom()
+        })
+    }
+
+    fn arrows(&self, frame: Bounds<Pixels>) -> impl Iterator<Item = (isize, Bounds<Pixels>)> {
+        let h = px(Self::padding(f32::from(frame.size.height), self.shown.len() < self.list.len()));
+        let width = frame.size.width;
+        [(-1, frame.top(), self.shown.start != 0), (1, frame.bottom() - h, self.shown.end < self.list.len())]
+            .into_iter()
+            .filter_map(move |(d, y, more)| more.then_some((d, Bounds { origin: point(frame.left(), y), size: size(width, h) })))
+    }
+
+    fn move_list(&mut self, rows: isize, cx: &mut Cx<Self>) {
+        let count = self.shown.len();
+        let first = self.shown.start.saturating_add_signed(rows).min(self.list.len() - count);
+        if first != self.shown.start {
+            self.shown = first..first + count;
+            self.chosen = None;
+            self.hover = None;
+            cx.invalidate();
+        }
     }
 
     fn paint_well(&self, g: &mut Painter, b: Bounds<Pixels>, has_text: bool) {
@@ -357,11 +431,24 @@ impl SearchField {
         let p = theme::palette();
         style::soft_shadow(g, frame, &p);
         g.paint_quad(olo_interface::quad(frame, px(3.0), c(p.menu_background), style::hairline(g), style::shade(&p, p.menu_background, 1.4), BorderStyle::Solid));
-        let row = |k: usize| Bounds { origin: point(frame.left() + px(1.0), frame.top() + px(m::TIGHT + k as f32 * m::LIST_ROW)), size: size(frame.size.width - px(2.0), px(m::LIST_ROW)) };
+        for (dir, band) in self.arrows(frame) {
+            let center = style::snap_centred(g, band.center(), 8., 8.).center();
+            let dy = px(2.25 * dir as f32);
+            let mut path = PathBuilder::fill();
+            path.move_to(point(center.x - px(4.5), center.y - dy));
+            path.line_to(point(center.x + px(4.5), center.y - dy));
+            path.line_to(point(center.x, center.y + dy));
+            path.close();
+            if let Ok(path) = path.build() {
+                g.paint_path(path, c(p.menu_item_text));
+            }
+            g.agent(agent::Node::button(crate::words::tr(if dir < 0 { "Scroll Up" } else { "Scroll Down" }), band));
+        }
         let font = style::ui_font(FontWeight::NORMAL);
         let detail_ink = style::secondary_on(&p, p.menu_background);
-        for (k, s) in self.list.iter().enumerate() {
-            let rr = row(k);
+        for k in self.shown.clone() {
+            let s = &self.list[k];
+            let rr = self.row(frame, k);
             g.note_pointer_edge(rr);
             let lit = self.chosen == Some(k) || self.hover == Some(k);
             if lit {
@@ -385,12 +472,6 @@ impl SearchField {
             agent::record(g, agent::Node { role: "MenuItem", name: Some(name.trim().to_owned().into()), bounds: rr, enabled: true, clickable: true, selected: Some(lit), ..Default::default() });
         }
     }
-}
-
-/// The suggestion's row at `y` in a list drawn at `frame`.
-fn row_at(frame: Bounds<Pixels>, y: Pixels) -> Option<usize> {
-    let k = (f32::from(y - frame.top()) - m::TIGHT) / m::LIST_ROW;
-    (k >= 0.0).then_some(k as usize)
 }
 
 /// The colours of a query's text: filters' keys in blue, what is left
@@ -441,7 +522,13 @@ impl View for SearchField {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         self.focused = self.is_focused(cx);
         let has_text = !self.text(cx).is_empty();
-        self.list = self.suggestions(cx);
+        let list = self.suggestions(cx);
+        if list != self.list {
+            self.shown = 0..0;
+            self.wheel = 0.;
+            self.hover = None;
+        }
+        self.list = list;
         self.chosen = self.chosen.filter(|&k| k < self.list.len());
         self.hover = self.hover.filter(|&k| k < self.list.len());
 
@@ -449,6 +536,14 @@ impl View for SearchField {
         let well = cx
             .canvas(move |s: &SearchField, g, b| s.paint_well(g, b, has_text))
             .id("search-well")
+            .on_bounds_changed(cx.listener(|s: &mut Self, b: &Bounds<Pixels>, cx| {
+                if s.well != *b {
+                    s.well = *b;
+                    if s.focused && !s.text(cx).is_empty() {
+                        cx.invalidate();
+                    }
+                }
+            }))
             .absolute()
             .left(px(0.0))
             .top(px(0.0))
@@ -495,21 +590,45 @@ impl View for SearchField {
             }
         }));
 
-        // The suggestions, over what's below.
         if !self.list.is_empty() {
-            let h = self.list.len() as f32 * m::LIST_ROW + 2.0 * m::TIGHT;
+            // Keep whole rows. A shorter list follows the arrow keys and scrolls independently.
             let n = self.list.len();
+            let (room, up, gap) = self.list_room(cx, n);
+            let pad = Self::padding(room, room < n as f32 * m::LABEL_ROW + 2. * m::TIGHT);
+            let count = n.min(((room - 2. * pad) / m::LABEL_ROW).floor() as usize).max(1);
+            let h = room.min(count as f32 * m::LIST_ROW + 2. * pad);
+            let mut first = self.shown.start.min(n - count);
+            if let Some(k) = self.chosen {
+                first = first.clamp((k + 1).saturating_sub(count), k);
+            }
+            self.shown = first..first + count;
+            let top = if up { -px(h + gap) } else { px(m::CONTROL_HEIGHT + gap) };
+            let window = cx.viewport_size().width;
+            let width = self.well.size.width.max(px(280.)).min(window);
+            let left = (window - width - self.well.left()).min(px(0.)).max(-self.well.left());
             let shown = cx
                 .canvas(|s: &SearchField, g, frame| s.paint_list(g, frame))
                 .id("search-suggestions")
+                .keeps_focus()
                 .raised()
                 .occlude()
                 .w_full()
-                .min_w(px(280.0))
                 .h(px(h))
                 .moves_matter_at_edges()
-                .on_mouse_move(cx.listener(move |_: &mut Self, e: &MouseMoveEvent, cx| {
-                    let k = row_at(cx.listener_bounds(), e.position.y).filter(|&k| k < n);
+                .on_scroll_wheel(cx.listener(|s: &mut Self, e: &olo_interface::ScrollWheelEvent, cx| {
+                    if s.shown.len() < s.list.len() {
+                        let frame = cx.listener_bounds();
+                        let pitch = s.row(frame, s.shown.start).size.height;
+                        s.wheel -= f32::from(e.delta.pixel_delta(pitch).y);
+                        let rows = (s.wheel / f32::from(pitch)).trunc() as isize;
+                        s.wheel -= rows as f32 * f32::from(pitch);
+                        s.move_list(rows, cx);
+                        s.hover = s.row_at(frame, e.position);
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_mouse_move(cx.listener(|s: &mut Self, e: &MouseMoveEvent, cx| {
+                    let k = s.row_at(cx.listener_bounds(), e.position);
                     cx.send(SearchMsg::Hover(k));
                 }))
                 .on_hover(cx.listener(|_: &mut Self, over: &bool, cx| {
@@ -521,14 +640,22 @@ impl View for SearchField {
                     MouseButton::Left,
                     // (At once: the click takes the keyboard from the
                     // field, and the list is gone by the next turn.)
-                    cx.listener(move |s: &mut Self, e: &MouseDownEvent, cx| {
-                        if let Some(sg) = row_at(cx.listener_bounds(), e.position.y).filter(|&k| k < n).and_then(|k| s.list.get(k).cloned()) {
+                    cx.listener(|s: &mut Self, e: &MouseDownEvent, cx| {
+                        let frame = cx.listener_bounds();
+                        let arrow = s.arrows(frame).find(|(_, band)| band.contains(&e.position) && e.position.y < band.bottom());
+                        if let Some((dir, _)) = arrow {
+                            s.wheel = 0.;
+                            s.move_list(dir, cx);
+                            s.field.focus(cx);
+                            cx.stop_propagation();
+                        } else if let Some(k) = s.row_at(frame, e.position) {
+                            let sg = s.list[k].clone();
                             s.take(&sg, cx);
                             cx.stop_propagation();
                         }
                     }),
                 );
-            root = root.child(div().absolute().top(px(m::CONTROL_HEIGHT + 2.0)).left(px(0.0)).w_full().child(shown));
+            root = root.child(div().absolute().top(top).left(left).w(width).child(shown));
         }
         root
     }

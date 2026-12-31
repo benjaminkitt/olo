@@ -6469,6 +6469,7 @@ Select a saved file to open it.
 Select a transaction to see what it did to each package.
 Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
+Select an update to read about it: its versions, what changed, what it needs.
 Select an update to read about it: its versions, why it came out, what changed.
 Select as you go: with any of these
 Select tool

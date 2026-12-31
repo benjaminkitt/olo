@@ -8,6 +8,23 @@ pub(crate) fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// The account's entry in the system's accounts: its name, home and
+/// login shell.
+#[cfg(feature = "move")]
+pub(crate) fn account(uid: u32) -> (String, String, String) {
+    // SAFETY: getpwuid_r with buffers of ours.
+    unsafe {
+        let mut pw: libc::passwd = std::mem::zeroed();
+        let mut out: *mut libc::passwd = std::ptr::null_mut();
+        let mut buf = vec![0 as libc::c_char; 16384];
+        if libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) == 0 && !out.is_null() {
+            let s = |p: *const libc::c_char| if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() };
+            return (s(pw.pw_name), s(pw.pw_dir), s(pw.pw_shell));
+        }
+    }
+    (String::new(), home().display().to_string(), String::new())
+}
+
 #[cfg_attr(not(feature = "move"), allow(dead_code))]
 pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
     (s.len().is_multiple_of(2)).then_some(())?;

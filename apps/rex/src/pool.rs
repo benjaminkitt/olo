@@ -84,7 +84,8 @@ pub fn reach(hub: &RexHub, key: &str) -> Option<(Reach, String)> {
 
 /// How a host's pool stands, as the Host page keeps it.
 fn stands(s: remote::PoolStands) -> PoolStands {
-    PoolStands { installed: s.installed, running: s.running, current: s.current, speaks: s.speaks, accounts: s.accounts, off: s.off }
+    let update_available = Some(s.behind(true));
+    PoolStands { installed: s.installed, running: s.running, current: s.current, speaks: s.speaks, accounts: s.accounts, off: s.off, update_available }
 }
 
 /// What the host has of the pool, asked in one command.

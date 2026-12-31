@@ -19822,6 +19822,9 @@ Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
 Выберите пункт, чтобы прочитать его целиком.
 
+Select an update to read about it: its versions, what changed, what it needs.
+Выберите обновление, чтобы посмотреть версии, изменения и необходимые пакеты.
+
 Select an update to read about it: its versions, why it came out, what changed.
 Выберите обновление, чтобы посмотреть версии, причину выпуска и список изменений.
 

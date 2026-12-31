@@ -544,14 +544,23 @@ olo_change() {
   if [ "$olo_present" = 1 ]; then
     ln -T -- "$olo_file" "$olo_dir/seen"
     olo_owned "$olo_dir/seen" || olo_fail "$olo_file changed during setup."
-    cat "$olo_dir/seen" > "$olo_dir/original"
     if [ "$olo_limits" = 1 ]; then
+      # A save during the service check can keep Olo's header. Compare
+      # the entire drop-in with the two commands we checked, then keep
+      # using those same bytes for the checks on either side of the move.
+      [ -n "$pkg_cmd" ] || rex_fail "$olo_file changed during setup."
+      printf '%s\n# packaged: %s\n[Service]\nExecStart=\nExecStart=%s\n' "$olo_head" "$pkg_cmd" "$loaded_cmd" > "$olo_dir/original"
+      olo_same "$olo_file" "$olo_dir/seen" "$olo_dir/original" || rex_fail "$olo_file changed during setup."
       # Keep the recovery name beside the service drop-in, even if
       # the directory becomes read-only while systemd reloads.
       backup=${olo_file%/*}/.${olo_file##*/}.${olo_dir##*.}
       ln -T -- "$olo_dir/seen" "$backup"
       olo_backup=$backup
+    else
+      cat "$olo_dir/seen" > "$olo_dir/original"
     fi
+  elif [ "$olo_limits" = 1 ] && [ -n "$pkg_cmd" ]; then
+    rex_fail "$olo_file changed during setup."
   fi
   if [ "$#" != 0 ]; then
     printf '%s\n' "$olo_head" "$@" > "$olo_dir/expected"
@@ -676,6 +685,88 @@ rex_capture() {
     };
 }
 
+/// Apply and Put Back both need the command Olo wrote. Put Back
+/// can read the file even if the service no longer passes inspection.
+macro_rules! rex_dropin_script {
+    () => {
+        r#"rex_read_dropin() {
+  awk -v head="$1" '
+    BEGIN {
+      sec = ""; pkg_n = 0; reset_n = 0; exec_n = 0; bad = ""
+      vf["--listen"]=1; vf["--extra-listen"]=1; vf["--socket-mode"]=1
+      vf["--tailscaled-socket"]=1; vf["--websocket-origin-pattern"]=1
+      vf["--block-dir"]=1; vf["--state-dir"]=1; vf["--config"]=1
+      vf["--tailscale-hostname"]=1; vf["--tailscale-control-url"]=1
+      vf["--tailscale-auth-key-file"]=1; vf["--tailscale-advertise-tag"]=1
+      vf["--log-format"]=1; vf["--log-level"]=1
+      vf["-S"]=1; vf["--server"]=1; vf["-C"]=1; vf["--client"]=1
+      vf["--timeout"]=1; vf["--color"]=1
+    }
+    function fail(m) { if (bad == "") bad = m }
+    function valid_cmd(raw,   n, w, i, skip, val, out) {
+      if (raw == "" || index(raw, "\"")>0 || index(raw, "\047")>0 || index(raw, "\\")>0 || index(raw, "%")>0 || index(raw, "$")>0 || index(raw, ";")>0) return ""
+      if (substr(raw, 1, 1) != "/") return ""
+      n = split(raw, w, /[ \t]+/)
+      if (n < 3 || w[1] !~ /^\/([A-Za-z0-9_.,@:\/=-]*\/)?rex$/ || index(w[1], "/../")>0 || w[1] ~ /\/\.\.$/ || w[2] != "server" || w[3] != "run") return ""
+      out = w[1] " " w[2] " " w[3]; skip = 0
+      for (i = 4; i <= n; i++) {
+        if (w[i] == "--" || w[i] !~ /^[A-Za-z0-9_.,@:\/=-]+$/) return ""
+        out = out " " w[i]
+        if (skip) { skip = 0; continue }
+        if (w[i] in vf || w[i] ~ /^-v+[CS]$/) {
+          if (i == n) return ""
+          skip = 1; continue
+        }
+        if (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks") {
+          if (i == n || w[i + 1] !~ /^[0-9]+$/) return ""
+          skip = 1
+        } else if (w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) {
+          val = w[i]; sub(/^--max-(windows|panes|sessions|blocks)=/, "", val)
+          if (val !~ /^[0-9]+$/) return ""
+        }
+      }
+      return out
+    }
+    function strip_limits(cmd,   n, w, i, skip, out) {
+      n = split(cmd, w, / /)
+      out = ""; skip = 0
+      for (i = 1; i <= n; i++) {
+        if (skip) { out = (out == "" ? w[i] : out " " w[i]); skip = 0; continue }
+        if (i>3 && (w[i] in vf || w[i] ~ /^-v+[CS]$/)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
+        if (i>3 && (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks")) { i++; continue }
+        if (i>3 && w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) continue
+        out = (out == "" ? w[i] : out " " w[i])
+      }
+      return out
+    }
+    {
+      sub(/\r$/, "")
+      if (NR == 1) { if ($0 != head) fail("header mismatch"); next }
+      if ($0 ~ /\\$/) { fail("uses continuation lines"); next }
+      t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+      if (t == "") next
+      if (t ~ /^# packaged: /) { pkg_n++; pkg_raw = substr(t, 13); next }
+      if (t ~ /^[#;]/) next
+      if (t ~ /^\[/) { sec = t; next }
+      if (sec != "[Service]") { fail("has directives outside [Service]"); next }
+      if (t ~ /^ExecStart[ \t]*=[ \t]*$/) { reset_n++; next }
+      if (t ~ /^ExecStart[ \t]*=/) { exec_n++; v = t; sub(/^ExecStart[ \t]*=[ \t]*/, "", v); exec_raw = v; next }
+      fail("has extra directives")
+    }
+    END {
+      if (bad != "") { print "ERR|" bad; exit 0 }
+      if (pkg_n != 1 || reset_n != 1 || exec_n != 1) { print "ERR|has an unexpected structure"; exit 0 }
+      pkg_c = valid_cmd(pkg_raw); exec_c = valid_cmd(exec_raw)
+      if (pkg_c == "" || exec_c == "") { print "ERR|has an unsupported command"; exit 0 }
+      if (strip_limits(pkg_c) != strip_limits(exec_c)) { print "ERR|was modified outside Olo: adjust its limits there"; exit 0 }
+      print "OK|" pkg_c "|" exec_c
+    }
+  ' "$2"
+}
+"#
+    };
+}
+
 /// Shared inspection script embedded verbatim into both [`LOOK`] and
 /// [`REX_APPLY`] via `concat!`, guaranteeing that reading and applying
 /// always inspect `rex.service` by the exact same rules and format.
@@ -688,6 +779,7 @@ macro_rules! rex_inspect_script {
     () => {
         concat!(
             rex_capture_script!(),
+            rex_dropin_script!(),
             r#"scope=$1; olo_head=$2; sys_dropin=$3
 rex_tm() {
   timeout -k 1 "$@"
@@ -980,78 +1072,7 @@ stale=0; olo_pkg=""
 if [ "$has_olo" = "1" ]; then
   [ "$olo_in_dropins" = "1" ] || refuse "$olo_file isn’t loaded by systemd."
   check_regular_file "$olo_file" || refuse "$olo_file couldn’t be read safely."
-  olo_res=$(awk -v head="$olo_head" '
-    BEGIN {
-      sec = ""; pkg_n = 0; reset_n = 0; exec_n = 0; bad = ""
-      vf["--listen"]=1; vf["--extra-listen"]=1; vf["--socket-mode"]=1
-      vf["--tailscaled-socket"]=1; vf["--websocket-origin-pattern"]=1
-      vf["--block-dir"]=1; vf["--state-dir"]=1; vf["--config"]=1
-      vf["--tailscale-hostname"]=1; vf["--tailscale-control-url"]=1
-      vf["--tailscale-auth-key-file"]=1; vf["--tailscale-advertise-tag"]=1
-      vf["--log-format"]=1; vf["--log-level"]=1
-      vf["-S"]=1; vf["--server"]=1; vf["-C"]=1; vf["--client"]=1
-      vf["--timeout"]=1; vf["--color"]=1
-    }
-    function fail(m) { if (bad == "") bad = m }
-    function valid_cmd(raw,   n, w, i, skip, val, out) {
-      if (raw == "" || index(raw, "\"")>0 || index(raw, "\047")>0 || index(raw, "\\")>0 || index(raw, "%")>0 || index(raw, "$")>0 || index(raw, ";")>0) return ""
-      if (substr(raw, 1, 1) != "/") return ""
-      n = split(raw, w, /[ \t]+/)
-      if (n < 3 || w[1] !~ /^\/([A-Za-z0-9_.,@:\/=-]*\/)?rex$/ || index(w[1], "/../")>0 || w[1] ~ /\/\.\.$/ || w[2] != "server" || w[3] != "run") return ""
-      out = w[1] " " w[2] " " w[3]; skip = 0
-      for (i = 4; i <= n; i++) {
-        if (w[i] == "--" || w[i] !~ /^[A-Za-z0-9_.,@:\/=-]+$/) return ""
-        out = out " " w[i]
-        if (skip) { skip = 0; continue }
-        if (w[i] in vf || w[i] ~ /^-v+[CS]$/) {
-          if (i == n) return ""
-          skip = 1; continue
-        }
-        if (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks") {
-          if (i == n || w[i + 1] !~ /^[0-9]+$/) return ""
-          skip = 1
-        } else if (w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) {
-          val = w[i]; sub(/^--max-(windows|panes|sessions|blocks)=/, "", val)
-          if (val !~ /^[0-9]+$/) return ""
-        }
-      }
-      return out
-    }
-    function strip_limits(cmd,   n, w, i, skip, out) {
-      n = split(cmd, w, / /)
-      out = ""; skip = 0
-      for (i = 1; i <= n; i++) {
-        if (skip) { out = (out == "" ? w[i] : out " " w[i]); skip = 0; continue }
-        if (i>3 && (w[i] in vf || w[i] ~ /^-v+[CS]$/)) { out = (out == "" ? w[i] : out " " w[i]); skip = 1; continue }
-        if (i>3 && (w[i] == "--max-windows" || w[i] == "--max-panes" || w[i] == "--max-sessions" || w[i] == "--max-blocks")) { i++; continue }
-        if (i>3 && w[i] ~ /^--max-(windows|panes|sessions|blocks)=/) continue
-        out = (out == "" ? w[i] : out " " w[i])
-      }
-      return out
-    }
-    {
-      sub(/\r$/, "")
-      if (NR == 1) { if ($0 != head) fail("header mismatch"); next }
-      if ($0 ~ /\\$/) { fail("uses continuation lines"); next }
-      t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-      if (t == "") next
-      if (t ~ /^# packaged: /) { pkg_n++; pkg_raw = substr(t, 13); next }
-      if (t ~ /^[#;]/) next
-      if (t ~ /^\[/) { sec = t; next }
-      if (sec != "[Service]") { fail("has directives outside [Service]"); next }
-      if (t ~ /^ExecStart[ \t]*=[ \t]*$/) { reset_n++; next }
-      if (t ~ /^ExecStart[ \t]*=/) { exec_n++; v = t; sub(/^ExecStart[ \t]*=[ \t]*/, "", v); exec_raw = v; next }
-      fail("has extra directives")
-    }
-    END {
-      if (bad != "") { print "ERR|" bad; exit 0 }
-      if (pkg_n != 1 || reset_n != 1 || exec_n != 1) { print "ERR|has an unexpected structure"; exit 0 }
-      pkg_c = valid_cmd(pkg_raw); exec_c = valid_cmd(exec_raw)
-      if (pkg_c == "" || exec_c == "") { print "ERR|has an unsupported command"; exit 0 }
-      if (strip_limits(pkg_c) != strip_limits(exec_c)) { print "ERR|was modified outside Olo: adjust its limits there"; exit 0 }
-      print "OK|" pkg_c "|" exec_c
-    }
-  ' "$olo_file")
+  olo_res=$(rex_read_dropin "$olo_head" "$olo_file") || refuse "$olo_file couldn’t be read safely."
   case "$olo_res" in
     OK\|*)
       _orest=${olo_res#OK|}
@@ -1135,9 +1156,11 @@ else
   [ -x "$bin" ] || refuse "$bin isn’t executable."
   help_out=$(rex_capture rex_help "$bin") || refuse "Rex’s help didn’t finish or its reply was too long."
 fi
+# An option with a longer name cannot stand in for a required flag.
+help_words=$(printf '%s' "$help_out" | tr '\r\n\t' '   ')
 for fl in --max-windows --max-panes --max-sessions --max-blocks; do
-  case "$help_out" in
-    *"$fl"*) ;;
+  case " $help_words " in
+    *" $fl "*|*" $fl="*) ;;
     *) refuse "$bin doesn’t support $fl." ;;
   esac
 done
@@ -1548,6 +1571,7 @@ scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; BUS_WHO=${4:-}
 "#,
     tweak_files!(),
     rex_capture_script!(),
+    rex_dropin_script!(),
     r#"olo_limits=1
 rex_done=0; rex_said=0
 rex_fail() {
@@ -1661,6 +1685,14 @@ fi
 if ! rex_is_olo "$target_file"; then
   rex_fail "$target_file wasn’t written by Olo; nothing was removed."
 fi
+# Put Back can still run without busctl or a working Rex executable.
+# Keep any unrelated settings an administrator added to this file.
+rex_capture rex_tm 5 cat "$target_file" >/dev/null 2>&1 || rex_fail "$target_file couldn’t be read safely."
+checked=$(rex_read_dropin "$OLO_HEAD" "$target_file") || rex_fail "$target_file couldn’t be read safely."
+case "$checked" in
+  OK\|*) pair=${checked#OK|}; pkg_cmd=${pair%|*}; loaded_cmd=${pair#*|} ;;
+  *) rex_fail "$target_file was edited outside Olo. Nothing was removed." ;;
+esac
 rollback_undo() {
   _msg=$1
   olo_cleanup
@@ -3692,6 +3724,41 @@ scope=$1; OLO_HEAD=$2; SYS_DROPIN=$3; WW="#,
             let (ok, out, err) = f.run_sh(&updated, &env);
             assert!(ok && f.sys_dropin().is_file(), "Rejected a fresh confirmation. {out}\n{err}");
         }
+    }
+
+    #[test]
+    fn rex_server_limits_preserve_a_manual_setting_saved_during_inspection() {
+        let f = RexFixture::new();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+        let (ok, out, err) = f.run_sh(&f.rex_apply_script("shared", "alice"), &env);
+        assert!(ok, "{out}\n{err}");
+        let file = f.sys_dropin();
+        let original = std::fs::read_to_string(&file).unwrap();
+        let refreshed = f.rex_apply_script("shared", "alice");
+        // Another editor saves while Olo checks which flags Rex knows.
+        let probe = f.root.join("usr/bin/rex");
+        let help = std::fs::read_to_string(&probe).unwrap();
+        std::fs::write(&probe, format!("#!/bin/sh\necho LimitNOFILE=98304 >> '{}'\n{help}", file.display())).unwrap();
+        let reloads = f.root.join("state/reloads");
+        std::fs::remove_file(&reloads).unwrap();
+        for script in [refreshed, Tune::RexLimits.undo()] {
+            let (ok, out, err) = f.run_sh(&script, &env);
+            assert!(!ok && !reloads.exists(), "Changed the edited service. {out}\n{err}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{original}LimitNOFILE=98304\n"));
+        }
+    }
+
+    #[test]
+    fn rex_server_limits_require_the_whole_flag_name() {
+        let f = RexFixture::new();
+        let apply = f.rex_apply_script("shared", "alice");
+        let probe = f.root.join("usr/bin/rex");
+        let help = std::fs::read_to_string(&probe).unwrap();
+        std::fs::write(&probe, help.replace("--max-blocks N", "--max-blocks-per-user N")).unwrap();
+        let env = [("OLO_REX_MODE", "shared"), ("OLO_REX_USER", "alice")];
+        let (ok, out, err) = f.run_sh(&apply, &env);
+        assert!(!ok && !f.sys_dropin().exists() && !f.root.join("state/reloads").exists(), "{out}\n{err}");
+        assert!(Tune::RexLimits.apply(&f.look_rex(&env)).is_none());
     }
 
     #[test]

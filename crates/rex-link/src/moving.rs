@@ -2534,22 +2534,6 @@ fn on_path(name: &str) -> bool {
     find_program(name).is_some()
 }
 
-/// The account's entry in the system's accounts: its name, home and
-/// login shell.
-fn account(uid: u32) -> (String, String, String) {
-    // SAFETY: getpwuid_r with buffers of ours.
-    unsafe {
-        let mut pw: libc::passwd = std::mem::zeroed();
-        let mut out: *mut libc::passwd = std::ptr::null_mut();
-        let mut buf = vec![0 as libc::c_char; 16384];
-        if libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) == 0 && !out.is_null() {
-            let s = |p: *const libc::c_char| if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() };
-            return (s(pw.pw_name), s(pw.pw_dir), s(pw.pw_shell));
-        }
-    }
-    (String::new(), home().display().to_string(), String::new())
-}
-
 /// The names of the account's groups.
 fn group_names() -> Vec<String> {
     // SAFETY: getgroups into a buffer of ours, then getgrgid_r for each.
@@ -2905,7 +2889,7 @@ fn look(args: &[String]) -> i32 {
         if libc::uname(&mut u) == 0 { std::ffi::CStr::from_ptr(u.machine.as_ptr()).to_string_lossy().into_owned() } else { String::new() }
     };
     let os = os_release(&std::fs::read_to_string("/etc/os-release").or_else(|_| std::fs::read_to_string("/usr/lib/os-release")).unwrap_or_default());
-    let (user, home_dir, shell) = account(uid);
+    let (user, home_dir, shell) = crate::procs::account(uid);
     let home_dir = std::env::var("HOME").unwrap_or(home_dir);
     let home_path = PathBuf::from(&home_dir);
     let (free, inodes) = free_at(&home_path).unwrap_or((0, 0));

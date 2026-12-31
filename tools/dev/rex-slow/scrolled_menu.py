@@ -13,8 +13,8 @@ wheel notch; the row under the pointer right-clicked; "Keep It Going" clicked wh
 the row as the window's tree now gives it); the menu opened again has it ticked. With the menu elsewhere the
 click lands on another item, or on none.
 
-A child agent's row is what the demo has to scroll: it has no screens, so a screen's row (the one Ben met it
-on) is not tried here. The three kinds of row ask the same `row_menu_at` of `cx.listener_bounds()`.
+This check uses a child agent. Run screen_menu.py for the running Checkout QA screen.
+Both checks exercise row_menu_at with the row's current listener bounds.
 """
 import json, os, runpy, shutil, socket, subprocess, sys, time
 

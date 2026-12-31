@@ -447,12 +447,12 @@ async fn current_folder(hub: &RexHub, pin: &Source, session: &SessionView) -> Op
         if !block.is_terminal {
             return None;
         }
-        block.pwd.clone()
+        block.cached_cwd().to_owned()
     };
     let live = tokio::time::timeout(Duration::from_secs(2), pin.control.terminal_process(&session.session_id, block)).await;
     let paths = live.ok().and_then(Result::ok).map(|r| r.payload);
-    let process = paths.as_ref().and_then(|p| p.foreground.as_ref().and_then(|t| t.cwd.clone()).or_else(|| p.child.as_ref().and_then(|t| t.cwd.clone())));
-    process.into_iter().chain(std::iter::once(cached)).find(|p| p.starts_with('/') && !p.ends_with(" (deleted)") && !p.contains('\0'))
+    let dir = paths.as_ref().and_then(crate::hub::process_cwd).unwrap_or(&cached);
+    (dir.starts_with('/') && !dir.ends_with(" (deleted)") && !dir.contains('\0')).then(|| dir.to_owned())
 }
 
 async fn approve(parent: olo_kit::WindowId, command: &str, host: &Host, folder: Option<&str>, permit: &Permit) -> Result<(), String> {

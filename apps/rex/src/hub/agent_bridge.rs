@@ -10,7 +10,7 @@ use olo_rex_link::agents::{AgentTell, DesktopPolicy};
 mod tests;
 
 const DENIED: &str = "the sending host needs “Control Rex windows and panes” in Preferences";
-const GONE: &str = "the Rex connection, session or pane changed. Copy its reference again in Rex Activity";
+const GONE: &str = "the Rex connection, session or pane changed. Copy the pane’s reference again in Olo Rex Client.";
 const NO_SENDER: &str = "couldn't verify the sending Rex pane";
 
 fn refusal(why: &str) -> BridgeResponse {
@@ -23,29 +23,6 @@ fn unknown_operation(reply: &BridgeResponse, op: &str) -> bool {
     !reply.ok
         && reply.data.as_ref().is_some_and(|data| data["code"] == 2)
         && reply.stderr.as_deref().and_then(|s| s.lines().next()).is_some_and(|line| line == format!("olo agent: unknown command `{op}`"))
-}
-
-// A key is explicit. A bare name must match exactly one saved label,
-// counting disconnected hosts too. Never try a key as a label or vice versa.
-fn host_for(st: &HubState, authority: &str) -> Result<String, &'static str> {
-    let mut found = st.hosts.values().filter(|h| {
-        if authority == olo_kit_base::tracker::LOCAL_HOST {
-            h.is_local
-        } else if let Some(id) = authority.strip_prefix(KEY_AUTHORITY) {
-            !h.is_local && h.key == id
-        } else {
-            !h.is_local && h.label == authority && !authority.eq_ignore_ascii_case(olo_kit_base::tracker::LOCAL_HOST)
-        }
-    });
-    let host = found.next().ok_or("unknown Rex host")?;
-    if found.next().is_some() {
-        return Err("more than one Rex host has that name. Copy the reference again in Rex Activity");
-    }
-    Ok(host.key.clone())
-}
-
-fn bare_block(id: &str) -> &str {
-    id.strip_prefix("block:").unwrap_or(id)
 }
 
 struct Pane {
@@ -68,20 +45,8 @@ impl Pane {
         if !h.is_local && (!matches!(h.helper, HostHelper::Used | HostHelper::Ready) || h.helper_current != Some(true)) {
             return Err("this Rex host needs a current Olo helper");
         }
-        let id = bare_block(block);
-        let mut found = None;
-        for (sid, session) in &h.sessions {
-            for window in &session.windows {
-                for info in window.all_blocks().filter(|b| bare_block(&b.block_id) == id) {
-                    if found.is_some() || sid != &session.session_id || !files::terminal(info) || !files::ready(info) {
-                        return Err(GONE);
-                    }
-                    let key = BlockKey { host_key: host.into(), session_id: sid.clone(), block_id: info.block_id.clone() };
-                    found = Some((key, window.window_id.clone()));
-                }
-            }
-        }
-        let (key, window) = found.ok_or("this host has no connected pane with that ID")?;
+        let (sid, window, info) = h.reference_block(block).ok_or("this host has no unique connected terminal with that ID")?;
+        let key = BlockKey { host_key: host.into(), session_id: sid.into(), block_id: info.block_id.clone() };
         let runtime = st.blocks.get(&key);
         let program = if let Some(pane) = runtime {
             let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
@@ -92,7 +57,7 @@ impl Pane {
         } else {
             None
         };
-        Ok(Self { server, pin, key, window, program, runtime: runtime.map(Arc::downgrade) })
+        Ok(Self { server, pin, key, window: window.to_owned(), program, runtime: runtime.map(Arc::downgrade) })
     }
 
     fn current(&self, st: &HubState) -> bool {
@@ -120,8 +85,12 @@ enum Command {
     Unavailable(&'static str),
 }
 
-fn address(host: &HostRuntime) -> String {
-    if host.is_local { olo_kit_base::tracker::LOCAL_HOST.to_owned() } else { format!("{KEY_AUTHORITY}{}", host.key) }
+// A program started in a shell may have no registered agent name.
+// Use the title of that exact pane, without appending a working folder
+// or using the active tab in another session.
+fn reference_name<'a>(registered: Option<&'a str>, pane: Option<&'a BlockRuntime>, block: &'a BlockInfo, tab: &'a olo_rex_client::WindowView, fallback: &'a str) -> &'a str {
+    let title = pane.filter(|p| p.title.trim() != p.label.trim()).map(|p| p.title.as_str());
+    [registered, title, Some(block.label.as_str()), Some(tab.label.as_str())].into_iter().flatten().map(str::trim).find(|s| !s.is_empty() && !s.contains(char::is_control)).unwrap_or(fallback)
 }
 
 // Use the current session views and process reports. Discovery never
@@ -134,7 +103,7 @@ fn targets(st: &HubState, as_json: bool) -> BridgeResponse {
     let mut rows = Vec::new();
     let mut out = String::new();
     for host in hosts {
-        let authority = address(host);
+        let authority = host.pane_authority();
         // Pane::find needs a unique ID on this host. A second pane
         // with that ID counts even if it never ran an agent.
         let mut unique = HashMap::new();
@@ -169,12 +138,8 @@ fn targets(st: &HubState, as_json: bool) -> BridgeResponse {
                         child.and_then(|c| c.cli.screen_agent())
                     };
                     let Some(agent) = agent else { continue };
-                    let name = child
-                        .and_then(|c| c.name.as_deref())
-                        .or_else(|| (!window.label.is_empty()).then_some(window.label.as_str()))
-                        .filter(|name| !name.contains(char::is_control))
-                        .unwrap_or_else(|| agent.name());
-                    let reference = agent_reference(&authority, &key.block_id, name);
+                    let name = reference_name(child.and_then(|c| c.name.as_deref()), process.as_deref(), info, window, agent.name());
+                    let Some(reference) = host.agent_reference(&key.block_id, name) else { continue };
                     if as_json {
                         agents.push(json!({"name":name,"reference":reference}));
                     } else {
@@ -242,11 +207,11 @@ impl Delivery {
             "olo.tell" => {
                 let message = AgentTell::from_wire(req.args.as_ref().ok_or(AgentTell::USAGE)?)?;
                 let authority = message.target.host.as_deref().ok_or(AgentTell::USAGE)?;
-                let same = authority == address(&st.hosts[host]) || reference_authority_in(&st.hosts, host).as_deref() == Some(authority);
-                if !same && !source.server.allowed(st) {
+                let destination = st.pane_host(authority);
+                if !destination.is_ok_and(|h| h.key == host) && !source.server.allowed(st) {
                     return Err(DENIED);
                 }
-                match host_for(st, authority).and_then(|key| Pane::find(st, &key, &message.target.block)) {
+                match destination.and_then(|h| Pane::find(st, &h.key, &message.target.block)) {
                     Ok(target) if source.key == target.key => return Err("that reference names your own pane"),
                     Ok(target) => Command::Tell { target: Box::new(target), message },
                     Err(why) => Command::Unavailable(why),
@@ -276,7 +241,7 @@ impl Delivery {
         }
         match &self.command {
             Command::Targets { .. } | Command::Unavailable(_) => true,
-            Command::Tell { target, message } => target.current(st) && message.target.host.as_deref().and_then(|a| host_for(st, a).ok()).as_ref() == Some(&target.key.host_key),
+            Command::Tell { target, message } => target.current(st) && message.target.host.as_deref().and_then(|a| st.pane_host(a).ok()).is_some_and(|h| h.key == target.key.host_key),
         }
     }
 
@@ -327,8 +292,18 @@ impl Delivery {
             if !self.current(&st) {
                 return refusal(GONE);
             }
-            let authority = address(&st.hosts[&source.key.host_key]);
-            (data["reply"] == true).then(|| agent_reference(&authority, &source.key.block_id, data["name"].as_str().unwrap_or_default()))
+            if data["reply"] == true {
+                let host = &st.hosts[&source.key.host_key];
+                let key = &source.key;
+                let Some((tab, _, info)) = host.sessions.get(&key.session_id).and_then(|s| s.find_block(&key.block_id)) else { return refusal(GONE) };
+                let pane = st.blocks.get(key).map(|p| p.lock().unwrap_or_else(|e| e.into_inner()));
+                let fallback = source.program.and_then(|(_, agent)| agent).map_or(key.block_id.as_str(), |a| a.name());
+                let name = reference_name(data["name"].as_str(), pane.as_deref(), info, tab, fallback);
+                let Some(address) = host.agent_reference(&key.block_id, name) else { return refusal(GONE) };
+                Some(address)
+            } else {
+                None
+            }
         };
         let answer = ask(ServiceRequest {
             host: to.host_key.clone(),

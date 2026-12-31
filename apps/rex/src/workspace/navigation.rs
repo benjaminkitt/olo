@@ -31,6 +31,7 @@ impl Groups {
 }
 
 pub(crate) struct SessionTab {
+    root: String,
     id: String,
     title: String,
     selected: bool,
@@ -83,7 +84,7 @@ impl RexWindow {
                         return None;
                     }
                 }
-                Some(SessionTab { id, title, selected: selected && active })
+                Some(SessionTab { root: top.clone(), id, title, selected: selected && active })
             })
             .collect()
     }
@@ -159,7 +160,22 @@ impl RexWindow {
             // A child of the session starts under its caption. Keep the
             // disclosure and icon gutters outside the tab's click target.
             let gutter = div().w(px(m::CONTROL_HEIGHT + m::WINDOW_INSET + ROW_ICON)).flex_shrink_0();
-            let row = div().flex().flex_row().w_full().h(px(height)).child(gutter).child(div().flex_1().min_w_0().child(row));
+            let (host, session, window) = (host.to_owned(), session.to_owned(), self.id);
+            let row = div().flex().flex_row().w_full().h(px(height)).child(gutter).child(div().flex_1().min_w_0().child(row)).on_mouse_down(MouseButton::Right, move |event, cx| {
+                let references = {
+                    let state = the_hub().state.lock().unwrap_or_else(|e| e.into_inner());
+                    state
+                        .hosts
+                        .get(&host)
+                        .and_then(|h| h.sessions.get(&session))
+                        .and_then(|view| view.windows.iter().find(|w| w.window_id == tab.root))
+                        .map_or_else(ReferenceMenu::default, |w| ReferenceMenu::tab(&state, &host, &session, w))
+                };
+                menu::context_menu(cx, references.add_to(Menu::new("")), event.position, move |cmd, _| {
+                    references.choose(window, cmd);
+                });
+                cx.stop_propagation();
+            });
             let row = match tip {
                 Some((key, origin, label)) => activity_preview::attach(cx, row, key, self.id, origin, limit, Some(label)),
                 None => row,

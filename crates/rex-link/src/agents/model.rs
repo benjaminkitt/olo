@@ -435,6 +435,10 @@ pub struct SubagentRegistry {
     /// Children whose visible feedback draft already reached the parent's watch.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub feedback_drafts: BTreeSet<String>,
+    /// One bulk retry per failed turn, including across a service restart.
+    /// The key identifies the failure without saving the error text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bulk_retries: BTreeMap<String, u64>,
     /// Tabs an agent made itself, placed under the tab it made them from
     /// ([`NativeSubagent::tab`]): the live ones only, each a record with
     /// its window, its parent's, and the tab's label as its title. Kept
@@ -780,14 +784,15 @@ impl SubagentRegistry {
     /// One whose child exited stays while its entry does: a child seen
     /// again goes on with its numbers. Whether any went.
     pub fn drop_orphan_boxes(&mut self) -> bool {
-        if self.boxes.is_empty() && self.feedback_drafts.is_empty() {
+        if self.boxes.is_empty() && self.feedback_drafts.is_empty() && self.bulk_retries.is_empty() {
             return false;
         }
         let ids: HashSet<&str> = self.entries.iter().map(|e| e.id.as_str()).collect();
-        let before = self.boxes.len() + self.feedback_drafts.len();
+        let before = self.boxes.len() + self.feedback_drafts.len() + self.bulk_retries.len();
         self.boxes.retain(|id, _| ids.contains(id.as_str()));
         self.feedback_drafts.retain(|id| ids.contains(id.as_str()));
-        self.boxes.len() + self.feedback_drafts.len() != before
+        self.bulk_retries.retain(|id, _| ids.contains(id.as_str()));
+        self.boxes.len() + self.feedback_drafts.len() + self.bulk_retries.len() != before
     }
 
     fn trim_old_exited(&mut self) -> bool {

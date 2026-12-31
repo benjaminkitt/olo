@@ -246,6 +246,10 @@ pub struct PoolStands {
     pub accounts: Option<usize>,
     /// Turned off there: its clients pass through.
     pub off: bool,
+    /// Rex compares the host and desktop releases when both are known.
+    /// Older clients send only the build and protocol checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_available: Option<bool>,
 }
 
 impl PoolStands {
@@ -253,7 +257,7 @@ impl PoolStands {
     /// (`carried`: this Olo carries the pool's program for hosts at all,
     /// [`Carries::pool`]).
     pub fn behind(&self, carried: bool) -> bool {
-        self.installed && carried && !(self.current && self.speaks)
+        self.installed && carried && self.update_available.unwrap_or(!(self.current && self.speaks))
     }
 }
 

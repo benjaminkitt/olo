@@ -19414,6 +19414,9 @@ Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
 項目を選ぶと全文を読めます。
 
+Select an update to read about it: its versions, what changed, what it needs.
+更新を選ぶと、バージョン、変更内容、必要なパッケージを確認できます。
+
 Select an update to read about it: its versions, why it came out, what changed.
 更新を選ぶと、バージョン、リリース理由、変更内容を確認できます。
 

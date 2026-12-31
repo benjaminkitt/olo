@@ -19414,6 +19414,9 @@ Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
 選擇一項即可閱讀全文。
 
+Select an update to read about it: its versions, what changed, what it needs.
+選擇更新可查看版本、變更內容和所需的套件。
+
 Select an update to read about it: its versions, why it came out, what changed.
 選擇更新可查看版本、發布原因和更改內容。
 

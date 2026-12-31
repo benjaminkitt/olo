@@ -469,7 +469,9 @@ pub fn countdown_box_about(
         }
         None => words.into_element(),
     };
-    let panel = div().relative().flex().flex_row().items_center().gap(px(m::LABEL_GAP)).child(back).child(words).child(stop);
+    // A program behind the countdown can act on a single mouse press.
+    use olo_interface::InteractiveElement as _;
+    let panel = div().relative().occlude().flex().flex_row().items_center().gap(px(m::LABEL_GAP)).child(back).child(words).child(stop);
     match row.filter(|r| *r >= 1.0) {
         // (The fewest rows that leave its parts 4 points at least above and below.)
         Some(row) => panel.px(px(m::TIGHT)).h(px(((parts + 8.0) / row).ceil() * row)).into_element(),
@@ -480,6 +482,36 @@ pub fn countdown_box_about(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_stop_does_not_also_click_the_terminal() {
+        use crate::lint::{DRAWN_GUARD, Lint, drawn};
+        use olo_interface::{Cx, InteractiveElement as _, MouseButton, View};
+        use std::sync::mpsc;
+
+        struct Pane(mpsc::Sender<&'static str>);
+        impl View for Pane {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let (down, up, stop) = (self.0.clone(), self.0.clone(), self.0.clone());
+                let terminal = div().size_full().on_mouse_down(MouseButton::Left, move |_, _| down.send("press").unwrap()).on_mouse_up(MouseButton::Left, move |_, _| up.send("release").unwrap());
+                let timer = countdown_box(None, "Yes in 5 s".into(), "stop".into(), move |_, _| stop.send("stop").unwrap());
+                div().relative().size_full().child(terminal).child(div().absolute().top(px(8.)).right(px(8.)).child(timer))
+            }
+        }
+
+        let _lint = Lint::new();
+        let (tx, rx) = mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Countdown", 460., 200.), move |_| Pane(tx));
+        let nodes = drawn(&window, |cx| crate::agent::tree(cx).nodes);
+        let stop = nodes.iter().find(|n| n.role == "Button").unwrap();
+        for at in [point(px(stop.x + stop.width / 2.), px(stop.y + stop.height / 2.)), point(px(15.), px(150.))] {
+            drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        drawn(&window, |_| ());
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["stop", "press", "release"]);
+        window.close();
+    }
 
     #[test]
     fn an_alerts_icon_is_judged_beside_the_words_above_its_actions() {

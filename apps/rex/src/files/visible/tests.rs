@@ -78,3 +78,87 @@ fn a_replaced_pane_never_opens_the_link_that_was_on_the_previous_screen() {
         assert!(peer.try_recv().is_err());
     });
 }
+
+#[test]
+fn relative_links_fall_back_to_the_parent_folder_before_a_late_report() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, _wire) = hub.test_requests().await;
+        let key = crate::hub::files::install_test_pane(&hub, ctrl);
+        hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().is_local = true;
+        let pane = hub.file_pane(&key).unwrap();
+        {
+            let mut guard = pane.block.lock().unwrap();
+            let block = &mut *guard;
+            let process = json!({"foreground":{"pid":12,"name":"viewer"},"child":{"pid":11,"name":"bash","cwd":"/work/With space"}});
+            block.process_snapshot(olo_rex_client::RpcResult { seq: 1, payload: serde_json::from_value(process).unwrap() });
+            block.metadata_event(2, "pwd_changed", &json!({"pwd":"/work/Previous"}));
+            block.terminal.vt_write(b"./report.txt");
+            block.frame.capture(&mut block.render_state, &block.terminal).unwrap();
+        }
+        let files = pane.visible_links().unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].target, "/work/With space/report.txt");
+    });
+}
+
+#[test]
+fn tracker_uses_the_clicked_panes_live_folder_and_refuses_a_replacement() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = crate::hub::files::install_test_pane(&hub, ctrl);
+        hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().is_local = true;
+        let pane = hub.file_pane(&key).unwrap();
+        pane.block.lock().unwrap().metadata_event(1, "pwd_changed", &json!({"pwd":"file:///work/Previous"}));
+        for replace in [false, true] {
+            let (send, mut opened) = tokio::sync::mpsc::unbounded_channel();
+            let launch = pane.clone().reveal_link("./report.txt".into(), move |target| {
+                send.send(target.to_owned()).unwrap();
+                Ok(())
+            });
+            let respond = async {
+                let (call, answer) = wire.recv().await.unwrap();
+                assert_eq!(call["method"], "com.superlogical.terminal.process");
+                assert_eq!(call["payload"]["block_id"], key.block_id);
+                if replace {
+                    let (next, _requests) = hub.test_requests().await;
+                    assert_eq!(crate::hub::files::install_test_pane(&hub, next), key);
+                }
+                answer.send(json!({"foreground":{"pid":12,"name":"viewer","cwd":"/gone (deleted)"},"child":{"pid":11,"name":"bash","cwd":"/work/With space"}})).unwrap();
+            };
+            let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(launch, respond) }).await.expect("Tracker request");
+            if replace {
+                assert!(result.is_err());
+                assert!(opened.try_recv().is_err());
+            } else {
+                result.unwrap();
+                assert_eq!(opened.try_recv().unwrap(), "/work/With space/report.txt");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_clicked_files_reveal_expires_before_tracker_reads_a_replacement_host() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (ctrl, _requests) = hub.test_requests().await;
+        let key = crate::hub::files::install_test_pane(&hub, ctrl);
+        let endpoint = RexEndpoint::parse("ssh://account@work", Arc::new(SshSessionPool::default()), None).unwrap();
+        hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().endpoint = Some(endpoint);
+        let pane = hub.file_pane(&key).unwrap();
+        let (send, opened) = tokio::sync::oneshot::channel();
+        pane.reveal_link("/work/With space/report.txt".into(), move |target| {
+            send.send(target.to_owned()).unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let uri = olo_kit_base::tracker::RexPath::parse(&opened.await.unwrap()).unwrap();
+        assert_eq!(uri.path, "/work/With space/report.txt");
+        assert!(crate::files_sock::answers_name_for_test(&hub.state, &uri.host).is_ok());
+        hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().host_instance_id = crate::screens_sock::next_host_instance_id();
+        assert!(crate::files_sock::answers_name_for_test(&hub.state, &uri.host).is_err());
+    });
+}

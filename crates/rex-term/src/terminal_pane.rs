@@ -691,7 +691,8 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
     // nothing moves when it comes). Kept apart from the rows that are
     // the host's: built for each paint it is in, which is while
     // someone types on a slow link.
-    let ahead = predicted.and_then(|overlay| {
+    // Copy Mode selects the text the host sent, including its cell widths.
+    let ahead = predicted.filter(|_| copy_mode.is_none()).and_then(|overlay| {
         let at = frame.order.iter().position(|id| frame.rows.get(id).is_some_and(|r| r.row.viewport_y == i32::from(overlay.row)))?;
         let row = crate::predict::predicted_row(&frame.rows[&frame.order[at]].row, overlay);
         let built = build_cached_row(g, &mut visual.rows.borrow_mut().ascii, &row, m, default_fg, default_bg, selection_bg, selection_fg, &palette);
@@ -905,40 +906,50 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             // The spring crosses zero before it settles.
             g.paint_again_within(0.);
         }
+        // Copy Mode keeps a steady yellow block even when the application
+        // hides its own cursor. Both blocks repaint the letter underneath.
+        let draw_block = |g: &mut Painter, bounds: Bounds<Pixels>, col: u16, at: usize, outline: Option<Hsla>| {
+            let id = frame.order.get(at).copied();
+            let predicted = ahead.as_ref().filter(|(r, ..)| *r == at);
+            let composing = copy_mode.is_none() && preedit.is_some_and(|text| !text.is_empty());
+            let wide = if composing {
+                CellWide::Narrow
+            } else if let Some((_, _, wide)) = predicted {
+                *wide
+            } else {
+                id.and_then(|id| frame.rows.get(&id)?.row.cells.get(usize::from(col))).map(|cell| cell.wide).unwrap_or_default()
+            };
+            if let Some(color) = outline {
+                return block::outline(g, block::cell_bounds(bounds, wide), color, line_px, look);
+            }
+            let block = if copy_mode.is_some() {
+                let colors = olo_kit::theme::palette();
+                let fill = colors.hue(olo_theme::Hue::Yellow);
+                let rgb = |[r, g, b, _]: olo_theme::Rgba| Rgb::new(r, g, b);
+                block::Block::new(bounds, wide, rgb(fill), rgb(colors.ink_on(fill)), m.minimum_contrast, CursorLook::default())
+            } else {
+                block::Block::new(bounds, wide, cursor_rgb, theme.cursor_text.unwrap_or(default_bg), m.minimum_contrast, look)
+            };
+            let rect = block.fill.bounds;
+            g.paint_quad(block.fill);
+            let cache = visual.rows.borrow();
+            if !composing
+                && let Some(id) = id
+                && let Some(row) = predicted.map(|(_, row, _)| row).or_else(|| cache.by_id.get(&id))
+            {
+                let mut index = cache.block.borrow_mut();
+                index.prepare(id, row, cw);
+                index.paint(g, row, rect, origin.0, m, block.ink);
+            }
+        };
         if let Some(cm) = copy_mode {
             let x = origin.0 + cm.col as f32 * cw;
             let y = origin.1 + cm.row as f32 * ch;
-            let cm_color = style::c([255, 196, 46, 220]);
-            let highlight = olo_kit::fill(Bounds::new(point(px(x), px(y)), size(px(cw), px(ch))), cm_color);
-            g.with_display_p3(false, |g| g.paint_quad(highlight));
+            let bounds = Bounds::new(point(px(x), px(y)), size(px(cw), px(ch)));
+            g.with_display_p3(false, |g| draw_block(g, bounds, cm.col, cm.row as usize, None));
         } else {
-            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look, |g, bounds, col, at, outline| {
-                let at = usize::from(at);
-                let id = frame.order.get(at).copied();
-                let predicted = ahead.as_ref().filter(|(r, ..)| *r == at);
-                let composing = preedit.is_some_and(|text| !text.is_empty());
-                let wide = if composing {
-                    CellWide::Narrow
-                } else if let Some((_, _, wide)) = predicted {
-                    *wide
-                } else {
-                    id.and_then(|id| frame.rows.get(&id)?.row.cells.get(usize::from(col))).map(|cell| cell.wide).unwrap_or_default()
-                };
-                if let Some(color) = outline {
-                    return block::outline(g, block::cell_bounds(bounds, wide), color, line_px, look);
-                }
-                let block = block::Block::new(bounds, wide, cursor_rgb, theme.cursor_text.unwrap_or(default_bg), m.minimum_contrast, look);
-                let rect = block.fill.bounds;
-                g.paint_quad(block.fill);
-                let cache = visual.rows.borrow();
-                if !composing
-                    && let Some(id) = id
-                    && let Some(row) = predicted.map(|(_, row, _)| row).or_else(|| cache.by_id.get(&id))
-                {
-                    let mut index = cache.block.borrow_mut();
-                    index.prepare(id, row, cw);
-                    index.paint(g, row, rect, origin.0, m, block.ink);
-                }
+            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look, |g, bounds, col, row, outline| {
+                draw_block(g, bounds, col, usize::from(row), outline);
             });
             if !caret.password_input
                 && let Some((col, row)) = caret.viewport_pos
