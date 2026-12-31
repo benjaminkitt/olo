@@ -760,6 +760,9 @@ impl TerminalView {
         self.paths.forget();
         self.install(term, run.is_some(), cx);
         self.installed = Some(Instant::now());
+        if self.pastes.host.get() == pastes::HostScreen::Waiting {
+            self.pastes.host.set(pastes::HostScreen::Attached);
+        }
         self.run = run.map(str::to_owned);
         if held.is_some() {
             self.held = held;
@@ -974,6 +977,9 @@ impl TerminalView {
     /// `term` in place of the copy shown: another terminal, nothing typed into the last one
     /// waited for here, its colours this app's, and nothing kept of how the last was drawn.
     fn replace(&mut self, mut term: GhosttyTerminal) {
+        if self.pastes.host.get() == pastes::HostScreen::Attached {
+            self.pastes.host.set(pastes::HostScreen::Waiting);
+        }
         if self.held.take().is_some() {
             self.held_rev = self.held_rev.wrapping_add(1);
         }
@@ -2221,6 +2227,11 @@ impl View for TerminalView {
                         Lock::Ended { .. } => "Terminal (nothing reads what is typed)",
                         _ => "Terminal",
                     };
+                    // An empty pane or preview can have the same project,
+                    // handle and run ID as the terminal on the previous host.
+                    if this.installed.is_none() && this.pastes.host.get() == pastes::HostScreen::Attached {
+                        this.pastes.host.set(pastes::HostScreen::Current);
+                    }
                     g.agent(agent::Node { role: "Terminal", name: Some(name.into()), bounds: b, focused, enabled: true, clickable: false, ..Default::default() });
                     if let Some((bounds, words)) = standing {
                         g.agent(agent::Node { role: "Label", name: Some(words.into()), bounds, enabled: true, ..Default::default() });
