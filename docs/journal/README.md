@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A short Passwords window
+
+*21:29*
+
+All three filters fit on one line here, leaving the first item visible in a horizontal third.
+
+![A short Passwords window](2026-12-30/212944-a-short-passwords-window.png)
+
+### Passwords in a narrow tile
+
+*21:29*
+
+The vault selector takes the first row. The two filters share the second row, with space above the selected note.
+
+![Passwords in a narrow tile](2026-12-30/212944-passwords-in-a-narrow-tile.png)
+
+### Two filter rows in Passwords
+
+*21:29*
+
+Both French filters fit above the first item. The list used to cover the second filter when the labels wrapped.
+
+![Two filter rows in Passwords](2026-12-30/212944-two-filter-rows-in-passwords.png)
+
 ### A single shadow around a popup
 
 *21:24*
