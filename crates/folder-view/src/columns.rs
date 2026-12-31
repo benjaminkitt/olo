@@ -1097,10 +1097,54 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     let p = theme::palette();
     let bold = style::ui_font(FontWeight::BOLD);
     let name = items::wrap_lines(&e.shown().name, &bold, width, rows);
-    // Make room for the kind and three facts until the picture reaches
-    // a normal folder icon's size. A resize reuses these thumbnail sizes.
+    // Fit the facts to the visible part of the preview, before choosing
+    // the picture. A narrow pane can use a second line for the value.
+    let plain = style::ui_font(FontWeight::NORMAL);
+    let gap = px(m::TIGHT);
+    let available = shown.size.width - gap * 2.;
+    let mut keys = px(0.);
+    let mut values = px(0.);
+    let date = |key: &'static str, stamp: Option<_>| {
+        let parts = stamp.and_then(olo_kit::files::format_time_parts);
+        let value = parts.as_ref().map_or_else(|| crate::info::date_value(None), |(day, time)| olo_kit::clock::with_time(day, time));
+        (key, value, parts)
+    };
+    let size = e.size_text_within(f32::from(available)).to_string();
+    let measure = |s: &str| style::text_width(s.to_owned(), style::SMALL_SIZE, plain.clone()).ceil();
+    let facts = [("Size:", size, None), date("Created:", e.shown.created), date("Modified:", e.modified)].map(|(k, v, parts)| {
+        let k = olo_kit::words::label_name(olo_kit::words::tr(k));
+        let key = style::text_width(k, style::SMALL_SIZE, plain.clone()).ceil();
+        let value = measure(&v);
+        if key > available {
+            return None;
+        }
+        // Wrap the date before the clock reaches the edge of the
+        // preview. Keep the period with the hour on the second line.
+        let parts = if value > width
+            && let Some((day, time)) = parts
+        {
+            if measure(&day).max(measure(&time)) > available {
+                return None;
+            }
+            Some((day, time))
+        } else if value > available {
+            return None;
+        } else {
+            None
+        };
+        keys = keys.max(key);
+        values = values.max(value);
+        Some((k, v, parts))
+    });
+    let inset = ((shown.size.width - keys - values) / 2. - gap).floor().min(px(m::WINDOW_INSET));
+    let stacked = inset < gap;
+    let lines = facts.iter().flatten().map(|(_, _, parts)| 1 + usize::from(stacked) + usize::from(parts.is_some())).sum::<usize>();
+    // A value on its own line belongs to the label above it.
+    // Leave a gap before the next label, including when sizing the picture.
+    let between = if stacked { m::TIGHT } else { 0. };
+    let gaps = facts.iter().flatten().count().saturating_sub(1);
     let room = f32::from(bottom - y) - name.len() as f32 * line - m::SPACING;
-    let height = (room - 4.0 * m::LABEL_ROW - m::SPACING).max(items::ICON).min(room);
+    let height = room - (1 + lines) as f32 * m::LABEL_ROW - m::SPACING - gaps as f32 * between;
     let sizes = [PREVIEW_IMAGE * 0.75, 128.0, PREVIEW_ICON, 64.0, items::ICON, 32.0, items::MINI];
     let x = shown.center().x;
     if let Some(h) = sizes.into_iter().find(|&h| h <= height && px(h) <= width) {
@@ -1116,27 +1160,30 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     if y + px(line) > bottom {
         return;
     }
-    let plain = style::ui_font(FontWeight::NORMAL);
     style::label_fit(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p), width);
     y += px(m::LABEL_ROW + m::SPACING);
-    let rows = (f32::from(bottom - y) / m::LABEL_ROW).floor() as usize;
-    if rows == 0 {
-        return;
-    }
-    let gap = px(m::TIGHT);
-    let facts = [("Size:", e.size_text()), ("Created:", crate::info::date_value(e.shown.created)), ("Modified:", crate::info::date_value(e.modified))]
-        .map(|(k, v)| (olo_kit::words::label_name(olo_kit::words::tr(k)), v));
-    // Reserve whole points. Subtracting a fractional split from the
-    // right edge can lose enough width to cut the M off PM.
-    let keys = facts.iter().map(|(k, _)| style::text_width(*k, style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b)).ceil();
-    let values = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b)).ceil();
-    let split = shown.center().x.min((right - values - gap).max(left + keys + gap));
-    for (k, v) in facts.into_iter().take(rows) {
-        let cy = y + px(m::LABEL_ROW / 2.0);
-        let key = style::label_fit(g, split - gap, cy, Align::Right, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p), split - gap - left);
-        let value = style::label_fit(g, split + gap, cy, Align::Left, v.clone(), style::SMALL_SIZE, plain.clone(), style::c(p.document_text), right - split - gap);
+    let split = x.min(shown.right() - inset - values - gap).max(shown.left() + inset + keys + gap);
+    let (kx, key_align, vx, value_align) = if stacked { (x, Align::Center, x, Align::Center) } else { (split - gap, Align::Right, split + gap, Align::Left) };
+    let step = px(m::LABEL_ROW);
+    for (k, v, parts) in facts.into_iter().flatten() {
+        let extra = usize::from(stacked) + usize::from(parts.is_some());
+        if y + step * (1 + extra) as f32 > bottom {
+            break;
+        }
+        let key = style::label(g, kx, y + step / 2., key_align, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p));
+        if stacked {
+            y += step;
+        }
+        let at = |g: &mut Painter, y: Pixels, text: String| style::label(g, vx, y + step / 2., value_align, text, style::SMALL_SIZE, plain.clone(), style::c(p.document_text));
+        let value = if let Some((day, time)) = parts {
+            let first = at(g, y, day);
+            y += step;
+            first.union(&at(g, y, time))
+        } else {
+            at(g, y, v.clone())
+        };
         olo_kit::agent::record(g, olo_kit::agent::Node::label(format!("{k} {v}"), key.union(&value)));
-        y += px(m::LABEL_ROW);
+        y += step + px(between);
     }
 }
 
@@ -1302,35 +1349,94 @@ mod tests {
     #[test]
     fn a_narrow_column_preview_keeps_the_date_and_its_german_label_together() {
         crate::test_language::in_language("de", || {
+            use olo_kit::{clock, lint, review};
+            let _lint = lint::Lint::new();
             let scratch = crate::test_dir::new("preview-dates-");
-            let path = scratch.path().join("Notes.txt");
-            std::fs::write(&path, b"Notes").unwrap();
-            let mut lint = olo_kit::lint::Lint::new();
-            for width in [420.0, 640.0] {
-                let root = scratch.path().to_owned();
-                let mut entry = fs::entry(&path).unwrap();
-                // A local filesystem or a remote listing may omit the creation time.
-                entry.shown.created = None;
-                let date = fs::format_time(entry.modified);
-                let tree = lint.tree_after(
-                    &olo_kit::WindowOptions::new("Files", width, 380.0),
-                    move |cx| FolderWin::new(1, root.clone(), crate::ViewMode::Columns, false, cx),
-                    move |view, cx| {
-                        view.root_generation += 1;
-                        view.loading = false;
-                        view.entries = vec![entry];
-                        view.list.select(0);
-                        cx.invalidate();
-                    },
-                );
-                assert!(tree.iter().any(|n| n.name.as_deref() == Some("Erstellt —") && n.width > 0.0), "missing creation date at {width} pt");
-                let label = format!("Geändert {date}");
-                let row = tree
-                    .iter()
-                    .find(|n| n.name.as_deref() == Some(label.as_str()))
-                    .unwrap_or_else(|| panic!("no {label:?} at {width} pt: {:?}", tree.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>()));
-                assert!(row.width > 0.0 && row.x + row.width <= width - m::TIGHT, "date at {}..{} in {width} pt", row.x, row.x + row.width);
+            let root = scratch.path().to_owned();
+            std::fs::write(root.join("Probe.txt"), b"Notes").unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 420., 380.), move |cx| FolderWin::new(1, root, crate::ViewMode::Columns, false, cx));
+            lint::until_drawn(&window, "the file", |v, _| !v.loading && v.entries.len() == 1);
+            // The German label and this timestamp used to miss the period
+            // marker on screen even though agents saw the full date.
+            let stamp = Some(std::time::UNIX_EPOCH - std::time::Duration::from_nanos(1));
+            window.update(move |v, cx| {
+                v.entries[0].shown.created = None;
+                v.entries[0].modified = stamp;
+                v.choose(0, 0);
+                cx.invalidate();
+            });
+            let known = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_727_400));
+            for (width, height, h24, birth) in [
+                (420., 380., false, None),
+                (640., 380., false, None),
+                (360., 380., false, None),
+                (320., 380., false, None),
+                (320., 191., false, known),
+                (320., 300., false, known),
+                (320., 380., true, None),
+            ] {
+                let size = size(px(width), px(height));
+                window.update(move |v, cx| {
+                    v.entries[0].shown.created = birth;
+                    clock::set_twenty_four_hour(h24);
+                    cx.resize_window(size);
+                    cx.invalidate();
+                });
+                lint::until_drawn(&window, "the resized preview", move |_, cx| !cx.resize_pending() && cx.viewport_size() == size);
+                let date = fs::format_time(stamp);
+                let (labels, drawn) = lint::drawn(&window, |cx| {
+                    let labels = cx
+                        .agent_nodes()
+                        .into_iter()
+                        .filter(|n| n.role == "Label" && !n.bounds.is_empty() && n.clip.is_none_or(|clip| n.bounds.is_contained_within(&clip)))
+                        .filter_map(|n| n.name.map(|text| (text, n.bounds)))
+                        .collect::<Vec<_>>();
+                    (labels, review::drawn_text(cx))
+                });
+                let file_size = fs::format_size(5);
+                let visible = |s: &str| drawn.iter().any(|t| t.label == s && t.rect.left() >= m::TIGHT && t.rect.right() <= width - m::TIGHT);
+                let field = |s: &str| labels.iter().find(|(text, _)| text == s).unwrap_or_else(|| panic!("missing {s} at {width} × {height}: {labels:?}")).1;
+                let bytes = field(&format!("Größe {file_size}"));
+                assert!(visible("Größe") && visible(&file_size), "{drawn:?}");
+                if height == 191. {
+                    assert!(drawn.iter().all(|t| t.label != "Erstellt" && t.label != "Geändert"), "partial date below the size: {drawn:?}");
+                    continue;
+                }
+                let created = field(if birth.is_some() { "Erstellt 31. Dez. 2026, 2:30 PM" } else { "Erstellt —" });
+                let modified = field(&format!("Geändert {date}"));
+                assert!(visible("Erstellt") && visible("Geändert"), "{drawn:?}");
+                if birth.is_some() {
+                    assert!(visible("31. Dez. 2026") && visible("2:30 PM"), "{drawn:?}");
+                } else {
+                    assert!(visible("—"), "{drawn:?}");
+                }
+                if width <= 360. {
+                    assert!(bytes.bottom() + px(m::TIGHT) <= created.top() && created.bottom() + px(m::TIGHT) <= modified.top(), "stacked facts at {width} × {height}: {labels:?}");
+                    assert!(visible("31. Dez. 1969") && visible(if h24 { "23:59" } else { "11:59 PM" }), "{drawn:?}");
+                } else {
+                    assert!(visible(&date), "short date at {width} pt: {drawn:?}");
+                }
             }
+            // At the right end the entire preview is available again.
+            window.update(|v, cx| {
+                v.cols.scroll.set_offset(cx, point(-v.cols.scroll.max_offset().width, px(0.)));
+            });
+            let drawn = lint::drawn(&window, review::drawn_text);
+            let full = fs::format_time(stamp);
+            assert!(drawn.iter().any(|t| t.label == full), "{drawn:?}");
+            // A shorter 24-hour timestamp can fit into the last few
+            // points at the edge. It needs the same inset as a longer one.
+            window.update(|v, cx| {
+                olo_kit::words::set("en");
+                v.entries[0].modified = Some(std::time::UNIX_EPOCH - std::time::Duration::from_secs(315_619_200));
+                v.cols.scroll.set_offset(cx, point(px(0.), px(0.)));
+                cx.invalidate();
+            });
+            let drawn = lint::drawn(&window, review::drawn_text);
+            for part in ["Jan 1, 1960", "00:00"] {
+                assert!(drawn.iter().any(|t| t.label == part && t.rect.right() <= 320. - m::WINDOW_INSET), "{drawn:?}");
+            }
+            window.close();
         });
     }
 
