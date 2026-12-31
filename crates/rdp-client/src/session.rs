@@ -11,7 +11,10 @@ use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_pdu::{
     Action,
     fast_path::{FastPathHeader, FastPathUpdatePdu, Fragmentation},
-    input::{InputEventPdu, fast_path::FastPathInput},
+    input::{
+        InputEventPdu,
+        fast_path::{FastPathInput, FastPathInputEvent},
+    },
     rdp::{
         capability_sets::InputFlags,
         headers::ShareDataPdu,
@@ -87,10 +90,9 @@ impl Desktop {
         Ok(())
     }
 
-    fn input(&mut self, stage: &mut ActiveStage, event: Input) -> SessionResult<Vec<Output>> {
-        let events = input::encode(event);
+    fn input(&mut self, stage: &mut ActiveStage, events: &[FastPathInputEvent]) -> SessionResult<Vec<Output>> {
         if self.input_flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2) {
-            return stage.process_fastpath_input(&mut self.image, &events);
+            return stage.process_fastpath_input(&mut self.image, events);
         }
 
         // Servers without fast-path input expect events on the main RDP channel.
@@ -103,7 +105,7 @@ impl Desktop {
                 out.push(Output::ResponseFrame(buf.into_inner()));
             }
         }
-        out.extend(stage.process_input_pointer(&mut self.image, &events)?);
+        out.extend(stage.process_input_pointer(&mut self.image, events)?);
         Ok(out)
     }
 }
@@ -166,12 +168,13 @@ pub(crate) async fn run(mut stream: Transport, result: ConnectionResult, mut inp
     }
     .build();
     emit(desktop.connected());
+    let mut held = input::Held::default();
     let mut cursor_hidden = false;
     let mut dirty = false;
     let publish = sleep(Duration::ZERO);
     tokio::pin!(publish);
 
-    loop {
+    let result = loop {
         let outputs = tokio::select! {
             () = &mut publish, if dirty => {
                 emit(desktop.picture());
@@ -179,16 +182,15 @@ pub(crate) async fn run(mut stream: Transport, result: ConnectionResult, mut inp
                 continue;
             }
             event = input.recv() => {
-                let Some(event) = event else {
-                    for output in stage.graceful_shutdown().map_err(|e| e.to_string())? {
-                        if let Output::ResponseFrame(bytes) = output {
-                            write(&mut stream, &bytes).await?;
-                        }
-                    }
-                    let _ = stream.get_inner_mut().0.shutdown().await;
-                    return Ok(());
-                };
-                desktop.input(&mut stage, event)
+                let Some(event) = event else { break Ok(()) };
+                let events = input::encode(event);
+                if events.is_empty() {
+                    continue;
+                }
+                if !held.record(event, desktop.image.width(), desktop.image.height()) {
+                    break Err("The remote computer stopped accepting input.".to_owned());
+                }
+                desktop.input(&mut stage, &events)
             }
             incoming = stream.read_pdu() => {
                 let (action, packet) = match incoming {
@@ -256,5 +258,18 @@ pub(crate) async fn run(mut stream: Transport, result: ConnectionResult, mut inp
                 write(&mut stream, &request).await?;
             }
         }
+    };
+
+    // Release input before the shutdown request. Use the current desktop's
+    // capabilities, even if it resized while a key was down.
+    let releases = held.releases(desktop.image.width(), desktop.image.height());
+    let mut closing = desktop.input(&mut stage, &releases).map_err(|e| e.to_string())?;
+    closing.extend(stage.graceful_shutdown().map_err(|e| e.to_string())?);
+    for output in closing {
+        if let Output::ResponseFrame(bytes) = output {
+            write(&mut stream, &bytes).await?;
+        }
     }
+    let _ = stream.get_inner_mut().0.shutdown().await;
+    result
 }

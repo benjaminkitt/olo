@@ -7,6 +7,57 @@ use ironrdp_pdu::input::{InputEvent, MousePdu, MouseXPdu, ScanCodePdu, SyncPdu, 
 
 use crate::Input;
 
+/// A window can disappear before the kit delivers its final key and button
+/// releases. Keep the outstanding releases on the connection that sent the presses.
+#[derive(Default)]
+pub(crate) struct Held {
+    at: (u16, u16),
+    buttons: Vec<u32>,
+    keys: Vec<Input>,
+}
+
+impl Held {
+    /// Record only events with a wire encoding. Repeats leave one release
+    /// in the original press order. A character leaves the list on key up.
+    pub(crate) fn record(&mut self, input: Input, width: u16, height: u16) -> bool {
+        if let Input::Pointer { x, y } | Input::Button { x, y, .. } | Input::Wheel { x, y, .. } = input
+            && x < width
+            && y < height
+        {
+            self.at = (x, y);
+        }
+        match input {
+            Input::Button { button, pressed, .. } => track(&mut self.buttons, button, pressed),
+            Input::Key { key, pressed } => track(&mut self.keys, Input::Key { key, pressed: false }, pressed),
+            Input::Character { ch, pressed } => track(&mut self.keys, Input::Character { ch, pressed: false }, pressed),
+            Input::Pointer { .. } | Input::Wheel { .. } => true,
+        }
+    }
+
+    pub(crate) fn releases(self, width: u16, height: u16) -> Vec<Event> {
+        // A smaller desktop may have replaced the one where the drag began.
+        let (x, y) = (self.at.0.min(width - 1), self.at.1.min(height - 1));
+        let buttons = self.buttons.into_iter().map(|button| Input::Button { x, y, button, pressed: false });
+        buttons.chain(self.keys.into_iter().rev()).flat_map(encode).collect()
+    }
+}
+
+fn track<T: PartialEq>(held: &mut Vec<T>, release: T, pressed: bool) -> bool {
+    if let Some(i) = held.iter().position(|v| *v == release) {
+        if !pressed {
+            held.remove(i);
+        }
+    } else if pressed {
+        // The supported physical keys fit easily. Bound simultaneous
+        // Unicode presses too, even if a caller never sends their releases.
+        if held.len() == 256 {
+            return false;
+        }
+        held.push(release);
+    }
+    true
+}
+
 pub(crate) fn encode(input: Input) -> Vec<Event> {
     match input {
         Input::Pointer { x, y } => vec![mouse(x, y, PointerFlags::MOVE, 0)],

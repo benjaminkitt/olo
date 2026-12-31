@@ -130,7 +130,16 @@ fn pixel(frame: &Frame, x: usize, y: usize) -> &[u8] {
     &frame.bgra[start..start + 4]
 }
 
-async fn check_input(client: &Client, mut input: mpsc::Receiver<Vec<Received>>) {
+async fn expect_input(input: &mut mpsc::Receiver<Vec<Received>>, expected: &[Received]) {
+    let mut received = Vec::new();
+    while received.len() < expected.len() {
+        let Some(batch) = wait("keys and pointer after the resize", input.recv()).await else { break };
+        received.extend(batch);
+    }
+    assert_eq!(received, expected);
+}
+
+async fn check_input(client: &Client, input: &mut mpsc::Receiver<Vec<Received>>) {
     client.send(Input::Pointer { x: 721, y: 555 }).unwrap();
     let mut expected = vec![Received::Pointer { x: 721.0, y: 555.0 }];
     // Right Ctrl needs the extended scancode. The character takes two UTF-16 units.
@@ -142,11 +151,41 @@ async fn check_input(client: &Client, mut input: mpsc::Receiver<Vec<Received>>) 
     }
     client.send(Input::Wheel { x: 700, y: 510, dx: 0, dy: 120 }).unwrap();
     expected.extend([Received::Pointer { x: 700.0, y: 510.0 }, Received::Wheel { dx: 0, dy: 1 }]);
-    let mut received = Vec::new();
-    while received.len() < expected.len() {
-        received.extend(wait("keys and pointer after the resize", input.recv()).await.unwrap());
+    expect_input(input, &expected).await;
+}
+
+async fn disconnect_during_drag(client: Client, mut input: mpsc::Receiver<Vec<Received>>) {
+    // Hold Ctrl+A. A repeats after the character and should still come up only once.
+    let ctrl = Input::Key { key: 29, pressed: true };
+    let a = Input::Key { key: 30, pressed: true };
+    for event in [ctrl, a, Input::Character { ch: '🦀', pressed: true }, a, Input::Button { x: 12, y: 23, button: 0x110, pressed: true }, Input::Pointer { x: 743, y: 572 }] {
+        client.send(event).unwrap();
     }
-    assert_eq!(received, expected);
+    // Wait until the server has the whole drag before closing the client.
+    let a = Received::Key { key: 30, pressed: true };
+    let held = [
+        Received::Key { key: 29, pressed: true },
+        a,
+        Received::Keysym { keysym: 0x0101_f980, pressed: true },
+        a,
+        Received::Pointer { x: 12.0, y: 23.0 },
+        Received::Button { button: 0x110, pressed: true },
+        Received::Pointer { x: 743.0, y: 572.0 },
+    ];
+    expect_input(&mut input, &held).await;
+    drop(client);
+
+    // The server's input handler owns the only sender. Read through its end so
+    // another release, including one for the earlier right click, fails the test.
+    let released = [
+        Received::Pointer { x: 743.0, y: 572.0 },
+        Received::Button { button: 0x110, pressed: false },
+        Received::Keysym { keysym: 0x0101_f980, pressed: false },
+        Received::Key { key: 30, pressed: false },
+        Received::Key { key: 29, pressed: false },
+    ];
+    expect_input(&mut input, &released).await;
+    assert_eq!(wait("the end of RDP input", input.recv()).await, None);
 }
 
 // End the first negotiation while the person is comparing fingerprints.
@@ -191,7 +230,7 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
             let signs_in = matches!(review, Review::Accept | Review::Reconnect);
             let peer = if matches!(review, Review::ChangedCertificate) { &replacement } else { &identity };
             let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
-            let input = session.input_queue().unwrap();
+            let mut input = session.input_queue().unwrap();
             let (display, changes) = mpsc::unbounded_channel();
             let mut server = Box::new(server(addr, peer, session, changes));
             let control = server.event_sender().clone();
@@ -243,9 +282,13 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
                     assert_eq!(pixel(&frame, x + 3, y + 1), [207, 61, 5, 255]);
                 }
 
-                check_input(&client, input).await;
-                control.send(ServerEvent::UserRequestedDisconnect).unwrap();
-                assert!(matches!(next(&mut events, "the server's disconnect").await, Event::Disconnected(Ok(()))));
+                check_input(&client, &mut input).await;
+                if matches!(review, Review::Accept) {
+                    disconnect_during_drag(client, input).await;
+                } else {
+                    control.send(ServerEvent::UserRequestedDisconnect).unwrap();
+                }
+                assert!(matches!(next(&mut events, "the disconnect").await, Event::Disconnected(Ok(()))));
             }
             wait("the RDP server to finish", served).await.unwrap();
         }
