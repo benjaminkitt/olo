@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A device list that could not be read
+
+*22:50*
+
+The server answered but could not provide its device list. The controls return when the next request succeeds.
+
+![A device list that could not be read](2026-12-30/225043-a-device-list-that-could-not-be-read.png)
+
+### Sound access denied
+
+*22:50*
+
+The sound server refused access. The Devices tab distinguishes that refusal from a missing server.
+
+![Sound access denied](2026-12-30/225043-sound-access-denied.png)
+
+### A Passwords request from a terminal
+
+*22:50*
+
+When password reads and SSH signing are both enabled, Passwords explains that one approval covers both. The alert gives the idle and maximum time limits.
+
+![A Passwords request from a terminal](2026-12-30/225043-a-passwords-request-from-a-terminal.png)
+
+### A Passwords request from an app
+
+*22:50*
+
+The command ran without a terminal. The alert names its parent and folder and explains which other commands can use the approval.
+
+![A Passwords request from an app](2026-12-30/225043-a-passwords-request-from-an-app.png)
+
+### Paste canceled during an Armada host change
+
+*22:50*
+
+Both hosts have an agent named ledger. Armada cancels a paste made before the new terminal appears. Once BALSAM is visible, a new paste goes to that terminal.
+
+![Paste canceled during an Armada host change](2026-12-30/225043-paste-canceled-during-an-armada-host-change.png)
+
 ### A group lunch plan in Phone
 
 *21:55*
