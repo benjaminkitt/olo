@@ -246,8 +246,8 @@ impl Activity {
                     browser.prompt = Some(open_protected_alert(
                         "Activity (otalk)",
                         "activity",
-                        "Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.",
-                        &["Start Monitoring", "Cancel"],
+                        olo_kit::words::en("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read."),
+                        &[olo_kit::words::en("Start Monitoring"), "Cancel"],
                         move |choice| {
                             reply.send(Msg::MonitoringApproved(choice == Some(0)));
                         },
@@ -255,7 +255,7 @@ impl Activity {
                 }),
             );
         } else {
-            panel = panel.detail("Open Activity on your desktop to read live data.");
+            panel = panel.detail("Open Activity Monitor on your desktop to read live data.");
         }
         Some(panel.into_element())
     }
@@ -300,12 +300,17 @@ impl Activity {
         self.wants_changed();
         if self.settings.ask_full_access && self.settings.can_ask() {
             let route = self.route;
-            let prompt =
-                open_protected_alert("Activity (otalk)", "authentication", "Full access lets Activity inspect and change other users’ processes.", &["Get Full Access…", "Cancel"], move |choice| {
+            let prompt = open_protected_alert(
+                "Activity (otalk)",
+                "authentication",
+                olo_kit::words::en("Full access lets Activity inspect and change other users’ processes."),
+                &["Get Full Access…", "Cancel"],
+                move |choice| {
                     if choice == Some(0) {
                         route.send(Msg::GetAccess(Vec::new()));
                     }
-                });
+                },
+            );
             if let Some(browser) = &mut self.browser {
                 browser.prompt = Some(prompt);
             }

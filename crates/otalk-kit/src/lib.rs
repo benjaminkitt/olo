@@ -227,6 +227,14 @@ struct Options {
     timings: Option<PathBuf>,
 }
 
+impl Options {
+    fn window_title(&self) -> &str {
+        // Only the bundled Activity window gets Olo’s translation.
+        // Other packages can use that same name for their own app.
+        if self.foundation == Foundation::Activity && self.title == "Activity (otalk)" { olo_kit::words::tr("Activity (otalk)") } else { &self.title }
+    }
+}
+
 impl Desktop {
     /// Supply a fresh VM with its host attached. The desktop calls open
     /// once for a new window and restores a saved window without replaying it.
@@ -752,7 +760,7 @@ impl Hub {
         self.next = self.next.max(id.saturating_add(1));
         let options = self.options.clone();
         let (w, h) = state.as_ref().map_or(options.size, |s| s.size);
-        let spec = WindowOptions::new(options.title.clone(), w, h).restore_key(id.to_string());
+        let spec = WindowOptions::new(options.window_title().to_owned(), w, h).restore_key(id.to_string());
         let spec = match options.foundation {
             Foundation::Calculator => spec.min_size(216., 84.).floating(),
             Foundation::Files => spec.min_size(240., 160.),

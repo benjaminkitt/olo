@@ -250,6 +250,7 @@ fn main_area(w: &mut Weather, width: f32, height: f32, cx: &mut Cx<Weather>) -> 
             .child(
                 EmptyState::new(olo_kit::tr!("Forecasts from {}", provider.name()))
                     .icon("weather")
+                    .compact(height < 220.)
                     .detail(detail)
                     .action("Give a Key…", cx.listener(|v: &mut Weather, _: &ClickEvent, cx| v.open_key_dialog(cx))),
             )
@@ -261,7 +262,7 @@ fn main_area(w: &mut Weather, width: f32, height: f32, cx: &mut Cx<Weather>) -> 
             .child(
                 EmptyState::new("No places yet")
                     .icon("weather")
-                    .detail("Add the places you want the weather for: a town, an airfield, the coordinates of a field. Each keeps its own clock.")
+                    .detail("Add a town, an airfield or a set of coordinates. Each place shows its local time.")
                     .action("Add Place…", cx.listener(|v: &mut Weather, _: &ClickEvent, cx| v.open_add_place(cx))),
             )
             .into_element();
@@ -270,11 +271,11 @@ fn main_area(w: &mut Weather, width: f32, height: f32, cx: &mut Cx<Weather>) -> 
     let forecast = entry.and_then(|e| e.forecast.clone());
     let status = status_line(w);
     let Some(f) = forecast else {
-        let (title, detail) = match entry.and_then(|e| e.error.as_ref()) {
-            Some(err) => ("The forecast can’t be fetched", err.to_string()),
-            None => ("Fetching the forecast…", entry.and_then(|e| e.fetching.as_ref()).map(|(_, _, s)| olo_kit::words::tr(s).to_owned()).unwrap_or_default()),
-        };
-        let mut state = EmptyState::new(title).icon("weather").detail(detail);
+        let mut state = match entry.and_then(|e| e.error.as_ref()) {
+            Some(err) => EmptyState::new("The forecast can’t be fetched").detail(err.to_string()),
+            None => EmptyState::new("Fetching the forecast…").detail(entry.and_then(|e| e.fetching.as_ref()).map(|(_, _, s)| olo_kit::words::tr(s).to_owned()).unwrap_or_default()),
+        }
+        .icon("weather");
         if entry.is_some_and(|e| e.error.is_some()) {
             state = state.action(
                 "Try Again",
@@ -1281,6 +1282,22 @@ mod tests {
         if let Some(phase) = match language { "en" => Some(" · full moon"), "de" => Some(" · Vollmond"), _ => None } {
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.ends_with(phase))), "{rows:#?}");
         }
+    }
+
+    #[test]
+    fn the_smallest_weather_window_shows_the_whole_key_button() {
+        use olo_kit::{WindowOptions, lint};
+        let home = crate::test_dir::new("weather");
+        let dir = home.path().to_str().unwrap();
+        let env = [("HOME", dir), ("XDG_CONFIG_HOME", dir), ("OLO_RESTORE", ""), ("OLO_SOCKET", "/dev/null"), ("OLO_WEATHER_DEMO", "0")];
+        crate::test_language::in_locale("de", "UTC", &env, || {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Weather", MIN_WIDTH, MIN_HEIGHT), Weather::new);
+            let nodes = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            window.close();
+            let key = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("API-Schlüssel eingeben …")).unwrap();
+            assert!(key.enabled && key.clickable && !key.offscreen && key.height >= m::CONTROL_HEIGHT, "{key:?}");
+        });
     }
 
     #[test]

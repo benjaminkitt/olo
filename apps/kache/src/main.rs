@@ -607,7 +607,7 @@ impl Kache {
             self.row_clock = Some(clock);
         }
         if self.rows.is_empty() {
-            return EmptyState::new("No builds yet").detail("Each crate kache sees compiled is listed here as it's built.").icon("terminal").into_element();
+            return EmptyState::new("No builds yet").detail("Kache lists each crate as the build starts compiling it.").icon("terminal").into_element();
         }
         // The day's projects, and its slowest compiles, over the list.
         let day = &self.snap.day;

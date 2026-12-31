@@ -1794,6 +1794,30 @@ fn startup_commits_only_after_validating_the_first_window() {
 }
 
 #[test]
+fn only_bundled_activity_takes_its_window_title_from_the_desktop_language() {
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    for (kind, name, expected) in
+        [(Foundation::Activity, "Activity (otalk)", "Aktivität (otalk)"), (Foundation::None, "Activity (otalk)", "Activity (otalk)"), (Foundation::Activity, "My Activity", "My Activity")]
+    {
+        let mut desktop = Desktop::new("olo.otalk-title", name, || counter(1));
+        desktop.options.foundation = kind;
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        wait(window);
+        assert_eq!(lint::drawn(window, |cx| cx.window_title().to_string()), expected);
+        window.close();
+    }
+}
+
+#[test]
 fn private_windows_keep_the_manifest_title_and_use_only_preview_panels() {
     struct Simulated(mpsc::Sender<()>);
     impl otalk_runtime::Files for Simulated {

@@ -1857,17 +1857,19 @@ impl View for Tg {
         let mut layer = div().absolute().inset_0();
         match &self.status {
             Status::NotSetUp | Status::SignedOut => {
-                let (title, detail) = if self.status == Status::NotSetUp {
-                    ("Telegram isn’t set up yet", "Connect your Telegram account in Preferences ▸ Integrations: an API ID from my.telegram.org, then sign in with a code or a QR code.")
+                let empty = if self.status == Status::NotSetUp {
+                    EmptyState::new("Telegram isn’t set up yet")
+                        .detail("In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.")
                 } else {
-                    ("Not signed in to Telegram", "Sign in to your Telegram account in Preferences ▸ Integrations, with a code sent to your phone or by scanning a QR code.")
+                    EmptyState::new("Not signed in to Telegram").detail("Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.")
                 };
                 let panel = c(p.panel_background);
-                layer = layer.child(div().absolute().left(full.origin.x).top(full.origin.y).w(full.size.width).h(full.size.height).bg(panel).child(
-                    EmptyState::new(title).icon("telegram").detail(detail).action("Open Integrations…", |_, _| {
+                layer = layer.child(div().absolute().left(full.origin.x).top(full.origin.y).w(full.size.width).h(full.size.height).bg(panel).child(empty.icon("telegram").action(
+                    "Open Integrations…",
+                    |_, _| {
                         let _ = olo_xdg::spawn_detached("olo-preferences integrations");
-                    }),
-                ));
+                    },
+                )));
             }
             _ => {
                 // The list, a grip, the conversation; every pane's edges on
@@ -2298,6 +2300,16 @@ fn chat_and_info_show_the_count_in_the_window_language() {
         let results = labels();
         for label in ["More, 1 unread, muted: Save", "More News, unknown sender", "More Music, 2 unread, mentioned"] {
             assert!(results.iter().any(|s| s == label), "Missing {label} in {results:?}");
+        }
+        for (status, title) in [(Status::NotSetUp, "Telegram ist noch nicht eingerichtet"), (Status::SignedOut, "Nicht bei Telegram angemeldet")] {
+            window.update(move |tg, cx| {
+                olo_kit::words::set("de");
+                tg.status = status;
+                cx.refresh();
+            });
+            let nodes = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let labels = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+            assert!(labels.contains(&title) && labels.iter().any(|s| s.contains("Einstellungen ▸ Integrationen") && s.contains("QR-Code")), "{labels:#?}");
         }
         window.close();
     });

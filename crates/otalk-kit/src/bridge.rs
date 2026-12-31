@@ -1088,7 +1088,7 @@ impl Window {
         // The compositor publishes window titles even when the agent
         // tree is protected. A private window keeps its manifest title.
         if !self.options.embedded && !self.options.private && !self.sensitive && !self.controls.platform.owns_title() {
-            let title = picture.view.nodes.iter().find(|n| n.kind == "Title").map_or(&*self.options.title, |n| n.string("text"));
+            let title = picture.view.nodes.iter().find(|n| n.kind == "Title").map_or_else(|| self.options.window_title(), |n| n.string("text"));
             if cx.window_title().as_ref() != title {
                 cx.set_window_title(title.to_owned());
             }
