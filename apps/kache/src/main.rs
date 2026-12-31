@@ -180,7 +180,7 @@ struct Kache {
     status_scroll: olo_kit::ScrollHandle,
     settings_tab: usize,
     settings_scroll: olo_kit::ScrollHandle,
-    _watch: Option<olo_kit::watch::Watch>,
+    watch: Option<std::sync::Arc<olo_kit::watch::Watch>>,
 }
 
 impl Kache {
@@ -192,20 +192,17 @@ impl Kache {
             data::SETTINGS.iter().zip(&values).map(|(s, v)| if s.kind.is_switch() { Vec::new() } else { data::steps(s, v.as_deref(), processors) }).collect();
         let chosen = data::SETTINGS.iter().zip(&values).zip(&steps).map(|((s, v), st)| data::step_of(st, v.as_deref(), s.kind == data::Kind::Size)).collect();
         let switches = data::SETTINGS.iter().zip(&values).map(|(s, v)| data::switched(s, v.as_deref())).collect();
-        // Kache's records followed: what's written there is looked at.
-        // (Its daemon's socket, not its state file: that's written every
-        // five seconds, a heartbeat; the socket goes and comes as the
-        // daemon stops and starts.)
-        let dir = data::cache_dir();
-        let watched = if data::demo() { Vec::new() } else { vec![dir.join("events.jsonl"), dir.join("gc_stats.json"), data::socket_path(), data::config_path()] };
-        let to = Mutex::new(cx.messenger());
-        let watch = (!watched.is_empty())
-            .then(|| {
-                olo_kit::watch::watch(watched, move |_| {
-                    to.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Changed);
-                })
+        // Watch the settings before reading them. The worker adds the
+        // files in the selected store before it reads those files.
+        let watch = if data::demo() {
+            None
+        } else {
+            let to = Mutex::new(cx.messenger());
+            olo_kit::watch::watch([data::config_path()], move |_| {
+                to.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Changed);
             })
-            .flatten();
+            .map(std::sync::Arc::new)
+        };
         let mut k = Kache {
             section: saved.section,
             snap: Rc::default(),
@@ -227,7 +224,7 @@ impl Kache {
             status_scroll: olo_kit::ScrollHandle::new(),
             settings_tab: saved.settings_tab.min(2),
             settings_scroll: olo_kit::ScrollHandle::new(),
-            _watch: watch,
+            watch,
         };
         k.look(cx);
         k
@@ -243,7 +240,8 @@ impl Kache {
             cx.cancel(timer);
         }
         self.looking = true;
-        cx.work(|| Box::new(data::read()), Msg::Read);
+        let watch = self.watch.clone();
+        cx.work(move || Box::new(data::read_following(watch.as_deref())), Msg::Read);
     }
 
     fn look_soon(&mut self, cx: &mut Cx<Self>) {
@@ -1253,6 +1251,60 @@ mod tests {
         // Each demo read puts a new compile at the top of the list.
         let first = std::sync::OnceLock::new();
         lint::until_drawn(&window, "the next build after the change", move |v, _| v.rows.first().is_some_and(|row| first.get_or_init(|| row[0].clone()) != &row[0]));
+        window.close();
+    }
+
+    #[test]
+    fn builds_follow_the_new_store_after_a_settings_change() {
+        use std::io::Write as _;
+
+        let home = crate::test_dir::with_limit("kache-stores-", 82);
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child
+                .env_clear()
+                .env("HOME", home.path())
+                .env("TMPDIR", home.path())
+                .env("XDG_RUNTIME_DIR", home.path())
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_KACHE_CONFIG", home.path().join("config.toml"))
+                .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/no-system", home.path().display()))
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-session", home.path().display()));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let root = data::config_path();
+        let log = |name: &str| root.with_file_name(name).join("events.jsonl");
+        let append = |store: &str, name: &str| {
+            let event = serde_json::json!({"ts": "2026-11-19T23:29:02Z", "crate_name": name, "result": "local_hit"});
+            let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log(store)).unwrap();
+            writeln!(file, "{event}").unwrap();
+        };
+        let choose = |store: &str| {
+            let dir = serde_json::to_string(&root.with_file_name(store)).unwrap();
+            std::fs::write(root.with_extension("new"), format!("[cache]\ncache_dir = {dir}\n")).unwrap();
+            std::fs::rename(root.with_extension("new"), &root).unwrap();
+        };
+        for store in ["first", "second"] {
+            std::fs::create_dir(root.with_file_name(store)).unwrap();
+            append(store, store);
+        }
+        choose("first");
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Builds;
+            kache
+        });
+        let shown = |names: &'static [&'static str]| {
+            lint::until_drawn(&window, "builds from the chosen store", move |v, _| v.rows.iter().map(|row| row[1].as_str()).eq(names.iter().copied()));
+        };
+        shown(&["first"]);
+        choose("second");
+        shown(&["second"]);
+        append("second", "later");
+        shown(&["later", "second"]);
         window.close();
     }
 

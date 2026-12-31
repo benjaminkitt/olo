@@ -364,8 +364,28 @@ fn held_now(dir: &std::path::Path, now: u64) -> Option<u64> {
 /// The builds kept to list.
 pub const RECENT: usize = 300;
 
+/// Records that change with builds, cleanup and restarts. The daemon's
+/// state file is a heartbeat, so follow its socket instead.
+fn records(dir: &std::path::Path, socket: &std::path::Path) -> Vec<PathBuf> {
+    vec![dir.join("events.jsonl"), dir.join("gc_stats.json"), socket.to_owned(), config_path()]
+}
+
+pub fn watched_paths() -> Vec<PathBuf> {
+    if demo() {
+        return Vec::new();
+    }
+    let config = settings_document(&config_path());
+    let cache = config.as_ref().and_then(|doc| doc.get("cache"));
+    let dir = store_path(cache);
+    records(&dir, &daemon_path(cache, &dir))
+}
+
 /// Read everything (on a worker).
 pub fn read() -> Snapshot {
+    read_following(None)
+}
+
+pub fn read_following(watch: Option<&olo_kit::watch::Watch>) -> Snapshot {
     if demo() {
         return made_up(now_ms());
     }
@@ -373,8 +393,12 @@ pub fn read() -> Snapshot {
     let config = settings_document(&config_path());
     let cache = config.as_ref().and_then(|doc| doc.get("cache"));
     let dir = store_path(cache);
+    let socket = daemon_path(cache, &dir);
+    if let Some(watch) = watch {
+        watch.set(records(&dir, &socket));
+    }
     let unit = olo_system::systemd::user_unit(UNIT).ok();
-    let daemon = ask_stats(&daemon_path(cache, &dir)).ok();
+    let daemon = ask_stats(&socket).ok();
     let cleanup = std::fs::read(dir.join("gc_stats.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| cleanup_of(&v));
     let now = now_ms();
     let since = now.saturating_sub(24 * 3_600_000);
@@ -386,7 +410,7 @@ pub fn read() -> Snapshot {
     recent.shrink_to_fit();
     let permits = cache.and_then(|c| setting_value(c.get("scheduler_permits")?)).and_then(|v| v.parse().ok());
     let pool = pool(&dir, permits);
-    let held = crate::held::held(&dir);
+    let held = if pool.is_some() { crate::held::held(&dir) } else { Vec::new() };
     let held_now = held_now(&dir, now);
     let counts_held = cache.and_then(|c| setting_value(c.get("count_held_in_max_size")?)).is_some_and(|v| v.trim() == "true");
     let index_file = read_index_file(&dir);
@@ -446,12 +470,12 @@ pub fn set_index_mode(off: bool) -> Result<String, String> {
 /// the path) or cut short, it's read again from the start.
 #[derive(Default)]
 pub struct Live {
-    ino: u64,
+    file: (u64, u64),
     read_to: u64,
     events: Vec<Event>,
 }
 
-static LIVE: std::sync::Mutex<Live> = std::sync::Mutex::new(Live { ino: 0, read_to: 0, events: Vec::new() });
+static LIVE: std::sync::Mutex<Live> = std::sync::Mutex::new(Live { file: (0, 0), read_to: 0, events: Vec::new() });
 
 impl Live {
     /// The log's events from `since` on (and the last `RECENT` before it).
@@ -462,8 +486,10 @@ impl Live {
             return &[];
         };
         let Ok(meta) = f.metadata() else { return &self.events };
-        if meta.ino() != self.ino || meta.len() < self.read_to {
-            *self = Live { ino: meta.ino(), ..Live::default() };
+        // A new store can be on a different disk with the same inode.
+        let file = (meta.dev(), meta.ino());
+        if file != self.file || meta.len() < self.read_to {
+            *self = Live { file, ..Live::default() };
         }
         if meta.len() > self.read_to && f.seek(std::io::SeekFrom::Start(self.read_to)).is_ok() {
             let mut added = Vec::new();

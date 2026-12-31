@@ -23,17 +23,24 @@ const EVERY: Duration = Duration::from_secs(10);
 
 /// Serve Deskbar's Kache widgets until it asks for none.
 pub fn serve() -> std::process::ExitCode {
-    let dir = data::cache_dir();
-    let watched = if data::demo() { Vec::new() } else { vec![dir.join("events.jsonl"), dir.join("gc_stats.json"), data::socket_path(), data::config_path()] };
-    let mut last: Option<Instant> = None;
-    olo_kit::glance::serve("kache", watched, move |asked| {
-        // (Too soon after the last: nothing written, looked at once it's time.)
-        if let Some(at) = last
-            && at.elapsed() < EVERY
-        {
-            return (Vec::new(), Some(EVERY - at.elapsed()));
+    // The kit asks for paths before each update, including during
+    // bursts of compiles. Read settings only when a new look is due.
+    let next = std::cell::Cell::new(None::<Instant>);
+    let wait = std::cell::Cell::new(None);
+    let mut paths = Vec::new();
+    let follow = || {
+        let delay = next.get().and_then(|due| due.checked_duration_since(Instant::now()));
+        wait.set(delay);
+        if delay.is_none() {
+            paths = data::watched_paths();
         }
-        last = Some(Instant::now());
+        paths.clone()
+    };
+    olo_kit::glance::serve_following("kache", follow, |asked| {
+        if let Some(delay) = wait.take() {
+            return (Vec::new(), Some(delay));
+        }
+        next.set(Some(Instant::now() + EVERY));
         let snap = data::read();
         let now = (data::now_ms() / 1000) as i64;
         let made = asked.iter().map(|r| (r.widget, timeline(r, &snap, now))).collect();
@@ -63,7 +70,7 @@ pub fn glance(snap: &data::Snapshot, span: usize) -> Glance {
     if let Some(p) = &snap.pool {
         detail.push(olo_kit::tr!("{} of {} slots", style::integer(p.compiles + p.tests), style::integer(p.size)));
     }
-    let over = snap.daemon.as_ref().is_some_and(|d| d.limit > 0 && d.size > d.limit);
+    let over = snap.daemon.as_ref().is_some_and(|d| data::sweep_due(data::budgeted(d.disk, snap.held_now, snap.counts_held), d.limit));
     let note = match running {
         Some(false) => Some(olo_kit::words::tr("kache is stopped: builds go on uncached").to_owned()),
         _ if over => snap.daemon.as_ref().map(|d| olo_kit::tr!("The store is over its {} limit", data::bytes(d.limit))),
@@ -181,11 +188,26 @@ mod tests {
         assert!(g.note.as_deref().is_some_and(|n| n.contains("stopped")));
         let Some(Body::Slots { slots, .. }) = &g.body else { panic!() };
         assert_eq!(slots.len(), 12);
-        let mut over = snap.clone();
-        if let Some(d) = over.daemon.as_mut() {
-            d.size = 200_000_000_000;
-        }
-        assert!(glance(&over, 6).note.is_some_and(|n| n.contains("over its 102 GB limit")));
+        // The tip describes all entries. The limit counts shared bytes
+        // only once and can exclude files still held by builds.
+        const GB: u64 = 1_000_000_000;
+        let mut store = snap.clone();
+        let d = store.daemon.as_mut().unwrap();
+        d.size = 486 * GB;
+        d.disk = 418 * GB;
+        d.limit = 322 * GB;
+        store.held_now = Some(118 * GB);
+        let g = glance(&store, 6);
+        assert!(g.note.is_none() && g.tip.contains("486 GB in its store"), "{g:?}");
+        store.counts_held = true;
+        assert!(glance(&store, 6).note.is_some_and(|n| n.contains("over its 322 GB limit")));
+        store.counts_held = false;
+        store.held_now = None;
+        assert!(glance(&store, 6).note.is_some());
+        store.daemon.as_mut().unwrap().disk = 340 * GB;
+        assert!(glance(&store, 6).note.is_none(), "within the 10% margin");
+        store.daemon.as_mut().unwrap().disk = 355 * GB;
+        assert!(glance(&store, 6).note.is_some());
         assert_eq!((style_count(840), style_count(1234)), ("840".to_owned(), "1.2k".to_owned()));
     }
 }
