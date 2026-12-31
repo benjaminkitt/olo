@@ -67,7 +67,7 @@ and a checked layer for Sam with a new course and a different jump.
 ## Trace a feature
 
 For a control that appears only during an edit, search `outline`
-with its label or key. Each entry in `result.matches` gives a short
+with its source label or explicit ID. Each `result.matches` entry gives a short
 source line, its path, a one-based line number and the `definition`
 that contains it. The list has up to eight matches, one per declaration.
 Use `result.targets` to see which layer operations are available.
@@ -151,6 +151,10 @@ version. For a layer tested only with version 2 of the app, use
 `"base":[2,2]` in the header. Keep the active revision in the request’s
 `base`.
 
+In the starter counter, `outline` with `"query":"Add one"` finds the
+view. Read its `definition` to spot `// @anchor buttons`. Search again
+with `"query":"buttons"` to see the available layer operations.
+
 This layer adds a hint at the counter's `buttons` anchor. Its new example
 must fail at the stated assertion on the old app and pass on the new
 one. Without `expect`, the same examples must pass on both versions.
@@ -180,14 +184,19 @@ draft you send.
 
 ```jsonl
 {"version":1,"id":"edit","op":"batch","app":"$app","base":"$base","edits":[{"edit":"write","path":"layers/hint.otalk","text":"$layer"}],"expect":[{"rule":"countHint","name":"Read the hint","assertion":"screen.has(\"Each press adds one.\")"}]}
-{"version":1,"id":"try","op":"preview","app":"$app","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"expect","key":"counter-hint","text":"Each press adds one."}]}
+{"version":1,"id":"try","op":"preview","app":"$app","base":"$base","draft":"$draft","fixture":{"width":440,"height":340},"steps":[],"draft_steps":[{"op":"expect","key":"counter-hint","text":"Each press adds one."}]}
 {"version":1,"id":"keep","op":"apply","app":"$app","base":"$base","draft":"$draft"}
 ```
 
-The preview runs `steps` on the active app and the draft. To try a new
-control, put its steps in `draft_steps`. They run on the draft after
-the shared steps. Here the draft alone has the `counter-hint` label.
+Set the preview size in `fixture.width` and `fixture.height`. Keep both
+step lists at the top level. OTalk runs `steps` on both versions, then
+`draft_steps` on the draft. Only the draft has the `counter-hint` label.
 Both lists together can contain up to 1024 steps.
+
+A saved check can use `click("Add one")`. A preview click uses the
+button’s exact `key`. Copy it from the preview tree with `"steps":[]`.
+For this counter, use `{"op":"click","key":"Panel[0]/ActionBar[1]/Button[0]"}`.
+Generated keys can change when controls move.
 
 If replay stops at a step, `error.preview.side` names the active app
 (`before`) or draft (`after`). Use `error.preview.index` to look up
@@ -380,7 +389,8 @@ who requested the change can review and apply that exact draft later.
 Use the optional `summary` to explain the result and answer the person's
 questions. Keep it to one line of plain text, up to 1,000 UTF-8 bytes.
 OTalk shows it under **Agent’s proposal** after the access notice.
-An `example` requires a `summary`. Copy the successful preview steps.
+An `example` requires a `summary`. Put `width`, `height` and the step lists
+from your preview request directly in `example`. Leave out `fixture`.
 OTalk runs `example.steps` once on each version with empty records,
 then continues the proposal with `example.draft_steps`.
 Put a new command there and mention it in the summary. If nothing

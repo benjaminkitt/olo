@@ -24,11 +24,13 @@ or `read` with a path for an editable file. Use `read_effective` with
 the base for a module with layers applied.
 
 An inline callback lives in a view or menu. Search `outline` with
-the label or control key and use `result.matches[].definition` to
+the source label or explicit ID and use `result.matches[].definition` to
 read the enclosing code. For example, in Hours a search for
 `discard-entry` points to `entryForm`, even before an edit starts.
-Look up layer operations in `targets`. A text match can lead to
-code that has no layer marker.
+A caption search can miss nearby anchors. In the starter counter,
+`Add one` finds the view. Send `definition` with the matching ID and
+look in `result.effective` for `// @anchor buttons`. Query `outline`
+for `buttons` to see `result.targets[].operations`.
 
 ## Keep existing behavior
 
@@ -177,7 +179,8 @@ for added permissions. If `result.summary.recheck_access` is true,
 tell the person to review record access after acceptance. This can
 happen even when the change asks for no additional fields.
 Compare `result.before.evidence` with `result.report.evidence` and
-inspect the two preview trees. Set the starting size in `fixture`.
+inspect the two preview trees. Set `fixture.width` and `fixture.height`
+in `preview`. Keep both step lists at the top level.
 The `resize` call belongs in a saved check. Put shared steps in `steps` and
 actions available only on the draft in `draft_steps`. Use control keys
 in preview steps. A saved check can also use the visible label.
@@ -187,6 +190,13 @@ In a draft preview, `result.before.view.nodes` and
 `children` recursively. Each control has a `key`, `kind` and `props`.
 Compare `result.before.effects` and `result.after.effects` to check
 which actions would save, discard or change data.
+
+A saved check accepts `click("Add one")`. For a preview or reply,
+copy the button’s `key` from a preview with `"steps":[]`. Check both
+versions before sharing a click. Moving a button without an ID can
+change its generated key. The starter counter uses this step.
+
+    {"op":"click","key":"Panel[0]/ActionBar[1]/Button[0]"}
 
 Repeat the preview in a short tile with a form open. Try
 `"fixture":{"width":330,"height":207}`. A toolbar scoped to the list
@@ -229,11 +239,11 @@ For a new Discard confirmation in Hours, a reply could be
 To show the result of a new command, put it in `draft_steps` and
 mention it in the summary. For the Traffic first layer in `guide layers`,
 preview the click first. If both views and their effects look right,
-send the same example. With no shared setup, omit `example.steps` or
-use `[]`.
+put `width`, `height` and the same step lists directly in `example`
+when you reply. With no shared setup, omit `example.steps` or use `[]`.
 
-    {"version":1,"id":"traffic-view","op":"preview","app":"activity","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"click","key":"traffic-first"}]}
-    {"version":1,"id":"traffic-reply","op":"reply","app":"activity","base":"$base","request":"$request","draft":"$draft","summary":"Compare turns on Traffic first in the proposal so you can see network activity and memory use. Choose Layout ▸ Traffic first to switch back.","example":{"draft_steps":[{"op":"click","key":"traffic-first"}]}}
+    {"version":1,"id":"traffic-view","op":"preview","app":"activity","base":"$base","draft":"$draft","fixture":{"width":440,"height":340},"steps":[],"draft_steps":[{"op":"click","key":"traffic-first"}]}
+    {"version":1,"id":"traffic-reply","op":"reply","app":"activity","base":"$base","request":"$request","draft":"$draft","summary":"Compare turns on Traffic first in the proposal so you can see network activity and memory use. Choose Layout ▸ Traffic first to switch back.","example":{"width":440,"height":340,"draft_steps":[{"op":"click","key":"traffic-first"}]}}
 
 Use 1 to 32 steps total and at most 8,192 bytes of JSON for the whole
 example. Keep personal data, secret input, files, permission requests

@@ -45,6 +45,11 @@ fn a_new_author_can_follow_the_installed_guide_offline() {
                     assert_eq!(result["report"]["evidence"][2]["status"], "passed");
                 }
                 "try" => {
+                    for side in ["before", "after"] {
+                        for dimension in ["width", "height"] {
+                            assert_eq!(result[side][dimension].as_f64(), request["fixture"][dimension].as_f64());
+                        }
+                    }
                     assert_eq!(result["before"]["steps"], json!([]));
                     assert_eq!(result["after"]["steps"], request["draft_steps"]);
                     assert!(!result["before"]["view"].to_string().contains("Each press adds one."));
@@ -1783,6 +1788,7 @@ fn an_answer_can_show_what_changes_after_a_click_without_saving_a_secret() -> an
     assert_eq!(preview["after"]["steps"], json!([press, extra]));
     for side in ["before", "after"] {
         assert_eq!(preview[side]["width"], 330.);
+        assert_eq!(preview[side]["height"], 207.);
         assert_eq!(preview[side]["view"].to_string().contains("Press again to reach three."), side == "after");
     }
     let path = otalk_tools::requests::path(&registry, "counter", "hint")?;

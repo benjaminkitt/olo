@@ -105,9 +105,13 @@ runs `example.steps` once on each, then continues the proposal with
 `[]` if the command needs no shared setup. Mention the extra action
 in the summary. Show code or client messages only if asked.
 
-Use 1 to 32 steps total and at most 8,192 bytes of JSON for the whole
-example. Optional `width` and `height` use whole points. Omit personal
-data, secret input, files, grants and network requests.
+To size a `preview`, put `"fixture":{"width":440,"height":340}` beside
+`steps` and `draft_steps`. In `reply` and `update_plan`, put `width`, `height`
+and the step lists directly in `example`. The size is optional. Use
+whole points.
+
+Each example needs 1 to 32 steps total and at most 8,192 bytes of JSON.
+Omit personal data, secret input, files, grants and network requests.
 
 Check `ReplyExample` in an older host’s `guide api`. If it lacks
 `draft_steps`, send only tested shared steps and explain how to try
@@ -169,11 +173,14 @@ version used in layer headers. With the longer `discover` response,
 use `result.manifest.version`. Keep the revision string as `base`
 in client messages.
 
-For a button or menu item, search `outline` by label or control key.
+For a button or menu item, search `outline` by source label or explicit ID.
 Read `result.matches` for a matching line and the enclosing `definition`.
 An inline action such as Hours’ Discard button has no function named
 `discard`. The match identifies `entryForm` even with no entry open.
-Only `result.targets` describes layer edit points.
+Only `result.targets` describes layer edit points. If a caption finds
+no target, read the enclosing `definition` for nearby markers. In the
+starter counter, `Add one` finds the view. Search `outline` for `buttons`
+to find its `// @anchor buttons`.
 
 Run `"$otalk" guide change` for a checked layer, repair and preview.
 Use `guide layers` for persistent choices and menu commands,
@@ -456,9 +463,15 @@ a rule in `spec.md` can move when a layer adds a section.
 Use `read` for the editable file. Send `repair` with the same base,
 the draft ID and corrected edits. Use the new draft ID it returns.
 Compare the two views and proposed effects on synthetic inputs.
-For a draft preview, start at the arrays `result.before.view.nodes`
-and `result.after.view.nodes`. Follow each node’s `children` and
-read its `key`, `kind` and `props`. Compare each side’s `effects`.
+To see the opening view, send `preview` with `"steps":[]`. For a draft,
+follow `children` from `result.before.view.nodes` and `result.after.view.nodes`.
+Read each node’s `key`, `kind` and `props`. Compare each side’s `effects`.
+
+A saved check can use `click("Add one")`. For preview and reply clicks,
+copy the button’s exact `key` from the tree. Without an ID, the starter
+button gets `Panel[0]/ActionBar[1]/Button[0]`. Check both versions
+because moving a control can change its key.
+
 Use `steps` for actions that work in both versions. Use `draft_steps`
 to continue the draft with controls you added. If a step fails,
 `error.preview` gives the side (`before` or `after`), the list and
@@ -472,7 +485,7 @@ skipped its disabled code. Test it in a separate batch that enables
 it. Leave it disabled in your reply unless asked to enable it.
 
 ```jsonl
-{"version":1,"id":"show","op":"preview","app":"$app","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"expect","key":"number","text":"0"}]}
+{"version":1,"id":"show","op":"preview","app":"$app","base":"$base","draft":"$draft","fixture":{"width":440,"height":340},"steps":[],"draft_steps":[{"op":"expect","key":"number","text":"0"}]}
 ```
 
 For an in-app request, send the checked draft ID and the original
@@ -482,14 +495,14 @@ to try the change and answer any questions. Use one plain line up to
 1,000 UTF-8 bytes. The review shows the summary under **Agent’s proposal**.
 Omit this optional field on an older host whose `guide api` omits it.
 
-A reply with an `example` requires a `summary`. Copy the tested `steps`
-and any `draft_steps` from a successful preview. For example, to show
+A reply with an `example` requires a `summary`. Copy `steps` and any
+`draft_steps` from the successful preview request. For example, to show
 a new Discard confirmation in Hours, add this field to the reply.
 
     "example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}
 
 To show the result of Activity’s new Traffic first command from
-`guide layers`, use `"example":{"draft_steps":[{"op":"click","key":"traffic-first"}]}`.
+`guide layers`, use `"example":{"width":440,"height":340,"draft_steps":[{"op":"click","key":"traffic-first"}]}`.
 When the change relies on the app’s sample records, omit `example` and
 explain what to try in the summary. The built-in Rex vault preview
 uses inactive labels and loads no records. Include its `vault:open`
