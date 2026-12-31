@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### StyledEdit at 1.5×
+
+*19:47*
+
+The bundled fonts now use light hinting when their glyphs lack instructions of their own. The columns, accents and line numbers stay aligned.
+
+![StyledEdit at 1.5×](2026-12-30/194700-stylededit-at-1-5.png)
+
+### Workspaces at 1.5×
+
+*19:47*
+
+When a display reports no physical size, Olo uses the window’s fractional scale to decide how to hint the text. At 1.5× it aligns the letters to the pixel grid.
+
+![Workspaces at 1.5×](2026-12-30/194700-workspaces-at-1-5.png)
+
 ### Rex Copy Mode covers both cells of 界
 
 *19:36*

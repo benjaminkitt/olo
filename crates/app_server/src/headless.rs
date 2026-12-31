@@ -856,6 +856,11 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
             let output = state.backend_data.screens[i].output.clone();
             let source = crate::render::mirror_source(&output);
             let scene = source.as_ref().unwrap_or(&output);
+            // Like render_frame, wait for a desktop to draw. A mirror
+            // uses its source's desktop even when it has none of its own.
+            if state.space.output_geometry(scene).is_none() {
+                continue;
+            }
             let here = if source.is_none() && state.captures.pending() { state.capture_windows_on(scene, state.lock.locked()) } else { Vec::new() };
             let on_output = |id| here.contains(&id);
             if state.captures.pending() && state.captures.wanted(&output, on_output) {

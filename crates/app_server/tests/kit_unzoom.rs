@@ -64,6 +64,10 @@ fn program(kind: &str) {
         } else {
             WindowSpec { no_parent: true, ..WindowSpec::new("Own", 300.0, 200.0) }
         };
+        if kind == "text" {
+            app.open_window(spec, |_| TextMode);
+            return;
+        }
         let window = app.open_window(spec, |_| Plain);
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -77,6 +81,20 @@ fn program(kind: &str) {
             }
         });
     });
+}
+
+/// Report what a kit view actually draws with, including changes
+/// while the same window stays on screen.
+struct TextMode;
+
+impl View for TextMode {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let title = format!("{} {:?}", cx.scale_factor(), cx.text_rendering());
+        cx.set_window_title(title);
+        div().size_full().into_element()
+    }
 }
 
 /// The program, as the test drives it.
@@ -175,6 +193,27 @@ fn set_up(server: &Server, scale: f64) {
 
 fn synthetic(server: &Server, events: Vec<SyntheticEvent>) {
     server.ask(Request::Synthetic { events });
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn automatic_text_on_a_virtual_display_follows_the_fractional_scale() {
+    if let Ok(kind) = std::env::var(PROGRAM) {
+        return program(&kind);
+    }
+    let server = Server::start();
+    set_up(&server, 1.0);
+    let _program = Program::start(&server, "automatic_text_on_a_virtual_display_follows_the_fractional_scale", "text");
+    // wl_output reports 2 for each of the four larger scales. A
+    // display without physical dimensions gets unhinted text at 2×.
+    for scale in [1.0, 1.5, 2.0, 1.25, 1.75, 2.0, 1.0] {
+        set_up(&server, scale);
+        let prefix = format!("{scale} ");
+        let windows = windows_once(&server, "the window's new scale", |windows| windows.iter().any(|w| w.title.starts_with(&prefix)));
+        let window = windows.iter().find(|w| w.title.starts_with(&prefix)).unwrap();
+        let expected = if scale < 2.0 { "Hinted" } else { "Unhinted" };
+        assert_eq!(window.title, format!("{prefix}{expected}"));
+    }
 }
 
 #[test]

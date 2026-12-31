@@ -607,9 +607,9 @@ impl WaylandWindowState {
         let opaque = self.background_appearance == WindowBackgroundAppearance::Opaque && (self.decorations == WindowDecorations::Server || (self.display.is_none() && self.decoration.is_some()));
         let lcd_possible = opaque && self.renderer.supports_subpixel_text();
         if let Some((_, output)) = self.display.as_ref() {
-            return output.text_rendering(lcd_possible);
+            return output.text_rendering(lcd_possible, self.scale);
         }
-        let mut each = self.may_open_on.iter().map(|(_, output)| output.text_rendering(lcd_possible));
+        let mut each = self.may_open_on.iter().map(|(_, output)| output.text_rendering(lcd_possible, self.scale));
         match each.next() {
             Some(first) if each.all(|r| r == first) => first,
             _ => crate::TextRendering::default(),
@@ -2028,6 +2028,7 @@ impl WaylandWindowStatePtr {
         if self.frames.closed.get() {
             return;
         }
+        let rescaling = scale.is_some();
         let (size, scale) = {
             let mut state = self.state.borrow_mut();
             if size.is_none_or(|size| size == state.bounds.size) && scale.is_none_or(|scale| scale == state.scale) {
@@ -2064,6 +2065,11 @@ impl WaylandWindowStatePtr {
             (fits, state.scale)
         };
 
+        // A fractional change can leave wl_output's integer scale
+        // unchanged. Tell the looper before it draws at the new size.
+        if rescaling {
+            self.update_text_rendering();
+        }
         if let Some(ref mut fun) = self.callbacks.borrow_mut().resize {
             fun(size, scale);
         }
