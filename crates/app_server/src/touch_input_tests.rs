@@ -352,8 +352,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
 enum Pen {
     Enter,
     Leave,
+    Pressure(u32),
     Down,
     Up,
+    Frame,
 }
 
 delegate_noop!(Client: ignore ZwpTabletManagerV2);
@@ -373,8 +375,10 @@ impl Dispatch<pen_tool::ZwpTabletToolV2, ()> for Client {
         c.pen.push(match event {
             pen_tool::Event::ProximityIn { .. } => Pen::Enter,
             pen_tool::Event::ProximityOut => Pen::Leave,
+            pen_tool::Event::Pressure { pressure } => Pen::Pressure(pressure),
             pen_tool::Event::Down { .. } => Pen::Down,
             pen_tool::Event::Up => Pen::Up,
+            pen_tool::Event::Frame { .. } => Pen::Frame,
             _ => return,
         });
     }
@@ -1494,28 +1498,39 @@ impl KeyboardLayer {
 /// Its next stroke belongs to the surface showing when the tip lands.
 #[test]
 fn a_stationary_pen_does_not_draw_through_the_region_picker() {
+    fn listen(client: &mut Client, qh: &QueueHandle<Client>) -> pen_seat::ZwpTabletSeatV2 {
+        assert!(client.pointer.is_some(), "also listen for stray pointer clicks");
+        let (registry, name) = client.tablets.take().unwrap();
+        let manager: ZwpTabletManagerV2 = registry.bind(name, 1, qh, ());
+        manager.get_tablet_seat(client.seat.as_ref().unwrap(), qh, ())
+    }
+
     fn check(client_first: bool) {
         use super::places_ask_tests::pen;
         use crate::input_thread::test_device;
+        use smithay::backend::input::TabletToolCapabilities;
 
         let mut rig = Rig::start();
         rig.detach("DSI-2");
         let mut page = Window::on_panel(&mut rig, 0, false);
-        let (registry, name) = page.client.tablets.take().unwrap();
-        let qh = page.queue.handle();
-        let manager: ZwpTabletManagerV2 = registry.bind(name, 1, &qh, ());
         let bind = |rig: &mut Rig, page: &mut Window| {
-            let seat = manager.get_tablet_seat(page.client.seat.as_ref().unwrap(), &qh, ());
+            let seat = listen(&mut page.client, &page.queue.handle());
             page.sync(rig);
             seat
         };
         let early = client_first.then(|| bind(&mut rig, &mut page));
 
         let device = test_device(3, "tablet", DeviceCapability::TabletTool);
+        let sample = |down, pressure| {
+            let mut event = pen(&device, down);
+            event.data.tool.capabilities = TabletToolCapabilities::PRESSURE;
+            event.data.axes[1] = (pressure, true);
+            event
+        };
         let seat = rig.state.seat.tablet_seat();
         let dh = rig.state.display_handle.clone();
         let tablet = seat.add_wp_tablet(&dh, &TabletDescriptor::from(&device));
-        let tool = seat.add_wp_tool(&mut rig.state, &dh, &pen(&device, false).data.tool);
+        let tool = seat.add_wp_tool(&mut rig.state, &dh, &sample(false, 0.).data.tool);
         let location = (f64::from(WIDTH / 2), f64::from(HEIGHT / 2)).into();
         let under = rig.state.surface_under(location);
         let time = InputTime::now();
@@ -1523,25 +1538,36 @@ fn a_stationary_pen_does_not_draw_through_the_region_picker() {
         tool.frame(&mut rig.state, time);
         let _seat = early.unwrap_or_else(|| bind(&mut rig, &mut page));
         page.sync(&mut rig);
-        assert_eq!(std::mem::take(&mut page.client.pen), [Pen::Enter]);
+        assert_eq!(std::mem::take(&mut page.client.pen), [Pen::Enter, Pen::Frame]);
 
-        let mut tip = |rig: &mut Rig, down| {
-            rig.state.on_tablet_tool_tip::<Threaded>(pen(&device, down));
+        let mut tip = |rig: &mut Rig, down, pressure| {
+            rig.state.on_tablet_tool_tip::<Threaded>(sample(down, pressure));
             page.sync(rig);
+            assert!(page.client.buttons.is_empty(), "the pen also clicked the drawing through wl_pointer");
             std::mem::take(&mut page.client.pen)
         };
         let mut picker = KeyboardLayer::open(&mut rig, "screenshot-region");
-        assert_eq!(tip(&mut rig, true), [Pen::Leave]);
-        assert!(tip(&mut rig, false).is_empty());
+        // Observe the other end of the handoff too. The first pressure
+        // belongs to the picker, in the frame that starts its stroke.
+        let _picker_seat = listen(&mut picker.client, &picker.queue.handle());
+        picker.sync(&mut rig);
+        let full = u32::from(u16::MAX);
+        assert_eq!(tip(&mut rig, true, 1.), [Pen::Leave, Pen::Frame]);
+        picker.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut picker.client.pen), [Pen::Enter, Pen::Pressure(full), Pen::Down, Pen::Frame]);
+        assert!(tip(&mut rig, false, 0.).is_empty());
+        picker.sync(&mut rig);
+        assert_eq!(picker.client.pen, [Pen::Pressure(0), Pen::Up, Pen::Frame]);
+        assert!(picker.client.buttons.is_empty(), "the pen also clicked the picker through wl_pointer");
         picker.layer.destroy();
         picker._surface.destroy();
         picker.sync(&mut rig);
 
         // Opening the picker during the next stroke must leave its lift
         // with the drawing window.
-        assert_eq!(tip(&mut rig, true), [Pen::Enter, Pen::Down]);
+        assert_eq!(tip(&mut rig, true, 0.5), [Pen::Enter, Pen::Pressure(full / 2), Pen::Down, Pen::Frame]);
         let _picker = KeyboardLayer::open(&mut rig, "screenshot-region");
-        assert_eq!(tip(&mut rig, false), [Pen::Up]);
+        assert_eq!(tip(&mut rig, false, 0.), [Pen::Pressure(0), Pen::Up, Pen::Frame]);
     }
 
     isolated("input_handler::touch_input_tests::a_stationary_pen_does_not_draw_through_the_region_picker", || {
