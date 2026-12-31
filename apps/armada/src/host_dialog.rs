@@ -757,12 +757,7 @@ impl View for ManageHostsDialog {
                 self.edit_label.focus(cx);
                 cx.invalidate();
             }
-            ManageHostsMsg::ChooseKeyFile => {
-                let to = cx.messenger();
-                crate::host_setup::choose_key_file(move |path| {
-                    to.send(ManageHostsMsg::KeyFileChosen(path));
-                });
-            }
+            ManageHostsMsg::ChooseKeyFile => crate::host_setup::choose_key_file(cx, self.edit_key_file.read(cx).text(), ManageHostsMsg::KeyFileChosen),
             ManageHostsMsg::KeyFileChosen(path) => {
                 self.edit_key_file.update(cx, |f, cx| f.set_text(path, cx));
                 self.error = None;

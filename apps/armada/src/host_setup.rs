@@ -2108,22 +2108,46 @@ fn service_step_needed(probe: &HostProbe) -> bool {
 /// seconds, a daemon that can't start is given up on after a quarter of a minute.
 const START_LIMIT_BURST: u32 = 8;
 
-/// A file panel for a private key, opened on the account's `~/.ssh` (its home where it has
-/// none): `chosen` is told the file picked, as a key file's field shows it (`~/…` for
-/// what is under the home). The field was the only way to say which: a path to type from
-/// memory. Answers on the panel's looper.
-pub fn choose_key_file(chosen: impl FnOnce(String) + Send + 'static) {
-    use olo_kit::file_panel::{self, FilePanel, PanelResult};
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let ssh = home.join(".ssh");
-    file_panel::show("Choose a Private Key", FilePanel::open(if ssh.is_dir() { ssh } else { home.clone() }), move |answer| {
-        if let PanelResult::Chosen(path) = answer.result {
-            chosen(match path.strip_prefix(&home) {
-                Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
-                _ => path.display().to_string(),
+/// Open the folder that contains the key in the field. If the file is gone,
+/// start in ~/.ssh with nothing selected. The panel falls back to Home if
+/// that folder is missing too.
+fn key_file_panel(home: &Path, field: &str) -> olo_kit::file_panel::FilePanel {
+    use olo_kit::file_panel::FilePanel;
+    if let Ok(file) = std::path::absolute(crate::transport::expand_tilde(field))
+        && file.is_file()
+        && let Some(dir) = file.parent()
+    {
+        return FilePanel::open(dir).preselect([file]);
+    }
+    FilePanel::open(home.join(".ssh"))
+}
+
+/// Check the path off the window thread. If the window closes while the
+/// check runs, its handle drops the update without opening a panel.
+pub fn choose_key_file<V: olo_kit::View>(cx: &olo_kit::Cx<V>, field: &str, chosen: fn(String) -> V::Message)
+where
+    V::Message: Send,
+{
+    use olo_kit::file_panel::{self, PanelResult};
+    let owner = cx.view_handle();
+    let field = field.to_owned();
+    olo_kit::app_kit::pool::run(move || {
+        let home = olo_xdg::home_dir().unwrap_or_default();
+        let panel = key_file_panel(&home, &field);
+        owner.update(move |_, cx| {
+            let to = cx.messenger();
+            file_panel::show("Choose a Private Key", panel, move |answer| {
+                if let PanelResult::Chosen(path) = answer.result {
+                    let field = match path.strip_prefix(&home) {
+                        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+                        _ => path.display().to_string(),
+                    };
+                    to.send(chosen(field));
+                }
             });
-        }
-    });
+        });
+    })
+    .detach();
 }
 
 /// The daemon this app has for a host whose machine is `target_arch`, as a file: the one
@@ -6047,6 +6071,49 @@ mod tests {
     use super::*;
 
     const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn key_panel_selects_the_current_file_and_skips_missing_paths() {
+        use olo_kit::{
+            View,
+            file_panel::{self, PanelMsg, PanelResult},
+            lint,
+        };
+        use std::sync::mpsc;
+        const TEST: &str = "host_setup::tests::key_panel_selects_the_current_file_and_skips_missing_paths";
+        let mut folder = None;
+        if lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("key-panel"));
+            for dir in [".ssh", "My keys"] {
+                std::fs::create_dir(home.join(dir)).unwrap();
+                std::fs::write(home.join(dir).join("sample"), "fixture").unwrap();
+            }
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let home = olo_xdg::home_dir().unwrap();
+        let custom = home.join("My keys/sample");
+        for (field, expected) in [("~/.ssh/sample", Some(home.join(".ssh/sample"))), (custom.to_str().unwrap(), Some(custom.clone())), ("~/missing/sample", None), ("~/My keys", None)] {
+            let (send, result) = mpsc::channel();
+            let panel = file_panel::show("Choose a Private Key", key_file_panel(&home, field), move |a| send.send(a).unwrap());
+            let (ready, listed) = mpsc::channel();
+            panel.update(move |v, _| v.at_rest(Box::new(move || ready.send(()).unwrap())));
+            listed.recv_timeout(lint::DRAWN_GUARD).expect("the panel lists its folder");
+            let open = lint::drawn(&panel, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Open")).unwrap().enabled);
+            assert_eq!(open, expected.is_some(), "{field}");
+            panel.update(move |v, cx| v.message(if open { PanelMsg::Ok } else { PanelMsg::Cancel }, cx));
+            let answer = result.recv_timeout(lint::DRAWN_GUARD).expect("the panel answers");
+            if let Some(path) = expected {
+                assert_eq!(answer.result, PanelResult::Chosen(path));
+            } else {
+                assert_eq!(answer.dir, home.join(".ssh"));
+            }
+        }
+    }
 
     #[test]
     fn an_invalid_admin_choice_reports_the_reason_in_german() {
