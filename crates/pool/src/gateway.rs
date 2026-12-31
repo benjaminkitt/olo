@@ -266,14 +266,22 @@ impl Pool {
             self.recent_resets.remove(id);
             return;
         };
+        // A late reply only needs the latest reset of each identical
+        // set of limits. A new receipt ID alone changes no coverage.
+        let credit = crate::model::ResetCredit { clears: credit.clears.clone(), gives_back_weekly: credit.gives_back_weekly, ..Default::default() };
+        let scope = ClearedScope { reset_id: String::new(), ..scope };
         let history = self.recent_resets.entry(id.to_owned()).or_default();
+        if let Some(i) = history.iter().position(|r| r.credit == credit && r.scope == scope) {
+            if history[i].at >= at {
+                return;
+            }
+            history.remove(i);
+        }
         if history.len() == 8
             && let Some(old) = history.pop_front()
         {
             self.reset_cutoff.insert(id.to_owned(), old.at);
         }
-        // Retain only the fields that identify the limits on a sparse report.
-        let credit = crate::model::ResetCredit { clears: credit.clears.clone(), gives_back_weekly: credit.gives_back_weekly, ..Default::default() };
         history.push_back(RecentReset { at, credit, scope });
     }
 
@@ -7314,20 +7322,30 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reset_scope_preserves_a_predecessors_refusal_of_a_different_meter() {
-        let mut saved = Saved::default();
-        saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Claude));
-        let s = Shared::new(saved, None, Upstreams::fake("http://127.0.0.1:9"), || {});
+    #[tokio::test]
+    async fn reset_scope_preserves_a_predecessors_refusal_of_a_different_meter() {
+        let mut a = Account::new("a".into(), "A".into(), Provider::Claude);
+        // Nine grants can cover just two limits. None resets Fable's week.
+        let grants: Vec<_> = (0..9)
+            .map(|i| {
+                let meter = if i % 2 == 0 { "five_hour" } else { "seven_day" };
+                json!({"id":format!("grant-{i}"),"usable_now":true,"use_requires_limit":false,"resets_left":1,"clears":[meter]})
+            })
+            .collect();
+        a.credits = upstream::parse_credits(a.provider, &json!({"cedar_ember":{"eligible":true,"grants":grants}}));
+        let s = Shared::new(Saved { accounts: vec![a], ..Saved::default() }, None, Upstreams::fake("http://127.0.0.1:9"), || {});
         let reset = now_ms();
         let until = now() + 86_400;
-        {
-            let mut p = s.pool.lock().unwrap();
-            for (at, name) in [(reset - 500, "five_hour"), (reset, "seven_day")] {
-                let credit = crate::model::ResetCredit { clears: vec![name.into()], ..Default::default() };
-                let scope = p.account("a").unwrap().grant_scope(&credit);
-                p.record_reset("a", at, Some(&credit), scope);
+        for i in 0..9 {
+            {
+                let mut p = s.pool.lock().unwrap();
+                let a = p.account_mut("a").unwrap();
+                // A new credit list confirms use after a lost reply.
+                let credit = a.credit().unwrap().clone();
+                a.start_claim(&credit, &format!("request-{i}"));
+                a.credits.retain(|c| c.id != credit.id);
             }
+            s.redeem("a").await.unwrap();
         }
         let meter = |name: &str, models| crate::model::Window { name: name.into(), label: String::new(), used: 100.0, resets_at: Some(until), models };
         s.book_late(Late::Seen {
