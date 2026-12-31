@@ -1774,11 +1774,13 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     // The fans to one scale, so one is seen against another.
     let top = nice_ceiling(fans.iter().map(|&i| seen(&app.history[i])).fold(1000.0, f64::max));
     let hues = [olo_theme::Hue::Blue, olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Green];
-    let mut fastest: f64 = 0.0;
+    let mut fastest: Option<f64> = None;
     for (k, &i) in fans.iter().enumerate() {
         let (name, color) = (SharedString::from(app.sources[i].name.clone()), c(p.hue(hues[k % hues.len()])));
         let v = latest(&app.history[i]);
-        fastest = fastest.max(v.unwrap_or(0.0));
+        if let Some(rpm) = v {
+            fastest = Some(fastest.map_or(rpm, |speed| speed.max(rpm)));
+        }
         series.push(Series::new(name.clone(), color, app.history[i].clone()).top(top).format(|v| Unit::Rpm.format(v)).fill(k == 0));
         items.push(LegendItem { color, name, value: v.map_or_else(|| "–".into(), |v| Unit::Rpm.format(v)).into() });
     }
@@ -1835,7 +1837,7 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
             rows.push(("Lately".into(), lately));
         }
     }
-    let mut card = Card::new("fans", "Fans").figure(Unit::Rpm.format(fastest));
+    let mut card = Card::new("fans", "Fans").figure(fastest.map_or_else(|| "–".to_owned(), |rpm| Unit::Rpm.format(rpm)));
     if !caption.is_empty() {
         card = card.caption_within(caption, inner);
     }
@@ -3297,6 +3299,30 @@ mod tests {
             }
             assert!(missing.is_empty(), "missing input counts: {missing:?}");
         });
+    }
+
+    #[test]
+    fn fans_card_distinguishes_unavailable_speed_from_a_stopped_fan() {
+        let mut lint = Lint::new();
+        for (speeds, expected) in [([f64::NAN, f64::NAN], "–".to_owned()), ([0.0, f64::NAN], Unit::Rpm.format(0.0)), ([f64::NAN, 1300.0], Unit::Rpm.format(1300.0))] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 900., 620.),
+                move |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Sensors, cx);
+                        let fan = |key: &str| crate::Source { key: key.into(), name: key.into(), group: Group::Sensors, unit: Unit::Rpm, color: olo_theme::Hue::Blue, max: None };
+                        app.take_sources(vec![fan("Fan A"), fan("Fan B")], true);
+                        for values in [[1600., 900.], speeds] {
+                            app.take_sample(crate::sample::Sample { values: values.to_vec(), ..Default::default() }, true, cx);
+                        }
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let card = nodes.iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some(tr("Fans")) && !n.offscreen).expect("visible fan card");
+            assert_eq!(card.value.as_deref(), Some(expected.as_str()));
+        }
     }
 
     #[test]
