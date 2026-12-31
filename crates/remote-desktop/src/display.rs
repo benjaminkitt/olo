@@ -870,6 +870,8 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
                 continue;
             }
             if encoder.as_ref().is_none_or(|e| e.size() != (w, h)) {
+                // Free the old size before checking room for its replacement.
+                drop(encoder.take());
                 encoder = Some(olo_video::Encoder::for_remote_desktop(w, h, FPS)?);
             }
             let codec = encoder.as_mut().unwrap();

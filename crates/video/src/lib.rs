@@ -27,7 +27,7 @@ use std::{
 
 use openh264::{
     OpenH264API,
-    encoder::{BitRate, Complexity, Encoder as OpenH264Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, RateControlMode, UsageType, VuiConfig},
+    encoder::{BitRate, Complexity, Encoder as OpenH264Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, QpRange, RateControlMode, UsageType, VuiConfig},
     formats::{BgraSliceU8, RgbaSliceU8, YUVBuffer, YUVSlices},
 };
 
@@ -109,20 +109,95 @@ pub fn bitrate(width: u32, height: u32, fps: u32) -> u32 {
     (f64::from(width) * f64::from(height) * f64::from(fps) * 0.1).clamp(1e6, 80e6) as u32
 }
 
-/// The most cores OpenH264 codes one picture on (its `MAX_THREADS_NUM`).
+/// OpenH264 caps encoding at `MAX_THREADS_NUM` workers.
 const CORES_MOST: usize = 4;
-/// The longest slice of a Remote Desktop picture, in bytes: far more than
-/// a core's share of a screen comes to, so a picture has a slice for each
-/// core and seldom another. OpenH264 sets this much aside for every slice
-/// it may make, so not simply the largest there is.
-const SLICE_MOST: u32 = 400_000;
-/// The longest picture OpenH264's decoder takes, in bytes (its
-/// `MAX_ACCESS_UNIT_CAPACITY`): Remote Desktop clients use it too.
+/// Remote Desktop clients using OpenH264 reject larger access units
+/// (`MAX_ACCESS_UNIT_CAPACITY` bytes).
 const PICTURE_MOST: usize = 7_077_888;
 
-/// How many cores [`H264::for_remote_desktop`] codes a picture on.
-fn remote_desktop_cores() -> u16 {
-    std::thread::available_parallelism().map_or(1, |n| n.get()).min(CORES_MOST) as u16
+/// OpenH264 rounds an I420 picture out to 16 by 16 blocks of 384 bytes
+/// each. RequestMemorySvc adds room for two coded blocks.
+fn remote_desktop_layer(width: u32, height: u32) -> u32 {
+    width.div_ceil(16).saturating_mul(height.div_ceil(16)).saturating_mul(384).saturating_add(800)
+}
+
+/// The OpenH264 in openh264-sys2 0.9.9 budgets for 35 dynamic slices.
+/// Giving each more than its share grows each worker's buffer too.
+/// ParamValidationExt subtracts 20 bytes twice for headers.
+fn remote_desktop_slice(width: u32, height: u32) -> u32 {
+    (remote_desktop_layer(width, height).div_ceil(35) + 40).max(4096)
+}
+
+/// Check when opening the encoder. With four workers the bitstream
+/// buffers alone take about 14 layers. Allow for reference pictures,
+/// conversion, capture and stacks too. A failed native allocation can
+/// abort before OpenH264 returns an error for Olo to retry.
+fn remote_desktop_cores(width: u32, height: u32) -> u16 {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).min(CORES_MOST) as u16;
+    // OpenH264 needs at least two blocks per partition.
+    if cores == 1 || width.div_ceil(16).saturating_mul(height.div_ceil(16)) < 2 * u32::from(cores) {
+        return 1;
+    }
+    let reserve = (64 << 20) + 32 * u64::from(remote_desktop_layer(width, height));
+    if room_for_threads(cores, reserve).is_some() { cores } else { 1 }
+}
+
+fn proc_bytes(path: &str, field: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let kib = text.lines().find_map(|l| l.strip_prefix(field))?.split_whitespace().next()?.parse::<u64>().ok()?;
+    kib.checked_mul(1024)
+}
+
+/// Require room on the machine, in this process and in every group
+/// containing it. If we can't tell, use the original single encoder.
+fn room_for_threads(cores: u16, reserve: u64) -> Option<()> {
+    use std::{fs, io, path::Component};
+
+    if proc_bytes("/proc/meminfo", "MemAvailable:")? < reserve {
+        return None;
+    }
+    for (resource, field) in [(libc::RLIMIT_AS, "VmSize:"), (libc::RLIMIT_DATA, "VmData:")] {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit writes this process's limit into a valid rlimit.
+        if unsafe { libc::getrlimit(resource, &mut limit) } != 0 {
+            return None;
+        }
+        if limit.rlim_cur != libc::RLIM_INFINITY && limit.rlim_cur.saturating_sub(proc_bytes("/proc/self/status", field)?) < reserve {
+            return None;
+        }
+    }
+
+    let root = Path::new("/sys/fs/cgroup");
+    let groups = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let relative = Path::new(groups.lines().find_map(|line| line.strip_prefix("0::/"))?);
+    if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let group = root.join(relative);
+    // An empty mount point gives us no information about the limits.
+    if !group.join("cgroup.controllers").is_file() {
+        return None;
+    }
+    // CWelsThreadPool starts a dispatcher as well as the workers.
+    let threads = u64::from(cores) + 1;
+    for dir in group.ancestors().take_while(|dir| dir.starts_with(root)) {
+        for (key, used, extra) in [("memory.max", "memory.current", reserve), ("memory.high", "memory.current", reserve), ("pids.max", "pids.current", threads)] {
+            let value = match fs::read_to_string(dir.join(key)) {
+                Ok(value) => value,
+                // This group may have no controller of its own.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            };
+            if value.trim() != "max" {
+                let ceiling = value.trim().parse::<u64>().ok()?;
+                let current = fs::read_to_string(dir.join(used)).ok()?.trim().parse::<u64>().ok()?;
+                if ceiling.saturating_sub(current) < extra {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
 }
 
 /// What a video is coded as.
@@ -558,12 +633,22 @@ pub struct H264 {
     order: Option<Order>,
     /// Each picture flipped left to right as it is packed.
     mirrored: bool,
-    /// Where pictures are made full-range BT.709 (Remote Desktop's), else
-    /// OpenH264 makes them limited-range BT.601.
-    full: Option<yuv::YuvPlanarImageMut<'static, u8>>,
-    /// While each picture is shared out over cores (Remote Desktop's): the
-    /// most pictures a second, to open the encoder again on one core.
-    shared: Option<u32>,
+    desktop: Option<Desktop>,
+}
+
+/// Remote Desktop uses full-range BT.709. Keep the converted picture
+/// through a retry, even if the capture had padded or mirrored rows.
+struct Desktop {
+    planes: yuv::YuvPlanarImageMut<'static, u8>,
+    fps: u32,
+    cores: u16,
+    mode: DesktopMode,
+}
+
+enum DesktopMode {
+    Normal,
+    Compact,
+    Restart,
 }
 
 /// `(w, h)` made even, as H.264 wants (the last column or row cut).
@@ -587,35 +672,41 @@ impl H264 {
         H264::open(width, height, fps, bps, UsageType::ScreenContentRealTime, RateControlMode::Quality)
     }
 
-    /// [`new`](Self::new) for a Remote Desktop client: full-range BT.709
-    /// (MS-RDPEGFX 3.3.8.3.1), the VUI saying so. Each picture is shared
-    /// out over [`remote_desktop_cores`], a slice each: the person is
-    /// waiting for it, and one core takes longer over a large screen with
-    /// a video playing than 30 frames a second leave.
+    /// Remote Desktop uses full-range BT.709 and signals it in the VUI
+    /// (MS-RDPEGFX 3.3.8.3.1). Share each picture across available cores
+    /// when memory permits.
     pub fn for_remote_desktop(width: u32, height: u32, fps: u32) -> Result<H264, String> {
-        H264::for_remote_desktop_on(remote_desktop_cores(), width, height, fps)
+        H264::for_remote_desktop_on(remote_desktop_cores(width, height), width, height, fps)
     }
 
-    fn for_remote_desktop_on(cores: u16, width: u32, height: u32, fps: u32) -> Result<H264, String> {
-        Ok(H264 {
-            encoder: H264::remote_desktop_encoder(cores, width, height, fps)?,
-            width: width as usize,
-            height: height as usize,
-            packed: Vec::new(),
-            order: None,
-            mirrored: false,
-            full: Some(yuv::YuvPlanarImageMut::alloc(width, height, yuv::YuvChromaSubsampling::Yuv420)),
-            shared: (cores > 1).then_some(fps),
-        })
+    fn for_remote_desktop_on(mut cores: u16, width: u32, height: u32, fps: u32) -> Result<H264, String> {
+        let encoder = H264::remote_desktop_encoder(&mut cores, width, height, fps, false)?;
+        let planes = yuv::YuvPlanarImageMut::alloc(width, height, yuv::YuvChromaSubsampling::Yuv420);
+        Ok(H264 { encoder, width: width as usize, height: height as usize, packed: Vec::new(), order: None, mirrored: false, desktop: Some(Desktop { planes, fps, cores, mode: DesktopMode::Normal }) })
     }
 
-    fn remote_desktop_encoder(cores: u16, width: u32, height: u32, fps: u32) -> Result<OpenH264Encoder, String> {
-        H264::encoder(width, height, fps, bitrate(width, height, fps.clamp(1, 120)), UsageType::ScreenContentRealTime, RateControlMode::Quality, |config| {
-            let config = config.vui(VuiConfig::bt709_full());
-            // (OpenH264 uses more threads than one only where a picture has
-            // more slices than one, and its wrapper asks for those by size.)
-            if cores > 1 { config.num_threads(cores).max_slice_len(SLICE_MOST) } else { config }
-        })
+    fn remote_desktop_encoder(cores: &mut u16, width: u32, height: u32, fps: u32, compact: bool) -> Result<OpenH264Encoder, String> {
+        let open = |threads| {
+            H264::encoder(width, height, fps, bitrate(width, height, fps.clamp(1, 120)), UsageType::ScreenContentRealTime, RateControlMode::Quality, |config| {
+                let config = config.vui(VuiConfig::bt709_full()).num_threads(threads);
+                if compact {
+                    // QP 36 doubles the quantization step from OpenH264's
+                    // usual starting value of 30 on a 4K screen.
+                    config.qp(QpRange::new(36, 51))
+                } else if threads > 1 {
+                    config.max_slice_len(remote_desktop_slice(width, height))
+                } else {
+                    config
+                }
+            })
+        };
+        match open(if compact { 1 } else { *cores }) {
+            Err(_) if !compact && *cores > 1 => {
+                *cores = 1;
+                open(1)
+            }
+            result => result,
+        }
     }
 
     /// An encoder for a camera's `width` × `height` pictures at up to
@@ -632,7 +723,7 @@ impl H264 {
     fn open(width: u32, height: u32, fps: u32, bps: u32, usage: UsageType, rate: RateControlMode) -> Result<H264, String> {
         let encoder = H264::encoder(width, height, fps, bps, usage, rate, |config| config)?;
         let (w, h) = (width as usize, height as usize);
-        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], order: None, mirrored: false, full: None, shared: None })
+        Ok(H264 { encoder, width: w, height: h, packed: vec![0; w * h * 4], order: None, mirrored: false, desktop: None })
     }
 
     /// OpenH264's encoder: `more` adds to the settings all of them have.
@@ -682,7 +773,8 @@ impl H264 {
         if stride < row || data.len() < stride * (self.height - 1) + row {
             return Err("the picture is smaller than the video".into());
         }
-        if let Some(planes) = &mut self.full {
+        if let Some(desktop) = &mut self.desktop {
+            let planes = &mut desktop.planes;
             // (Straight from the picture, the conversion taking its stride;
             // flipped, through the packed copy.)
             let (data, stride) = if self.mirrored {
@@ -715,39 +807,78 @@ impl H264 {
     pub fn again(&mut self) -> Result<(Vec<u8>, bool), String> {
         let order = self.order.ok_or("no picture yet")?;
         let size = (self.width, self.height);
-        if let Some(planes) = &self.full {
-            let slices =
-                YUVSlices::new((planes.y_plane.borrow(), planes.u_plane.borrow(), planes.v_plane.borrow()), size, (planes.y_stride as usize, planes.u_stride as usize, planes.v_stride as usize));
-            let Some(fps) = self.shared else { return coded(&mut self.encoder, &slices, usize::MAX) };
-            if let Ok(coded) = coded(&mut self.encoder, &slices, PICTURE_MOST) {
-                return Ok(coded);
-            }
-            // Several cores want more memory and threads than there may be,
-            // and code a large screen of noise longer than a client takes.
-            // One core does without both: this picture again, a key frame,
-            // and those after it.
-            self.encoder = H264::remote_desktop_encoder(1, size.0 as u32, size.1 as u32, fps)?;
-            self.shared = None;
-            return coded(&mut self.encoder, &slices, usize::MAX);
+        if let Some(desktop) = &mut self.desktop {
+            return desktop.encode(&mut self.encoder);
         }
         let yuv = match order {
             Order::Bgra => YUVBuffer::from_rgb_source(BgraSliceU8::new(&self.packed, size)),
             Order::Rgba => YUVBuffer::from_rgb_source(RgbaSliceU8::new(&self.packed, size)),
         };
-        coded(&mut self.encoder, &yuv, usize::MAX)
+        let bits = self.encoder.encode(&yuv).map_err(|e| e.to_string())?;
+        Ok((bits.to_vec(), matches!(bits.frame_type(), FrameType::IDR | FrameType::I)))
     }
 }
 
-/// `picture` encoded, in `most` bytes or refused: its Annex B bytes, and
-/// whether it's a key frame.
-fn coded(encoder: &mut OpenH264Encoder, picture: &impl openh264::formats::YUVSource, most: usize) -> Result<(Vec<u8>, bool), String> {
-    let bits = encoder.encode(picture).map_err(|e| e.to_string())?;
-    let size = bits.raw_info().iFrameSizeInBytes as usize;
-    if size > most {
-        return Err(format!("the picture is {size} bytes, over {most}"));
+impl Desktop {
+    fn encode(&mut self, encoder: &mut OpenH264Encoder) -> Result<(Vec<u8>, bool), String> {
+        let p = &self.planes;
+        let size = (p.width as usize, p.height as usize);
+        let picture = YUVSlices::new((p.y_plane.borrow(), p.u_plane.borrow(), p.v_plane.borrow()), size, (p.y_stride as usize, p.u_stride as usize, p.v_stride as usize));
+        let mut compact = matches!(self.mode, DesktopMode::Compact);
+        let mut reopen = matches!(self.mode, DesktopMode::Restart);
+        // An error must never leave a prediction based on a picture the
+        // client didn't get. Reopening starts a new stream with an IDR.
+        self.mode = DesktopMode::Restart;
+        let mut retried = false;
+        loop {
+            if reopen {
+                if !compact && self.cores > 1 {
+                    self.cores = self.cores.min(remote_desktop_cores(p.width, p.height));
+                }
+                *encoder = H264::remote_desktop_encoder(&mut self.cores, p.width, p.height, self.fps, compact)?;
+            }
+            let bits = match encoder.encode(&picture) {
+                Ok(bits) => bits,
+                Err(_) if !compact && self.cores > 1 => {
+                    // OpenH264 starts its threads on the first picture.
+                    self.cores = 1;
+                    reopen = true;
+                    continue;
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            let size = bits.raw_info().iFrameSizeInBytes as usize;
+            let mut bytes = Vec::new();
+            if size <= PICTURE_MOST {
+                bytes.try_reserve_exact(size).map_err(|e| e.to_string())?;
+                bits.write_vec(&mut bytes);
+            }
+            let size = size.max(bytes.len());
+            if size > PICTURE_MOST {
+                if retried {
+                    return Err(format!("the picture is {size} bytes, over {PICTURE_MOST}"));
+                }
+                retried = true;
+                compact = true;
+                reopen = true;
+                continue;
+            }
+            if bytes.is_empty() {
+                return Err("OpenH264 returned no picture".into());
+            }
+            let key = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
+            self.mode = if !compact {
+                DesktopMode::Normal
+            } else if key && size <= PICTURE_MOST / 4 {
+                // A small key frame leaves room for normal quality again.
+                // A small delta can still be a screen full of noise.
+                DesktopMode::Restart
+            } else {
+                DesktopMode::Compact
+            };
+            return Ok((bytes, key));
+        }
     }
-    let key = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
-    Ok((bits.to_vec(), key))
 }
 
 /// A picture's rows (`stride` bytes apart, `row` bytes of each taken)
@@ -1353,9 +1484,8 @@ mod tests {
         assert!(middle[4] < 80 && middle[w as usize - 5] > 180, "not mirrored: {} on the left, {} on the right", middle[4], middle[w as usize - 5]);
     }
 
-    /// Remote Desktop's pictures are coded on as many cores as they may be,
-    /// a slice each, a key frame and those after it alike, and decode to
-    /// what was on the screen from top to bottom.
+    /// Each worker codes one slice of these smooth bands. Verify the
+    /// decoded bands on both the key frame and the next two pictures.
     #[test]
     fn a_remote_desktop_picture_is_shared_out_over_cores() {
         use openh264::formats::YUVSource as _;
@@ -1364,8 +1494,7 @@ mod tests {
             let mut e = H264::for_remote_desktop_on(cores as u16, w as u32, h as u32, 30).unwrap();
             let mut dec = openh264::decoder::Decoder::new().unwrap();
             for frame in 0..3usize {
-                // Bands of 40 rows, each its own grey, one in four another in
-                // each frame (were they all, it would be a key frame).
+                // Change the gray in one of every four bands per frame.
                 let ink = |y: usize| (40 + (y / 40 * 53 + usize::from(y / 40 % 4 == frame) * 71) % 170) as u8;
                 let px: Vec<u8> = (0..h).flat_map(|y| [ink(y), ink(y), ink(y), 255].repeat(w)).collect();
                 let (bits, key) = e.encode(&px, w * 4, Order::Bgra).unwrap();
@@ -1382,31 +1511,124 @@ mod tests {
         }
     }
 
-    /// A 4K screen of the harshest noise (each color of each pixel all or
-    /// nothing), which several cores code longer than a client takes, is
-    /// coded on one instead: it and the picture after it decode.
+    /// The public encoder can still send a key frame and the next change
+    /// when a process limit leaves too little room for parallel encoding.
     #[test]
-    fn a_remote_desktop_picture_too_long_for_a_client_is_coded_on_one_core() {
-        let (w, h) = (3840usize, 2160usize);
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut px: Vec<u8> = (0..w * h)
-            .flat_map(|_| {
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                [24, 32, 40, 48].map(|bit| if seed >> bit & 1 == 1 { 255 } else { 0 })
-            })
-            .collect();
-        let mut e = H264::for_remote_desktop_on(CORES_MOST as u16, w as u32, h as u32, 30).unwrap();
-        let mut dec = openh264::decoder::Decoder::new().unwrap();
-        for frame in 0..2 {
-            let (bits, key) = e.encode(&px, w * 4, Order::Bgra).unwrap();
-            assert_eq!(key, frame == 0);
-            assert!(bits.len() <= PICTURE_MOST, "frame {frame}: {} bytes", bits.len());
-            assert!(dec.decode(&bits).unwrap().is_some(), "frame {frame}");
-            px[..w * 4 * 64].fill(90);
+    fn a_remote_desktop_picture_under_a_memory_limit() {
+        use std::{
+            env, fs,
+            os::unix::process::{CommandExt, parent_id},
+            process::{self, Command},
+        };
+
+        use openh264::formats::YUVSource as _;
+
+        const PARENT: &str = "OLO_TEST_VIDEO_PARENT";
+        if env::var(PARENT).is_ok_and(|id| id == parent_id().to_string()) {
+            let (w, h) = (1280, 800);
+            let mut pixels = vec![64u8; w * h * 4];
+            // Give only this child up to 96 MiB above its existing mappings.
+            // Keep the hard limit and any tighter soft limit.
+            let used = proc_bytes("/proc/self/status", "VmSize:").unwrap();
+            let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+            // SAFETY: both calls use a valid rlimit in the private child.
+            unsafe {
+                assert_eq!(libc::getrlimit(libc::RLIMIT_AS, &mut limit), 0);
+                limit.rlim_cur = limit.rlim_cur.min(used + (96 << 20));
+                assert_eq!(libc::setrlimit(libc::RLIMIT_AS, &limit), 0);
+            }
+            let mut encoder = H264::for_remote_desktop(w as u32, h as u32, 30).unwrap();
+            for (name, ink) in [("key", 64), ("delta", 180)] {
+                pixels[..32 * w * 4].fill(ink);
+                let (bits, key) = encoder.encode(&pixels, w * 4, Order::Bgra).unwrap();
+                assert_eq!(key, name == "key");
+                fs::write(name, bits).unwrap();
+            }
+            return;
         }
-        assert!(e.shared.is_none());
+
+        let dir = crate::test_dir::new("olo-video-limit-");
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(["--exact", "tests::a_remote_desktop_picture_under_a_memory_limit"]).current_dir(dir.path()).env_clear().env(PARENT, process::id().to_string());
+        // SAFETY: alarm is async-signal-safe and bounds only the child.
+        unsafe {
+            command.pre_exec(|| {
+                libc::alarm(30);
+                Ok(())
+            });
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+
+        let mut decoder = openh264::decoder::Decoder::new().unwrap();
+        for (name, ink) in [("key", 64), ("delta", 180)] {
+            let bits = fs::read(dir.path().join(name)).unwrap();
+            assert_eq!(nal_units(&bits).iter().filter(|u| matches!(u[0] & 31, 1 | 5)).count(), 1);
+            let picture = decoder.decode(&bits).unwrap().expect("a picture");
+            assert!(picture.y()[16 * picture.strides().0 + 16].abs_diff(ink) < 8);
+        }
+    }
+
+    /// Several cores can exceed the client's limit on a 4K screen of
+    /// noise. A single core can do it too after a few black key frames.
+    /// Change two patches in the noise, then one, and clear the screen.
+    #[test]
+    fn a_remote_desktop_picture_too_long_for_a_client_and_the_next_changes_decode() {
+        use openh264::formats::YUVSource as _;
+        let (w, h) = (3840usize, 2160usize);
+        let available = remote_desktop_cores(w as u32, h as u32);
+        for cores in std::iter::once(1).chain((available > 1).then_some(available)) {
+            let mut e = H264::for_remote_desktop_on(cores, w as u32, h as u32, 30).unwrap();
+            let mut dec = openh264::decoder::Decoder::new().unwrap();
+            let mut show = |(bits, key): (Vec<u8>, bool), top: u8, bottom: u8| {
+                assert!(bits.len() <= PICTURE_MOST, "{cores} cores, {} bytes", bits.len());
+                let p = dec.decode(&bits).unwrap().expect("a picture");
+                for (row, wanted) in [(16, top), (h - 16, bottom)] {
+                    let seen = p.y()[row * p.strides().0 + 16];
+                    assert!(seen.abs_diff(wanted) < 10, "{cores} cores, row {row} was {seen}, expected {wanted}");
+                }
+                key
+            };
+            let mut px = vec![0u8; w * h * 4];
+            if cores == 1 {
+                for _ in 0..4 {
+                    assert!(show(e.encode(&px, w * 4, Order::Bgra).unwrap(), 0, 0));
+                    e.key_next();
+                }
+            }
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            for top in [220, 35] {
+                for p in px.as_chunks_mut::<4>().0 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    *p = [24, 32, 40, 48].map(|bit| if seed >> bit & 1 == 1 { 255 } else { 0 });
+                }
+                for (row, ink) in [(0, top), (h - 32, 255 - top)] {
+                    for line in px[row * w * 4..].chunks_exact_mut(w * 4).take(32) {
+                        line[..32 * 4].fill(ink);
+                    }
+                }
+                let key = show(e.encode(&px, w * 4, Order::Bgra).unwrap(), top, 255 - top);
+                if top == 220 {
+                    assert!(key);
+                }
+            }
+            px[..w * 4 * 64].fill(90);
+            assert!(!show(e.encode(&px, w * 4, Order::Bgra).unwrap(), 90, 220));
+            px.fill(165);
+            e.key_next();
+            assert!(show(e.encode(&px, w * 4, Order::Bgra).unwrap(), 165, 165));
+            // If the noise required extra compression, normal quality
+            // resumes with an independent picture and its parameter sets.
+            let next = e.again().unwrap();
+            if next.1 {
+                let kinds: Vec<_> = nal_units(&next.0).iter().map(|u| u[0] & 31).collect();
+                assert!(kinds.contains(&7) && kinds.contains(&8) && kinds.contains(&5));
+            }
+            show(next, 165, 165);
+            assert!(!show(e.again().unwrap(), 165, 165));
+        }
     }
 
     #[test]
