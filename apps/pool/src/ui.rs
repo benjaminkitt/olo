@@ -6305,15 +6305,15 @@ fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_to
         std::thread::sleep(Duration::from_millis(500));
         wait_to_finish(&weak, &open, &ending, Instant::now() + signin::ENDING + Duration::from_secs(3));
         olo_kit::restore::mark_waiting(false);
-        if let Some(s) = weak.upgrade() {
-            s.drain.finished();
+        if weak.upgrade().is_some_and(|s| !s.drain.finished()) {
+            tracing::warn!("pool: the handover lost updates. Usage totals or quota limits may be out of date.");
         }
         if kept {
-            tracing::info!("pool: finished; the new version has it all");
+            tracing::info!("pool: the retired copy is exiting");
             olo_kit::restore::mark_waiting(false);
             std::process::exit(0);
         }
-        tracing::info!("pool: finished; staying as the keeper of the new version");
+        tracing::info!("pool: becoming the keeper of the new version");
         let e = olo_xdg::exec_self(std::process::Command::new(exe.path()).env(KEEPER_ENV, "1").env_remove(KEPT_ENV));
         tracing::warn!("pool: couldn’t become the keeper ({e}); ending");
         std::process::exit(0);
