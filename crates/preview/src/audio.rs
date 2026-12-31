@@ -319,7 +319,10 @@ struct Asker {
 
 impl Asker {
     fn connect() -> Result<Asker, String> {
-        let (sock, version) = connect_with_timeout(Some(OUTPUT_WITHIN))?;
+        Self::connected(connect_with_timeout(Some(OUTPUT_WITHIN))?)
+    }
+
+    fn connected((sock, version): (UnixStream, u16)) -> Result<Asker, String> {
         let clone = |s: &UnixStream| s.try_clone().map_err(|e| e.to_string());
         Ok(Asker { reader: BufReader::new(clone(&sock)?), _closer: Closer(clone(&sock)?), sock, version })
     }
@@ -330,8 +333,8 @@ impl Asker {
         wait_for_output(&mut self.sock, &mut self.reader, self.version, name, within)
     }
 
-    fn set_volume(&mut self, name: &CString, volume: protocol::ChannelVolume) -> Result<(), String> {
-        let set = protocol::SetDeviceVolumeParams { device_index: None, device_name: Some(name.clone()), volume };
+    fn set_volume(&mut self, index: u32, volume: protocol::ChannelVolume) -> Result<(), String> {
+        let set = protocol::SetDeviceVolumeParams { device_index: Some(index), device_name: None, volume };
         protocol::write_command_message(&mut self.sock, SEQ_OTHER, &protocol::Command::SetSinkVolume(set), self.version).map_err(|e| e.to_string())?;
         protocol::read_ack_message(&mut self.reader).map(|_| ()).map_err(|e| e.to_string())
     }
@@ -416,6 +419,9 @@ pub fn output() -> Result<Output, String> {
 /// for the sound's stream to make up cleanly (`Output::hardware`); any
 /// other output's volume needn't be touched.
 pub struct Lent {
+    // A replacement server can reuse both the name and the index.
+    server: Asker,
+    index: u32,
     name: CString,
     was: protocol::ChannelVolume,
     set: protocol::ChannelVolume,
@@ -425,22 +431,63 @@ pub struct Lent {
 pub fn lend_output(level: f32) -> Result<Lent, String> {
     let mut a = Asker::connect()?;
     let sink = a.sink(None, OUTPUT_WITHIN)?;
-    let set = stream_volume(level, sink.cvolume.channels().len() as u8);
-    a.set_volume(&sink.name, set)?;
-    tracing::info!(output = ?sink.name, was = output_of(&sink).level, level, "the output's volume lent to a sound");
-    Ok(Lent { name: sink.name, was: sink.cvolume, set })
+    a.lend(sink, level)
+}
+
+/// Choose a temporary level from the output that will receive it. A
+/// new default can have a different volume or be muted.
+pub fn lend_output_if(choose: impl FnOnce(Output) -> Option<f32>) -> Result<Option<Lent>, String> {
+    let mut a = Asker::connect()?;
+    let sink = a.sink(None, OUTPUT_WITHIN)?;
+    choose(output_of(&sink)).map(|level| a.lend(sink, level)).transpose()
+}
+
+/// Prepare the first sound of a session while the server starts.
+pub fn lend_first_output_if(choose: impl FnOnce(Output) -> Option<f32>) -> Result<Option<Lent>, String> {
+    // A missing socket or a stale socket left by the last server can
+    // precede its first output. Spend the same five seconds on both.
+    let end = std::time::Instant::now() + OUTPUT_WITHIN;
+    let sock = loop {
+        if let Some(path) = pulseaudio::socket_path_from_env() {
+            match open_sound_socket(&path, Some(end)) {
+                Ok(sock) => break sock,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {}
+                Err(_) => return Err("The sound server can't be reached.".into()),
+            }
+        }
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err("No sound server is running.".into());
+        }
+        std::thread::sleep(OUTPUT_ASKED.min(left));
+    };
+    let mut a = Asker::connected(handshake(sock, Some(end), Some(OUTPUT_WITHIN))?)?;
+    let left = end.saturating_duration_since(std::time::Instant::now());
+    if left.is_zero() {
+        return Err("Timed out waiting for a sound output.".into());
+    }
+    let sink = a.sink(None, left)?;
+    choose(output_of(&sink)).map(|level| a.lend(sink, level)).transpose()
+}
+
+impl Asker {
+    fn lend(mut self, sink: protocol::SinkInfo, level: f32) -> Result<Lent, String> {
+        let set = stream_volume(level, sink.cvolume.channels().len() as u8);
+        self.set_volume(sink.index, set)?;
+        tracing::info!(output = ?sink.name, was = output_of(&sink).level, level, "the output's volume lent to a sound");
+        Ok(Lent { server: self, index: sink.index, name: sink.name, was: sink.cvolume, set })
+    }
 }
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        let back = || -> Result<bool, String> {
-            let mut a = Asker::connect()?;
-            let now = a.sink(Some(&self.name), std::time::Duration::ZERO)?;
+        let mut back = || -> Result<bool, String> {
+            let now = self.server.sink(Some(&self.name), std::time::Duration::ZERO)?;
             let same = |x: &protocol::ChannelVolume, y: &protocol::ChannelVolume| x.channels().iter().map(|v| v.as_u32()).eq(y.channels().iter().map(|v| v.as_u32()));
-            if !same(&now.cvolume, &self.set) {
+            if now.index != self.index || now.name != self.name || !same(&now.cvolume, &self.set) {
                 return Ok(false);
             }
-            a.set_volume(&self.name, self.was).map(|()| true)
+            self.server.set_volume(self.index, self.was).map(|()| true)
         };
         match back() {
             Ok(true) => tracing::info!(output = ?self.name, "the output's volume put back"),
@@ -510,6 +557,10 @@ fn connect_with_timeout(timeout: Option<std::time::Duration>) -> Result<(UnixStr
     let path = pulseaudio::socket_path_from_env().ok_or("No sound server is running.")?;
     let until = timeout.map(|wait| std::time::Instant::now() + wait);
     let sock = open_sound_socket(&path, until).map_err(|_| "The sound server can't be reached.".to_string())?;
+    handshake(sock, until, timeout)
+}
+
+fn handshake(sock: UnixStream, until: Option<std::time::Instant>, timeout: Option<std::time::Duration>) -> Result<(UnixStream, u16), String> {
     let mut reader = BufReader::new(sock.try_clone().map_err(|e| e.to_string())?);
     let mut r = setup_replies(&mut reader, until).map_err(|e| e.to_string())?;
     let mut w = sock;
