@@ -38621,26 +38621,30 @@ then focus alone if the title no longer matches. The picker checks
 app_server's focus again after receiving a ticket, then sends the link
 to the same profile. The extension consumes the ticket and only opens
 a tab if its window still has focus. If the pick fails, the picker
-says so and refreshes its list, the windows left where they were. With no
-windows left it offers Cancel and New Window.
+explains the failure and refreshes the previews in their previous
+order. The selected window keeps its ID if it is still there. If it
+closed, Return waits for another choice. The picker offers Cancel and
+New Window even if every window closed.
 
-The Chrome installed on the computer has no extension of Olo's, so there
-is nobody to ask for a ticket. The chosen window is brought forward and
-the link is handed to Chrome (`Choice::InFront`), which opens it in the
-window used last of the profile used last. `--profile-directory` is left
-out, since it could name another profile. The window comes forward twice,
-with the picker in front in between (`bring_forward_again`). After Chrome
-opened a link in a window that stayed behind, it can miss the next one
-that comes forward, and it then opens the link in the window used before.
-Tried with Chrome 159 on an agent screen, its extensions off, on random
-runs of links opened behind and windows brought forward, in two profiles:
-once, 18 of 21 links opened in the window chosen; twice, 60 of 60.
+**Without Olo’s extension**, the picker warns that Chrome opens a link
+in a regular window even when you choose an Incognito window. Chrome
+doesn’t tell app_server which windows are private. Only the extension
+can open a tab in a specific window by ID. Chrome’s own launcher sends
+the link to the last active regular window. An explicit
+`--profile-directory`, `--guest` or `--incognito` goes to Chrome
+directly.
 
-An Incognito window is the exception. Chrome hands a link to a regular
-window, and nothing it tells app_server (app id, title) says that a
-window is Incognito, so without the extension the picker warns of it.
-With an extension running that has no ticket for the window, the pick
-fails instead of opening the link in another window.
+After a background tab opens, Chrome can miss the next focus change.
+The picker raises the chosen window twice with the picker in front
+between the two activations. The contributor tested two profiles in
+Chrome 159 with the extension disabled. Chrome used the chosen window
+in 18 of 21 attempts with one activation and 60 of 60 with two.
+Before sending, `hand_over_pick` checks the running browser, its
+profile folder and the focused window again. Chrome confirms receipt
+of the request. It doesn’t report the resulting tab. Olo leaves a
+failed request in the picker without automatically sending it again.
+If the extension goes away, the picker shows the warning before
+offering the regular-window fallback.
 
 New Window opens a regular window. A file goes straight to Chrome. Tried on
 agent screens with Chrome's own windows on pages of a loopback server:
@@ -46025,12 +46029,13 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     accounts", "Off", "Stopped" (Start), "Update available" (Update: a
     newer program came with this Olo, or the one there is from before
     each pool was its own), "Not installed" (Install), "Couldn’t ask"
-    with why, and Manage…, which opens the window above. Agents:
-    `host.put:KEY:pool`, `host.update:KEY:pool`, `host.take:KEY:pool`,
-    and `host.pool:KEY` for the window. Tried whole against a far host
-    of the rig's own (`tools/dev/rex-slow/try.py pool`: installed from
-    the Host window, its window read, put there again while it runs,
-    taken away, nothing left).
+    with the reason, and Manage…, which opens the window above.
+    Agents use `host.put:KEY:pool` to install a missing program,
+    `host.start:KEY:pool` to start the installed one and
+    `host.update:KEY:pool` to update a running one. Each action checks
+    the host again. An update leaves a current program running. Use
+    `host.take:KEY:pool` to remove it and `host.pool:KEY` to open its
+    window. The private host test is `tools/dev/rex-slow/try.py pool`.
   - *A host's pool from before each was its own* (`host::VERSION` 2)
     keeps working untouched until it is updated, and its accounts stay
     the host's across the update (Ben, 2026-12-01: "the accounts
@@ -62069,9 +62074,11 @@ in it is a fixture, a demo or a painted stand-in):
     gets none. Its changes are numbered as an agent's terminal's are,
     and the Jobs view's copy follows them with a `TermSync` of its own
     (below, "A copy of an agent's terminal is its host's screen"), one
-    resize waiting at a time; an update in place hands its terminal over
-    with the agents', within the one bound
-    (`PtyManager::prepare_handoffs_with_jobs`). An agent types only with
+    resize waiting at a time. An update hands job and agent terminals
+    over together. If any writer still has accepted input after 500 ms,
+    the daemon resumes service. It retries the update when every writer
+    finishes or closes (`HandoffSessions::prepare_or_retry`).
+    An agent types only with
     `oa job input` (`Request::JobInput`: its asker, one above it, the
     lead; a read-only fork is refused, as for whatever changes
     something). What is typed is recorded as who and how many bytes
