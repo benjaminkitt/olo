@@ -3637,6 +3637,12 @@ impl CommandDeadline {
 /// Keep the command timeout for opening the channel and for a stalled
 /// write. Each completed chunk can renew the wait, up to the allowance
 /// for sending the whole input. Leave at most one timeout for the reply.
+///
+/// A command can end before it has read all its input, with an error or
+/// because it needs no more. The host then closes the channel and the
+/// next write fails, with what the command said and its status still in
+/// the channel to read. So a failed write comes back beside the channel:
+/// it is the answer only where no status is found there.
 async fn start_ssh_command(
     handle: &russh::client::Handle<SshClientHandler>,
     what: &str,
@@ -3644,7 +3650,7 @@ async fn start_ssh_command(
     path: LinePath,
     stdin_bytes: Option<&[u8]>,
     timeout: Duration,
-) -> Result<(Closing, CommandDeadline), String> {
+) -> Result<(Closing, CommandDeadline, Option<String>), String> {
     use tokio::time::{Instant, timeout_at};
     let at = Instant::now() + timeout;
     let extra = stdin_bytes.map_or(Duration::ZERO, upload_time);
@@ -3659,12 +3665,16 @@ async fn start_ssh_command(
     .map_err(|_| deadline.timed_out())??;
     if let Some(bytes) = stdin_bytes {
         for chunk in bytes.chunks(32 * 1024) {
-            timeout_at(deadline.at, channel.data(chunk)).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin write: {e}"))?;
+            if let Err(e) = timeout_at(deadline.at, channel.data(chunk)).await.map_err(|_| deadline.timed_out())? {
+                return Ok((channel, deadline, Some(format!("SSH stdin write: {e}"))));
+            }
             deadline.at = deadline.limit.min(Instant::now() + timeout);
         }
-        timeout_at(deadline.at, channel.eof()).await.map_err(|_| deadline.timed_out())?.map_err(|e| format!("SSH stdin eof: {e}"))?;
+        if let Err(e) = timeout_at(deadline.at, channel.eof()).await.map_err(|_| deadline.timed_out())? {
+            return Ok((channel, deadline, Some(format!("SSH stdin eof: {e}"))));
+        }
     }
-    Ok((channel, deadline))
+    Ok((channel, deadline, None))
 }
 
 /// [`ssh_exec`], and whether the host said how the command ended.
@@ -3677,7 +3687,7 @@ async fn ssh_run(
     timeout: Duration,
     mut on_line: impl FnMut(&str),
 ) -> Result<(ExecOutput, bool), String> {
-    let (mut channel, deadline) = start_ssh_command(handle, what, command, path, stdin_bytes, timeout).await?;
+    let (mut channel, deadline, unsent) = start_ssh_command(handle, what, command, path, stdin_bytes, timeout).await?;
     let mut stdout = ReplyLines::default();
     let mut stderr = ReplyLines::default();
     let mut exit_code: Option<u32> = None;
@@ -3697,6 +3707,11 @@ async fn ssh_run(
             Ok(_) => {}
             Err(_) => return Err(deadline.timed_out()),
         }
+    }
+    if exit_code.is_none()
+        && let Some(why) = unsent
+    {
+        return Err(why);
     }
     let stdout = stdout.finish(&mut on_line);
     let stderr = stderr.finish(&mut on_line);
@@ -4279,9 +4294,9 @@ impl HostShell {
             }
             HostShell::Ssh(ssh) => {
                 let (mut said, mut status) = (Vec::new(), None);
-                tokio::time::timeout_at(deadline, async {
+                let unsent = tokio::time::timeout_at(deadline, async {
                     let idle = within.min(HOST_COMMAND_WAIT);
-                    let (mut channel, _) = start_ssh_command(ssh, "A command on the host", command, LinePath::Account, Some(input.unwrap_or_default()), idle).await?;
+                    let (mut channel, _, unsent) = start_ssh_command(ssh, "A command on the host", command, LinePath::Account, Some(input.unwrap_or_default()), idle).await?;
                     while let Some(msg) = channel.wait().await {
                         match msg {
                             russh::ChannelMsg::Data { data } | russh::ChannelMsg::ExtendedData { data, .. } => said.extend_from_slice(&data),
@@ -4289,11 +4304,16 @@ impl HostShell {
                             _ => {}
                         }
                     }
-                    Ok::<_, String>(())
+                    Ok::<_, String>(unsent)
                 })
                 .await
                 .map_err(timed_out)??;
                 // (No status: it ended by a signal, or the connection did.)
+                if status.is_none()
+                    && let Some(why) = unsent
+                {
+                    return Err(why);
+                }
                 Ok((status == Some(0), String::from_utf8_lossy(&said).into_owned()))
             }
             #[cfg(test)]
@@ -5672,6 +5692,9 @@ pub(crate) mod test_rpc {
         starve_windows: AtomicBool,
         ssh_received: AtomicUsize,
         upload_delay: std::sync::OnceLock<Duration>,
+        /// What an SSH command says, and the status it then ends with, at the first of its
+        /// input: it reads no more.
+        ends_early: std::sync::Mutex<Option<(&'static str, Option<u32>)>>,
         pub(crate) sessions: std::sync::Mutex<Vec<MockSession>>,
         refusal: std::sync::Mutex<Option<&'static str>>,
         changed_mu: std::sync::Mutex<()>,
@@ -6036,6 +6059,17 @@ pub(crate) mod test_rpc {
             async fn data(&mut self, channel: russh::ChannelId, data: &[u8], session: &mut russh::server::Session) -> Result<(), Self::Error> {
                 let Some(ch) = self.channels.get_mut(&channel) else { return Ok(()) };
                 self.ctrl.ssh_received.fetch_add(data.len(), Ordering::SeqCst);
+                let ends = *self.ctrl.ends_early.lock().unwrap();
+                if let Some((said, status)) = ends {
+                    self.channels.remove(&channel);
+                    session.extended_data(channel, 1, said.as_bytes().to_vec())?;
+                    if let Some(status) = status {
+                        session.exit_status_request(channel, status)?;
+                    }
+                    session.eof(channel)?;
+                    session.close(channel)?;
+                    return Ok(());
+                }
                 ch.buf.push_str(&String::from_utf8_lossy(data));
                 if let Some(delay) = self.ctrl.upload_delay.get() {
                     // SSH can split one 32 KiB write across several packets.
@@ -6678,6 +6712,41 @@ pub(crate) mod test_rpc {
                 assert!(unanswered(&error), "{error}");
             }
         });
+    }
+
+    /// A host with no room left ends `cat` with most of its input unsent. All anyone heard of
+    /// it was the write that failed, "channel closed": what the command said was never read.
+    #[test]
+    fn an_ssh_command_that_ends_before_its_input_is_sent_says_why() {
+        const FULL: &str = "cat: write error: No space left on device\n";
+        let host = MockRpcController::new();
+        let conn = ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        host.set_starve_windows(true);
+        let input = vec![b'x'; 8 << 20];
+        let run = |status| {
+            *host.ends_early.lock().unwrap() = Some((FULL, status));
+            rt.block_on(async {
+                let shell = HostShell::Ssh(ssh.clone());
+                let command = shell.command_within("cat", Some(&input), SSH_ANSWER_WAIT);
+                let exec = ssh_exec(ssh, "upload", "cat", LinePath::Account, Some(&input), SSH_ANSWER_WAIT, |_| {});
+                let step = ssh_exec_to_end(ssh, "upload", "cat", LinePath::SystemFirst, Some(&input), SSH_ANSWER_WAIT, |_| {});
+                tokio::time::timeout(ANSWER_WAIT, async { tokio::join!(command, exec, step) }).await.expect("the ended command was waited for")
+            })
+        };
+        // (One may read what it needs of its input and end well.)
+        for status in [1, 0] {
+            let (command, exec, step) = run(Some(status));
+            assert_eq!(command, Ok((status == 0, FULL.to_owned())));
+            for out in [exec, step] {
+                assert_eq!(out.map(|o| (o.exit_code, o.stderr)), Ok((status, FULL.to_owned())));
+            }
+        }
+        // With no status nobody knows how it ended, and `ssh_exec` reads none as 0.
+        let (command, exec, step) = run(None);
+        for error in [command.unwrap_err(), exec.map(|o| o.exit_code).unwrap_err(), step.map(|o| o.exit_code).unwrap_err()] {
+            assert!(error.starts_with("SSH stdin write: "), "{error}");
+        }
     }
 
     #[test]
