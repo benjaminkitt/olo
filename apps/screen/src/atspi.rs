@@ -123,7 +123,15 @@ pub fn role(name: &str) -> (String, bool) {
 
 /// "scroll pane" → "ScrollPane".
 fn title_case(name: &str) -> String {
-    name.split([' ', '-', '_']).filter(|w| !w.is_empty()).map(|w| w[..1].to_uppercase() + &w[1..]).collect()
+    let mut title = String::with_capacity(name.len());
+    for word in name.split([' ', '-', '_']) {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            title.extend(first.to_uppercase());
+            title.push_str(chars.as_str());
+        }
+    }
+    title
 }
 
 /// The program `pid`'s windows (its AT-SPI frames, dialogs and windows),
@@ -138,25 +146,36 @@ pub fn focused_trees(pid: u32) -> Option<Vec<WindowTree>> {
 
 fn read_trees(pid: u32, focus_only: bool) -> Option<Vec<WindowTree>> {
     let c = a11y_bus()?;
-    let frames = frames(&c, pid)?;
-    let mut out = Vec::new();
-    for frame in frames {
-        let states: Vec<u32> = call(&c, &frame, ACCESSIBLE, "GetState", &()).unwrap_or_default();
-        if !has(&states, state::SHOWING) && !has(&states, state::VISIBLE) {
-            continue;
-        }
-        let title: String = property(&c, &frame, ACCESSIBLE, "Name").unwrap_or_default();
-        // (Places are from the window's geometry, its content to Olo.)
-        let (_, _, w, h): (i32, i32, i32, i32) = call(&c, &frame, COMPONENT, "GetExtents", &(1u32,)).unwrap_or_default();
-        let mut tree = WindowTree { title, width: w.max(0) as u32, height: h.max(0) as u32, active: has(&states, state::ACTIVE), ..Default::default() };
-        if focus_only {
-            focus::read(&c, &frame, &states, &mut tree.nodes);
-        } else {
-            walk(&c, &frame, None, None, 0, &mut tree.nodes);
-        }
-        out.push(tree);
+    Some(frames(&c, pid)?.into_iter().filter_map(|frame| read_frame(&c, &frame, focus_only)).collect())
+}
+
+fn read_frame(c: &Connection, frame: &Ref, focus_only: bool) -> Option<WindowTree> {
+    let states: Vec<u32> = call(c, frame, ACCESSIBLE, "GetState", &()).unwrap_or_default();
+    if !has(&states, state::SHOWING) && !has(&states, state::VISIBLE) {
+        return None;
     }
-    Some(out)
+    let mut tree = WindowTree { active: has(&states, state::ACTIVE), ..Default::default() };
+    if focus_only {
+        focus::read(c, frame, &states, &mut tree.nodes);
+    } else {
+        walk(c, frame, None, None, 0, &mut tree.nodes);
+    }
+    let root = tree.nodes.first()?;
+    tree.title = root.name.clone().unwrap_or_default();
+    tree.width = root.width as u32;
+    tree.height = root.height as u32;
+
+    // Some clients measure from outside the window shadow. Use the frame
+    // we just read so a moving window cannot give us two different origins.
+    // Separate menus already report positions relative to their popup.
+    let (x, y) = (root.x, root.y);
+    if matches!(root.role.as_str(), "Window" | "Dialog") && tree.width > 0 && tree.height > 0 && x != i32::MIN as f32 && y != i32::MIN as f32 && (x != 0. || y != 0.) {
+        for node in &mut tree.nodes {
+            node.x -= x;
+            node.y -= y;
+        }
+    }
+    Some(tree)
 }
 
 fn frames(c: &Connection, pid: u32) -> Option<Vec<Ref>> {
@@ -503,6 +522,7 @@ mod tests {
         assert_eq!(role("check box"), ("CheckBox".into(), true));
         assert_eq!(role("label"), ("Label".into(), false));
         assert_eq!(role("scroll pane"), ("ScrollPane".into(), false));
+        assert_eq!(role("étiquette spéciale"), ("ÉtiquetteSpéciale".into(), false));
         assert!(has(&[1 << 25, 0], state::SHOWING) && has(&[0, 1 << 9], state::CHECKABLE) && !has(&[0], state::CHECKABLE));
     }
 }

@@ -115,12 +115,12 @@ mod tests {
         }
     }
 
-    struct Bounds;
+    struct Bounds((i32, i32, i32, i32));
 
     #[zbus::interface(name = "org.a11y.atspi.Component")]
     impl Bounds {
         fn get_extents(&self, _coordinates: u32) -> (i32, i32, i32, i32) {
-            (12, 16, 100, 20)
+            self.0
         }
     }
 
@@ -154,14 +154,17 @@ mod tests {
     #[test]
     fn a_focus_answer_keeps_the_password_mask_without_reading_an_unrelated_button() {
         use zbus::blocking::connection::Builder;
-        for collection in [true, false] {
+        // The server can include its own shadow in WINDOW coordinates,
+        // or report an unknown origin while its controls have usable bounds.
+        for (collection, origin, entry) in [(true, (24, 21), (34, 61)), (false, (24, 21), (34, 61)), (true, (i32::MIN, i32::MIN), (10, 40))] {
             let reads = Arc::new(AtomicUsize::new(0));
             let count = reads.clone();
             let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
             let server = std::thread::spawn(move || {
                 let mut builder = Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p();
                 for (path, role) in [("/frame", "frame"), ("/first", "button"), ("/layout", "filler"), ("/entry", "password text")] {
-                    builder = builder.serve_at(path, Control(role, count.clone())).unwrap().serve_at(path, Bounds).unwrap();
+                    let rect = if path == "/frame" { (origin.0, origin.1, 800, 647) } else { (entry.0, entry.1, 120, 22) };
+                    builder = builder.serve_at(path, Control(role, count.clone())).unwrap().serve_at(path, Bounds(rect)).unwrap();
                 }
                 if collection {
                     builder = builder.serve_at("/frame", Collection).unwrap();
@@ -171,15 +174,14 @@ mod tests {
             let c = Builder::async_io_unix_stream(b).p2p().method_timeout(CALL_TIMEOUT).build().unwrap();
             let _server = server.join().unwrap();
             let frame = object("/frame");
-            let mut nodes = Vec::new();
-            read(&c, &frame, &[1 << state::SHOWING, 0], &mut nodes);
-            assert_eq!(reads.load(Ordering::Relaxed), 0);
-            let entry = nodes.iter().find(|n| n.focused).unwrap();
-            assert_eq!((entry.role.as_str(), entry.value.as_deref(), entry.x, entry.y), ("PasswordInput", Some("•••"), 12., 16.));
-            let mut all = Vec::new();
-            walk(&c, &frame, None, None, 0, &mut all);
-            assert_eq!(reads.load(Ordering::Relaxed), 1);
-            assert!(all.iter().any(|n| n.focused && n.value == entry.value));
+            for focus_only in [true, false] {
+                let tree = read_frame(&c, &frame, focus_only).unwrap();
+                assert_eq!(reads.load(Ordering::Relaxed), usize::from(!focus_only));
+                assert_eq!((tree.width, tree.height), (800, 647));
+                let node = tree.nodes.iter().find(|n| n.focused).unwrap();
+                assert_eq!((node.role.as_str(), node.value.as_deref()), ("PasswordInput", Some("•••")));
+                assert_eq!((node.x, node.y, node.width, node.height), (10., 40., 120., 22.));
+            }
         }
     }
 }
