@@ -19442,8 +19442,9 @@ spaces when another filter changes. Four tests, each failing on main
     on the Intel desktop (#241). Check buffer sharing on each GPU
     and compare the CPU use of release builds while scrolling.
 - **Window server, Kit and sign-in follow-ups (P3).**
-  - Support `xdg_toplevel.show_window_menu` for apps that draw their
-    own frames.
+  - Add a window menu for apps that draw their own frames and
+    request one with `xdg_toplevel.show_window_menu`. Olo leaves
+    the menu to the app and advertises only the controls it handles.
   - **If the macOS client goes ahead**, connect the native window
     callbacks to the display loop. The unfinished backend discards
     input and frame callbacks and uses the old drag API. Check
@@ -22805,14 +22806,18 @@ spaces when another filter changes. Four tests, each failing on main
   exited, it returned the job and its child to `desk`, lifted the
   allowance and stopped its guard. Supervisor responds to exec
   events, falls back to scans and retries temporary read failures.
+  In Preferences ▸ Performance, “Background programs give up
+  their memory first” applies to eligible background programs in
+  the desktop group, including compilers and linkers.
   **Remaining checks.** On Ben’s computer, verify that external
   apps start in their own scopes and that logout leaves no processes
   behind. Compare matched builds with the option off and on,
   including key-to-frame latency in app_server's `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
-  and Clippy, with 7 GB charged to `bg`. Decide whether to launch
-  builds directly in `bg`.
+  and Clippy, with 7 GB charged to `bg`. See “Background builds
+  and test desktops” under Features and enhancements for the
+  direct launch proposal.
 
 - **The NVIDIA card can never again be left stuck and unrecoverable**
   (Ben, 2026-11-20: "can you also put an astra 6.2 max agent on
@@ -22903,16 +22908,20 @@ spaces when another filter changes. Four tests, each failing on main
      clock setting. A private driver recorded loads, opens and
      shutdowns. A late reply could not overwrite a newer sample.
      A replacement at the same PCI address started fresh.
+     Doctor and the Wi-Fi and Bluetooth healer share a reset lock.
+     They check the device and driver before each unbind, reset and
+     bind, including retries. In private tests a delayed request
+     left a replacement controller, driver or dock alone. Doctor
+     kept drawing while it saved Undo. Close waited for the repair.
+     The healer checks that the same supplicant is still scanning
+     when a deadline expires. It leaves a new Wi-Fi connection alone
+     instead of retrying the previous one. Older Bluetooth failures
+     count only when they match the current controller.
      **Remaining work.** Check actual device opens, wakeups and
-     sleep on the affected laptop. A worker inside a driver call
-     can only release its handle once the call returns.
-     Review the other driver calls from the same report
-     (`/var/tmp/claude-blueferry/review1/answer.md`). Before each
-     Bluetooth or Wi-Fi unbind, reset or bind, verify the device and
-     driver again. Coordinate Doctor and the healer so only one
-     reset runs at a time. Keep the window responsive if the kernel
-     never returns. Check Thunderbolt authorization and USB changes
-     to `power/control`, which can wake a device.
+     sleep on the affected laptop. Include Thunderbolt authorization
+     and USB power changes from the original report
+     (`/var/tmp/claude-blueferry/review1/answer.md`). A worker in a
+     driver call can release its handle only when the call returns.
   4. **No suspend while memory is short: in the driver, not from
      outside.** Built as a hold from the follower (the card's
      `power/control` written "on" while programs were held for
@@ -24032,17 +24041,18 @@ spaces when another filter changes. Four tests, each failing on main
   disappeared from the registry while Git still listed it. The
   earlier review found 70 GB in two untracked folders. Check both
   cases in the Kache fork. Its daemon, registry and `FORK.md` live
-  outside this checkout. Olo's `tools/dev/sweep` handles selected
-  Cargo targets. Its tests cover changes to the target path, linked
-  build folders and separate compiler histories. It cannot recover
-  missing registrations in Kache.
+  outside this checkout. Olo's `tools/dev/sweep` keeps live units
+  across Cargo layouts (`48fb8af8e`). It checks moved targets, skips
+  linked build folders and separates compiler histories
+  (`189eaf577`). The sweep does not update Kache's registry.
   Long-running `cargo watch` processes can also hold the global
-  reservation all day. Kache can remove a build folder after one
-  unused day and individual units after three on this machine,
-  but only when the reservation is free. Olo's `tools/dev/prune-graphs`
-  checks the same lock before opening a profile for cleanup. In a
-  private test it left the graph alone after the unit lock was
-  replaced and removed the idle graph once the reservation cleared.
+  reservation all day. At the time of the report, Kache was set
+  to remove a build folder after one unused day and individual
+  units after three, once the reservation was free.
+  Olo's `tools/dev/prune-graphs` checks the same lock before
+  opening a profile for cleanup. In a private test, replacing
+  the unit lock left the reservation intact. The tool removed the
+  idle graph once the reservation cleared.
   Keep that exclusion. The earlier workspace and unit lock experiments
   lost a test binary between build and launch and removed a new graph
   after `cargo clean` replaced its lock. See AGENT-NOTES, “Old builds.”
@@ -31573,6 +31583,11 @@ people.
   The compositor answered a display request while it waited.
   Releasing the fence woke it once before the timeout. All 15
   samples in the three images matched.
+  In a two-panel Wayland test, removing one display ended its two
+  shares and released a pending fence. The other display still
+  delivered its frame. In a separate software test, a later
+  headless screenshot finished while the first notification was
+  held. Both pictures had the expected pixels.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -31613,10 +31628,13 @@ people.
   Check a USB 2 device on that controller before and after Doctor’s
   Keep It Awake. Doctor now checks all matching controllers and
   their root hubs. The same rule covers them at startup. If a
-  controller or hub loses its power control during the scan,
-  Doctor offers neither Fix nor Undo for that rule.
-  Check whether the USB4 router still affects detection and measure
-  the power cost. Let It Sleep removes the rule.
+  power control disappears during the scan, Doctor withholds the
+  action that would change all the controllers.
+  In private tests, Undo kept existing power settings and later
+  edits to the rule. After a simulated reboot it still offered to
+  remove the rule Doctor installed without changing a new controller.
+  Check whether the USB4 router affects detection and measure the
+  power cost on the laptop.
 
 - **AirPods appear only under Input in Sound.** Ben saw this
   on November 4. Olo supplies its own microphone. The sound server
@@ -31671,7 +31689,8 @@ people.
   main thread. The optional input thread is available in Preferences
   under Performance. Compare both settings on the same workload if
   the 99th percentile exceeds 4 ms. The private timing tests cover
-  the rolling window. They cannot identify the historical stall.
+  the rolling window and exclude the time a window was hidden or
+  had no display. They cannot identify the historical stall.
 
 - **The best baseline palm model there is** (Ben, 2026-11-02): "try to
   optimize the baseline as much as you can -- and if it would be better
@@ -31781,6 +31800,35 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Saved resolutions and Display previews (#224, `ca3560442`).**~~
+  If a monitor offers the saved resolution at a different refresh
+  rate, Olo uses the closest rate. Keep, Revert and the countdown
+  worked before and after the monitor identified itself. Revert
+  preserved later choices and left replacement monitors alone.
+  The 27 private cases included a rotated second display at 175%.
+  Both 3:2 sizes appeared. The selected 3840 × 2560 mode, rotation
+  and scale survived a restart. Separate tests covered Rescue
+  and imported settings. Check the available modes on the original
+  monitor and driver.
+- ~~**Screen capture, input and window controls (`ca3560442`).**~~
+  Unplugging a display stops its shares. A late Wayland request
+  no longer disconnects the client or follows a replacement panel.
+  Two private viewers kept receiving pictures on the other monitor.
+  A new screenshot could finish while the previous one waited.
+  Hiding a window or disconnecting a display ends the old input
+  measurement. A window that draws its own frame can minimize and
+  leave the next visible window in focus.
+- ~~**Doctor and automatic repairs (`6313397c9`).**~~ An old
+  request can’t reset a replacement adapter or interrupt a new
+  Wi-Fi connection. Undo leaves later changes to USB settings and
+  rules in place. Doctor shows the available steps in the selected
+  language. The private checks covered all 13 languages and 284
+  layouts, including an older repair that identified only a port.
+- ~~**Build cleanup (`3bfdf7d2c`).**~~ A linked or invalid compiler
+  record can no longer mark a recent build for removal. The tool
+  rejects negative and nonfinite time limits. All seven failures
+  reproduced in disposable folders and passed with the fix.
+
 - ~~**Phone conversations and replies (`0f9956a5e`).**~~ A message
   with several recipients stays with its group. Phone shows the
   members and asks you to reply on the phone if it can’t send to
@@ -31846,9 +31894,11 @@ people.
   in a row showed one alert with the right file and reason, and none
   opened a document without its pictures.
 
-- **Agent Screens** (`57d81e4aa`). Click and drag use the scale of the
-  picture on screen. An invalid destination sends no input. A retired
-  viewer can no longer take the next viewer’s first picture. Stop,
+- **Agent Screens** (`07a4fba1d`, `57d81e4aa`). After a resize or scale
+  change, `click`, `move`, `down`, `drag` and `scroll --at` check the
+  current screen bounds in points. A drag checks both ends before
+  pressing the button. A retired viewer can no longer take the next
+  viewer’s first picture. Stop,
   startup and repair leave another owner’s files and display listener
   alone. Sixteen private cases covered the launch record, socket loss,
   ownership changes and upgrades, including a direct jump from an
