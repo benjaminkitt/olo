@@ -1862,11 +1862,12 @@ impl<'a> WindowCx<'a> {
             WindowEvent::Scrolled(report) => self.scrolled(report),
             WindowEvent::State(state) => {
                 let before = std::mem::replace(&mut self.core.state, state);
-                if before.held_as() != state.held_as() {
-                    // (The window's first view lays out by it, and so
-                    // does whatever asked how the window is held or how
-                    // big it is: a video's transport full screen.)
-                    let by_it: Vec<ViewId> = self.core.views.iter().filter(|(_, slot)| slot.reads_size).map(|(id, _)| id).chain(self.core.root_view).collect();
+                let held_changed = before.held_as() != state.held_as();
+                if held_changed || before.resizing != state.resizing {
+                    // Only size readers need the start or end of a drag
+                    // or glide. The frame also follows the held sides.
+                    let frame = self.core.root_view.filter(|_| held_changed);
+                    let by_it: Vec<ViewId> = self.core.views.iter().filter(|(_, slot)| slot.reads_size).map(|(id, _)| id).chain(frame).collect();
                     for view in by_it {
                         self.core.invalidate_view(view);
                     }
@@ -3051,9 +3052,10 @@ impl<'a> WindowCx<'a> {
         self.core.commit_held.is_some_and(|until| Instant::now() < until)
     }
 
-    /// How app_server holds the window (maximized, full screen, in a
-    /// tile).
+    /// How app_server holds the window and whether the window is
+    /// changing size. Views that ask follow changes to both.
     pub fn held_state(&self) -> WindowState {
+        SIZE_READ.with(|r| r.set(true));
         self.core.state
     }
 
@@ -3274,6 +3276,20 @@ impl<'a> WindowCx<'a> {
             if let Some(stage) = on.stage(id) {
                 stage.with_window(|window| window.headless_suspended(suspended));
                 stage.tell_state();
+            }
+        });
+    }
+
+    /// Give a headless window the size and state a compositor would
+    /// send in one configure, including an intermediate step of a glide.
+    #[doc(hidden)]
+    pub fn headless_configure(&self, size: Size<Pixels>, state: WindowState) {
+        let id = self.core.id;
+        display().post(move |on| {
+            if let Some(stage) = on.stage(id)
+                && let Some(Some(scale)) = stage.with_window(|w| w.headless_configure(size, state))
+            {
+                stage.resized(size, scale);
             }
         });
     }

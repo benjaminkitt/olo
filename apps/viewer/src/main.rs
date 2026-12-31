@@ -491,6 +491,9 @@ struct Doc {
     trimming: Option<Arc<AtomicBool>>,
     /// A video being edited (`video_edit`).
     video_edit: Option<video_edit::VideoEdit>,
+    /// Keep the player size until the timeline closes, even if Done
+    /// runs while the compositor holds the window in a tile.
+    timeline_size: Option<video_edit::TimelineSize>,
     next_video_edit: u64,
     /// Its video being read for an editor (`start_video_edit`).
     opening_video: bool,
@@ -809,7 +812,9 @@ impl Hub {
         }
         let title = file_name(&path);
         let least = least_size(&path);
-        let (w, h) = at_least(shown.size.unwrap_or((720.0, 560.0)), least);
+        // Older versions saved the buffer dimensions divided by the display scale.
+        let (w, h) = shown.size.unwrap_or((720.0, 560.0));
+        let (w, h) = at_least((w.round(), h.round()), least);
         let mut options = WindowOptions::new(title, w, h).min_size(least.0, least.1);
         // A look floats over the panel that asked, as Quick Look does:
         // never a tile or a tab.
@@ -986,13 +991,14 @@ impl Doc {
             fullscreen: false,
             full_screen_request: None,
             presenting: shown.presenting,
-            before_presenting: shown.before.map(|(w, h)| size(px(w), px(h))),
+            before_presenting: shown.before.map(|(w, h)| size(px(w.round()), px(h.round()))),
             start_page: shown.page,
             load_id: 0,
             gamut: Gamut::Srgb,
             edit: None,
             trimming: None,
             video_edit: None,
+            timeline_size: None,
             next_video_edit: 0,
             opening_video: false,
             pending_edit: edit,
@@ -1027,6 +1033,11 @@ impl Doc {
         self.loaded_id = None;
         self.act_document_changed(cx);
         if path != self.path {
+            // Keep the return size while presenting successive PDFs.
+            // A deferred restore belongs to the previous document.
+            if !self.presenting || !is_pdf(&path) {
+                self.before_presenting = None;
+            }
             self.recording = None;
             self.pending_edit = None;
             self.close_after_copy = false;
@@ -1034,6 +1045,7 @@ impl Doc {
         self.path = path.clone();
         self.sized = false;
         self.edit = None;
+        self.timeline_size = None;
         self.retire_video_editor(cx);
         self.retire_trim();
         self.writing = None;
@@ -2276,7 +2288,10 @@ impl Doc {
                 return;
             }
         }
-        if was_full && !full {
+        // A tile can outlast Presentation, or Presentation can outlast
+        // the tile. A saved size means we already fit the floating window.
+        let needs_size = self.presenting != self.before_presenting.is_some();
+        if !full && self.full_screen_request.is_none() && (was_full || needs_size) {
             self.size_for_presentation(cx);
         }
     }
@@ -2285,10 +2300,14 @@ impl Doc {
     /// size through a switch to Full Screen and restore it on return.
     fn size_for_presentation(&mut self, cx: &mut Cx<Self>) {
         let Content::Pdf(v) = &self.content else { return };
+        let state = cx.held_state();
+        if state.held() || state.resizing {
+            return;
+        }
         if self.presenting {
             let v = v.read(cx);
             if let Some(g) = v.geoms.get(v.current_page) {
-                let had = self.before_presenting.unwrap_or_else(|| cx.viewport_size());
+                let had = self.before_presenting.unwrap_or_else(|| cx.whole_point_window_size());
                 let (pw, ph) = g.size;
                 let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
                 self.before_presenting = Some(had);
@@ -3324,6 +3343,12 @@ impl View for Doc {
             Content::Other(p) => p.read(cx).chosen_rate(),
             _ => self.speed,
         };
+        // A clean video reopens in the player, without the timeline.
+        let keep = if self.video_edit.is_some() || self.timeline_size.is_some() {
+            self.video_player_size(cx)
+        } else {
+            (!self.presenting && !cx.is_fullscreen()).then(|| self.before_presenting.unwrap_or_else(|| cx.whole_point_window_size()))
+        };
         let shown = Shown {
             recording: self.recording.map(|id| SavedRecording { id, edit: self.pending_edit.is_some() || self.opening_video }),
             page: match &self.content {
@@ -3333,8 +3358,7 @@ impl View for Doc {
             },
             presenting: self.presenting,
             before: self.before_presenting.map(|s| (f32::from(s.width), f32::from(s.height))),
-            // (Full screen or presenting, its size isn't its own.)
-            size: (!self.presenting && !cx.is_fullscreen()).then(|| cx.viewport_size()).map(|s| (f32::from(s.width), f32::from(s.height))),
+            size: keep.map(|s| (f32::from(s.width), f32::from(s.height))),
         };
         serde_json::to_string(&SavedDoc { file: self.path.clone(), speed, shown }).ok()
     }
@@ -3345,6 +3369,7 @@ impl View for Doc {
         self.focus.focus_if_none(cx);
         self.check_watch(cx);
         self.full_screen_state(cx.is_fullscreen(), cx);
+        self.follow_timeline_size(cx);
         // A PDF full screen or in Presentation is a page at a time.
         let show = self.fullscreen || self.presenting;
         if let Content::Pdf(v) = &self.content
@@ -5116,6 +5141,96 @@ mod key_tests {
     }
 
     #[test]
+    fn the_video_timeline_borrows_space_until_done_or_a_manual_resize() {
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-timeline-");
+        let path = dir.path().join("Trip.mp4");
+        video_fixture(&path);
+        let window = open(path, false);
+        loaded(&window, "Trip.mp4");
+        let settled_size = || {
+            lint::settle(&window);
+            lint::drawn(&window, |cx| cx.viewport_size())
+        };
+        let resize = |w, h| {
+            window.update(move |_, cx| cx.resize_window(size(px(w), px(h))));
+            assert_eq!(settled_size(), size(px(w), px(h)));
+        };
+        let saved = || {
+            let state = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.save_state(cx).unwrap()).unwrap());
+            serde_json::from_str::<SavedDoc>(&state).unwrap().shown.size
+        };
+
+        // At 1.25× a 642-point window spans 803 pixels. Reopening
+        // the timeline kept that fraction and added its height again.
+        for (viewport, player) in [(803. / 1.25, 642f32), (480., 480.)] {
+            resize(viewport, 320.);
+            for _ in 0..2 {
+                edit_video(&window);
+                let editing = settled_size();
+                assert_eq!(editing.width, px(player.max(640.)));
+                assert!(editing.height > px(320.));
+                assert_eq!(saved(), Some((player, 320.)));
+                window.update(|d, cx| d.run("edit-done", cx));
+                assert_eq!(settled_size(), size(px(player), px(320.)));
+            }
+        }
+
+        // Done while tiled or full screen must give the timeline's
+        // space back only after the window returns to its own size.
+        let configure = |bounds, state| {
+            window.update(move |_, cx| cx.headless_configure(bounds, state));
+            lint::until_drawn(&window, "the compositor's size and state", move |_, cx| cx.held_state() == state && cx.viewport_size() == bounds);
+            assert_eq!(settled_size(), bounds);
+        };
+        let free = olo_kit::WindowState::default();
+        for held in [olo_kit::WindowState { tiling: olo_kit::Tiling::tiled(), ..free }, olo_kit::WindowState { fullscreen: true, ..free }] {
+            resize(642., 320.);
+            edit_video(&window);
+            let editing = settled_size();
+            let large = size(px(720.), px(740.));
+            configure(large, held);
+            window.update(|d, cx| d.run("edit-done", cx));
+            lint::until_drawn(&window, "the held player", |d, _| d.video_edit.is_none());
+            assert_eq!(settled_size(), large);
+            if held.tiling.is_tiled() {
+                // Restore releases the tile before the first step. The
+                // last two configures can have identical dimensions.
+                let moving = olo_kit::WindowState { resizing: true, ..free };
+                configure(large, moving);
+                configure(size(px(680.), px(600.)), moving);
+                configure(editing, moving);
+                assert_eq!(saved(), Some((642., 320.)));
+            }
+            window.update(move |_, cx| cx.headless_configure(editing, free));
+            lint::until_drawn(&window, "the floating player", move |_, cx| cx.held_state() == free);
+            assert_eq!(settled_size(), size(px(642.), px(320.)));
+        }
+
+        resize(780., 460.);
+        edit_video(&window);
+        let editing = settled_size();
+        window.update(|d, cx| {
+            d.run("edit-add-mark", cx);
+            d.run("edit-done", cx);
+        });
+        lint::until_drawn(&window, "discard question", |d, _| d.video_edit.as_ref().is_some_and(|e| e.has_question()));
+        assert_eq!(answer_alert("Stop editing without exporting?", "Keep Editing"), 1);
+        lint::until_drawn(&window, "the editor after Keep Editing", |d, _| d.video_edit.as_ref().is_some_and(|e| !e.has_question()));
+        assert_eq!(settled_size(), editing);
+        resize(620., f32::from(editing.height));
+        window.update(|d, cx| d.run("edit-done", cx));
+        lint::until_drawn(&window, "discard question", |d, _| d.video_edit.as_ref().is_some_and(|e| e.has_question()));
+        assert_eq!(answer_alert("Stop editing without exporting?", "Stop Editing"), 1);
+        lint::until_drawn(&window, "the player", |d, _| d.video_edit.is_none());
+        assert_eq!(settled_size(), size(px(620.), editing.height));
+        assert_eq!(saved(), Some((620., f32::from(editing.height))));
+        window.close();
+    }
+
+    #[test]
     fn trim_regression_menu_waits_while_the_editor_opens() {
         let _lint = olo_kit::lint::Lint::new();
         let dir = tempfile::tempdir().unwrap();
@@ -6296,18 +6411,21 @@ mod key_tests {
         let dir = crate::test_dir::new("viewer-presentation-");
         let path = dir.path().join("Field notes.pdf");
         pdf_of(&path, 2);
-        let window = open(path, false);
+        let window = open(path.clone(), false);
         olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
         let settled_size = || {
             olo_kit::lint::settle(&window);
             olo_kit::lint::drawn(&window, |cx| cx.viewport_size())
         };
-        let original = size(px(800.), px(560.));
-        window.update(move |_, cx| cx.resize_window(original));
-        assert_eq!(settled_size(), original);
+        // Wayland reports the rounded 1003 × 703 buffer at 1.25×. Reusing
+        // its fractional size made the window grow on the next display.
+        let original = size(px(802.), px(562.));
+        let viewport = size(px(1003. / 1.25), px(703. / 1.25));
         for full in [false, true] {
+            window.update(move |_, cx| cx.resize_window(viewport));
+            assert_eq!(settled_size(), viewport);
             press(&window, "p");
-            assert_eq!(settled_size(), size(px(420.), px(560.)));
+            assert_eq!(settled_size(), size(px(422.), px(562.)));
             if full {
                 press(&window, "f");
                 // The headless display ignores Full Screen. Supply the
@@ -6321,6 +6439,106 @@ mod key_tests {
             }
             assert_eq!(settled_size(), original);
         }
+
+        let free = olo_kit::WindowState::default();
+        let tiled = olo_kit::WindowState { tiling: olo_kit::Tiling::tiled(), ..free };
+        let moving = olo_kit::WindowState { resizing: true, ..free };
+        let tile = size(px(618.), px(753.));
+        let slide = size(px(422.), px(562.));
+        let configure = |bounds, state| {
+            window.update(move |_, cx| cx.headless_configure(bounds, state));
+            olo_kit::lint::until_drawn(&window, "the PDF window configure", move |_, cx| cx.held_state() == state && (!state.resizing || cx.viewport_size() == bounds));
+            settled_size()
+        };
+
+        // Starting Presentation in a tile must not save the tile as the window's own size.
+        assert_eq!(configure(tile, tiled), tile);
+        press(&window, "p");
+        assert_eq!(settled_size(), tile);
+        assert_eq!(configure(original, free), slide);
+        press(&window, "escape");
+        assert_eq!(settled_size(), original);
+
+        // Escape can arrive before Restore or during its glide. The tile's
+        // edges are released first and the final size can arrive twice.
+        for during_glide in [false, true] {
+            press(&window, "p");
+            assert_eq!(settled_size(), slide);
+            assert_eq!(configure(tile, tiled), tile);
+            if during_glide {
+                assert_eq!(configure(tile, moving), tile);
+            }
+            press(&window, "escape");
+            assert_eq!(settled_size(), tile);
+            let saved = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.save_state(cx).unwrap()).unwrap());
+            assert_eq!(serde_json::from_str::<SavedDoc>(&saved).unwrap().shown.size, Some((802., 562.)));
+            assert_eq!(configure(slide, moving), slide);
+            assert_eq!(configure(slide, free), original);
+        }
+        window.close();
+
+        // Escape after upgrading from a Viewer that saved the fractional size.
+        let shown = serde_json::from_str(r#"{"presenting":true,"before":[802.4,562.4]}"#).unwrap();
+        let restored = open_shown(path, false, false, shown);
+        olo_kit::lint::until_drawn(&restored, "the restored PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        press(&restored, "escape");
+        olo_kit::lint::settle(&restored);
+        assert_eq!(olo_kit::lint::drawn(&restored, |cx| cx.viewport_size()), original);
+        restored.close();
+    }
+
+    #[test]
+    fn a_deferred_presentation_size_does_not_follow_next_file_into_a_picture() {
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-next-file-");
+        let first = dir.path().join("First.pdf");
+        pdf_of(&first, 1);
+        pdf_of(&dir.path().join("Second.pdf"), 1);
+        picture_fixture(&dir.path().join("Third.png"));
+        let window = open(first, false);
+        let pdf = |name: &'static str| {
+            lint::until_drawn(&window, name, move |d, cx| {
+                d.path.ends_with(name) && d.siblings.iter().any(|p| p.ends_with("Third.png")) && matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded())
+            });
+            lint::settle(&window);
+        };
+        let saved = || {
+            let state = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.save_state(cx).unwrap()).unwrap());
+            serde_json::from_str::<SavedDoc>(&state).unwrap().shown
+        };
+
+        // Presentation stays on across PDFs and a reload of the same file.
+        pdf("First.pdf");
+        window.update(|_, cx| cx.resize_window(size(px(802.), px(562.))));
+        lint::settle(&window);
+        press(&window, "p");
+        lint::settle(&window);
+        window.update(|d, cx| d.run("next-file", cx));
+        pdf("Second.pdf");
+        window.update(|d, cx| d.load(d.path.clone(), cx));
+        pdf("Second.pdf");
+        let second = saved();
+        assert!(second.presenting);
+        assert_eq!(second.before, Some((802., 562.)));
+
+        // Leaving Presentation in a tile defers the resize. Next File
+        // must leave the picture's own window size in the upgrade state.
+        let tiled = olo_kit::WindowState { tiling: olo_kit::Tiling::tiled(), ..Default::default() };
+        window.update(move |_, cx| cx.headless_configure(size(px(618.), px(753.)), tiled));
+        lint::until_drawn(&window, "the tiled PDF", move |_, cx| cx.held_state() == tiled);
+        press(&window, "escape");
+        assert_eq!(saved().size, Some((802., 562.)));
+        window.update(|d, cx| d.run("next-file", cx));
+        loaded(&window, "Third.png");
+        window.update(|_, cx| cx.headless_configure(size(px(422.), px(562.)), Default::default()));
+        lint::until_drawn(&window, "the floating picture", |_, cx| !cx.held_state().held());
+        window.update(|_, cx| cx.resize_window(size(px(723.), px(521.))));
+        lint::settle(&window);
+        let picture = saved();
+        assert_eq!(picture.before, None);
+        assert_eq!(picture.size, Some((723., 521.)));
         window.close();
     }
 
@@ -6360,9 +6578,13 @@ mod key_tests {
     }
 
     fn open_as(path: PathBuf, follow: bool, view_only: bool) -> olo_kit::WindowHandle<Doc> {
+        open_shown(path, follow, view_only, Shown::default())
+    }
+
+    fn open_shown(path: PathBuf, follow: bool, view_only: bool, shown: Shown) -> olo_kit::WindowHandle<Doc> {
         let (save_video, _) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared { look: follow, follow, view_only, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
-        olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, None, 1.0, Shown::default(), cx))
+        olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, None, 1.0, shown, cx))
     }
 
     /// A look that only shows, on a copy its app deletes (Olo Agent

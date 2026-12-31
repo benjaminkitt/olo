@@ -1622,7 +1622,8 @@ impl WaylandWindowStatePtr {
                     // anything moves): room to grow made now, so the
                     // sizes it goes through cost nothing; it ends: made
                     // to fit once the size has rested.
-                    if configure.resizing != state.resizing {
+                    let resizing_changed = configure.resizing != state.resizing;
+                    if resizing_changed {
                         state.resizing = configure.resizing;
                         if configure.resizing {
                             if state.viewport.is_some() {
@@ -1666,7 +1667,8 @@ impl WaylandWindowStatePtr {
                     // own size from its tile, and said it was resizing for
                     // good (QA's tile check, 2026-11-28).
                     // The same notification tells the view when to pause its preview.
-                    if tell_held || sight {
+                    // The last step of a glide can repeat the previous size.
+                    if tell_held || sight || resizing_changed {
                         self.tell_appearance();
                     }
                     out_of_sight_only = sight && configure.suspended && !tell_held && configure.size.is_none_or(|s| s == size_before);
@@ -2948,6 +2950,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn tiling(&self) -> Tiling {
         self.borrow().tiling
+    }
+
+    fn is_resizing(&self) -> bool {
+        self.borrow().resizing
     }
 
     fn is_suspended(&self) -> bool {
