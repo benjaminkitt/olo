@@ -1470,6 +1470,51 @@ fn editing_a_selected_save_name_uses_the_literal_text_in_the_field() {
 }
 
 #[test]
+fn changing_otalk_in_a_save_panel_resorts_launchers_and_keeps_the_selected_file_and_name() {
+    use crate::lint;
+    use olo_xdg::experimental;
+
+    let home = crate::test_dir::new("panel-launcher-home-");
+    in_home(home.path(), || {
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("panel-launcher-");
+        let launcher = "[Desktop Entry]\nType=Application\nName=Reader\nExec=/bin/sh\n";
+        std::fs::write(dir.path().join("Reader.desktop"), launcher).unwrap();
+        std::fs::write(dir.path().join("Copy.desktop"), format!("{launcher}X-Olo-Otalk=olo.otalk.notebook\n")).unwrap();
+        std::fs::write(dir.path().join("A.txt"), "notes").unwrap();
+        experimental::set_otalk_enabled(false);
+        let panel = FilePanel::save(dir.path(), "New.txt").app("olo.test.launcher-kinds");
+        let window = crate::open_window(window_options("Save As"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx));
+        lint::until_drawn(&window, "the Save listing", |v, _| v.resting());
+        let click = |role: &'static str, name: &'static str| {
+            lint::drawn(&window, move |cx| {
+                let item = cx.agent_nodes().into_iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str().starts_with(name))).unwrap();
+                cx.click_at(item.bounds.center());
+            });
+        };
+        click("ColumnHeader", "Kind");
+        click("Row", "Copy.desktop");
+        lint::until_drawn(&window, "the copied launcher's file name", |v, cx| named(v, cx).0 == "Copy.desktop");
+        drawn_panel(&window, |v, cx| typed(v, "My draft.txt", cx));
+        for enabled in [false, true, false, true] {
+            experimental::set_otalk_enabled(enabled);
+            olo_interface::refresh_all_windows();
+            lint::until_drawn(&window, "the current launcher labels", |v, _| v.resting());
+            let nodes = lint::nodes(&window);
+            let rows = nodes.iter().filter(|n| n.role == "Row").collect::<Vec<_>>();
+            let expected = if enabled { ["Copy.desktop  Launcher", "Reader.desktop  Launcher", "A.txt  Text"] } else { ["Reader.desktop  Launcher", "A.txt  Text", "Copy.desktop  Text"] };
+            assert_eq!(rows.len(), expected.len());
+            for (row, label) in rows.into_iter().zip(expected) {
+                assert!(row.name.as_deref().is_some_and(|s| s.starts_with(label)), "expected {label} with OTalk {enabled}: {row:?}");
+                assert_eq!(row.selected, Some(label.starts_with("Copy.desktop")));
+            }
+            assert_eq!(drawn_panel(&window, |v, cx| named(v, cx).0), "My draft.txt");
+        }
+        window.close();
+    });
+}
+
+#[test]
 fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
     crate::test_language::in_language("en", || {
         let mut lint = crate::lint::Lint::new();
