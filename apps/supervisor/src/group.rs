@@ -445,7 +445,7 @@ fn work(
                     Ok(_) => Moved::Gone,
                     Err(e) => Moved::Refused(e.to_string()),
                 },
-                (Way::Out, Some(Ok(inside))) if inside.contains(&seen.0) => background::move_to(&groups.desk, seen),
+                (Way::Out, Some(Ok(inside))) if inside.contains(&seen.0) => background::move_if_member(&groups.bg, &groups.desk, seen),
                 (Way::Out, Some(Err(e))) => Moved::Refused(e.to_string()),
                 _ => Moved::Gone,
             };
@@ -647,6 +647,51 @@ mod tests {
         assert_eq!(fixtures::while_told(render.id() as i32, None, &mut look), "");
         assert_eq!(look(), render.id().to_string());
         assert_eq!(look(), render.id().to_string());
+    }
+
+    #[test]
+    fn a_running_supervisor_leaves_a_process_that_moved_during_the_group_read_alone() {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let dir = fixtures::scratch("olo-supervisor-group-");
+        let groups = fixtures::groups(dir.path());
+        let pid = std::process::id();
+        let seen = (pid, background::started(pid).unwrap());
+        let mut group = Group::with(Some(groups.clone()), "/desk".into(), dir.path().join("lock"), None);
+        group.look(&[], vec![], &|_| There::Seen, 0.0);
+        group.flush("the initial membership read");
+
+        // Hold the worker's old list open until this process has left the
+        // group. Its start time stays the same throughout.
+        let source = groups.bg.join("cgroup.procs");
+        std::fs::remove_file(&source).unwrap();
+        let name = std::ffi::CString::new(source.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: the path names a new pipe in this test's private folder.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        group.look(&[], vec![seen], &|_| There::Seen, 0.0);
+        let until = Instant::now() + HANG_GUARD;
+        let mut old = loop {
+            match std::fs::File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&source) {
+                Ok(file) => break file,
+                Err(e) if e.raw_os_error() == Some(libc::ENXIO) && Instant::now() < until => std::thread::sleep(Duration::from_millis(1)),
+                Err(e) => panic!("waiting for the return worker to read the background group: {e}"),
+            }
+        };
+        writeln!(old, "{pid}").unwrap();
+        std::fs::remove_file(&source).unwrap();
+        std::fs::write(&source, "").unwrap();
+        drop(old);
+        group.flush("the return of a process that already left");
+        assert_eq!(now_in(&groups.desk), "", "the worker moved a process from another scope");
+
+        // The same return request still works for a current member.
+        std::fs::write(&source, pid.to_string()).unwrap();
+        group.look(&[], vec![seen], &|_| There::Seen, 0.0);
+        group.flush("the return of a current member");
+        assert_eq!(now_in(&groups.desk), pid.to_string());
+        std::fs::write(&source, "").unwrap();
+        group.finish(HANG_GUARD);
     }
 
     #[test]

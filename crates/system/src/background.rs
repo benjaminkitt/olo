@@ -876,7 +876,7 @@ pub fn started_after(back: (u64, u64), start: u64, alike: impl FnOnce() -> bool)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Moved {
     Done,
-    /// It ended first.
+    /// The process exited, changed identity or left the source group.
     Gone,
     /// The kernel said no (why), or it can't be told now which process
     /// this is.
@@ -911,31 +911,40 @@ fn move_by(to: &Path, (pid, start): Seen, started: impl Fn(i32) -> std::io::Resu
     }
 }
 
+/// Recheck `seen` in `from` before moving it to `to`. The list can change
+/// while the supervisor reads it or moves an earlier process.
+/// A process that left the group returns [`Moved::Gone`]. A read error
+/// returns [`Moved::Refused`] so the caller can retry. [`move_to`] checks
+/// the process identity on both sides of the write. The membership check
+/// and the write are separate kernel operations.
+pub fn move_if_member(from: &Path, to: &Path, seen: Seen) -> Moved {
+    let pid = seen.0;
+    let here = match from.strip_prefix(crate::session_groups::MOUNT) {
+        Ok(group) => crate::session_groups::read_group(pid).map(|path| path.is_some_and(|path| Path::new(path.trim_start_matches('/')) == group)),
+        // On a different mount the kernel's reported path cannot be
+        // compared to ours. Ask the group itself again.
+        Err(_) => fs::read_to_string(from.join("cgroup.procs")).map(|members| members.split_ascii_whitespace().any(|p| p.parse() == Ok(pid))),
+    };
+    match here {
+        Ok(true) => move_to(to, seen),
+        Ok(false) => Moved::Gone,
+        Err(e) => Moved::Refused(e.to_string()),
+    }
+}
+
 /// Every process of `from` moved to `to` (turned off: what is still in
 /// the background's group goes back among the desktop's, off the idle
 /// processors). How many were left behind; None where the group's list
 /// can't be read (which isn't "none").
 pub fn empty(from: &Path, to: &Path) -> Option<usize> {
     let list = || fs::read_to_string(from.join("cgroup.procs")).ok();
-    // The list can change while we read it or return an earlier process.
-    // Confirm membership between observing the process and move_to's
-    // identity checks. An unreadable member can be retried on the next pass.
-    let relative = from.strip_prefix(crate::session_groups::MOUNT).ok();
     for number in list()?.split_ascii_whitespace() {
         let Ok(pid) = number.parse::<u32>() else { continue };
         if pid == 0 || pid > i32::MAX as u32 {
             continue;
         }
         let Some(start) = started(pid) else { continue };
-        let here = match relative {
-            Some(group) => crate::session_groups::of(pid).is_some_and(|path| Path::new(path.trim_start_matches('/')) == group),
-            // With a different mount the kernel's reported paths cannot
-            // be compared to ours. Ask the group itself again.
-            None => list().is_some_and(|members| members.split_ascii_whitespace().any(|p| p == number)),
-        };
-        if here {
-            let _ = move_to(to, (pid, start));
-        }
+        let _ = move_if_member(from, to, (pid, start));
     }
     Some(list()?.split_ascii_whitespace().count())
 }
