@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada can start a new sign-in when Reconnect can’t find the old one
+
+*16:26*
+
+Armada checked with the same host and confirmed that the sign-in had ended. Try Again opens a fresh terminal. If the host can’t confirm what happened, Armada keeps the option to reconnect.
+
+![Armada can start a new sign-in when Reconnect can’t find the old one](2026-12-30/162625-armada-can-start-a-new-sign-in-when-reconnect-ca.png)
+
 ### Distinguish Activity Monitor’s graph lines
 
 *16:22*

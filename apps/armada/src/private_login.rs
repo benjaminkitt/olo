@@ -78,6 +78,7 @@ fn finish_within(limit: std::time::Duration) -> bool {
 struct Dialog {
     program: CliKind,
     dial: Dial,
+    ended: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     terminal: Child<TerminalView>,
     sender: Option<Arc<Sender>>,
     phase: Kind,
@@ -94,6 +95,7 @@ struct Dialog {
 enum Msg {
     Incoming(u64, Kind, Bytes),
     Gone(u64),
+    Ended(u64),
     Send(Kind, Bytes),
     // Tells the daemon to discard the sign-in, and closes.
     Discard(Kind),
@@ -132,12 +134,15 @@ pub(super) fn open(
         return;
     }
     let (original, owner) = (host.clone(), user.clone());
+    let current = Arc::new(move || connection(&original, &owner));
+    let open_stream = current.clone();
     let dial = Arc::new(move || {
-        let (conn, ticket, version) = connection(&original, &owner).ok_or(io::ErrorKind::NotConnected)?;
+        let (conn, ticket, version) = open_stream().ok_or(io::ErrorKind::NotConnected)?;
         conn.open_login(ticket, program, version).map_err(|_| io::ErrorKind::NotConnected.into())
     });
     let window = open_window(options(program), move |cx| {
-        let dialog = Dialog::new(program, dial, cx);
+        let mut dialog = Dialog::new(program, dial, cx);
+        dialog.ended = Some(Arc::new(move || current().is_some_and(|(conn, ..)| crate::provider_accounts::sign_in_ended(conn, program))));
         dialog.terminal.update(cx, |view, cx| view.set_look(look, cx));
         dialog
     });
@@ -160,7 +165,7 @@ impl Dialog {
             )
             .without_debug_dump()
         });
-        let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false, reason: None };
+        let mut dlg = Self { program, dial, ended: None, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false, reason: None };
         dlg.connect(cx);
         dlg
     }
@@ -172,6 +177,7 @@ impl Dialog {
         self.refused = false;
         self.reason = None;
         let (epoch, dial, key, inbox) = (self.epoch, self.dial.clone(), self.key.clone(), cx.messenger());
+        let check_ended = self.ended.clone();
         let (tx, rx) = wire::write_queue();
         let last = Arc::new(Mutex::new(None));
         let sender = Arc::new(Sender { queue: tx, last: last.clone() });
@@ -183,6 +189,7 @@ impl Dialog {
         }
         self.sender = Some(sender);
         thread::spawn(move || {
+            let mut unanswered = key.is_some();
             let _ = (|| -> io::Result<()> {
                 let mut stream = dial()?;
                 if let Some(key) = key {
@@ -208,11 +215,19 @@ impl Dialog {
                     let _ = writer.shutdown(Shutdown::Both);
                 });
                 while let Ok((kind, bytes)) = Kind::read(&mut stream) {
+                    unanswered = false;
                     inbox.send(Msg::Incoming(epoch, kind, bytes));
                 }
                 Ok(())
             })();
-            inbox.send(Msg::Gone(epoch));
+            // A lost stream and an expired sign-in can both end without
+            // an answer to Attach. Keep the key unless the same host
+            // now offers Add Account for this program.
+            if unanswered && check_ended.is_some_and(|check| check()) {
+                inbox.send(Msg::Ended(epoch));
+            } else {
+                inbox.send(Msg::Gone(epoch));
+            }
         });
     }
 
@@ -238,7 +253,7 @@ impl Dialog {
 
     // Whether the dialog shows the terminal, not a card.
     fn shows_terminal(&self) -> bool {
-        self.refused || !self.disconnected && matches!(self.phase, Kind::Start | Kind::Exited)
+        self.refused || !self.disconnected && (self.phase == Kind::Start || self.phase == Kind::Exited && self.key.is_some())
     }
 
     // The Edit menu for the terminal's text, with the main window's items
@@ -355,6 +370,11 @@ impl View for Dialog {
                 }
                 _ => {}
             },
+            Msg::Ended(epoch) if epoch == self.epoch => {
+                self.key = None;
+                self.disconnect(cx);
+                self.phase = Exited;
+            }
             Msg::Gone(epoch) if epoch == self.epoch => {
                 self.disconnect(cx);
                 if self.key.is_none() { self.phase = NoAccount; }
@@ -431,6 +451,7 @@ impl View for Dialog {
                     AlreadyActive => ("This account is already active.", "Account Pool kept the existing sign-in.", close()),
                     InUse => ("A running program is using this account.", "The program keeps its account and continues working.", close()),
                     Added => ("Account added", "Running programs keep their current accounts.", close()),
+                    Exited => ("Sign-in ended", "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
                     NoAccount => (no_account, "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
                     _ => unreachable!(),
                 }
@@ -922,6 +943,71 @@ mod edit_keys {
             assert_eq!(nodes.iter().any(|n| n.role == "Terminal"), printed);
             win.close();
         }
+    }
+
+    #[test]
+    fn reconnect_offers_try_again_only_after_the_host_confirms_the_sign_in_ended() {
+        use olo_armada_proto::{
+            AuthLevel, Request, ResponseData, RpcEnvelope, RpcReply, UserIdentity,
+            provider_accounts::{Command, REVISION},
+        };
+        use serde_json::json;
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("private-login-reconnect");
+        let sock_path = dir.join("daemon.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+        let (told, requests) = mpsc::channel();
+        let _host = crate::projects::test_host::listen(listener, move |listening| {
+            let mut checks = 0;
+            for mut peer in listening.incoming().map_while(Result::ok) {
+                peer.set_read_timeout(Some(WAIT)).unwrap();
+                let mut reader = BufReader::new(&peer);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.starts_with(wire::HEADER) {
+                    let (kind, bytes) = Kind::read(&mut reader).unwrap();
+                    if kind == Kind::Start {
+                        Kind::Key.send(&peer, &[8; 32]).unwrap();
+                    } else {
+                        assert!(kind == Kind::Attach && bytes[..] == [8; 32]);
+                    }
+                    told.send(kind).unwrap();
+                    continue;
+                }
+                let env: RpcEnvelope = serde_json::from_str(&line).unwrap();
+                assert!(matches!(env.request, Request::ProviderAccounts(Command::List { .. })));
+                checks += 1;
+                let phase = if checks == 1 { "signing_in" } else { "ready" };
+                let snapshot = serde_json::from_value(json!({"revision":REVISION,"programs":[{
+                    "cli":"codex","mode":"account_pool","phase":phase,"generation":2,
+                    "counts":{"runs":0,"paused":0,"missing":0,"projects":0,"jobs":0,"pending":0,"saved":0,"stopped":0},
+                    "actions":["add"],"fault":false,"accounts":[]
+                }]}))
+                .unwrap();
+                let reply = RpcReply::ok(env.id, ResponseData::ProviderAccounts(snapshot));
+                writeln!(peer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            }
+        });
+        let user = UserIdentity { handle: "ana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let conn = Arc::new(ArmadaConn::LocalUnix { sock_path, user: user.clone(), next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
+        let host = serde_json::from_value(json!({"id":"one","label":"One","address":"local"})).unwrap();
+        let mut dialogs = Vec::new();
+        open(&mut dialogs, CliKind::Codex, TermLook::default(), host, user, move |_, _| Some((conn.clone(), "fixture".into(), Some(2))));
+        let win = &dialogs[0].window;
+        let heard = || requests.recv_timeout(WAIT).unwrap();
+        assert_eq!(heard(), Kind::Start);
+        for _ in 0..2 {
+            olo_kit::lint::until_drawn(win, "a lost sign-in", |d, _| d.disconnected);
+            on(win, |d, cx| d.message(Msg::Again, cx));
+            assert_eq!(heard(), Kind::Attach);
+        }
+        olo_kit::lint::until_drawn(win, "the reconnect outcome", |d, _| !d.shows_terminal());
+        assert!(olo_kit::lint::nodes(win).iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr("Try Again")) && n.enabled), "Reconnect offered a sign-in that already ended");
+        assert!(requests.try_recv().is_err());
+        on(win, |d, cx| d.message(Msg::Again, cx));
+        assert_eq!(heard(), Kind::Start);
+        win.close();
     }
 
     #[test]
