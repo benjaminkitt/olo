@@ -293,6 +293,36 @@ pub fn for_url(url: &str) -> String {
     }
 }
 
+/// The MIME tables are cached for the life of the process. Each test
+/// loads its own tables before looking up any file names.
+#[cfg(test)]
+pub(crate) fn with_test_database(check: impl FnOnce()) {
+    let package = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+    crate::in_environment(
+        &["shared-mime-info"],
+        |_, root| {
+            let mut env = crate::private_env(root);
+            // A colon in the scratch path must not add a second data folder.
+            env.push(("XDG_DATA_DIRS", "/proc/self/cwd/share".into()));
+            env.push(("CARGO_MANIFEST_DIR", package.clone()));
+            env
+        },
+        |_, root| {
+            let dir = root.join("share/mime");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(Path::new(&package).join("tests/fixtures/mime/globs2"), dir.join("globs2")).unwrap();
+            std::fs::write(dir.join("aliases"), "application/x-pdf application/pdf\n").unwrap();
+            std::fs::write(
+                dir.join("subclasses"),
+                "application/x-desktop text/plain\nimage/svg+xml application/xml\napplication/schema+json application/json\n\
+                 application/toml text/plain\napplication/yaml text/plain\napplication/x-shellscript text/plain\n",
+            )
+            .unwrap();
+            check();
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,22 +360,20 @@ mod tests {
 
     #[test]
     fn database() {
-        // Needs shared-mime-info, which every desktop has.
-        if globs().all.is_empty() {
-            return;
-        }
-        assert_eq!(from_name("x.PNG").as_deref(), Some("image/png"));
-        assert_eq!(from_name("a.tar.gz").as_deref(), Some("application/x-compressed-tar"));
-        assert_eq!(from_name("notes.txt").as_deref(), Some("text/plain"));
-        assert_eq!(from_name("Makefile").as_deref(), Some("text/x-makefile"));
-        assert_eq!(from_name("libfoo.so.1").as_deref(), Some("application/x-sharedlib"));
-        assert!(is_a("text/x-csrc", "text/plain"));
-        assert!(is_a("image/png", "image/*"));
-        assert!(is_a("application/x-pdf", "application/pdf"));
-        assert!(!is_a("image/png", "text/plain"));
-        assert!(is_a("image/png", "application/octet-stream"));
-        // A Markdown file is text (a subclass of text/plain).
-        assert!(is_a(&from_name("a.md").unwrap(), "text/plain"));
+        with_test_database(|| {
+            assert_eq!(from_name("x.PNG").as_deref(), Some("image/png"));
+            assert_eq!(from_name("a.tar.gz").as_deref(), Some("application/x-compressed-tar"));
+            assert_eq!(from_name("notes.txt").as_deref(), Some("text/plain"));
+            assert_eq!(from_name("Makefile").as_deref(), Some("text/x-makefile"));
+            assert_eq!(from_name("libfoo.so.1").as_deref(), Some("application/x-sharedlib"));
+            assert!(is_a("text/x-csrc", "text/plain"));
+            assert!(is_a("image/png", "image/*"));
+            assert!(is_a("application/x-pdf", "application/pdf"));
+            assert!(!is_a("image/png", "text/plain"));
+            assert!(is_a("image/png", "application/octet-stream"));
+            // A Markdown file is text (a subclass of text/plain).
+            assert!(is_a(&from_name("a.md").unwrap(), "text/plain"));
+        });
     }
 }
 

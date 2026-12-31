@@ -3504,8 +3504,16 @@ mod opens {
     /// kind opens in first, then the others offered for it.
     #[test]
     fn what_olos_apps_open() {
+        mime::with_test_database(check_app_associations);
+    }
+
+    fn check_app_associations() {
         const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-        assert_eq!(ours_for(DOCX), ["olo-viewer", "olo-styled-edit"], "a Word document opens in the Viewer; StyledEdit, which opens and writes them, is offered");
+        // A second office program claims the same suffix with a lower weight.
+        let word = kind_of("Compare A.B and A.B - edits CLEAN (1) (1).docx", false);
+        assert_eq!(word, DOCX);
+        assert_eq!(ours_among(&word, |_| true), Some("olo-viewer"));
+        assert_eq!(ours_for(&word), ["olo-viewer", "olo-styled-edit"]);
         assert_eq!(ours_for("application/vnd.oasis.opendocument.text"), ["olo-viewer", "olo-styled-edit"]);
         assert_eq!(ours_for("text/plain"), ["olo-styled-edit", "olo-viewer"]);
         assert_eq!(ours_for("text/markdown"), ["olo-styled-edit", "olo-viewer"]);
@@ -3524,15 +3532,12 @@ mod opens {
         assert_eq!(ours_for("x-scheme-handler/tel"), ["olo-phone"]);
         assert_eq!(crate::mime::for_url("tel:+16505550100"), "x-scheme-handler/tel");
         assert!(ours_for("application/x-nothing-olo-opens").is_empty());
-        // A name however long and dotted is the kind its last extension
-        // says.
-        assert_eq!(kind_of("Compare A.B and A.B - edits CLEAN (1) (1).docx", false), DOCX);
         // Broader kinds: a kind of text or of XML is StyledEdit's, after
         // the app for the kind itself; a picture that is XML stays the
         // Viewer's, and can be edited.
         assert_eq!(ours_ranked("application/x-desktop"), [(1, "olo-styled-edit"), (2, "olo-viewer")]);
         assert_eq!(ours_for("image/svg+xml"), ["olo-viewer", "olo-styled-edit"]);
-        assert_eq!(ours("application/x-desktop"), None, "not said to other programs, nor before an app that says it opens the very kind");
+        assert_eq!(ours_among("application/x-desktop", |_| true), None);
         // Every app named is one of Olo's programs, and every kind is a
         // type or a family.
         for app in OPENS {
@@ -3541,12 +3546,8 @@ mod opens {
                 assert!(k.split_once('/').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()), "{}: {k}", app.bin);
             }
         }
-        // Every extension the apps read (`olo_preview::load`, StyledEdit's
-        // Open) is a kind its app is offered for, where this computer's
-        // shared-mime-info knows the name at all.
-        if mime::known().is_empty() {
-            return;
-        }
+        // Keep a glob in tests/fixtures/mime/globs2 for each extension
+        // the Viewer and StyledEdit can open.
         let viewer = "svg svgz pdf pptx ppsx potx md markdown docx odt rtf odp xlsx xlsm xlsb xls ods csv tsv ttf otf ttc opus aiff wma mka mp3 flac ogg wav m4a mp4 mkv webm mov avi \
                       jar apk epub zip tar gz tgz bz2 xz zst 7z rar tar.gz tar.bz2 tar.xz tar.zst cpio iso png jpg jpeg gif webp avif heic tiff bmp ico jxl txt log json toml yaml xml html rs py sh c";
         let edit = "md markdown docx odt rtf txt log json toml yaml yml xml html rs py sh c h cpp js css csv sql";
@@ -3554,7 +3555,7 @@ mod opens {
         for (bin, exts) in [("olo-viewer", viewer), ("olo-styled-edit", edit)] {
             for ext in exts.split_whitespace() {
                 let kind = kind_of(&format!("a.{ext}"), false);
-                if kind != "application/octet-stream" && !ours_for(&kind).contains(&bin) {
+                if !ours_for(&kind).contains(&bin) {
                     missing.push(format!("{bin} .{ext} ({kind})"));
                 }
             }
