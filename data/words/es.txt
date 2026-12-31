@@ -41250,8 +41250,14 @@ Hasta
 Only index.db changes. The store keeps copy-on-write.
 Solo cambia index.db. El almacén mantiene la copia en escritura.
 
-This briefly restarts kache.
-Esto reinicia kache brevemente.
+Olo restarts kache if it’s running.
+Olo reinicia kache si está en ejecución.
+
+Copy-on-write is off for index.db.
+Copy-on-write está desactivado para index.db.
+
+Copy-on-write is on for index.db.
+Copy-on-write está activado para index.db.
 
 Saved settings take effect when kache restarts.
 Los ajustes guardados se aplican al reiniciar kache.
@@ -49019,3 +49025,27 @@ El Token Manager de este host es más reciente. Actualiza Olo en este equipo.
 
 This version of Olo can’t manage Token Manager on this host.
 Esta versión de Olo no puede gestionar Token Manager en este host.
+
+Renaming on this drive could replace another file.
+Cambiar el nombre en esta unidad podría sobrescribir otro archivo.
+
+Writing {}
+Escritura de {}
+
+Couldn’t remove the file. {}
+No se pudo eliminar el archivo. {}
+
+Kache’s settings in {} changed. Check them again.
+La configuración de Kache en {} ha cambiado. Vuelva a comprobarla.
+
+Couldn’t restart {}. {}
+No se pudo reiniciar {}. {}
+
+Couldn’t start {}. {}
+No se pudo iniciar {}. {}
+
+{} failed to start. Run “{}” to see why.
+No se pudo iniciar {}. Ejecute «{}» para saber por qué.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+No se pudo acceder al repositorio de RPM Fusion porque no hay conexión a la red.

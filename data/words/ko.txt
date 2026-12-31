@@ -40828,8 +40828,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 index.db만 변경됩니다. 저장소는 쓰기 시 복사를 유지합니다.
 
-This briefly restarts kache.
-kache가 잠시 재시작됩니다.
+Olo restarts kache if it’s running.
+kache가 실행 중이면 Olo가 kache를 다시 시작합니다.
+
+Copy-on-write is off for index.db.
+index.db의 쓰기 시 복사가 꺼져 있습니다.
+
+Copy-on-write is on for index.db.
+index.db의 쓰기 시 복사가 켜져 있습니다.
 
 Saved settings take effect when kache restarts.
 저장한 설정은 kache를 재시작하면 적용됩니다.
@@ -48549,3 +48555,27 @@ Token Manager on this host is newer. Update Olo on this computer.
 
 This version of Olo can’t manage Token Manager on this host.
 이 버전의 Olo에서는 이 호스트의 Token Manager를 관리할 수 없습니다.
+
+Renaming on this drive could replace another file.
+이 드라이브에서 이름을 바꾸면 다른 파일을 덮어쓸 수 있습니다.
+
+Writing {}
+쓰기 오류: {}
+
+Couldn’t remove the file. {}
+파일을 삭제할 수 없습니다. {}
+
+Kache’s settings in {} changed. Check them again.
+{}의 Kache 설정이 변경되었습니다. 다시 확인하세요.
+
+Couldn’t restart {}. {}
+{} 재시작에 실패했습니다. {}
+
+Couldn’t start {}. {}
+{} 시작에 실패했습니다. {}
+
+{} failed to start. Run “{}” to see why.
+{} 시작에 실패했습니다. “{}” 명령을 실행해 원인을 확인하세요.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+네트워크에 연결되어 있지 않아 RPM Fusion 저장소에 접근할 수 없습니다.

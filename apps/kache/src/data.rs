@@ -38,23 +38,37 @@ pub fn config_path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")).join("kache/config.toml")
 }
 
+fn settings_document(path: &std::path::Path) -> Option<toml_edit::DocumentMut> {
+    olo_system::kache::settings_text(path).ok()?.parse().ok()
+}
+
 /// kache's store and its daemon's socket and records.
 pub fn cache_dir() -> PathBuf {
+    store_path(settings_document(&config_path()).as_ref().and_then(|doc| doc.get("cache")))
+}
+
+fn store_path(cache: Option<&toml_edit::Item>) -> PathBuf {
     if let Some(p) = std::env::var_os("OLO_KACHE_DIR") {
         return PathBuf::from(p);
     }
-    let set = std::fs::read_to_string(config_path()).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()).and_then(|d| d.get("cache")?.get("cache_dir")?.as_str().map(PathBuf::from));
+    let set = cache.and_then(|c| c.get("cache_dir")?.as_str().map(PathBuf::from));
     set.unwrap_or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".cache")).join("kache"))
 }
 
 /// kache's daemon's socket: in its runtime folder, its settings'
 /// `runtime_dir` (`~` its home), else its store's folder, as kache has it.
 pub fn socket_path() -> PathBuf {
-    let set = std::fs::read_to_string(config_path()).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()).and_then(|d| d.get("cache")?.get("runtime_dir")?.as_str().map(str::to_owned));
+    let config = settings_document(&config_path());
+    let cache = config.as_ref().and_then(|doc| doc.get("cache"));
+    daemon_path(cache, &store_path(cache))
+}
+
+fn daemon_path(cache: Option<&toml_edit::Item>, store: &std::path::Path) -> PathBuf {
+    let set = cache.and_then(|c| c.get("runtime_dir")?.as_str());
     let dir = match set {
         Some(d) if d == "~" || d.starts_with("~/") => home().join(d.trim_start_matches('~').trim_start_matches('/')),
         Some(d) if !d.is_empty() => PathBuf::from(d),
-        _ => cache_dir(),
+        _ => store.to_owned(),
     };
     dir.join("daemon.sock")
 }
@@ -355,9 +369,12 @@ pub fn read() -> Snapshot {
     if demo() {
         return made_up(now_ms());
     }
-    let dir = cache_dir();
+    // Read one version for the daemon socket, store and limits.
+    let config = settings_document(&config_path());
+    let cache = config.as_ref().and_then(|doc| doc.get("cache"));
+    let dir = store_path(cache);
     let unit = olo_system::systemd::user_unit(UNIT).ok();
-    let daemon = ask_stats(&socket_path()).ok();
+    let daemon = ask_stats(&daemon_path(cache, &dir)).ok();
     let cleanup = std::fs::read(dir.join("gc_stats.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| cleanup_of(&v));
     let now = now_ms();
     let since = now.saturating_sub(24 * 3_600_000);
@@ -367,11 +384,11 @@ pub fn read() -> Snapshot {
     let day = day_of(&events, now);
     let mut recent: Vec<Event> = events.into_iter().rev().take(RECENT).collect();
     recent.shrink_to_fit();
-    let permits = settings_at(&config_path(), "scheduler_permits").and_then(|v| v.parse().ok());
+    let permits = cache.and_then(|c| setting_value(c.get("scheduler_permits")?)).and_then(|v| v.parse().ok());
     let pool = pool(&dir, permits);
     let held = crate::held::held(&dir);
     let held_now = held_now(&dir, now);
-    let counts_held = settings_at(&config_path(), "count_held_in_max_size").is_some_and(|v| v.trim() == "true");
+    let counts_held = cache.and_then(|c| setting_value(c.get("count_held_in_max_size")?)).is_some_and(|v| v.trim() == "true");
     let index_file = read_index_file(&dir);
     Snapshot { unit, daemon, cleanup, day, recent, pool, held, held_now, counts_held, index_file }
 }
@@ -393,12 +410,13 @@ pub fn read_index_file(dir: &std::path::Path) -> Option<IndexFile> {
 /// Disable (`nocow = true`) or restore (`nocow = false`) copy-on-write on
 /// kache's `index.db` (stopping and restarting `kache.service` if running).
 pub fn set_index_nocow(nocow: bool) -> Result<String, String> {
+    let status = olo_kit::words::tr(if nocow { "Copy-on-write is off for index.db." } else { "Copy-on-write is on for index.db." });
     if demo() {
-        return Ok(olo_kit::words::tr(if nocow { "Disabled copy-on-write on index.db (made up)." } else { "Restored copy-on-write on index.db (made up)." }).into());
+        return Ok(format!("{} · {status}", olo_kit::words::tr("Demo (made up)")));
     }
     let path = cache_dir().join("index.db");
     olo_system::btrfs::rewrite_file_nocow_with_service(&path, nocow, Some(UNIT), &mut |_, _| {})?;
-    Ok(olo_kit::words::tr(if nocow { "Disabled copy-on-write on index.db and restarted kache." } else { "Restored copy-on-write on index.db and restarted kache." }).into())
+    Ok(status.into())
 }
 
 /// Set `[cache] index_mode` to `"off"` (`off = true`) or remove it (returning
@@ -407,15 +425,19 @@ pub fn set_index_mode(off: bool) -> Result<String, String> {
     if demo() {
         return Ok(olo_kit::words::tr(if off { "Set index_mode = off (made up)." } else { "Restored default index_mode (made up)." }).into());
     }
-    let mut values = settings();
-    if let Some(i) = SETTINGS.iter().position(|s| s.key == "index_mode") {
-        values[i] = off.then(|| "off".to_owned());
+    save_index_mode(off)?;
+    let unit = olo_system::systemd::user_unit(UNIT).map_err(|e| format!("kache.service: {e}"))?;
+    let change = if off { "Set index_mode = off" } else { "Restored default index_mode" };
+    if !unit.loaded || matches!(unit.active.as_str(), "inactive" | "failed") {
+        return Ok(format!("{change}."));
     }
-    save_settings(&values)?;
-    if olo_system::systemd::user_unit(UNIT).is_ok_and(|u| u.loaded && u.running()) {
-        let _ = service("RestartUnit")?;
+    if !unit.running() {
+        return Err(format!("{change}, but kache.service is {}", unit.active));
     }
-    Ok(olo_kit::words::tr(if off { "Set index_mode = off and restarted kache." } else { "Restored default index_mode and restarted kache." }).into())
+    if !service("RestartUnit")?.running() {
+        return Err(format!("{change}, but kache failed to restart. See {}", cache_dir().join("daemon.log").display()));
+    }
+    Ok(format!("{change} and restarted kache."))
 }
 
 /// The live build log, read as it grows: what was read is kept, and each
@@ -873,21 +895,25 @@ pub fn size_bytes(v: &str) -> Option<u64> {
     Some((n * f) as u64)
 }
 
+fn setting_value(item: &toml_edit::Item) -> Option<String> {
+    item.as_str().map(str::to_owned).or_else(|| item.as_integer().map(|i| i.to_string())).or_else(|| item.as_bool().map(|b| b.to_string()))
+}
+
 /// One setting's value in the file at `path`.
 fn settings_at(path: &std::path::Path, key: &str) -> Option<String> {
-    let doc = std::fs::read_to_string(path).ok()?.parse::<toml_edit::DocumentMut>().ok()?;
+    let doc = settings_document(path)?;
     let item = doc.get("cache")?.get(key)?;
-    item.as_str().map(str::to_owned).or_else(|| item.as_integer().map(|i| i.to_string())).or_else(|| item.as_bool().map(|b| b.to_string()))
+    setting_value(item)
 }
 
 /// Each setting's value in the file (None: not set, kache's own).
 pub fn settings() -> Vec<Option<String>> {
-    let doc = std::fs::read_to_string(config_path()).ok().and_then(|t| t.parse::<toml_edit::DocumentMut>().ok());
+    let doc = settings_document(&config_path());
     SETTINGS
         .iter()
         .map(|s| {
             let item = doc.as_ref()?.get("cache")?.get(s.key)?;
-            item.as_str().map(str::to_owned).or_else(|| item.as_integer().map(|i| i.to_string())).or_else(|| item.as_bool().map(|b| b.to_string()))
+            setting_value(item)
         })
         .collect()
 }
@@ -904,15 +930,74 @@ pub fn switched(s: &Setting, value: Option<&str>) -> bool {
 /// of it, comments too, as it was. A value that doesn't read as its kind
 /// is refused, saying which.
 pub fn save_settings(values: &[Option<String>]) -> Result<(), String> {
+    edit_settings(|text| set_in(text, values))
+}
+
+fn edit_settings(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
     let path = config_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let doc = set_in(&text, values)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let identity = || olo_kit::files::Identity::at(&path).map_err(|e| olo_kit::tr!("kache’s settings file can’t be read: {}", e));
+    let before = identity()?;
+    let original = olo_system::kache::read_settings(&path).map_err(|e| olo_kit::tr!("kache’s settings file can’t be read: {}", e))?;
+    let text = original.as_deref().unwrap_or_default();
+    let changed = edit(text)?;
+    if changed == text {
+        return Ok(());
     }
-    let tmp = path.with_extension("toml.new");
-    std::fs::write(&tmp, doc).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    let write_error = |e: std::io::Error| {
+        use std::io::ErrorKind;
+        let name = olo_kit::files::display_basename(path.file_name().unwrap_or(path.as_os_str()));
+        match e.kind() {
+            ErrorKind::PermissionDenied => olo_kit::tr!("Couldn’t save “{}”: {}", name, olo_kit::words::tr("you don’t have permission")),
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => olo_kit::tr!("There isn’t enough room on the disk for “{}”.", name),
+            ErrorKind::ReadOnlyFilesystem => olo_kit::tr!("“{}” is on a read-only disk.", name),
+            _ => olo_kit::tr!("Couldn’t save “{}”: {}", name, olo_kit::files::system_reason(&e.to_string())),
+        }
+    };
+    if original.is_none() {
+        return olo_xdg::new_file(&path, changed.as_bytes()).map_err(write_error);
+    }
+    if before.is_none() || identity()? != before {
+        return Err(olo_kit::tr!("kache’s settings file can’t be read: {}", olo_kit::words::tr("the item changed while it was read")));
+    }
+    olo_xdg::replace_file(&path, changed.as_bytes()).map_err(write_error)
+}
+
+/// The command edits one setting. Other values can use TOML types the
+/// window doesn't offer, or include comments and formatting of their own.
+fn save_index_mode(off: bool) -> Result<(), String> {
+    edit_settings(|text| {
+        let doc = toml_edit::Document::parse(text).map_err(|e| olo_kit::tr!("kache’s settings file can’t be read: {}", e))?;
+        if !off && !doc.contains_key("cache") {
+            return Ok(text.to_owned());
+        }
+        if let Some(cache) = doc.get("cache")
+            && let Some(mode) = cache.get("index_mode")
+        {
+            let span = mode.as_str().and_then(|_| mode.span()).ok_or("kache's index_mode isn't a string")?;
+            let mut changed = text.to_owned();
+            if off {
+                changed.replace_range(span, "\"off\"");
+                return Ok(changed);
+            }
+            if cache.is_table() {
+                // Leave comments on either side of the assignment in place.
+                let start = text[..span.start].rfind('\n').map_or(0, |i| i + 1);
+                changed.replace_range(start..span.end, "");
+                return Ok(changed);
+            }
+        }
+        let mut doc = doc.into_mut();
+        if !doc.contains_key("cache") {
+            doc["cache"] = toml_edit::table();
+        }
+        let cache = doc["cache"].as_table_like_mut().ok_or("kache's settings file has a [cache] that isn't a table")?;
+        if off {
+            cache.insert("index_mode", toml_edit::value("off"));
+        } else if cache.remove("index_mode").is_none() {
+            return Ok(text.to_owned());
+        }
+        Ok(doc.to_string())
+    })
 }
 
 /// `values` set in config `text`: the new text.
@@ -924,14 +1009,16 @@ pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
     for (s, v) in SETTINGS.iter().zip(values) {
         let cache = doc["cache"].as_table_mut().ok_or("kache's settings file has a [cache] that isn't a table")?;
         let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
-            cache.remove(s.key);
+            if cache.get(s.key).and_then(setting_value).is_some() {
+                cache.remove(s.key);
+            }
             continue;
         };
         let field = || {
             let label = if s.label.is_empty() { s.about } else { s.label };
             olo_kit::words::label_name(olo_kit::words::tr(label))
         };
-        cache[s.key] = match s.kind {
+        let mut item = match s.kind {
             Kind::Number => toml_edit::value(v.parse::<i64>().map_err(|_| olo_kit::tr!("{}: a whole number, please", field()))?),
             Kind::Switch => toml_edit::value(v == "true"),
             Kind::IndexModeOff => match v.to_ascii_lowercase().as_str() {
@@ -946,6 +1033,15 @@ pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
                 toml_edit::value(v)
             }
         };
+        if let Some(current) = cache.get(s.key) {
+            if setting_value(current).as_deref() == Some(v) {
+                continue;
+            }
+            if let (Some(old), Some(new)) = (current.as_value(), item.as_value_mut()) {
+                *new.decor_mut() = old.decor().clone();
+            }
+        }
+        cache[s.key] = item;
     }
     Ok(doc.to_string())
 }
@@ -986,6 +1082,10 @@ pub fn span(ms: u64) -> String {
         60_000..3_600_000 => olo_kit::tr!("{} min", ms / 60_000),
         _ => olo_kit::tr!("{} h {} min", olo_kit::style::integer(ms / 3_600_000), ms % 3_600_000 / 60_000),
     }
+}
+
+pub fn demo_index(nocow: bool) -> IndexFile {
+    IndexFile { btrfs: true, nocow, size: 1_650_000_000, extents: Some(if nocow { 12 } else { 250_128 }) }
 }
 
 /// The demo: a day of builds, a daemon with work in flight, a clean-up.
@@ -1033,11 +1133,7 @@ pub fn made_up(now: u64) -> Snapshot {
         held,
         held_now: Some(41_000_000_000),
         counts_held: false,
-        index_file: Some(if std::env::var("OLO_KACHE_DEMO").is_ok_and(|v| v == "nocow") {
-            IndexFile { btrfs: true, nocow: true, size: 1_650_000_000, extents: Some(12) }
-        } else {
-            IndexFile { btrfs: true, nocow: false, size: 1_650_000_000, extents: Some(250_128) }
-        }),
+        index_file: Some(demo_index(std::env::var("OLO_KACHE_DEMO").is_ok_and(|v| v == "nocow"))),
     }
 }
 
@@ -1204,6 +1300,41 @@ mod tests {
         values[at("local_max_size")] = None;
         values[at("scheduler_test_slots")] = Some("eight".into());
         assert!(set_in(text, &values).unwrap_err().contains("Slots per test"));
+    }
+
+    #[test]
+    fn editing_the_index_mode_preserves_other_settings_and_refuses_unreadable_files() {
+        use std::{fs, os::unix::fs::PermissionsExt as _};
+
+        let scratch = crate::test_dir::new("kache-index-mode-");
+        let path = scratch.path().join("config.toml");
+        crate::test_language::in_locale("en", "UTC", &[("OLO_KACHE_CONFIG", path.to_str().unwrap())], || {
+            let path = config_path();
+            let neighbor = path.with_extension("toml.new");
+            fs::write(&neighbor, "someone else's file").unwrap();
+            save_index_mode(true).unwrap();
+            assert_eq!(settings_at(&path, "index_mode").as_deref(), Some("off"));
+            let original = "# hand-tuned\n[cache]\nscheduler_permits = 0x10 # hex\nlocal_max_size = 2.5\n# SQLite\nindex_mode = 'conservative' # leave this note\n[other]\nkeep = true\n";
+            fs::write(&path, original).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let mut values = settings();
+            values[SETTINGS.iter().position(|s| s.key == "index_mode").unwrap()] = Some("off".into());
+            save_settings(&values).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("'conservative'", "\"off\""));
+            fs::write(&path, original).unwrap();
+            save_index_mode(true).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("'conservative'", "\"off\""));
+            save_index_mode(false).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), original.replace("index_mode = 'conservative'", ""));
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            for invalid in [b"[cache]\n# \xff\n".as_slice(), b"[cache\n", b"cache = 1\n"] {
+                fs::write(&path, invalid).unwrap();
+                assert!(save_settings(&settings()).is_err());
+                assert!(save_index_mode(true).is_err());
+                assert_eq!(fs::read(&path).unwrap(), invalid);
+            }
+            assert_eq!(fs::read_to_string(neighbor).unwrap(), "someone else's file");
+        });
     }
 
     /// A custom value can come from a hand-edited file. The error should

@@ -40828,8 +40828,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 只會更改 index.db。儲存區繼續使用寫入時複製。
 
-This briefly restarts kache.
-這會短暫重新啟動 kache。
+Olo restarts kache if it’s running.
+如果 kache 正在執行，Olo 會將它重新啟動。
+
+Copy-on-write is off for index.db.
+index.db 的寫入時複製已關閉。
+
+Copy-on-write is on for index.db.
+index.db 的寫入時複製已開啟。
 
 Saved settings take effect when kache restarts.
 儲存的設定會在 kache 重新啟動後生效。
@@ -48549,3 +48555,27 @@ Token Manager on this host is newer. Update Olo on this computer.
 
 This version of Olo can’t manage Token Manager on this host.
 此版本的 Olo 無法管理此主機上的 Token Manager。
+
+Renaming on this drive could replace another file.
+在此磁碟機上重新命名可能會覆寫另一個檔案。
+
+Writing {}
+寫入時發生錯誤：{}
+
+Couldn’t remove the file. {}
+無法移除檔案。{}
+
+Kache’s settings in {} changed. Check them again.
+{} 中的 Kache 設定已變更，請重新檢查。
+
+Couldn’t restart {}. {}
+無法重新啟動 {}。{}
+
+Couldn’t start {}. {}
+無法啟動 {}。{}
+
+{} failed to start. Run “{}” to see why.
+無法啟動 {}。請執行「{}」查看原因。
+
+RPM Fusion’s repository couldn’t be reached: no network.
+未連上網路，無法存取 RPM Fusion 軟體庫。
