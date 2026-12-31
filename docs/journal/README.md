@@ -4,6 +4,48 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-31
+
+### The dropped text lands in Balsam
+
+*00:00*
+
+Terminal puts “MAPLE” in the outlined tile and selects its tab. Juniper receives no input.
+
+![The dropped text lands in Balsam](2026-12-31/000016-the-dropped-text-lands-in-balsam.png)
+
+### Which Terminal tile will receive the drop
+
+*00:00*
+
+The outline follows the pointer to Balsam. Juniper still has the keyboard.
+
+![Which Terminal tile will receive the drop](2026-12-31/000016-which-terminal-tile-will-receive-the-drop.png)
+
+### Activity Monitor follows the desktop language
+
+*00:00*
+
+The window tab and the About command both say “Aktivitätsanzeige” in German.
+
+![Activity Monitor follows the desktop language](2026-12-31/000015-activity-monitor-follows-the-desktop-language.png)
+
+### Back at the same place in Viewer
+
+*00:00*
+
+After Presentation ends, the same page is open at 168%. The window has its original width again.
+
+![Back at the same place in Viewer](2026-12-31/000015-back-at-the-same-place-in-viewer.png)
+
+### A whole page in Presentation
+
+*00:00*
+
+Viewer fits the current PDF page in the window. Press Escape to get the menus and the previous zoom back.
+
+![A whole page in Presentation](2026-12-31/000015-a-whole-page-in-presentation.png)
+
 ## 2026-12-30
 
 ### A device list that could not be read
