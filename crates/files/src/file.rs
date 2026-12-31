@@ -406,9 +406,20 @@ impl NotShut {
 /// again after, it goes back where it was, and that is the error; it stays
 /// where another has the name it was given by then.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    rename_path(from, to, std::convert::identity)
+}
+
+/// Edit Name changes one entry in its own folder. Only explain a
+/// refusal of the rename itself. Permission and recovery errors have
+/// their own reasons, and callers moving files need the original errno.
+pub fn rename_item(from: &Path, to: &Path) -> io::Result<()> {
+    rename_path(from, to, |e| rename_error(from, to, e))
+}
+
+fn rename_path(from: &Path, to: &Path, explain: impl Fn(io::Error) -> io::Error) -> io::Result<()> {
     let (from_c, to_c) = (cstr(from.as_os_str())?, cstr(to.as_os_str())?);
     let give = |from_c: &std::ffi::CStr, to_c: &std::ffi::CStr| renamed(libc::AT_FDCWD, from_c, libc::AT_FDCWD, to_c);
-    moving_own_folder(libc::AT_FDCWD, &from_c, |own| own.widen(TO_MOVE), || give(&from_c, &to_c), OwnFolder::shut)
+    moving_own_folder(libc::AT_FDCWD, &from_c, |own| own.widen(TO_MOVE), || give(&from_c, &to_c).map_err(&explain), OwnFolder::shut)
         .unwrap_or_else(|unshut| unshut.undone_or_moved(&to_c, || give(&to_c, &from_c)))
 }
 
@@ -492,6 +503,17 @@ fn there(dir: libc::c_int, name: &std::ffi::CStr) -> io::Result<Option<libc::sta
     }
     let e = io::Error::last_os_error();
     if e.kind() == io::ErrorKind::NotFound { Ok(None) } else { Err(e) }
+}
+
+/// Report the refused protection only for ordinary sibling names. A
+/// move inside the source directory can return EINVAL for another reason.
+pub fn rename_error(from: &Path, to: &Path, error: io::Error) -> io::Error {
+    let ordinary = |path: &Path| path.file_name().is_some_and(|name| path.as_os_str().as_bytes().ends_with(name.as_bytes()));
+    if from != to && from.parent() == to.parent() && ordinary(from) && ordinary(to) && cannot_leave_alone(&error) {
+        io::Error::new(io::ErrorKind::Unsupported, "Renaming on this drive could replace another file.")
+    } else {
+        error
+    }
 }
 
 /// Whether the file system says it can't rename without replacing.
@@ -613,6 +635,36 @@ pub(crate) mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn a_refused_rename_explains_why_the_original_name_stays() {
+        let scratch = crate::test_dir::new("rename-item-");
+        let source = scratch.path().join("old");
+        let target = scratch.path().join("new");
+        fs::write(&source, "mine").unwrap();
+        let refusal = |to: &Path, errno| {
+            RENAME_ERROR.set(Some(errno));
+            let error = rename_item(&source, to).unwrap_err();
+            RENAME_ERROR.set(None);
+            error
+        };
+        for how in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            let error = refusal(&target, how);
+            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert_eq!(error.to_string(), "Renaming on this drive could replace another file.");
+        }
+        assert!(!target.exists());
+        for how in [libc::EXDEV, libc::EIO, libc::EACCES, libc::EEXIST, libc::ENAMETOOLONG] {
+            assert_eq!(refusal(&target, how).raw_os_error(), Some(how));
+        }
+        for other in [source.join("inside"), scratch.path().join("."), scratch.path().join("..")] {
+            assert_eq!(refusal(&other, libc::EINVAL).raw_os_error(), Some(libc::EINVAL));
+        }
+        fs::write(&target, "theirs").unwrap();
+        assert_eq!(refusal(&target, libc::EINVAL).kind(), io::ErrorKind::Unsupported);
+        assert_eq!(fs::read(&source).unwrap(), b"mine");
+        assert_eq!(fs::read(&target).unwrap(), b"theirs");
     }
 
     #[test]
