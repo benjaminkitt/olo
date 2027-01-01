@@ -1,0 +1,115 @@
+app RemoteDesktop {
+    title "Remote Desktop (otalk)"
+    icon "remote-desktop"
+    width 920
+    height 648
+
+    keep resolution = "1280x800" "Resolution for the next connection"
+    keep fit = true "Fit the remote desktop to the window"
+    keep viewOnly = false "Block keyboard and pointer input on the next connection"
+    keep barAtTop = false "Keep session controls above the remote screen"
+    keep showDimensions = true "Show the remote screen size"
+    keep showTips = true "Show guidance above the sign-in fields"
+    state phase = "idle"
+
+    on updated for line rdp.session { phase = "idle" }
+
+    view for lines rdp.session, rdp.resolution, rdp.scale, rdp.layout {
+        let sizes = ["1280x800", "1600x900", "1920x1080"]
+        let index = sizes.index_of(resolution) ?? 0
+        let plan = displayPlan(viewOnly, barAtTop, showDimensions, showTips)
+        sessionCommands(inSession(phase), plan)
+        Panel(density: .compact) {
+            displayOptions(sizes, index)
+            DisplayModel(sizes[index], fit, id: "display", name: "Remote desktop", value: phase,
+                change: next => phase = next) {
+                displayParts(plan)
+            }
+        }
+    }
+}
+
+// @id display-options
+view displayOptions(sizes: List<Text>, index: Int) for lines rdp.scale, rdp.resolution, rdp.session {
+    let active = inSession(phase)
+    Toolbar {
+        Choices(["Fit to window", "Actual pixels"], if fit { 0 } else { 1 },
+            name: "Scale", id: "scale", presentation: if window.roomy { .auto } else { .menu },
+            change: i => fit = i == 0)
+        if window.narrow {
+            Text(if active { "Next" } else { "Size" }, id: "size-label", align: .end)
+        } else {
+            Text(if active { "Next connection" } else { "Resolution" }, id: "resolution-label", align: .end)
+        }
+        Choices(["1280 × 800", "1600 × 900", "1920 × 1080"], index,
+            name: "Resolution", id: "resolution", presentation: .menu, change: i => resolution = sizes[i])
+    }
+}
+// @end
+
+record DisplayPlan {
+    viewer: Bool
+    barFirst: Bool
+    dimensions: Bool
+    tips: Bool
+    preset: Bool = false
+}
+
+fn inSession(current: Text) -> Bool for line rdp.session {
+    current != "idle" && current != "failed"
+}
+
+// @id display-plan
+fn displayPlan(viewer: Bool, above: Bool, dimensions: Bool, tips: Bool) -> DisplayPlan for line rdp.layout {
+    DisplayPlan(viewer: viewer, barFirst: above, dimensions: dimensions, tips: tips)
+}
+// @end
+
+view sessionCommands(active: Bool, plan: DisplayPlan) for lines rdp.session, rdp.layout {
+    Commands("Session", id: "session-menu") {
+        Button("View Only", id: "view-only", selected: plan.viewer, disabled: active || plan.preset,
+            press: () => viewOnly = !viewOnly)
+        Line()
+        Button("Session Bar at Top", id: "bar-top", selected: plan.barFirst, disabled: plan.preset,
+            press: () => barAtTop = !barAtTop)
+        Button("Show Desktop Size", id: "show-size", selected: plan.dimensions, disabled: plan.preset,
+            press: () => showDimensions = !showDimensions)
+        Button("Show Sign-in Tips", id: "show-tips", selected: plan.tips, disabled: plan.preset,
+            press: () => showTips = !showTips)
+        // @anchor display-menu-end
+    }
+}
+
+// @id display-parts
+view displayParts(plan: DisplayPlan) for lines rdp.layout, rdp.session {
+    remoteLogin(plan.tips)
+    if plan.barFirst { sessionBar(plan) }
+    RemoteScreen(view_only: plan.viewer, id: "remote-screen")
+    if !plan.barFirst { sessionBar(plan) }
+}
+// @end
+
+// @id display-login
+view remoteLogin(tips: Bool) for lines rdp.layout, rdp.session {
+    DisplayLogin(id: "sign-in") {
+        if window.height >= 360 { RemoteBadge() }
+        if tips && window.height >= 360 { RemoteGuidance(id: "sign-in-tips") }
+        ComputerField()
+        AccountField()
+        RemotePassword()
+        ConnectionIssue()
+        ConnectButton()
+    }
+}
+// @end
+
+// @id display-bar
+view sessionBar(plan: DisplayPlan) for lines rdp.layout, rdp.session {
+    DisplayBar(id: "session-bar") {
+        ConnectedComputer()
+        if plan.dimensions && window.width >= 620 { RemoteDimensions(id: "remote-size") }
+        if !plan.viewer { SecureAttention(id: "secure-keys") }
+        DisconnectButton(id: "disconnect")
+    }
+}
+// @end

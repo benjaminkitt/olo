@@ -2,7 +2,7 @@
 //! A live layer can arrange a component and receive its documented events.
 //! Menu commands, file paths, process handles and pictures stay here.
 
-pub(crate) use documents::component as document;
+pub(crate) use documents::{Binding, component as document};
 pub(crate) use models::{DocumentModels, DocumentSurface, primary_document};
 pub(crate) use sample::vault_choices;
 pub(crate) use services::{rex_vault, service_model};
@@ -33,6 +33,7 @@ pub(crate) struct Presentation<'a> {
     pub(crate) changed: bool,
     pub(crate) saved: Option<&'a Value>,
     pub(crate) files: &'a crate::native::Files,
+    pub(crate) logins: &'a std::collections::BTreeMap<String, crate::bridge::model_access::Login>,
     pub(crate) models: &'a DocumentModels,
 }
 
@@ -48,6 +49,7 @@ pub(crate) struct Platform {
     personal_rex_tools: bool,
     mixed: mixed::Mixed,
     primary: Option<String>,
+    display_login: Option<std::sync::Weak<()>>,
     service_target: Option<(String, String)>,
     models: DocumentModels,
     session: Option<Session>,
@@ -259,6 +261,14 @@ impl Platform {
         self.pending = Some(state);
     }
 
+    pub(crate) fn database_binding(&self, binding: &Binding) -> Option<(String, std::sync::Weak<()>)> {
+        match binding {
+            Binding::Tab(id) if self.tabs()?.selected(id) => Some((self.primary.clone()?, id.clone())),
+            Binding::Model(key, handle) => Some((key.clone(), Arc::downgrade(handle.upgrade()?.borrow().as_ref()?))),
+            _ => None,
+        }
+    }
+
     pub(crate) fn tabs(&self) -> Option<&tabs::Tabs> {
         let Some(Session::Workspace(tabs)) = &self.session else { return None };
         Some(tabs)
@@ -320,7 +330,7 @@ impl Platform {
     }
 
     fn sync_one(&mut self, view: &View, frame: Presentation<'_>, root: Option<&Node>, cx: &mut Cx<Window>) {
-        let Presentation { host, serial, changed, saved, files, models, options } = frame;
+        let Presentation { host, serial, changed, saved, files, models, options, logins } = frame;
         self.models = models.clone();
         // Reattaching a preview after a live edit must not ask again.
         let request_capture = self.take_capture_request();
@@ -417,7 +427,9 @@ impl Platform {
                 Foundation::RemoteDisplay => {
                     let access = options.remembered.clone();
                     let title = crate::bridge::model_access::requester(options);
-                    let pane = cx.new_view(move |cx| olo_remote_display::RemoteDisplay::with_access(cx, access, title));
+                    let login = logins.get(&n.key).and_then(|entry| entry.display());
+                    self.display_login = login.as_ref().map(|(token, _)| token.clone());
+                    let pane = cx.new_view(move |cx| olo_remote_display::RemoteDisplay::with_login(cx, access, title, login.map(|(_, app)| app)));
                     cx.subscribe(&pane, move |w, phase: &String, cx| {
                         if matches!(phase.as_str(), "idle" | "connecting" | "certificate" | "authenticating" | "connected" | "failed") {
                             Self::forward(w, &id, phase, cx);
@@ -442,6 +454,19 @@ impl Platform {
                 host if host.workspace().is_some() => Session::Workspace(Box::new(tabs::Tabs::mount(host, n.string("mode"), mixed::tab_state(frame, n), files.layout().as_ref(), cx))),
                 _ => unreachable!(),
             });
+        }
+        if !mounting && let Some(Session::RemoteDisplay(display)) = &self.session {
+            let login = logins.get(&n.key).and_then(|entry| entry.display());
+            let new = login.as_ref().map(|(token, _)| token);
+            let changed = match (&self.display_login, new) {
+                (Some(old), Some(new)) => !old.ptr_eq(new),
+                (None, None) => false,
+                _ => true,
+            };
+            if changed {
+                self.display_login = new.cloned();
+                display.update(cx, |d, cx| d.set_app_login(login.map(|(_, app)| app), cx));
+            }
         }
         if let Some(Session::Workspace(c)) = &mut self.session {
             c.composition(models.get(&n.key), serial, cx);

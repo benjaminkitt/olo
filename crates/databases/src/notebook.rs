@@ -283,8 +283,9 @@ impl Workspace {
         }
         let file = b.at.file.clone();
         let remote = self.remote.clone();
-        self.run(
+        self.run_with_login(
             "Running query…",
+            remote.as_ref().and_then(remote::Connection::saved_login),
             move |stop| {
                 let page = if let Some(connection) = remote {
                     connection.query(&source, offset, stop)?

@@ -17,5 +17,6 @@
   "size-label.content.case.1": "Grootte",
   "spec.rdp.layout": "Kies ‘Alleen kijken’ voordat je verbinding maakt om te voorkomen dat je invoer naar het externe bureaublad gaat. In het menu ‘Sessie’ kies je ook waar de sessiebalk staat en of je de bureaubladgrootte en aanmeldtips ziet.",
   "view-only.label": "Alleen kijken",
-  "viewer-mode.label": "Compacte weergave"
+  "viewer-mode.label": "Compacte weergave",
+  "spec.rdp.login": "Vul de computer en je gebruikersnaam in. Typ daarna je wachtwoord of kies inloggegevens uit Passwords."
 }

@@ -43,7 +43,7 @@ pub(super) async fn open(target: &SshTarget, destination: &ResolvedSshConfig, as
     let mut via = None;
     for (hop, resolved) in chain(target, destination)? {
         let pinned = PinnedEndpoint { resolved, peer_addr: None, verified_key: None, generation, via };
-        let handle = authenticate_one(&hop, askpass.clone(), Default::default(), pinned, PeerCell::default(), KeyCell::default(), false).await?;
+        let handle = authenticate_one(&hop, askpass.clone(), Default::default(), pinned, PeerCell::default(), KeyCell::default(), super::PromptMode::Manual).await?;
         via = Some(Arc::new(handle));
     }
     Ok(via)

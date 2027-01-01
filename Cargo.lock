@@ -8749,6 +8749,7 @@ dependencies = [
  "csv",
  "futures-util",
  "image",
+ "olo-keychain",
  "olo-kit",
  "rusqlite",
  "serde",
@@ -10280,6 +10281,7 @@ name = "olo-remote-display"
 version = "0.1.0"
 dependencies = [
  "fast_image_resize",
+ "olo-keychain",
  "olo-kit",
  "olo-rdp-client",
  "serde_json",
@@ -11592,6 +11594,7 @@ dependencies = [
  "olo-disk-usage",
  "olo-draw",
  "olo-font-book",
+ "olo-keychain",
  "olo-kit",
  "olo-paint",
  "olo-protocol",

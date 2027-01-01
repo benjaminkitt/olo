@@ -26,7 +26,7 @@ impl Workspace {
             return;
         }
         self.panel = true;
-        remote::connect(cx);
+        self.open_login(cx);
     }
 
     pub(super) fn connection_cancelled(&mut self, cx: &mut Cx<Self>) {
@@ -39,8 +39,9 @@ impl Workspace {
         if !self.can_switch() {
             return;
         }
-        self.run(
+        self.run_with_login(
             "Connecting…",
+            connection.saved_login(),
             move |stop| {
                 let database = connection.browse("", 0, &db::Filter::default(), stop)?;
                 Ok(Done::Connected(database, Some(connection), None))
@@ -54,8 +55,9 @@ impl Workspace {
             return;
         }
         let Some(source) = self.connections.get(index).cloned() else { return };
-        self.run(
+        self.run_with_login(
             "Reading database…",
+            source.remote.as_ref().and_then(remote::Connection::saved_login),
             move |stop| {
                 let at = source.at;
                 let data = match &source.remote {
@@ -102,12 +104,14 @@ impl Workspace {
 
     pub(super) fn connection_menu(&self, width: f32, cx: &Cx<Self>) -> MenuField {
         let names = self.connections.iter().map(|s| style::one_line(&s.label()).into_owned().into()).collect();
-        MenuField::new("db-connection", names, self.source.unwrap_or(0))
-            .width(width)
-            .opens_below()
-            .name("Connection")
-            .enabled(self.can_switch())
-            .on_change(cx.listener(|v, &index, cx| v.switch(index, cx)))
+        MenuField::new("db-connection", names, self.source.unwrap_or(0)).width(width).opens_below().name("Connection").enabled(self.can_switch()).on_change(cx.listener(|v, &index, cx| {
+            if !v.can_switch() || v.source == Some(index) {
+                return;
+            }
+            let Some(source) = v.connections.get(index) else { return };
+            let login = source.remote.as_ref().and_then(remote::Connection::saved_login);
+            v.with_source_login(login, cx, move |workspace, cx| workspace.switch(index, cx));
+        }))
     }
 
     pub fn document_paths(&self) -> Vec<PathBuf> {

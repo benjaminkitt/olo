@@ -2,6 +2,7 @@
 //! socket on cancellation. The desktop handoff never serializes a session.
 
 mod form;
+mod login;
 mod protocol;
 mod read;
 
@@ -18,7 +19,6 @@ use sqlx::{
     postgres::{PgConnectOptions, PgSslMode},
 };
 use std::{
-    future::Future,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -27,7 +27,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub(super) use form::connect;
+pub(super) use login::{Logins, Saved};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Server {
@@ -41,7 +41,12 @@ struct Settings {
     port: u16,
     database: String,
     username: Zeroizing<String>,
-    password: Zeroizing<String>,
+    sign_in: SignIn,
+}
+
+enum SignIn {
+    Typed(Zeroizing<String>),
+    Saved(login::Saved),
 }
 
 #[derive(Clone)]
@@ -58,28 +63,38 @@ impl Connection {
         format!("{engine} · {} · {}", self.0.database, self.0.host)
     }
 
-    async fn start(&self) -> Result<Client> {
+    pub(super) fn saved_login(&self) -> Option<Saved> {
+        match &self.0.sign_in {
+            SignIn::Typed(_) => None,
+            SignIn::Saved(saved) => Some(saved.clone()),
+        }
+    }
+
+    fn live(&self) -> bool {
+        match &self.0.sign_in {
+            SignIn::Typed(_) => true,
+            SignIn::Saved(saved) => saved.live(),
+        }
+    }
+
+    async fn start(&self, password: Zeroizing<String>) -> Result<Client> {
         let s = &self.0;
         let failed = |_| anyhow::anyhow!("The secure connection failed. Check the server name, certificate and sign-in details.");
         match s.server {
             Server::Postgres => {
-                // sqlx imports these settings implicitly. A desktop dialog must
-                // never send a shell’s client key or use another server address.
-                ensure!(
-                    !["PGHOSTADDR", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGOPTIONS"].iter().any(|key| std::env::var_os(key).is_some()),
-                    "PostgreSQL environment settings override this connection. Remove the overrides before connecting."
-                );
                 let options = PgConnectOptions::new_without_pgpass()
                     .host(&s.host)
                     .port(s.port)
                     .database(&s.database)
                     .username(&s.username)
-                    .password(&s.password)
+                    .password(&password)
                     .application_name("Olo Databases")
                     .statement_cache_capacity(0)
                     .ssl_mode(PgSslMode::VerifyFull)
                     .disable_statement_logging();
+                drop(password);
                 let mut pg = PgConnection::connect_with(&options).await.map_err(failed)?;
+                drop(options);
                 sqlx::query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").execute(&mut pg).await?;
                 sqlx::query("SET LOCAL statement_timeout = '8s'").execute(&mut pg).await?;
                 sqlx::query("SET LOCAL lock_timeout = '2s'").execute(&mut pg).await?;
@@ -92,11 +107,13 @@ impl Connection {
                     .port(s.port)
                     .database(&s.database)
                     .username(&s.username)
-                    .password(&s.password)
+                    .password(&password)
                     .statement_cache_capacity(0)
                     .ssl_mode(MySqlSslMode::VerifyIdentity)
                     .disable_statement_logging();
+                drop(password);
                 let mut mysql = MySqlConnection::connect_with(&options).await.map_err(failed)?;
+                drop(options);
                 sqlx::query("SET SESSION MAX_EXECUTION_TIME=8000").execute(&mut mysql).await?;
                 // MySQL rejects START TRANSACTION in a prepared statement
                 // (ER_UNSUPPORTED_PS). Only this fixed command uses text
@@ -107,18 +124,40 @@ impl Connection {
         }
     }
 
-    fn execute<T>(&self, stop: &AtomicBool, operation: impl Future<Output = Result<T>>) -> Result<T> {
+    fn execute<T>(&self, stop: &AtomicBool, operation: impl AsyncFnOnce(&mut Client) -> Result<T>) -> Result<T> {
         if stop.load(Ordering::Relaxed) {
             bail!("Stopped.");
         }
+        if self.0.server == Server::Postgres {
+            // sqlx imports these settings implicitly. A desktop dialog must
+            // never send a shell’s client key or use another server address.
+            ensure!(
+                !["PGHOSTADDR", "PGSSLCERT", "PGSSLKEY", "PGSSLROOTCERT", "PGOPTIONS"].iter().any(|key| std::env::var_os(key).is_some()),
+                "PostgreSQL environment settings override this connection. Remove the overrides before connecting."
+            );
+        }
+        // Waiting for a person in Passwords is separate from the time
+        // the database server has to respond.
+        let password = match &self.0.sign_in {
+            SignIn::Typed(value) => value.clone(),
+            SignIn::Saved(saved) => saved.password(&self.0, stop)?,
+        };
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let result = runtime.block_on(async {
             let cancelled = async {
-                while !stop.load(Ordering::Relaxed) {
+                while !stop.load(Ordering::Acquire) && self.live() {
                     tokio::time::sleep(Duration::from_millis(32)).await;
                 }
             };
-            let request = tokio::time::timeout(Duration::from_secs(16), operation);
+            let request = tokio::time::timeout(Duration::from_secs(16), async move {
+                ensure!(!stop.load(Ordering::Acquire), "Stopped.");
+                ensure!(self.live(), tr!("This permission changed. Review it again."));
+                let mut client = self.start(password).await?;
+                ensure!(self.live(), tr!("This permission changed. Review it again."));
+                let result = operation(&mut client).await?;
+                client.end().await?;
+                Ok(result)
+            });
             match select(Box::pin(request), Box::pin(cancelled)).await {
                 Either::Right(_) => bail!("Stopped."),
                 Either::Left((Err(_), _)) => bail!("The database server took too long to respond."),
@@ -126,28 +165,19 @@ impl Connection {
             }
         });
         runtime.shutdown_background();
+        ensure!(self.live(), tr!("This permission changed. Review it again."));
         // A server may echo arbitrary SQL, credentials or user data in an error.
         result.map_err(|e| if e.is::<sqlx::Error>() { anyhow::anyhow!("The server could not complete this read-only request.") } else { e })
     }
 
     pub(super) fn browse(&self, name: &str, offset: usize, filter: &Filter, stop: &Arc<AtomicBool>) -> Result<Browser> {
-        self.execute(stop, async {
-            let mut client = self.start().await?;
-            let db = client.browse(self.label(), name, offset, filter).await?;
-            client.end().await?;
-            Ok(db)
-        })
+        self.execute(stop, async |client| client.browse(self.label(), name, offset, filter).await)
     }
 
     pub(super) fn query(&self, sql: &str, offset: usize, stop: &Arc<AtomicBool>) -> Result<Page> {
         let statement = protocol::checked(sql, self.0.server)?;
         let sql = format!("SELECT * FROM ({statement}) AS olo_result LIMIT {} OFFSET {offset}", crate::db::PAGE + 1);
-        self.execute(stop, async {
-            let mut client = self.start().await?;
-            let page = client.page(sql, vec![], offset).await?;
-            client.end().await?;
-            Ok(page)
-        })
+        self.execute(stop, async move |client| client.page(sql, vec![], offset).await)
     }
 }
 

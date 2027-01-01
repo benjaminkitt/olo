@@ -55709,6 +55709,9 @@ NetworkManager kon de instellingen van deze verbinding niet lezen.
 These settings changed elsewhere. Choose Revert to load them.
 Deze instellingen zijn elders gewijzigd. Kies ‘Terugdraaien’ om de nieuwe instellingen te laden.
 
+Olo can’t save this change without losing an IPv4 address label.
+Olo kan deze wijziging niet opslaan zonder het label van een IPv4-adres te verliezen.
+
 Olo can’t change the address or router without losing other saved addresses.
 Olo kan het IP-adres of de router niet wijzigen zonder andere opgeslagen adressen te verliezen.
 
@@ -55768,3 +55771,51 @@ De sensor heeft geen ruimte meer voor vingerafdrukken.
 
 The fingerprint sensor was disconnected.
 De verbinding met de vingerafdruksensor is verbroken.
+
+Choose from Passwords…
+Kies uit Passwords…
+
+Passwords couldn’t provide this login.
+Passwords kon deze inloggegevens niet leveren.
+
+Choose a Login
+Inloggegevens kiezen
+
+Choose a saved login for “{}” ({}).
+Kies opgeslagen inloggegevens voor ‘{}’ ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Mag ‘{}’ ({}) inloggen met ‘{}’ uit ‘{}’?
+
+Enter a server, port, database and username.
+Voer de server, de poort, de database en de gebruikersnaam in.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Databases maakt met een vertrouwd TLS-certificaat verbinding voor alleen-lezen toegang. Voer een wachtwoord in of kies opgeslagen inloggegevens. Passwords controleert de toegang telkens als u verbinding maakt.
+
+Saved logins
+Opgeslagen inloggegevens
+
+Review Saved Logins…
+Opgeslagen inloggegevens controleren…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords kon de inlogrechten van deze app niet weergeven.
+
+Passwords couldn’t revoke this permission.
+Passwords kon deze toestemming niet intrekken.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords vraagt u opnieuw om toestemming voordat deze app de inloggegevens gebruikt. De inloggegevens blijven in Passwords staan.
+
+This app has no saved login permissions.
+Deze app heeft geen toestemming om opgeslagen inloggegevens te gebruiken.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords bevat meerdere wachtwoorden voor dit archief. Typ het wachtwoord dat u wilt gebruiken.
+
+Swipe your finger across the sensor.
+Veeg met uw vinger over de sensor.
+
+Swipe the same finger again.
+Veeg nogmaals met dezelfde vinger.

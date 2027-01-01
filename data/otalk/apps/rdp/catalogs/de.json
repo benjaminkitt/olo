@@ -17,5 +17,6 @@
   "size-label.content.case.1": "Größe",
   "spec.rdp.layout": "Wählen Sie vor dem Verbinden „Nur anzeigen“, um keine Eingaben an den entfernten Desktop zu senden. Im Menü „Sitzung“ legen Sie auch die Position der Sitzungsleiste fest und schalten die Größenanzeige und die Anmeldehinweise ein oder aus.",
   "view-only.label": "Nur anzeigen",
-  "viewer-mode.label": "Kompakte Ansicht"
+  "viewer-mode.label": "Kompakte Ansicht",
+  "spec.rdp.login": "Geben Sie den Computer und den Benutzernamen an. Geben Sie dann Ihr Passwort ein oder wählen Sie einen Eintrag aus Passwords."
 }

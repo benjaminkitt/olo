@@ -177,6 +177,7 @@ impl DocumentModels {
                 if n.flag("away") {
                     continue;
                 }
+                ensure!(n.kind != "SavedLogin", "Put SavedLogin in DisplayLogin or in DatabaseStart with server enabled.");
                 let model = if n.kind == "DocumentModel" { Some(validate::read(n)) } else { super::service_model(n) };
                 if let Some(model) = model {
                     ensure!(safe && !n.flag("hidden") && !n.flag("disabled"), "Put a native model in a visible layout without gestures or actions on its parents.");

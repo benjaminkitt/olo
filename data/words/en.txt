@@ -18406,6 +18406,7 @@ Until this session ends
 No later than {}
 NetworkManager couldn’t read this connection’s settings.
 These settings changed elsewhere. Choose Revert to load them.
+Olo can’t save this change without losing an IPv4 address label.
 Olo can’t change the address or router without losing other saved addresses.
 “{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
 To request a change to this layer, choose “{}”, then “{}”.
@@ -18426,3 +18427,19 @@ Lift your finger and try again.
 That finger is already enrolled.
 The sensor has no room for more fingerprints.
 The fingerprint sensor was disconnected.
+Choose from Passwords…
+Passwords couldn’t provide this login.
+Choose a Login
+Choose a saved login for “{}” ({}).
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Enter a server, port, database and username.
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Saved logins
+Review Saved Logins…
+Passwords couldn’t list this app’s login permissions.
+Passwords couldn’t revoke this permission.
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+This app has no saved login permissions.
+Passwords has more than one password for this archive. Type the one you want to use.
+Swipe your finger across the sensor.
+Swipe the same finger again.

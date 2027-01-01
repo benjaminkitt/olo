@@ -1,7 +1,8 @@
 //! Passwords is Olo's keychain: while it runs it answers other Olo
-//! programs (Chrome's extension host, the palette) on a unix socket in
-//! `$XDG_RUNTIME_DIR`, one JSON request and one JSON reply per connection. Only our own user's
-//! `olo-*` programs are served.
+//! programs (Chrome's extension host, the palette) on a Unix socket in
+//! `$XDG_RUNTIME_DIR`. Each connection carries one JSON request and one
+//! reply. An approved native sign-in uses a bounded binary reply. Other
+//! replies are JSON. The service checks each caller before answering.
 //!
 //! Passwords decides what may be said: logins for a site only while it is
 //! unlocked; a fill or save while locked brings it forward and waits for
@@ -27,6 +28,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+pub mod app_login;
 pub mod app_ssh;
 pub mod rex;
 
@@ -35,6 +37,10 @@ pub mod rex;
 pub enum Request {
     Vault {
         query: rex::Query,
+    },
+    #[serde(deserialize_with = "app_login::request")]
+    AppLogin {
+        query: app_login::Query,
     },
     #[serde(deserialize_with = "app_ssh::request")]
     AppSsh {
@@ -442,8 +448,11 @@ impl Request {
     /// How long a reply can take.
     pub fn timeout(&self) -> Duration {
         match self {
-            Request::Vault { query: rex::Query::Link { .. } } | Request::AppSsh { query: app_ssh::Query::Authorize { .. } } => Duration::from_secs(300),
-            Request::Vault { .. }
+            Request::AppLogin { query: app_login::Query::Use { .. } } | Request::Vault { query: rex::Query::Link { .. } } | Request::AppSsh { query: app_ssh::Query::Authorize { .. } } => {
+                Duration::from_secs(300)
+            }
+            Request::AppLogin { .. }
+            | Request::Vault { .. }
             | Request::AppSsh { .. }
             | Request::Logins { .. }
             | Request::Code { .. }
@@ -542,6 +551,10 @@ pub struct Passkey {
 pub enum Response {
     Vault {
         reply: rex::Reply,
+    },
+    #[serde(deserialize_with = "app_login::response")]
+    AppLogin {
+        reply: app_login::Reply,
     },
     #[serde(deserialize_with = "app_ssh::response")]
     AppSsh {
@@ -751,6 +764,13 @@ pub fn call(request: &Request) -> Result<Response, CallError> {
 
 /// Check the peer before writing anything from the request.
 fn connect(request: &Request) -> Result<UnixStream, CallError> {
+    if matches!(request, Request::AppLogin { .. }) {
+        return Err(CallError::Protocol("Use the native app sign-in client.".into()));
+    }
+    open(request)
+}
+
+fn open(request: &Request) -> Result<UnixStream, CallError> {
     if let Request::AppSsh { query } = request {
         if !query.valid() {
             return Err(CallError::Protocol("invalid app SSH request".into()));
@@ -763,9 +783,9 @@ fn connect(request: &Request) -> Result<UnixStream, CallError> {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => CallError::NotRunning,
         _ => CallError::Io(e),
     })?;
-    if matches!(request, Request::Vault { .. } | Request::AppSsh { .. }) {
+    if matches!(request, Request::Vault { .. } | Request::AppSsh { .. } | Request::AppLogin { .. }) {
         let peer = trusted(&s).map_err(|_| CallError::NotRunning)?;
-        if !rex::sibling(peer.2.as_deref(), &["olo-passwords"]) || matches!(request, Request::AppSsh { .. }) && shared::on_a_screen(peer.1) {
+        if !rex::sibling(peer.2.as_deref(), &["olo-passwords"]) || matches!(request, Request::AppSsh { .. } | Request::AppLogin { .. }) && shared::on_a_screen(peer.1) {
             return Err(CallError::NotRunning);
         }
     }
@@ -887,6 +907,11 @@ impl Incoming {
         matches!(self.request, Request::AppSsh { .. }) && self.otalk_peer()
     }
 
+    /// Recheck the native caller on the worker before presenting a login or using its grant.
+    pub fn app_login_peer(&self) -> bool {
+        matches!(&self.request, Request::AppLogin { query } if query.valid()) && self.otalk_peer()
+    }
+
     fn otalk_peer(&self) -> bool {
         if self.forwarded.is_some() || self.exe.is_none() || self.gone() || std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) {
             return false;
@@ -926,7 +951,14 @@ impl Incoming {
     }
 
     pub fn reply(self, response: Response) {
-        let Ok(mut line) = serde_json::to_string(&response) else { return };
+        if matches!(self.request, Request::AppLogin { .. }) || matches!(response, Response::AppLogin { .. }) {
+            return app_login::deliver(self, response);
+        }
+        self.send(&response);
+    }
+
+    fn send(self, response: &Response) {
+        let Ok(mut line) = serde_json::to_string(response) else { return };
         line.push('\n');
         let _ = (&*self.stream).write_all(line.as_bytes());
         line.zeroize();
@@ -1044,11 +1076,12 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                 };
                 let Ok((parsed, single_request)) = read_request(&stream, pid) else { return };
                 match parsed {
-                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. } | Request::AppSsh { .. }) => (),
+                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. } | Request::AppSsh { .. } | Request::AppLogin { .. }) => (),
                     Ok(request) => {
                         let incoming = Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None };
                         let allowed = match &incoming.request {
                             Request::Vault { .. } => incoming.vault_peer(),
+                            Request::AppLogin { .. } => single_request && incoming.app_login_peer(),
                             Request::AppSsh { query } => single_request && incoming.app_ssh_peer() && query.valid(),
                             _ => true,
                         };
@@ -1057,7 +1090,10 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                         }
                         deliver(incoming);
                     }
-                    Err(e) => Incoming { request: Request::Unlock, from, pid, exe, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message: e.to_string() }),
+                    Err(e) => {
+                        let message = if matches!(from.as_str(), "otalk" | "olo-otalk") { "Invalid request from OTalk.".into() } else { e.to_string() };
+                        Incoming { request: Request::Unlock, from, pid, exe, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message });
+                    }
                 }
             });
         }
@@ -1114,7 +1150,7 @@ fn trusted(stream: &UnixStream) -> Result<(String, i32, Option<PathBuf>), String
         None => name.to_owned(),
     };
     // A development build of the installed olo-otalk binary is called
-    // otalk. The server limits this exception to the native vault and SSH forwarding requests.
+    // otalk. Only the native vault, login and SSH forwarding requests accept this name.
     if !name.starts_with("olo-") && !(name == "otalk" && pidfd.is_some() && rex::sibling(Some(&exe), &["otalk"])) {
         return Err(format!("{} isn’t an Olo program", exe.display()));
     }

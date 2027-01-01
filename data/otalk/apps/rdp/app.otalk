@@ -90,13 +90,14 @@ view displayParts(plan: DisplayPlan) for lines rdp.layout, rdp.session {
 // @end
 
 // @id display-login
-view remoteLogin(tips: Bool) for lines rdp.layout, rdp.session {
+view remoteLogin(tips: Bool) for lines rdp.layout, rdp.session, rdp.login {
     DisplayLogin(id: "sign-in") {
         if window.height >= 360 { RemoteBadge() }
         if tips && window.height >= 360 { RemoteGuidance(id: "sign-in-tips") }
         ComputerField()
         AccountField()
         RemotePassword()
+        SavedLogin(id: "saved-login")
         ConnectionIssue()
         ConnectButton()
     }

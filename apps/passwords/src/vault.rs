@@ -50,6 +50,7 @@ use onepassword::{Error, Item, ItemCreateParams, ItemOverview, ItemState, Result
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
+pub(crate) mod app_login;
 pub(crate) mod draft;
 pub(crate) mod migrate;
 pub(crate) mod receipt;
@@ -209,6 +210,10 @@ pub struct Data {
     /// Programs allowed an item for good (Approve Always), until taken
     /// back (File ▸ Apps Allowed…).
     pub allowed: Vec<Allowed>,
+    /// Sign-in approvals stay in this encrypted file, separate from both
+    /// shared copies and permissions to read an item by reference.
+    #[serde(skip_serializing_if = "app_login::empty")]
+    app_logins: std::cell::RefCell<Vec<app_login::Rule>>,
 }
 
 /// A program allowed an item for good (Ben, 2026-11-15: "once i allow
@@ -361,6 +366,7 @@ pub struct Vault {
     unwritten: Cell<bool>,
     // A lock or restart retires pending requests. Keep only proof digests.
     selections: rex::Selections,
+    app_uses: app_login::Uses,
     /// The ids 1Password has given vaults and items made here, since this
     /// was opened: the new one by the one it had.
     pub renamed: HashMap<String, String>,
@@ -641,7 +647,7 @@ impl Vault {
     }
 
     fn over(protected: Option<sealed::Store>, key: Zeroizing<[u8; 32]>, file: PathBuf, data: Data) -> Vault {
-        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), selections: Default::default(), renamed: HashMap::new() }
+        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), selections: Default::default(), app_uses: Default::default(), renamed: HashMap::new() }
     }
 
     /// Open a version 1 copy. Only the legacy tests omit the key file.
@@ -676,6 +682,7 @@ impl Vault {
         if self.is_shared() {
             return Err(fail("These are shared from your Passwords: change them there."));
         }
+        self.invalidate_logins();
         let written = self.write(renamed);
         self.unwritten.set(written.is_err());
         written
@@ -704,6 +711,7 @@ impl Vault {
         data.attribute_vaults();
         self.data.zeroize();
         self.data = std::mem::take(&mut *data);
+        self.invalidate_logins();
         self.unwritten.set(false);
         if !sending {
             self.record_send();

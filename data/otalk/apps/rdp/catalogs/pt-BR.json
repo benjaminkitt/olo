@@ -17,5 +17,6 @@
   "size-label.content.case.1": "Tamanho",
   "spec.rdp.layout": "Antes de se conectar, escolha “Somente visualização” para impedir o envio de teclas e cliques ao computador remoto. Em “Sessão”, escolha a posição da barra e se quer ver o tamanho da área de trabalho e as dicas de entrada.",
   "view-only.label": "Somente visualização",
-  "viewer-mode.label": "Visualizador compacto"
+  "viewer-mode.label": "Visualizador compacto",
+  "spec.rdp.login": "Informe o computador e o nome de usuário. Depois, digite sua senha ou escolha um login no Passwords."
 }

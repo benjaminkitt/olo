@@ -592,7 +592,11 @@ fn build() -> Library {
             }
         }
         for (n, t, d) in &lib.every {
-            put(n, t, d, false);
+            // A check may locate the native chooser. Only its owner
+            // can supply its label, handle a press or use a login.
+            if name != "SavedLogin" || *n == "id" {
+                put(n, t, d, false);
+            }
         }
         let (required, doc) = match doc.strip_prefix("requires ") {
             Some(s) => {

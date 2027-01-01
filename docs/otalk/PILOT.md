@@ -225,16 +225,18 @@ reopens the calculator. If you already have a demo profile, skip
   **Record…**. Keep the matching `olo-screenshot` and `olo-activity`
   beside `otalk` for recording and Activity’s full access option.
 * **Remote Desktop** connects to an RDP server that supports Network
-  Level Authentication. Enter a computer name or IP address, a user
-  name such as `DOMAIN\alex`, and the remote account’s password.
+  Level Authentication. Enter a computer name or IP address and a
+  username such as `DOMAIN\alex`. Type the remote account’s password
+  or click **Choose from Passwords…**.
   The default port is 3389. For another port, use `desk.example:3390`
   or `[2001:db8::1]:3390`. On an Olo host, use the password and
   certificate fingerprint in **Preferences ▸ Remote Desktop**.
   Check all the fingerprint groups before choosing **Connect Once**
   or **View Once**. To remember this computer, choose **Always Allow…**
   and confirm the address, port, fingerprint and mode. If one changes,
-  check again. You still enter the password each time. Revoking that
-  choice disconnects any session using it.
+  check again. Revoking that choice disconnects any session using it.
+  Remote Desktop asks Passwords for a saved login only after checking
+  the certificate. Sharing the login needs separate approval.
   Choose **Actual pixels** to pan with the scroll bars, or
   **Fit to window** to see the whole screen. The wheel scrolls on the
   remote computer. **Disconnect** returns you to the sign-in form.
@@ -437,9 +439,11 @@ for the open database and leaves both files unchanged. Test the script
 on a copy.
 
 Choose **File ▸ Connect to Server…**. Select PostgreSQL (port 5432)
-or MySQL (3306). Enter the server, port, database, username and password.
-Both require a trusted TLS certificate matching the server name.
-Use a read-only account.
+or MySQL (3306). Enter the server, port, database and username.
+Type your password and click **Connect**, or leave the password blank
+and click **Choose from Passwords…**. Each read opens a new connection
+and checks the server’s TLS certificate against its name. For a saved
+login, Passwords checks your permission again. Use a read-only account.
 PostgreSQL lists tables and views across user schemas. MySQL lists them
 in the selected database. Both accept a single read-only `SELECT` or
 `WITH` query with limited functions. **File ▸ Disconnect** releases
@@ -548,6 +552,11 @@ Choose **Hosts ▸ Add Host…** to add another computer. Select a remote
 host before choosing **Hosts ▸ Set Up This Host’s Account…**.
 **View ▸ Host Tools** opens the tools in this OTalk profile. The
 separate Rex client can stay closed.
+
+When a saved SSH host asks for your password, Rex checks the host key
+before offering **Choose from Passwords…**. You can still type your
+password. Enter key passphrases and answers to interactive prompts
+yourself.
 
 While one host waits for **Sign In**, you can switch to another
 host and keep working. Return to the sign-in window to answer.
@@ -1114,6 +1123,16 @@ picker marks each record operation you always allow. Choose
 **Revoke…** beside that heading to change one of those decisions.
 When another app uses an operation, choose the row that names that
 app. The other permissions stay as they were.
+
+When Remote Desktop, Databases or Rex asks Passwords for a login,
+**Allow Once** covers one connection. **Always Allow** lets the same
+app revision use that login for the same server and account while
+Passwords is unlocked.
+
+In the app’s **Review Access…** window, click **Review Saved Logins…**
+to see remembered permissions, including those for earlier revisions.
+Select one and choose **Revoke Access…**. Passwords keeps the login
+and asks again before the app can use it. Existing connections stay open.
 
 Activity asks separately about live monitoring and readings for a
 script. If you always allow screenshot previews, opening the app can

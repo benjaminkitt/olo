@@ -17,5 +17,6 @@
   "size-label.content.case.1": "Size",
   "spec.rdp.layout": "Choose View Only before connecting to block remote input. The Session menu also sets the bar position, size readout and sign-in tips.",
   "view-only.label": "View Only",
-  "viewer-mode.label": "Compact Viewer"
+  "viewer-mode.label": "Compact Viewer",
+  "spec.rdp.login": "Enter the computer and username, then type your password or choose a login from Passwords."
 }

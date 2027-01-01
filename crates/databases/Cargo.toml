@@ -11,6 +11,7 @@ chrono = "0.4"
 csv = "1"
 futures-util = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+olo-keychain.workspace = true
 olo-kit.workspace = true
 rusqlite = { version = "0.39", features = ["bundled", "hooks", "limits", "backup"] }
 serde.workspace = true

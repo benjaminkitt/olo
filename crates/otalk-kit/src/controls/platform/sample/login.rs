@@ -15,6 +15,7 @@ pub(super) struct Preview {
     tips: bool,
     tips_first: bool,
     view_only: bool,
+    saved: bool,
 }
 
 impl Preview {
@@ -25,7 +26,8 @@ impl Preview {
         let tips = intro.clone().any(|c| c == "RemoteGuidance");
         let tips_first = intro.next() == Some("RemoteGuidance");
         let view_only = model.children.iter().take(3).any(|c| visible(c) && c.kind == "RemoteScreen" && c.flag("view_only"));
-        Self { badge, tips, tips_first, view_only }
+        let saved = login.children.iter().take(8).any(|c| visible(c) && c.kind == "SavedLogin");
+        Self { badge, tips, tips_first, view_only, saved }
     }
 
     pub(super) fn paint(&self, g: &mut Painter, b: Rect, p: &Palette) {
@@ -35,7 +37,7 @@ impl Preview {
         }
         let width = w.min(Form::WIDTH);
         let column = slice(b, true, (w - width) / 2., width);
-        let form = Form::new(width, h, self.view_only);
+        let form = Form::new(width, h, self.view_only).with_saved_login(self.saved);
         let normal = || style::ui_font(FontWeight::NORMAL);
         let gap = form.gap;
         let password = form.password_fits(0.);
@@ -45,7 +47,7 @@ impl Preview {
         let intro = if badge { 48. + m::TIGHT + title + gap } else { 0. };
         let margin = if h < Form::SHORT { m::TIGHT } else { 0. };
         let fields = if password {
-            4. * m::CONTROL_HEIGHT + 3. * gap + margin
+            4. * m::CONTROL_HEIGHT + 3. * gap + margin + if form.stacked { m::CONTROL_HEIGHT + gap } else { 0. }
         } else if form.fields {
             2. * (m::CONTROL_HEIGHT + gap)
         } else {
@@ -106,10 +108,13 @@ impl Preview {
             describe(g, frame, role, olo_kit::words::label_name(tr(label)), None);
             y += m::CONTROL_HEIGHT + gap;
         }
-        if password {
-            let row = slice(column, false, y + margin, m::CONTROL_HEIGHT);
-            let frame = style::snap(g, slice(row, true, width - form.button_width, form.button_width));
-            let label = tr(form.connect);
+        if !password {
+            return;
+        }
+        let mut button = |label: &'static str, right: f32, top: f32, size: f32| {
+            let row = slice(column, false, top + margin, m::CONTROL_HEIGHT);
+            let frame = style::snap(g, slice(row, true, right - size, size));
+            let label = tr(label);
             // The example has no default action. A light button fades as a
             // whole, while a dark button paints its own disabled face.
             let fade = !p.is_dark();
@@ -119,6 +124,15 @@ impl Preview {
                 style::label(g, frame.center().x, frame.center().y, style::Align::Center, label, style::PLAIN_SIZE, normal(), ink);
             });
             describe(g, frame, "Button", label, None);
+        };
+        if let Some(size) = form.saved_width {
+            if form.stacked {
+                button(Form::SAVED, width, y, size);
+                y += m::CONTROL_HEIGHT + gap;
+            } else {
+                button(Form::SAVED, width - form.button_width - m::SPACING - 2., y, size);
+            }
         }
+        button(form.connect, width, y, form.button_width);
     }
 }

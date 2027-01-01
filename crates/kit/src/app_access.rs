@@ -237,6 +237,7 @@ type Notify = Arc<dyn Fn() + Send + Sync>;
 struct Observers {
     primary: Option<Notify>,
     others: Vec<Notify>,
+    controls: Vec<Weak<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Default)]
@@ -278,7 +279,7 @@ impl Store {
 
     fn notify(&self) {
         let observers = self.observers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for notify in observers.primary.into_iter().chain(observers.others) {
+        for notify in observers.primary.into_iter().chain(observers.others).chain(observers.controls.into_iter().filter_map(|notify| notify.upgrade())) {
             notify();
         }
     }
@@ -357,6 +358,78 @@ struct Validity {
 pub struct RememberedAccess {
     store: Option<Arc<Store>>,
     validity: Option<Arc<Validity>>,
+}
+
+/// Identity for a native control in one installation. Passwords makes
+/// the access decision separately, for each login and destination.
+#[derive(Clone)]
+pub struct InstalledApp {
+    access: RememberedAccess,
+    installation: [u8; 16],
+    app_id: Arc<str>,
+    app: Arc<str>,
+    epoch: u64,
+    live: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    observers: Arc<Mutex<Vec<Notify>>>,
+}
+
+impl InstalledApp {
+    /// The trusted launcher supplies the published name and revision.
+    pub fn new(access: RememberedAccess, app_id: &str, app: &str, epoch: u64) -> Option<Self> {
+        let choices = access.active()?.snapshot()?;
+        if choices.scope.app != app_id || !text(app) || epoch == u64::MAX {
+            return None;
+        }
+        Some(Self { access, installation: choices.scope.installation, app_id: app_id.into(), app: app.into(), epoch, live: None, observers: Default::default() })
+    }
+
+    /// Limit an existing identity to the lifetime of a native control.
+    /// Only a worker runs the second check, which can read the app receipt.
+    pub fn for_control(&self, epoch: u64, live: impl Fn() -> bool + Send + Sync + 'static, check: impl Fn() -> bool + Send + Sync + 'static) -> Option<Self> {
+        if epoch == u64::MAX || !self.current() {
+            return None;
+        }
+        let previous = self.live.clone();
+        let live = Arc::new(move || previous.as_ref().is_none_or(|f| f()) && live());
+        Some(Self { access: self.access.clone().while_current(check), live: Some(live), epoch, observers: Default::default(), ..self.clone() })
+    }
+
+    pub fn installation(&self) -> [u8; 16] {
+        self.installation
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+
+    /// A looper can reject a stale control without touching the disk.
+    pub fn current(&self) -> bool {
+        self.access.installation() == Some(self.installation) && self.live.as_ref().is_none_or(|f| f())
+    }
+
+    /// On the worker, check again before asking and before using a reply.
+    pub fn refresh(&self) -> bool {
+        self.current() && self.access.refresh() && self.current()
+    }
+
+    /// An installation change can cancel a pending request. The callback
+    /// must hold only weak references to the request.
+    pub fn add_observer(&self, notify: impl Fn() + Send + Sync + 'static) {
+        let Some(store) = self.access.active() else { return };
+        let callback: Notify = Arc::new(notify);
+        let mut observers = store.observers.lock().unwrap_or_else(|e| e.into_inner());
+        observers.controls.retain(|weak| weak.strong_count() > 0);
+        observers.controls.push(Arc::downgrade(&callback));
+        self.observers.lock().unwrap_or_else(|e| e.into_inner()).push(callback);
+    }
 }
 
 impl RememberedAccess {
@@ -651,6 +724,34 @@ mod tests {
 
     fn open(dir: &Path) -> RememberedAccess {
         RememberedAccess::open(dir, "art", "reports", "olo")
+    }
+
+    #[test]
+    fn a_native_login_stays_with_its_installed_app_and_live_control() {
+        let dir = crate::test_dir::new("app-login");
+        let access = open(dir.path());
+        assert!(super::InstalledApp::new(access.clone(), "another", "Reports", 3).is_none());
+        let owner = super::InstalledApp::new(access.clone(), "reports", "Reports", 3).unwrap();
+        let key = "model:databases";
+        access.remember(key, "Databases").unwrap();
+        let epoch = access.epoch(key);
+        let seen = access.clone();
+        let child = owner.for_control(7, move || seen.epoch(key) == epoch, || true).unwrap();
+        assert!(child.current() && child.refresh());
+        assert_eq!(child.installation(), owner.installation());
+        assert_eq!(child.epoch(), 7);
+        let (changed, heard) = mpsc::channel();
+        child.add_observer(move || changed.send(()).unwrap());
+        access.revoke(key).unwrap();
+        heard.try_recv().unwrap();
+        assert!(!child.current() && !child.refresh());
+        drop(child);
+        assert_eq!(heard.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        assert!(owner.refresh());
+        RememberedAccess::clear(dir.path()).unwrap();
+        let replacement = open(dir.path());
+        assert_ne!(replacement.installation(), Some(owner.installation()));
+        assert!(!owner.current() && !owner.refresh());
     }
 
     #[test]

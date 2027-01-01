@@ -55709,6 +55709,9 @@ NetworkManager n’a pas pu lire les réglages de cette connexion.
 These settings changed elsewhere. Choose Revert to load them.
 Ces réglages ont été modifiés ailleurs. Choisissez « Rétablir l’état » pour charger les nouveaux réglages.
 
+Olo can’t save this change without losing an IPv4 address label.
+Olo ne peut pas enregistrer cette modification sans perdre le libellé d’une adresse IPv4.
+
 Olo can’t change the address or router without losing other saved addresses.
 Olo ne peut pas modifier l’adresse IP ou le routeur sans perdre d’autres adresses enregistrées.
 
@@ -55768,3 +55771,51 @@ Le capteur n’a plus de place pour d’autres empreintes.
 
 The fingerprint sensor was disconnected.
 Le lecteur d’empreintes a été déconnecté.
+
+Choose from Passwords…
+Choisir dans Passwords…
+
+Passwords couldn’t provide this login.
+Passwords n’a pas pu fournir ces identifiants.
+
+Choose a Login
+Choisir des identifiants
+
+Choose a saved login for “{}” ({}).
+Choisissez des identifiants enregistrés pour « {} » ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Autoriser « {} » ({}) à se connecter avec « {} » du coffre « {} » ?
+
+Enter a server, port, database and username.
+Saisissez le serveur, le port, la base de données et le nom d’utilisateur.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Bases de données ouvre des connexions en lecture seule avec un certificat TLS de confiance. Saisissez un mot de passe ou choisissez des identifiants enregistrés. Passwords vérifie l’autorisation à chaque connexion.
+
+Saved logins
+Identifiants enregistrés
+
+Review Saved Logins…
+Vérifier les identifiants enregistrés…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords n’a pas pu afficher les autorisations de connexion de cette application.
+
+Passwords couldn’t revoke this permission.
+Passwords n’a pas pu révoquer cette autorisation.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords demandera de nouveau votre accord avant que cette application utilise les identifiants. Les identifiants resteront dans Passwords.
+
+This app has no saved login permissions.
+Cette application n’a aucune autorisation d’utiliser des identifiants enregistrés.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords contient plusieurs mots de passe pour cette archive. Saisissez celui que vous souhaitez utiliser.
+
+Swipe your finger across the sensor.
+Faites glisser votre doigt sur le capteur.
+
+Swipe the same finger again.
+Faites à nouveau glisser le même doigt.

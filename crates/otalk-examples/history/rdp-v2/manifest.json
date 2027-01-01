@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "rdp",
+  "publisher": "olo",
+  "version": 2,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Remote Desktop (otalk)",
+  "icon": "remote-desktop",
+  "operations": [],
+  "access": []
+}

@@ -10,14 +10,56 @@ use std::net::{IpAddr, SocketAddr};
 use tokio::sync::{mpsc, oneshot};
 use zeroize::Zeroizing;
 
-pub struct Options {
+/// The computer and account from the native form and the certificate
+/// from the approved TLS connection. Empty domain means a plain username.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LoginTarget {
+    pub hostname: String,
+    pub port: u16,
+    pub domain: String,
+    pub user: String,
+    pub certificate: [u8; 32],
+}
+
+/// A single use of a login for this target. Keep the secret sealed until
+/// the last connection and permission checks, including after reconnect.
+pub struct SavedLogin {
+    target: LoginTarget,
+    take: Box<dyn FnOnce() -> Result<Zeroizing<String>, &'static str> + Send>,
+}
+
+impl SavedLogin {
+    pub fn new(target: LoginTarget, take: impl FnOnce() -> Result<Zeroizing<String>, &'static str> + Send + 'static) -> Self {
+        Self { target, take: Box::new(take) }
+    }
+}
+
+type Selection = std::pin::Pin<Box<dyn Future<Output = Result<Option<SavedLogin>, &'static str>> + Send>>;
+
+enum SignIn {
+    Typed(Zeroizing<String>),
+    Choose(Box<dyn FnOnce(LoginTarget) -> Selection + Send>),
+}
+
+struct Computer {
     host: String,
     port: u16,
-    username: String,
-    password: Zeroizing<String>,
     width: u16,
     height: u16,
+}
+
+pub struct Options {
+    computer: Computer,
+    username: String,
+    sign_in: SignIn,
     authorization: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+}
+
+fn check_password(password: &str) -> Result<(), &'static str> {
+    if password.is_empty() || password.len() > 4096 || password.contains('\0') {
+        return Err("Enter the Remote Desktop password.");
+    }
+    Ok(())
 }
 
 fn endpoint(address: &str) -> Result<(String, u16), String> {
@@ -63,20 +105,32 @@ impl Options {
     /// Accept a host name or IP address, optionally followed by a port.
     /// Use brackets around IPv6 addresses with a port.
     pub fn new(address: &str, username: &str, password: String, width: u16, height: u16) -> Result<Self, String> {
-        let password = Zeroizing::new(password);
+        Self::prepare(address, username, SignIn::Typed(Zeroizing::new(password)), width, height)
+    }
+
+    /// Ask the native sign-in provider once, after certificate approval.
+    /// Returning None cancels the connection without a sign-in attempt.
+    pub fn with_saved_login<F>(address: &str, username: &str, width: u16, height: u16, choose: impl FnOnce(LoginTarget) -> F + Send + 'static) -> Result<Self, String>
+    where
+        F: Future<Output = Result<Option<SavedLogin>, &'static str>> + Send + 'static,
+    {
+        Self::prepare(address, username, SignIn::Choose(Box::new(move |target| Box::pin(choose(target)))), width, height)
+    }
+
+    fn prepare(address: &str, username: &str, sign_in: SignIn, width: u16, height: u16) -> Result<Self, String> {
         let address = address.trim();
         let username = username.trim();
         let (host, port) = endpoint(address)?;
         if username.is_empty() || username.len() > 512 || username.chars().any(char::is_control) || username.split('\\').any(str::is_empty) || username.matches('\\').count() > 1 {
             return Err("Enter a user name or a domain and user name separated by a backslash.".into());
         }
-        if password.is_empty() || password.len() > 4096 || password.contains('\0') {
-            return Err("Enter the Remote Desktop password.".into());
+        if let SignIn::Typed(password) = &sign_in {
+            check_password(password)?;
         }
         if !(200..=8192).contains(&width) || !(200..=8192).contains(&height) || u32::from(width) * u32::from(height) > 16_777_216 {
             return Err("Choose a supported desktop size.".into());
         }
-        Ok(Self { host, port, username: username.to_owned(), password, width, height, authorization: None })
+        Ok(Self { computer: Computer { host, port, width, height }, username: username.to_owned(), sign_in, authorization: None })
     }
 
     /// Recheck a revocable decision on the connection worker after any
@@ -140,11 +194,12 @@ impl Client {
                 let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
                 let result = runtime.map_err(|e| e.to_string()).and_then(|runtime| {
                     let result = runtime.block_on(async {
-                        let (stream, connection) = tokio::select! {
+                        let connected = tokio::select! {
                             biased;
                             _ = &mut cancelled => return Ok(()),
                             result = connect::connect(options, &mut emit) => result?,
                         };
+                        let Some((stream, connection)) = connected else { return Ok(()) };
                         let session = session::run(stream, connection, receiver, &mut emit);
                         tokio::pin!(session);
                         // Closing the input channel asks the server to disconnect.

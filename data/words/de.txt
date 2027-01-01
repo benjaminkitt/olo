@@ -6985,7 +6985,7 @@ Enrolling didn’t finish.
 Das Erfassen wurde nicht abgeschlossen.
 
 Enrolling your {}
-Ihr {} wird erfasst
+{} wird erfasst
 
 Enter Full Screen
 Vollbild
@@ -55709,6 +55709,9 @@ NetworkManager konnte die Einstellungen dieser Verbindung nicht lesen.
 These settings changed elsewhere. Choose Revert to load them.
 Diese Einstellungen wurden an anderer Stelle geändert. Wählen Sie „Verwerfen“, um die neuen Einstellungen zu laden.
 
+Olo can’t save this change without losing an IPv4 address label.
+Olo kann diese Änderung nicht speichern, ohne dass die Bezeichnung einer IPv4-Adresse verloren geht.
+
 Olo can’t change the address or router without losing other saved addresses.
 Olo kann die IP-Adresse oder den Router nicht ändern, ohne andere gespeicherte Adressen zu verlieren.
 
@@ -55768,3 +55771,51 @@ Der Sensor kann keine weiteren Fingerabdrücke speichern.
 
 The fingerprint sensor was disconnected.
 Die Verbindung zum Fingerabdrucksensor wurde getrennt.
+
+Choose from Passwords…
+Aus Passwords wählen …
+
+Passwords couldn’t provide this login.
+Passwords konnte diese Zugangsdaten nicht bereitstellen.
+
+Choose a Login
+Zugangsdaten auswählen
+
+Choose a saved login for “{}” ({}).
+Wählen Sie gespeicherte Zugangsdaten für „{}“ ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Darf sich „{}“ ({}) mit „{}“ aus „{}“ anmelden?
+
+Enter a server, port, database and username.
+Geben Sie Server, Port, Datenbank und Benutzernamen ein.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Datenbanken stellt mit einem vertrauenswürdigen TLS-Zertifikat schreibgeschützte Verbindungen her. Geben Sie ein Passwort ein oder wählen Sie gespeicherte Zugangsdaten. Passwords prüft den Zugriff bei jeder Verbindung.
+
+Saved logins
+Gespeicherte Zugangsdaten
+
+Review Saved Logins…
+Gespeicherte Zugangsdaten prüfen …
+
+Passwords couldn’t list this app’s login permissions.
+Passwords konnte die Anmeldeberechtigungen dieser App nicht auflisten.
+
+Passwords couldn’t revoke this permission.
+Passwords konnte diese Berechtigung nicht widerrufen.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords fragt erneut, bevor diese App die Zugangsdaten verwendet. Die Zugangsdaten bleiben in Passwords.
+
+This app has no saved login permissions.
+Diese App hat keine Berechtigung, gespeicherte Zugangsdaten zu verwenden.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+In Passwords sind mehrere Passwörter für dieses Archiv gespeichert. Geben Sie das gewünschte Passwort ein.
+
+Swipe your finger across the sensor.
+Ziehen Sie den Finger über den Sensor.
+
+Swipe the same finger again.
+Ziehen Sie denselben Finger erneut über den Sensor.

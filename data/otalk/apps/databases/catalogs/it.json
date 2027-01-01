@@ -33,5 +33,6 @@
   "view-mode.options.0": "Dati",
   "view-mode.options.1": "Schema",
   "view-mode.options.2": "Query",
-  "spec.databases.review": "Se il testo incollato è troppo lungo, il campo conserva il valore e la cronologia delle modifiche. Controlla le modifiche prima di confermarle. “Annulla” rimuove l’ultima operazione. “Annulla transazione” le scarta tutte."
+  "spec.databases.review": "Se il testo incollato è troppo lungo, il campo conserva il valore e la cronologia delle modifiche. Controlla le modifiche prima di confermarle. “Annulla” rimuove l’ultima operazione. “Annulla transazione” le scarta tutte.",
+  "spec.databases.login": "Per PostgreSQL o MySQL, digita la password o scegli le credenziali da Passwords."
 }

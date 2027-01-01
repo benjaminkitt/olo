@@ -14,6 +14,7 @@ pub(super) enum SignIn {
     Computer,
     Account,
     Password,
+    SavedLogin,
     Issue,
     Connect,
 }
@@ -46,6 +47,10 @@ impl Default for Layout {
 }
 
 impl Layout {
+    pub fn offers_login(&self) -> bool {
+        self.login.contains(&SignIn::SavedLogin)
+    }
+
     fn read(tree: &Part) -> Option<Self> {
         let visible = |p: &Part| !p.flag("hidden") && !p.flag("away") && !p.flag("disabled");
         if tree.kind != "DisplayModel" || !visible(tree) || tree.children.len() != 3 || !tree.children.iter().all(visible) {
@@ -59,7 +64,7 @@ impl Layout {
         let screen = &tree.children[display];
         if !screen.children.is_empty()
             || screen.props.get("view_only").is_some_and(|v| !v.is_boolean())
-            || !(5..=7).contains(&login.len())
+            || !(5..=8).contains(&login.len())
             || !(2..=4).contains(&bar.len())
             || !login.iter().chain(bar).all(|p| visible(p) && p.children.is_empty())
         {
@@ -74,6 +79,7 @@ impl Layout {
                     "ComputerField" => SignIn::Computer,
                     "AccountField" => SignIn::Account,
                     "RemotePassword" => SignIn::Password,
+                    "SavedLogin" if p.props.iter().all(|(key, value)| key == "id" && value.is_string()) => SignIn::SavedLogin,
                     "ConnectionIssue" => SignIn::Issue,
                     "ConnectButton" => SignIn::Connect,
                     _ => return None,
@@ -92,9 +98,13 @@ impl Layout {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let (intro, fields) = login.split_at(login.len() - 5);
+        let (intro, fields) = login.split_at(login.iter().position(|field| *field == SignIn::Computer)?);
         if !matches!(intro, [] | [SignIn::Badge] | [SignIn::Guidance] | [SignIn::Badge, SignIn::Guidance] | [SignIn::Guidance, SignIn::Badge])
-            || fields != [SignIn::Computer, SignIn::Account, SignIn::Password, SignIn::Issue, SignIn::Connect]
+            || !matches!(
+                fields,
+                [SignIn::Computer, SignIn::Account, SignIn::Password, SignIn::Issue, SignIn::Connect]
+                    | [SignIn::Computer, SignIn::Account, SignIn::Password, SignIn::SavedLogin, SignIn::Issue, SignIn::Connect]
+            )
             || bar.first() != Some(&Session::Computer)
             || bar.last() != Some(&Session::Disconnect)
             || !matches!(&bar[1..bar.len() - 1], [] | [Session::Dimensions] | [Session::Attention] | [Session::Dimensions, Session::Attention] | [Session::Attention, Session::Dimensions])
@@ -129,7 +139,12 @@ impl RemoteDisplay {
             self.disconnect(None, cx);
             return;
         };
+        if self.using_login && !layout.offers_login() && !matches!(self.state, State::Desktop(..)) {
+            self.disconnect(None, cx);
+            return;
+        }
         if matches!(self.state, State::Form(_)) {
+            self.attempt += 1;
             // A script can change the arrangement. An interactive login
             // requires a new password if the user entered one to watch.
             if self.view_only && !layout.view_only {

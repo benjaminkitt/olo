@@ -130,6 +130,8 @@ pub enum Job {
         remember: bool,
     },
     AppSsh(crate::app_ssh::Work),
+    AppLogin(crate::app_login::Work),
+    TakeBackLogin([u8; 16]),
     /// Answer another app (Chrome's extension): `candidates` are the logins
     /// saved for its page (for a passkey to sign with: the one chosen);
     /// `vault` is where a new one goes.
@@ -359,6 +361,8 @@ pub enum Reply {
     },
     /// The programs allowed items for good, as kept now.
     Allowed(Vec<crate::vault::Allowed>),
+    AppLogins(Vec<olo_keychain::app_login::Grant>),
+    ChooseLogin(Box<crate::app_login::Offer>),
     /// The SSH agent signed using a legacy/weak key (e.g. RSA 2048-bit);
     /// signing succeeded, notify the user non-blockingly.
     WeakSshKeyUsed {
@@ -578,6 +582,7 @@ fn saved_for(v: &Vault, item: Item, created: bool) -> Reply {
 fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &impl Fn(Box<Incoming>, Response)) {
     match job {
         Job::AppSsh(work) => work.decline(),
+        Job::AppLogin(work) => work.decline(),
         Job::Create { params, editor, .. } => reply(not_saved(editor.map(|(n, _)| n), &params.title, e)),
         Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
         Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
@@ -600,6 +605,7 @@ fn load(v: &Vault, reply: &impl Fn(Reply), draft: Option<crate::edit::Editor>) {
     }
     reply(Reply::Index(index(v)));
     reply(Reply::Allowed(v.data.allowed.clone()));
+    reply(Reply::AppLogins(v.app_login_grants()));
     if let Some(editor) = draft {
         reply(Reply::Draft(Box::new(editor)));
     }
@@ -773,10 +779,15 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             continue;
         }
         let fresh = || current.load(Ordering::Acquire) == gen_of_job;
-        if gen_of_job < generation || matches!(&job, Job::AppSsh(work) if !fresh() || vault.is_none() || !work.live()) {
+        if gen_of_job < generation
+            || matches!(&job, Job::AppSsh(work) if !fresh() || vault.is_none() || !work.live())
+            || matches!(&job, Job::AppLogin(work) if !fresh() || vault.is_none() || !work.live())
+        {
             // The approval's socket worker may still be watching for a disconnect.
-            if let Job::AppSsh(work) = job {
-                work.decline();
+            match job {
+                Job::AppSsh(work) => work.decline(),
+                Job::AppLogin(work) => work.decline(),
+                _ => {}
             }
             continue;
         }
@@ -789,14 +800,27 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             {
                 continue;
             }
-            Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::Approve { .. } if !fresh() => continue,
+            Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::TakeBackLogin(_) | Job::Approve { .. } if !fresh() => continue,
             _ => {}
         }
         // Only the latest selection's item is worth fetching.
         if matches!(job, Job::Get { .. }) && queue.iter().any(|(_, j)| matches!(j, Job::Get { .. })) {
             continue;
         }
-        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::AppSsh(_) | Job::Sync { .. } | Job::Decline);
+        copies_due = !matches!(
+            job,
+            Job::Get { .. }
+                | Job::GetMany(_)
+                | Job::AnnounceUnlock
+                | Job::DraftTaken
+                | Job::Close { .. }
+                | Job::Cli { .. }
+                | Job::AppSsh(_)
+                | Job::AppLogin(_)
+                | Job::TakeBackLogin(_)
+                | Job::Sync { .. }
+                | Job::Decline
+        );
         // What's shared with an agent screen is read only.
         if vault.as_ref().is_some_and(Vault::is_shared)
             && matches!(
@@ -819,6 +843,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     | Job::DeleteVault { .. }
                     | Job::Allow { .. }
                     | Job::TakeBack { .. }
+                    | Job::TakeBackLogin(_)
             )
         {
             proxy.send(FromStore { generation: gen_of_job, reply: Reply::Error(olo_kit::words::tr("Shared with this screen: change it in your own Passwords.").into()) });
@@ -1343,6 +1368,11 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 }
             }
             Job::AppSsh(work) => work.run(v, fresh, &reply),
+            Job::AppLogin(work) => work.run(v, fresh, &reply),
+            Job::TakeBackLogin(id) => match v.take_back_app_login(None, id) {
+                Ok(_) => reply(Reply::AppLogins(v.app_login_grants())),
+                Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t take the approval back: {}", describe(&e)))),
+            },
             Job::ApproveVault { incoming, remember } => {
                 let response = match &incoming.request {
                     Request::Vault { query } if incoming.vault_peer() => v.rex_reply(query, Some(remember)),
@@ -1391,6 +1421,10 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 };
                 answer(incoming, response);
             }
+        }
+        // A single edit needn't reload the whole list of items.
+        if v.app_logins_changed() {
+            reply(Reply::AppLogins(v.app_login_grants()));
         }
     }
 }
@@ -1852,8 +1886,8 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
         }
         // (Its own jobs: `OtpRead`, `OtpSave`.)
         Request::OtpScan { .. } => Response::Error { message: "unexpected".into() },
-        // The app's SSH requests must have a live app_ssh::Work.
-        Request::AppSsh { .. } => Response::Declined,
+        // App requests need a live, verified connection.
+        Request::AppSsh { .. } | Request::AppLogin { .. } => Response::Declined,
         Request::Vault { query } => c.rex_reply(query, None),
         // What's shared with agent screens (the app checked who asks).
         Request::Shares => shares(c),

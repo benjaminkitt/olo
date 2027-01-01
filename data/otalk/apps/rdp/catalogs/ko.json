@@ -17,5 +17,6 @@
   "size-label.content.case.1": "크기",
   "spec.rdp.layout": "연결하기 전에 ‘보기 전용’을 선택하면 원격 컴퓨터로 입력이 전달되지 않습니다. ‘세션’ 메뉴에서 표시줄 위치를 정하고 데스크톱 크기와 로그인 도움말을 표시할지도 선택할 수 있습니다.",
   "view-only.label": "보기 전용",
-  "viewer-mode.label": "간결한 보기"
+  "viewer-mode.label": "간결한 보기",
+  "spec.rdp.login": "컴퓨터와 사용자 이름을 입력한 다음 비밀번호를 입력하거나 Passwords에서 로그인 정보를 선택하세요."
 }

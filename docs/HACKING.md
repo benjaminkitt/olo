@@ -1700,6 +1700,10 @@ development. The lead selects the affected packages and test filters.
 A change to one app usually needs that app and a headless session.
 A kit change may need checks in several apps.
 
+Sound Recorder builds Whisper from source. Install CMake in the build
+environment or set `CMAKE` to its executable before running Jato.
+Tracker and OTalk Kit both include Sound Recorder.
+
 ```sh
 jato dev check -p PKG --all-targets
 jato dev build -p PKG
@@ -2099,6 +2103,11 @@ agent trees for protected dialogs and the public window draft.
 On logout check all edited models, including those behind another
 pane. Cancel clears the close decisions already made in this attempt.
 
+Keep the server chooser with its database model when moving an
+editor between panes. If a tab hides while Passwords is opening,
+stop its pending saved-login job even if the socket has yet to
+arrive. Discard any queued result for the old tab.
+
 An installed OTalk app can gain its first editor in a live update.
 The host registers `olo_kit::upgrade_requires_state_while` before
 opening windows and checks for a native workspace or document models
@@ -2140,6 +2149,64 @@ Keep record decisions in `otalk_store`. They include the operation,
 fields, caller and layer. Changing a mapping, choosing a destination,
 overwriting a file and publishing a draft still require their own
 decisions. A service grant cannot resolve any of them.
+
+### Offer a saved login in a native form
+
+Use [`SavedLogin()`](../crates/otalk-lang/src/guide/models.md#let-someone-choose-a-saved-login)
+where the person can already type a password. In `DisplayLogin`, put it
+between `RemotePassword()` and `ConnectionIssue()`. In each database
+model that needs it, put it inside `DatabaseStart(server: true)`.
+The control accepts only an optional `id`. Test the layout with
+`expect screen.count("saved-login") == 1` when that is the ID.
+A preview can show the control without opening Passwords.
+
+The person enters the account and destination in the native form.
+**Choose from Passwords…** asks Olo Passwords for Login items with
+that exact username. Passwords handles selection and consent. The script receives
+the RDP connection phase or the database view. Keep passwords and
+login choices out of script fields, events, agent replies, logs,
+drafts and upgrade snapshots.
+
+The [launcher](../apps/otalk/src/desktop/ssh.rs) checks the installation.
+The [native host](../crates/otalk-kit/src/model_access.rs) ties a
+control to its window, model and revision. On the connection worker,
+call [`app_login::use_once`](../crates/keychain/src/app_login.rs).
+Passwords accepts `Request::AppLogin` only from a verified local OTalk
+process. The caller supplies the installation, app ID and name,
+permission epoch, hostname, port and user. Each service adds its
+own details.
+
+| Service | What the worker checks |
+| --- | --- |
+| Remote Desktop | Review the certificate first. Bind the domain and certificate digest to the login. Reconnecting during review requires the same certificate. Keep certificate trust and the choice of view or control separate from login consent. |
+| Databases | Bind the engine and database name. Each PostgreSQL or MySQL read opens a read-only connection with certificate and hostname checks. For saved logins, ask Passwords again for each query, page or return to a source. SQLite opens locally. |
+| Rex | For a saved SSH host, use the host ID and the key verified in the current handshake. Only the destination's SSH password method can ask for a login. Never infer the method from the prompt text. |
+
+Keep the cancellation socket until the worker consumes the answer.
+Stop a pending request when its control closes or its target changes.
+Check the installation and live target again, compare the returned
+scope, then call `Credential::into_password` once. A lock, item edit
+or revocation can invalidate a selection before use. Cancel returns
+quietly. Report a refusal on the original form or workspace only.
+Private windows, previews, Agent Screens and a Rex tool opened by
+another app cannot use this route.
+
+**Allow Once** covers one connection. **Always Allow** lets Passwords
+answer a later `Query::Use` while unlocked for the same login,
+installation, app revision, server identity and account. Check the
+provider permission again after revocation. Keep login grants in
+Passwords. The app's `RememberedAccess` store cannot grant a login.
+
+In the running app, choose **Source ▸ Review Access…**. You can also
+right-click its title tab and choose **Change App ▸ Review Access…**.
+**Review Saved Logins…** sends `Query::Review` for this installation,
+including earlier revisions.
+**Revoke Access…** sends `Query::Revoke` for the selected grant.
+In Passwords, open **File ▸ Apps Allowed…** and choose **Take Back**
+to remove the same grant. The login stays in Passwords. Revocation
+cannot undo a completed sign-in. SSH forwarding, vault links and
+[archive passwords](../apps/tracker/src/archives.rs) use separate
+requests.
 
 ### Forward the SSH agent from an OTalk app
 
@@ -2223,6 +2290,12 @@ version. Upgrades can skip releases. Recognition uses the published
 package retained by the registry. Neither the package name nor a
 matching layer ID is enough. A shipped layer's captions can use the
 matching package catalog only while its entire source still matches.
+
+Remote Desktop 3 and Databases 4 added `SavedLogin`. The
+`native_bases` tests in `otalk-examples` upgrade directly from each
+earlier published base, including `rdp-v2` and `databases-v3`, then
+roll back. The new form adds one choice beside typed sign-in. The
+update grants no access to a login.
 
 `Registry::installed_base` checks the active revision and installation
 generation before loading the publisher's exact bytes. Use these bytes
@@ -13892,8 +13965,15 @@ lint at a time).
     again before acting. A current address conflict counts even when
     NetworkManager still lists the lease and reports no failure. Doctor
     and the route worker check the same evidence. A conflict blocks
-    both automatic and manual route repair. For a missing route,
-    the worker passes the applied settings and version to
+    both automatic and manual route repair. Check for a physical
+    Ethernet adapter and ordinary routing on each active physical
+    link. A bridge, VLAN, active VPN or unknown topology can make a
+    missing route intentional. An externally managed TUN device can
+    coexist with the wired connection if its address range is separate
+    and neither IPv4 nor IPv6 has a gateway or routes on that device.
+
+    To recover a missing route, the worker passes the applied settings
+    and version to
     [NetworkManager’s Reapply](https://networkmanager.pages.freedesktop.org/NetworkManager/NetworkManager/gdbus-org.freedesktop.NetworkManager.Device.html)
     with `preserve-external-ip` on NetworkManager 1.42 or later. It
     leaves profile edits, Wi-Fi, external interfaces and deliberately
@@ -28997,7 +29077,10 @@ under `/usr/local/libexec` and a udev rule for device creation and
 renaming. The controls belong to the interface and stay in place when
 NetworkManager reconnects it. A device event must match the rule and
 the hardware. A different dock can reuse the interface name without
-inheriting the rule.
+inheriting the rule. A second repair for a new dock can share the
+same Wi-Fi adapter. Each repair records only the settings it changes.
+Undoing the first can restore the previous Wi-Fi settings while
+leaving the second dock's settings in place.
 
 Fixed lists the affected interfaces and the time. Undo checks the saved
 repair, the installed files, the current devices and any later settings.
@@ -37337,19 +37420,26 @@ deferred so the Tracker can update the window back):
   To edit a name, Tracker puts a `TextField` over the label
   (`items.rs`, `Rename`). Return or a click elsewhere accepts the
   name. Escape cancels. Tracker runs the rename on a worker because
-  even a local path can be on a slow mount. If the file system
-  refuses a rename that protects the destination, Tracker explains
-  why it stopped. Save As and the folder picker use the same
-  explanation for a new folder. Never retry with a plain rename
-  after checking a free name. Another program could take the name
-  in between. After a failure, Tracker restores the typed name only
-  if the same file and edit are still selected. Each attempt has its
-  own ID so that two requests for the same name cannot take each
-  other's replies. An earlier alert must never submit a half-typed
-  name. Press Return to retry the rejected name. Clicking elsewhere
-  submits only a changed name. Tracker shows failed renames one at
-  a time and waits for the last warning to close before reopening
-  the field for the current edit.
+  even a local path can be on a slow mount. Try `RENAME_NOREPLACE`
+  first. If the drive lacks that operation, Tracker on your desktop
+  can ask before renaming an item in the same folder. **Rename Anyway**
+  accepts the risk that another writer could take the name between
+  the last check and the rename. Only a click on that button approves
+  this attempt. Cancel, Return and closing the warning leave the
+  name alone. Save As, the folder picker, hosted folders and Agent
+  Screens stop if the drive cannot protect the destination.
+
+  Hold the folder and source open while the warning is up. Check both
+  again and refuse an occupied destination, including a broken link.
+  If the file or its launcher has changed, abandon the edit. A label
+  edit must never become a filename change. After a failure, Tracker
+  restores the typed name only if the same item and edit are still
+  selected. Each attempt has its own ID so two requests for the same
+  name cannot take each other's replies. An earlier alert must never
+  submit a half-typed name. Press Return to retry the rejected name.
+  Clicking elsewhere submits only a changed name. Tracker shows failed
+  renames one at a time and waits for the last warning to close
+  before reopening the field for the current edit.
   The editor displays line breaks as spaces. Measure that single
   line for layout. Compare an unchanged field with its original
   name before trimming, so leaving the field can’t rename a file
@@ -37359,6 +37449,12 @@ deferred so the Tracker can update the window back):
   the listing again. Only the same entry on the same host can get
   the edit back. An unknown outcome requires a refresh. Never send
   a second rename on the strength of a timeout.
+
+  Undo Rename and Redo Rename check the current item, folder and host.
+  Leave a known replacement alone. When an edit or an older host makes
+  the match uncertain, ask each time. If the host can also replace a
+  file at the destination, explain both risks in the same warning.
+  Recheck the file and the history entry before using the answer.
   When Undo returns a file to a Rex folder, send the selection
   with the request to refresh that folder. A cached row can still
   refer to the item that blocked a previous attempt. Check the
@@ -37877,26 +37973,34 @@ everything selected is an archive (by its kind: nothing is read on the
 UI thread to decide). They're jobs like Copy's: on a worker, in Tracker
 Status with its bar (bytes) and Stop, what they made selected after,
 and Edit ▸ Undo puts it in the Trash (`undo::Change::Made`); a long one
-says it's done in a notification. Compress names its archive "photos.zip"
-for one item and "Archive.zip" for several; Compress As… (a dialog:
-Name, Format, Protect it with a password, which only Zip and 7-Zip
-take) names it and chooses. An archive wanting a password brings up a
-dialog asking for it (the job's `Outcome::needs_password`; "That
-password isn't right. Try again:" when it was wrong), and the job runs
-again with it (`ToHub::ArchiveJob`). Passwords is offered there: Use
-Saved Password reads the one Passwords keeps for that archive (a
-Password item titled "Archive: NAME", `archives::saved_password`,
-`Request::Secrets`: asked only when pressed, as it may bring Passwords
-up to be unlocked), and Keep It in Passwords keeps the one typed
-(`Request::KeepSecret`) once the job has worked (the hub's
-`keep_password`, by job: never a wrong one); Compress As… keeps a new
-archive's password, on by default (an archive's password is easy to
-lose). The archive's own window offers both too. Tested with a
-stand-in for Passwords on a socket of the test's own
-(`OLO_KEYCHAIN_SOCKET`; `archives::tests`), and in a test session: a
-zip made with a password kept, then extracted with Use Saved Password. Commands, for agents and the
-palette: `compress:zip`, `compress:tar.gz` (any `Format`'s ending),
-`compress-as`, `extract-here`, `extract-to`.
+says it's done in a notification. Compress uses the selected
+item's name for one item and "Archive" for several. **Compress As…**
+lets you choose the name and format. Tracker can protect new Zip and
+7-Zip archives with a password.
+
+When extraction needs a password, `Outcome::needs_password` tells
+Tracker whether a previous attempt failed. The dialog resubmits the
+job through `ToHub::ArchiveJob`.
+
+**Use Saved Password** looks up a Password item titled `Archive: NAME`
+through `Request::Secrets`. The name includes the file extension.
+In **Compress As…**, enable it for a protected archive with an
+empty password field. If matching items disagree, ask the person to
+type the password. Editing the name, password,
+format or protection setting clears the choice. `Targets::SavedArchive`
+requires the exact destination. An occupied name stops the job
+instead of creating a numbered copy with that password.
+
+**Keep it in Passwords** uses `Request::KeepSecret` only after a typed
+password works. It starts checked for a new protected archive and
+turns off while a saved password is selected. Opening an existing
+archive also offers both choices. These requests use the archive's
+filename and never create an OTalk login grant.
+
+Test with the private Passwords socket in `archives::tests`. Also run
+`a_saved_archive_password_never_follows_a_numbered_name`. The palette
+and agent commands are `compress:zip`, `compress:tar.gz` (or any
+format's ending), `compress-as`, `extract-here` and `extract-to`.
 
 **Looked into as a folder** (archive_win.rs): opening an archive Olo
 reads (`fs::open`; an .rpm or .deb opens as it always has) shows a

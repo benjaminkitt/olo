@@ -33,5 +33,6 @@
   "view-mode.options.0": "Browse",
   "view-mode.options.1": "Schema",
   "view-mode.options.2": "Query",
-  "spec.databases.review": "If pasted text is too long, the value and edit history stay intact. Review changes before committing. Undo removes one operation. Roll Back discards the batch."
+  "spec.databases.review": "If pasted text is too long, the value and edit history stay intact. Review changes before committing. Undo removes one operation. Roll Back discards the batch.",
+  "spec.databases.login": "For PostgreSQL or MySQL, type your password or choose a login from Passwords."
 }

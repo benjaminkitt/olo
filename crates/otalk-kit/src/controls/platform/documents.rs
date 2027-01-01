@@ -52,13 +52,20 @@ macro_rules! workspaces {
             }
 
             pub(super) fn mount(host: Foundation, binding: Binding, saved: Option<&Value>, cx: &mut Cx<Window>) -> Self {
-                match host {
+                let request = binding.clone();
+                let workspace = match host {
                     $(Foundation::$kind => Self::$kind(attach(
                         Control::$kind.name(), binding, saved, cx,
                         $app::Workspace::new, $app::Workspace::restore,
                     )),)+
                     _ => unreachable!(),
+                };
+                if let Self::DatabaseBrowser(pane) = &workspace {
+                    pane.update(cx, |db, _| db.set_app_login(move |cx| {
+                        cx.update_main_view(|window: &mut Window, _| window.database_login(&request)).flatten()
+                    }));
                 }
+                workspace
             }
         }
     };
@@ -234,7 +241,8 @@ fn bounded(kind: &str, state: &Value) -> bool {
     visit(state, &mut bytes, 32).is_some()
 }
 
-pub(super) enum Binding {
+#[derive(Clone)]
+pub(crate) enum Binding {
     Tab(std::sync::Weak<()>),
     Model(String, std::rc::Weak<std::cell::RefCell<Option<Arc<()>>>>),
 }

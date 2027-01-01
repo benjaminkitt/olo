@@ -75,7 +75,8 @@ fn latest(id: &str) -> u32 {
     match id {
         "rex" => 5,
         "calculator" | "activity" | "tracker" | "diskusage" | "screenshot" => 3,
-        "compare" | "databases" | "draw" | "fontbook" | "paint" | "recorder" | "tables" => 3,
+        "databases" => 4,
+        "rdp" | "compare" | "draw" | "fontbook" | "paint" | "recorder" | "tables" => 3,
         _ => 2,
     }
 }
@@ -110,6 +111,18 @@ fn archived_workspaces_can_upgrade_and_rollback_without_trusting_a_modified_sour
                 let installed = registry.edit(id)?;
                 assert!(matches_demo_base(id, &installed.base)?);
                 let program = std::sync::Arc::new(installed.effective()?.compile(&[])?);
+                if matches!(id, "rdp" | "databases") {
+                    let mut app = otalk_runtime::Runtime::new(program.clone())?;
+                    app.open()?;
+                    let view = app.render(920., 648.)?;
+                    let mut choices = view.walk().filter(|n| n.kind == "SavedLogin");
+                    if op == "update" {
+                        let choice = choices.next().expect("the new form offers a saved login");
+                        assert_eq!(choice.key, "saved-login");
+                        assert!(choice.callbacks.is_empty() && choice.props.keys().all(|k| k == "id"));
+                    }
+                    assert!(choices.next().is_none(), "{id} {op}");
+                }
                 let checks = otalk_check::Runner::default().run(program, &Default::default());
                 assert!(checks.passed(), "{id} {:?}", checks.evidence);
             }
@@ -145,6 +158,8 @@ fn control(id: &str) -> (&'static str, &'static str, &'static str) {
         "rex" => ("rex.layout", "workspace", "workspace"),
         "screenshot" => ("screenshot.preview", "Last screenshot", "preview"),
         "tracker" => ("tracker.view", "Folder", "folder"),
+        "rdp" => ("rdp.session", "display", "display"),
+        "databases" => ("databases.views", "browser", "browser"),
         _ => unreachable!(),
     }
 }
@@ -235,7 +250,7 @@ fn upgrading_rex_keeps_a_custom_navigator_and_the_session_colors_layer() -> Resu
 fn upgrading_and_rolling_back_preserve_enabled_and_disabled_layers() -> Result<()> {
     let root = tempfile::tempdir()?;
     let registry = Registry::new(root.path());
-    for (id, _) in FIRST_RELEASES {
+    for id in FIRST_RELEASES.iter().map(|p| p.0).chain(["rdp", "databases"]) {
         let previous = first(id)?;
         let current = demo(id)?;
         assert_eq!(current.manifest.version, latest(id));

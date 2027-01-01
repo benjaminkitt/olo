@@ -9,7 +9,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use olo_kit::app_access::RememberedAccess;
+use olo_kit::app_access::{InstalledApp, RememberedAccess};
+use otalk_kit::LoginRevision;
 use otalk_package::{Draft, Package, Registry};
 
 use crate::profile::Profile;
@@ -56,7 +57,7 @@ impl Installed {
         })
     }
 
-    fn current(&self) -> Result<()> {
+    fn current(&self) -> Result<u64> {
         let path = self.receipt.parent().context("Missing app directory.")?;
         let original = self.directory.metadata()?;
         let now = path.symlink_metadata()?;
@@ -65,7 +66,7 @@ impl Installed {
         let active = self.registry.status(&self.id)?;
         ensure!(active.installed && active.enabled && active.name == self.name && active.publisher == self.publisher, "The installation changed.");
         if checked.0 == active.generation && checked.1 == active.version && checked.2 == active.revision {
-            return Ok(());
+            return Ok(active.generation);
         }
         // Ordinary edits can keep the installation. Read the published
         // package again only when a different revision becomes active.
@@ -82,7 +83,7 @@ impl Installed {
             "The published app changed."
         );
         *checked = (active.generation, active.version, active.revision);
-        Ok(())
+        Ok(active.generation)
     }
 }
 
@@ -130,6 +131,46 @@ fn bind(profile: &Profile, draft: &Draft, published: &Package, local: Remembered
     Ok(Binding { access, id, name, watch })
 }
 
+/// Saved logins belong to this installation only. A personal Rex tool
+/// can use its parent's SSH agent without gaining any of its logins.
+fn bind_login(profile: &Profile, draft: &Draft, local: RememberedAccess) -> Result<(InstalledApp, Option<LoginRevision>, olo_watch::Watch)> {
+    ensure!(profile.root.file_name().is_none_or(|n| n != "rex-tools") && local.enabled(), "This profile has no saved login access.");
+    let published = profile.registry().installed_base(draft)?;
+    let m = &published.manifest;
+    let terminal = m.id == "rex";
+    ensure!(!terminal || otalk_examples::matches_demo_base("rex", &published)?, "Missing Rex installation.");
+    let installed = Installed::new(profile, draft, &published, terminal)?;
+    let receipt = installed.receipt.clone();
+    let generation = installed.checked.lock().unwrap_or_else(|e| e.into_inner()).0;
+    let revision = terminal.then(|| LoginRevision::new(generation));
+    let active = revision.clone();
+    let access = local.while_current(move || {
+        let Ok(checked) = installed.current() else { return false };
+        if let Some(revision) = &active {
+            revision.advance(checked);
+        }
+        true
+    });
+    let observed = access.clone();
+    let watch = olo_watch::watch([receipt], move |_| {
+        let observed = observed.clone();
+        olo_kit::app_kit::pool::run(move || observed.refresh()).detach();
+    })
+    .context("Cannot follow the app installation.")?;
+    ensure!(access.refresh(), "The app installation changed.");
+    let app = InstalledApp::new(access, &m.id, &m.name, generation).context("Missing app identity.")?;
+    Ok((app, revision, watch))
+}
+
+pub(super) fn login(profile: &Profile, draft: &Draft, local: RememberedAccess) -> Option<(InstalledApp, Option<LoginRevision>)> {
+    if std::env::var_os("OLO_SCREEN").is_some_and(|v| !v.is_empty()) || olo_kit::agent::invoking() {
+        return None;
+    }
+    let (app, revision, watch) = bind_login(profile, draft, local).ok()?;
+    olo_kit::on_looper_exit(move || drop(watch));
+    Some((app, revision))
+}
+
 pub(super) fn installation(profile: &Profile, draft: &Draft, published: &Package, local: RememberedAccess) -> Option<(RememberedAccess, String, String)> {
     if std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) || olo_kit::agent::invoking() {
         return None;
@@ -156,6 +197,55 @@ mod tests {
         let (_, published) = super::super::installed_host(profile, &draft)?.context("Missing native Rex host.")?;
         let local = RememberedAccess::open(&profile.root.join("rex"), &profile.key, "rex", &published.manifest.publisher);
         bind(profile, &draft, &published, local)
+    }
+
+    #[test]
+    fn saved_logins_stay_with_the_installed_app_when_it_starts_a_rex_tool() -> Result<()> {
+        let tmp = tempfile::tempdir_in("/var/tmp")?;
+        let profile = Profile::new(Some(&tmp.path().join("apps")))?;
+        let access = install_parent(&profile)?;
+        let draft = profile.registry().edit("counter")?;
+        let (app, revision, _watch) = bind_login(&profile, &draft, access.clone())?;
+        assert!(revision.is_none());
+        assert_eq!((app.app_id(), app.app()), ("counter", "Counter"));
+        assert_eq!(Some(app.installation()), access.installation());
+        let path = profile.root.join("counter/rex-tools");
+        crate::broker::initialize_demo(&path, "rex")?;
+        let tool = Profile::new(Some(&path))?;
+        assert!(bind_login(&tool, &tool.registry().edit("rex")?, access.clone()).is_err());
+        profile.registry().enable("counter", false)?;
+        assert!(!app.refresh());
+        profile.registry().enable("counter", true)?;
+        assert!(!app.refresh());
+        assert!(access.enabled());
+        Ok(())
+    }
+
+    #[test]
+    fn an_edited_rex_can_request_a_new_login_but_a_replacement_cannot_inherit_it() -> Result<()> {
+        let tmp = tempfile::tempdir_in("/var/tmp")?;
+        let root = tmp.path().join("apps");
+        crate::broker::initialize_demo(&root, "rex")?;
+        let profile = Profile::new(Some(&root))?;
+        let registry = profile.registry();
+        let mut edit = registry.edit("rex")?;
+        let access = RememberedAccess::open(&root.join("rex"), &profile.key, "rex", "olo");
+        let (app, revision, _watch) = bind_login(&profile, &edit, access)?;
+        let revision = revision.context("Missing Rex revision.")?;
+        let before = revision.generation();
+        edit.base.files.get_mut("app.otalk").unwrap().extend_from_slice(b"\n// Personal edit\n");
+        let next = otalk_tools::activate(&registry, &edit, "edit")?;
+        assert!(app.refresh());
+        assert!(next.generation > before);
+        assert_eq!(revision.generation(), next.generation);
+        let original = tmp.path().join("original");
+        fs::rename(&root, &original)?;
+        crate::broker::initialize_demo(&root, "rex")?;
+        assert!(!app.refresh());
+        fs::rename(&root, tmp.path().join("replacement"))?;
+        fs::rename(original, &root)?;
+        assert!(!app.refresh());
+        Ok(())
     }
 
     #[test]

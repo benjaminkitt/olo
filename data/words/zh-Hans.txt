@@ -55225,6 +55225,9 @@ NetworkManager 无法读取此连接的设置。
 These settings changed elsewhere. Choose Revert to load them.
 这些设置已在别处更改。选择“还原”即可加载新设置。
 
+Olo can’t save this change without losing an IPv4 address label.
+保存此更改会导致一个 IPv4 地址的标签丢失，因此 Olo 无法保存。
+
 Olo can’t change the address or router without losing other saved addresses.
 更改 IP 地址或路由器会导致其他已保存的地址丢失，因此 Olo 无法进行此更改。
 
@@ -55284,3 +55287,51 @@ The sensor has no room for more fingerprints.
 
 The fingerprint sensor was disconnected.
 指纹传感器已断开连接。
+
+Choose from Passwords…
+从 Passwords 中选择…
+
+Passwords couldn’t provide this login.
+Passwords 无法提供此登录信息。
+
+Choose a Login
+选择登录信息
+
+Choose a saved login for “{}” ({}).
+请为“{}”（{}）选择已保存的登录信息。
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+允许“{0}”（{1}）使用保险库“{3}”中的“{2}”登录吗？
+
+Enter a server, port, database and username.
+请输入服务器、端口、数据库和用户名。
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+“数据库”使用受信任的 TLS 证书建立只读连接。请输入密码或选择已保存的登录信息。每次连接时，Passwords 都会检查访问权限。
+
+Saved logins
+已保存的登录信息
+
+Review Saved Logins…
+查看已保存的登录信息…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords 无法列出此应用的登录权限。
+
+Passwords couldn’t revoke this permission.
+Passwords 无法撤销此权限。
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+此应用下次使用该登录信息前，Passwords 会再次请求许可。该登录信息仍保存在 Passwords 中。
+
+This app has no saved login permissions.
+此应用没有使用已保存登录信息的权限。
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords 中保存了此压缩包的多个密码。请输入要使用的密码。
+
+Swipe your finger across the sensor.
+请在传感器上滑动手指。
+
+Swipe the same finger again.
+请用同一根手指再滑动一次。

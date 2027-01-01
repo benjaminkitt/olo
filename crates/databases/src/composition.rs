@@ -12,7 +12,17 @@ use olo_kit::{
     widgets::{EmptyState, StringView, inline_error, side_divider_within},
 };
 
+fn saved_control(tree: Option<&Part>) -> Option<(&str, &str)> {
+    let start = tree?.find("DatabaseStart")?;
+    let choice = start.children.iter().find(|part| part.kind == "SavedLogin" && !part.flag("hidden") && !part.flag("away"))?;
+    (start.flag("server") && !start.flag("disabled") && !choice.flag("disabled")).then_some((&start.key, &choice.key))
+}
+
 impl Workspace {
+    pub(crate) fn saved_control(&self) -> Option<(&str, &str)> {
+        saved_control(self.composition.as_deref())
+    }
+
     pub fn set_composition(&mut self, tree: Option<Arc<Part>>, cx: &mut Cx<Self>) {
         if self.composition == tree {
             return;
@@ -20,6 +30,9 @@ impl Workspace {
         // View > Query can run before OTalk adds the editor. Give it
         // the keyboard only if focus is still on the workspace itself.
         let waiting = self.mode == "query" && self.focus.is_focused(cx) && !self.has_part("SqlEditor");
+        if self.saved_control() != saved_control(tree.as_deref()) {
+            self.logins.clear();
+        }
         self.composition = tree;
         if waiting && self.has_part("SqlEditor") && self.free() && !self.history.showing && (self.browser.is_some() || self.dirty_sql() || self.book.editors.len() > 1) {
             self.sql.focus(cx);

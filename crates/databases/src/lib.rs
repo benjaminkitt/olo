@@ -37,6 +37,7 @@ use db::{Browser, Change, File, Kind, Location, Page, Record};
 struct Job {
     label: &'static str,
     stop: Arc<AtomicBool>,
+    login: Option<remote::Saved>,
 }
 
 impl Drop for Job {
@@ -83,6 +84,7 @@ pub struct Workspace {
     pinned: Option<&'static str>,
     browser: Option<Browser>,
     remote: Option<remote::Connection>,
+    logins: remote::Logins,
     connections: Vec<connections::Source>,
     source: Option<usize>,
     grid: grid::Grid,
@@ -153,6 +155,7 @@ impl Workspace {
             pinned: None,
             browser: None,
             remote: None,
+            logins: remote::Logins::default(),
             connections: Vec::new(),
             source: None,
             grid: grid::Grid::new(cx),
@@ -244,11 +247,19 @@ impl Workspace {
     }
 
     fn run(&mut self, label: &'static str, task: impl FnOnce(&Arc<AtomicBool>) -> Result<Done> + Send + 'static, cx: &mut Cx<Self>) {
+        self.run_with_login(label, None, task, cx);
+    }
+
+    fn run_with_login(&mut self, label: &'static str, login: Option<remote::Saved>, task: impl FnOnce(&Arc<AtomicBool>) -> Result<Done> + Send + 'static, cx: &mut Cx<Self>) {
         if self.busy() {
             return;
         }
         let stop = Arc::new(AtomicBool::new(false));
-        self.job = Some(Job { label, stop: stop.clone() });
+        if login.as_ref().is_some_and(|request| !request.live()) {
+            self.error(olo_kit::tr!("This permission changed. Review it again."), cx);
+            return;
+        }
+        self.job = Some(Job { label, stop: stop.clone(), login });
         self.focus.focus(cx);
         cx.invalidate();
         cx.work(move || task(&stop), Reply);
@@ -319,8 +330,9 @@ impl Workspace {
     fn load(&mut self, at: Location, cx: &mut Cx<Self>) {
         let filter = self.grid.filter.clone();
         let remote = self.remote.clone();
-        self.run(
+        self.run_with_login(
             "Reading database…",
+            remote.as_ref().and_then(remote::Connection::saved_login),
             move |stop| {
                 match remote {
                     Some(db) => db.browse(&at.name, at.offset, &filter, stop),
@@ -581,7 +593,8 @@ impl Workspace {
 
     fn stop(&self, cx: &mut Cx<Self>) {
         if let Some(job) = &self.job {
-            job.stop.store(true, Ordering::Relaxed);
+            job.stop.store(true, Ordering::Release);
+            self.logins.cancel();
             cx.invalidate();
         }
     }
@@ -644,7 +657,8 @@ impl View for Workspace {
         let loading = self.job.as_ref().is_some_and(|j| j.label == "Reading database…");
         let querying = self.job.as_ref().is_some_and(|j| j.label == "Running query…");
         let copying_rows = !self.history.showing && self.job.as_ref().is_some_and(|j| j.label == "Copying…");
-        let stopped = self.job.take().is_some_and(|job| job.stop.load(Ordering::Relaxed));
+        // A reply can already be queued when the tab loses its permission.
+        let stopped = self.job.take().is_some_and(|job| job.stop.load(Ordering::Acquire) || job.login.as_ref().is_some_and(|login| !login.live()));
         if loading && (stopped || reply.is_err()) && self.browser.is_some() {
             self.grid.restore_filter(self.grid.applied.clone(), cx);
             self.rows.state_mut().sort = self.grid.filter.sort;
@@ -786,12 +800,7 @@ impl View for Workspace {
                 model.focus(cx);
                 cx.invalidate();
             }
-            "refresh" if self.free() => {
-                if let Some(b) = &self.browser {
-                    self.book.clear_results();
-                    self.load(b.at.clone(), cx);
-                }
-            }
+            "refresh" if self.free() => self.refresh_database(cx),
             "new-table" => self.new_table(cx),
             "copy" | "select-all" if self.detail.is_focused(cx) && (self.history.showing || self.tools.open()) => {
                 if command == "select-all" {
@@ -907,8 +916,19 @@ impl View for Workspace {
         false
     }
 
+    fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        if !shown {
+            // Stop even if Passwords hasn't registered its socket yet.
+            if self.job.as_ref().is_some_and(|job| job.login.is_some()) {
+                self.stop(cx);
+            }
+            self.logins.suspend();
+        }
+    }
+
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         self.job = None;
+        self.logins.clear();
     }
 }
 

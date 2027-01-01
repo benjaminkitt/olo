@@ -136,7 +136,7 @@ ImageThreshold() | Adjust the minimum pixel change to count.
 ImageRegions() | Show changed regions and navigate between them.
 PixelInspector() | Show the source coordinates and color of a pixel on both sides.
 
-DatabaseStart(server: Bool) | Open a SQLite file, create one or offer a private server sign-in when no database is active.
+DatabaseStart(server: Bool) { } | Open a SQLite file, create one or offer a private server sign-in when no database is active.
 ConnectionPicker(span: Num) | Switch between local files and live server sessions. No paths or account details go to the script.
 DatabaseSplit(show_tables: Bool) { } | Put TableNavigator beside a column of controls. In small windows the table picker sits above the column.
 TableNavigator() | Choose a table or view in the active connection.
@@ -227,3 +227,5 @@ BitmapDimensions() | Show the image width and height in pixels.
 BitmapZoom() | Fit the image to the window or choose a pixel scale.
 BitmapInkMenu() | Choose a paint color when the inspector is folded.
 BitmapAction(command: Text) | requires command | Offer a supported Paint command with its native label and availability.
+
+SavedLogin() | Offer Choose from Passwords in a native sign-in form. Put it after RemotePassword in DisplayLogin or inside DatabaseStart(server: true). The only argument is an optional id. The script cannot choose or read a login.

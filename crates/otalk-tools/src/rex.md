@@ -145,6 +145,25 @@ the requesting app's title tab, choose **Change App ▸ Review Access…**
 and select **Open … in Rex** under **Always allowed**. Choosing
 **Revoke Access…**, then **Revoke**, leaves existing windows open.
 
+## Sign in to a saved SSH host
+
+The installed Rex app can offer **Choose from Passwords…** after
+it verifies the destination's host key and the server requests an
+SSH password. Trusting a new key still leaves the login choice to
+the person. They can type the password instead. Key passphrases,
+jump hosts and keyboard-interactive prompts use manual entry.
+
+Rex supplies this choice itself. Use `SavedLogin()` only in the
+Remote Desktop and database forms described in `otalk guide models`.
+Opening a Rex tool from another app gives the tool no access to
+that app's saved logins. The script receives no password or selection.
+
+Passwords checks the installed app, saved host ID, verified key,
+hostname, port and account each time. Two saved hosts with the
+same address have separate decisions. To remove one, choose
+**Review Saved Logins…** in Rex's **Review Access…** window.
+Signing in grants no permission to forward the SSH agent.
+
 ## Offer SSH agent forwarding
 
 Any installed OTalk app can offer **SSH Agent Forwarding…**. Put

@@ -25,9 +25,9 @@ use sha2::{Digest as _, Sha256};
 use tokio::{io::AsyncReadExt as _, net::TcpStream, sync::oneshot, time};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 use x509_cert::{Certificate, der::Decode as _};
-use zeroize::Zeroize as _;
+use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::{Event, Options};
+use crate::{Computer, Event, LoginTarget, Options, SignIn, check_password};
 
 pub(crate) type Transport = TokioFramed<TlsStream<TcpStream>>;
 
@@ -43,50 +43,74 @@ impl Pending {
     }
 }
 
-pub(crate) async fn connect(options: Options, emit: &mut dyn FnMut(Event)) -> Result<(Transport, ConnectionResult), String> {
-    let pending = negotiate(&options).await?;
+pub(crate) async fn connect(options: Options, emit: &mut dyn FnMut(Event)) -> Result<Option<(Transport, ConnectionResult)>, String> {
+    let Options { computer, username, sign_in, authorization } = options;
+    let pending = negotiate(&computer).await?;
     let certificate = pending.certificate()?.clone();
-    let fingerprint = Sha256::digest(certificate.as_ref()).iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(":");
+    let digest: [u8; 32] = Sha256::digest(certificate.as_ref()).into();
+    let fingerprint = digest.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(":");
     let (reply, decision) = oneshot::channel();
     emit(Event::Certificate { fingerprint, reply });
-    let pending = approve(pending, decision, &options, &certificate).await?;
+    let approved = async { if matches!(decision.await, Ok(true)) { Ok(Some(())) } else { Err("The certificate wasn’t accepted.") } };
+    let Some((pending, ())) = review(pending, approved, &computer, &certificate).await? else { return Ok(None) };
     let cert = Certificate::from_der(&certificate).map_err(|_| "The remote computer’s certificate is invalid.")?;
-    // A certificate or its approval can expire while the user is
-    // comparing fingerprints or waiting for a replacement connection.
-    valid_at(&cert, UnixTime::now()).map_err(|error| tls_problem(Some(&error)))?;
-    if options.authorization.as_ref().is_some_and(|allowed| !allowed()) {
-        return Err("This permission changed. Review it again.".into());
-    }
+    let check = || {
+        valid_at(&cert, UnixTime::now()).map_err(|error| tls_problem(Some(&error)))?;
+        if authorization.as_ref().is_some_and(|allowed| !allowed()) {
+            return Err("This permission changed. Review it again.");
+        }
+        Ok(())
+    };
+    check()?;
     let public_key = cert.tbs_certificate().subject_public_key_info().subject_public_key.as_bytes().ok_or("The certificate has no usable public key.")?.to_vec();
+    let (domain, user) = username.split_once('\\').unwrap_or(("", &username));
+    let (pending, password) = match sign_in {
+        SignIn::Typed(password) => (pending, password),
+        SignIn::Choose(choose) => {
+            let target = LoginTarget { hostname: computer.host.clone(), port: computer.port, domain: domain.to_owned(), user: user.to_owned(), certificate: digest };
+            let Some((pending, login)) = review(pending, choose(target.clone()), &computer, &certificate).await? else { return Ok(None) };
+            check()?;
+            if login.target != target {
+                return Err("Passwords couldn’t provide this login.".into());
+            }
+            let password = (login.take)()?;
+            check_password(&password)?;
+            (pending, password)
+        }
+    };
 
     emit(Event::Authenticating);
-    time::timeout(Duration::from_secs(45), authenticate(pending, options, public_key)).await.map_err(|_| "The remote computer took too long to sign you in.")?
+    check()?;
+    time::timeout(Duration::from_secs(45), authenticate(pending, computer.host, domain, user, password, public_key)).await.map_err(|_| "The remote computer took too long to sign you in.")?.map(Some)
 }
 
 /// Olo's server allows 15 seconds for negotiation. Release the connection
-/// while someone compares fingerprints, then check the new TLS peer against
-/// the exact certificate they approved. No retry is possible once NLA starts.
-async fn approve(mut pending: Pending, mut decision: oneshot::Receiver<bool>, options: &Options, certificate: &CertificateDer<'_>) -> Result<Pending, String> {
-    const DECLINED: &str = "The certificate wasn’t accepted.";
+/// during a long review of the certificate or login. A replacement TLS
+/// connection must present the same certificate. Never retry after NLA starts.
+async fn review<T>(
+    mut pending: Pending,
+    decision: impl Future<Output = Result<Option<T>, &'static str>>,
+    computer: &Computer,
+    certificate: &CertificateDer<'_>,
+) -> Result<Option<(Pending, T)>, String> {
+    tokio::pin!(decision);
     let mut byte = [0];
     tokio::select! {
         biased;
         _ = time::sleep(Duration::from_secs(10)) => {}
         _ = pending.stream.read(&mut byte) => {}
-        answer = &mut decision => return if matches!(answer, Ok(true)) { Ok(pending) } else { Err(DECLINED.into()) },
+        answer = &mut decision => return Ok(answer?.map(|answer| (pending, answer))),
     }
     drop(pending);
-    if !matches!(decision.await, Ok(true)) {
-        return Err(DECLINED.into());
-    }
-    let fresh = negotiate(options).await?;
+    let Some(answer) = decision.await? else { return Ok(None) };
+    let fresh = negotiate(computer).await?;
     if fresh.certificate()?.as_ref() != certificate.as_ref() {
         return Err("The remote computer’s certificate changed. Check its fingerprint before trying again.".into());
     }
-    Ok(fresh)
+    Ok(Some((fresh, answer)))
 }
 
-async fn negotiate(options: &Options) -> Result<Pending, String> {
+async fn negotiate(options: &Computer) -> Result<Pending, String> {
     time::timeout(Duration::from_secs(15), async {
         let name = ServerName::try_from(options.host.clone()).map_err(|_| "Enter a valid computer name or IP address.")?;
         let stream = TcpStream::connect((options.host.as_str(), options.port)).await.map_err(|_| "Check the computer name and port, then try again.")?;
@@ -138,7 +162,7 @@ fn valid_at(cert: &Certificate, now: UnixTime) -> Result<(), rustls::Error> {
 }
 
 /// A self-signed RDP certificate gets its identity from the fingerprint
-/// check in approve(). Rustls still verifies the server's handshake signature.
+/// check in review(). Rustls still verifies the server's handshake signature.
 #[derive(Debug)]
 struct ForApproval(WebPkiSupportedAlgorithms);
 
@@ -172,18 +196,12 @@ impl NetworkClient for NoOtherServer {
     }
 }
 
-async fn authenticate(pending: Pending, mut options: Options, public_key: Vec<u8>) -> Result<(Transport, ConnectionResult), String> {
+async fn authenticate(pending: Pending, host: String, domain: &str, user: &str, mut password: Zeroizing<String>, public_key: Vec<u8>) -> Result<(Transport, ConnectionResult), String> {
     let Pending { stream, mut connector, upgraded } = pending;
     let mut transport = TokioFramed::new(stream);
-    let username = match options.username.split_once('\\') {
-        Some((domain, user)) => {
-            connector.config.domain = Some(domain.to_owned());
-            user.to_owned()
-        }
-        None => options.username,
-    };
-    connector.config.credentials = Credentials::UsernamePassword { username, password: std::mem::take(&mut *options.password) };
-    let start = CredsspSequence::init_for_connector(&connector, (&options.host).into(), public_key.clone(), CredsspAuth::Ntlm);
+    connector.config.domain = (!domain.is_empty()).then(|| domain.to_owned());
+    connector.config.credentials = Credentials::UsernamePassword { username: user.to_owned(), password: std::mem::take(&mut *password) };
+    let start = CredsspSequence::init_for_connector(&connector, (&host).into(), public_key.clone(), CredsspAuth::Ntlm);
     // IronRDP copies the config into every later display activation. Only
     // CredSSP needs the password, and it already has its own copy.
     if let Credentials::UsernamePassword { password, .. } = &mut connector.config.credentials {
@@ -201,7 +219,7 @@ async fn authenticate(pending: Pending, mut options: Options, public_key: Vec<u8
         _ => "The connection failed during sign-in.",
     })?;
     connector.complete_credssp(sequence).map_err(|_| "OTalk couldn’t complete Network Level Authentication.")?;
-    let outcome = connect_finalize(upgraded, connector, &mut transport, &mut NoOtherServer, options.host.into(), public_key, None).await.map_err(|_| "Couldn’t connect to the remote computer.")?;
+    let outcome = connect_finalize(upgraded, connector, &mut transport, &mut NoOtherServer, host.into(), public_key, None).await.map_err(|_| "Couldn’t connect to the remote computer.")?;
     let connected = outcome.into_connected().map_err(|_| "The remote computer asked OTalk to connect to a different computer.")?;
     Ok((transport, connected))
 }

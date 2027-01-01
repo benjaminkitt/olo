@@ -1720,7 +1720,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let (send, observe) = mpsc::channel();
         let host = Arc::new(Local { registry: Registry::new(root.path()), changes: send, unavailable: false.into() });
-        let access = permissions::open("Counter", host, crate::drafts::Owner::Author, None, Default::default());
+        let access = permissions::open("Counter", host, crate::drafts::Owner::Author, None, Default::default(), None, None);
         let wait = || lint::until_drawn(&access, "the available review actions", |w, _| w.available());
         wait();
         assert!(observe.try_recv().is_err());

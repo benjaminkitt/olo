@@ -229,7 +229,7 @@ their module. The separator disappears with the command.
 In that batch, write `layers/watch-screen.otalk` with this content.
 
 ```otalk
-// @layer {"id":"watch-screen","name":"Watch Screen","app":"rdp","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"watch-screen","name":"Watch Screen","app":"rdp","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace watch-screen-label
 fn watchScreenLabel() -> Text for lines rdp.layout, rdp.watch_screen {
     "Watch Screen"

@@ -1166,6 +1166,7 @@ impl Window {
             saved: released.as_ref().or_else(|| saved.as_deref().map(|s| &s.native)),
             files: &self.options.document_files,
             options: &self.options,
+            logins: &self.model_access.logins,
             models: &models,
         };
         self.controls.platform.sync(&picture.view, presentation, cx);
@@ -2703,4 +2704,4 @@ impl View for Window {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(crate) mod tests;

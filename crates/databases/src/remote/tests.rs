@@ -13,7 +13,7 @@ fn server_reads_reject_writes_locks_and_extra_statements_before_connecting() {
             port: 0,
             database: "fixture".into(),
             username: Zeroizing::new(String::new()),
-            password: Zeroizing::new(String::new()),
+            sign_in: SignIn::Typed(Zeroizing::new(String::new())),
         }));
         for sql in [
             "WITH gone AS (DELETE FROM t RETURNING *) SELECT * FROM gone",
@@ -67,7 +67,7 @@ fn a_plaintext_refusal_and_stop_during_a_handshake_close_the_socket_before_sign_
             port: listener.local_addr()?.port(),
             database: "sample".into(),
             username: Zeroizing::new("fixture".to_owned()),
-            password: Zeroizing::new(String::new()),
+            sign_in: SignIn::Typed(Zeroizing::new(String::new())),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);

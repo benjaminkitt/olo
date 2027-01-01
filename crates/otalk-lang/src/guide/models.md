@@ -165,6 +165,66 @@ Use a single `Commands` menu, a sibling `Toolbar`, or an inspector
 on an ancestor of a service. Each model can expose only its provider's
 parts. Put separate models in a `Row`, `Column` or `Split` to mix them.
 
+## Let someone choose a saved login
+
+`SavedLogin()` adds **Choose from Passwords…** to a native form.
+Keep the password field so the person can still type. Each model
+declares its own choice. This window offers both Remote Desktop and
+a database browser.
+
+```otalk
+app Connections {
+    view {
+        Row {
+            DisplayModel("1280x800", true, id: "display", change: p => {}) {
+                DisplayLogin {
+                    ComputerField()
+                    AccountField()
+                    RemotePassword()
+                    SavedLogin(id: "desktop-login")
+                    ConnectionIssue()
+                    ConnectButton()
+                }
+                RemoteScreen()
+                DisplayBar {
+                    ConnectedComputer()
+                    DisconnectButton()
+                }
+            }
+            DocumentModel("databases", "browse", id: "browser", change: m => {}) {
+                DatabaseStart(server: true) { SavedLogin(id: "database-login") }
+                DataGrid("records")
+            }
+        }
+    }
+}
+```
+
+In `DisplayLogin`, place the choice immediately after
+`RemotePassword()`. Remote Desktop checks the server certificate
+before requesting a login. In `DatabaseStart(server: true)`, the
+choice belongs to the PostgreSQL or MySQL connection form. Each
+read opens a new connection and checks access again. SQLite files
+need no server login.
+
+`SavedLogin` takes only an optional `id`. In a check, use
+`expect screen.has("desktop-login")` and
+`expect screen.has("database-login")`. A preview checks the layout
+without connecting. The control has no children, value or callback.
+Keep sign-in details out of `Field`, `state` and `keep`. Remote
+Desktop reports only the connection phase. Databases reports the
+selected view.
+
+The person enters the destination and account. Passwords shows
+matching logins. Selecting one and granting permission are separate
+steps. **Allow Once** covers one connection. **Always Allow** reuses
+only that login while Passwords is unlocked. A change to the app,
+account or server identity requires a new decision.
+
+In the app, choose **Source ▸ Review Access…** and click **Review
+Saved Logins…**. Removing a permission leaves the login in Passwords.
+For SSH sign-in, see `otalk guide rex`.
+
 ## Show two editors or switch between them
 
 In this app the document pane gets the waveform. The inspector gets
@@ -280,7 +340,7 @@ without reading the cell.
   requests from the same app. Copying, saving and recording remain
   separate actions. Keep the countdown and cancellation controls.
 * `DisplayModel` keeps a `DisplayLogin` with computer, account,
-  password, connection issue and Connect in that order. Arrange
+  password, optional saved login, connection issue and Connect in that order. Arrange
   `RemoteScreen` and `DisplayBar` as siblings. Keep `ConnectedComputer`
   first and `DisconnectButton` last in the bar. A connection opened
   with `RemoteScreen(view_only: true)` stays view-only until disconnect.

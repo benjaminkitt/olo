@@ -33,5 +33,6 @@
   "view-mode.options.0": "Données",
   "view-mode.options.1": "Schéma",
   "view-mode.options.2": "Requête",
-  "spec.databases.review": "Si le texte collé est trop long, le champ conserve sa valeur et son historique. Vérifiez les modifications avant de les valider. « Annuler » retire la dernière opération. « Annuler la transaction » les retire toutes."
+  "spec.databases.review": "Si le texte collé est trop long, le champ conserve sa valeur et son historique. Vérifiez les modifications avant de les valider. « Annuler » retire la dernière opération. « Annuler la transaction » les retire toutes.",
+  "spec.databases.login": "Pour PostgreSQL ou MySQL, saisissez votre mot de passe ou choisissez un identifiant dans Passwords."
 }

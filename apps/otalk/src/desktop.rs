@@ -203,6 +203,9 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
         if let Some((Foundation::Rex, published)) = &installed {
             forwarding = ssh::installation(&profile, &draft, published, access.clone());
         }
+        if let Some((login, revision)) = ssh::login(&profile, &draft, access.clone()) {
+            desktop = desktop.installed_login(login, revision);
+        }
         desktop = desktop.remembered_access(access);
     }
     if let Some((kind, published)) = installed {

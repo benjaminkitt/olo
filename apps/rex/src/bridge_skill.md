@@ -612,6 +612,11 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   file. Opening that file with `olo ui open FILE.otpanel` creates a new
   panel for the calling program.
 
+Rex handles sign-in to a saved SSH host in its own window. Leave
+host key approval and **Choose from Passwords…** to the person.
+Never collect the answer in a panel. Signing in gives the host
+no permission to read a vault entry or forward the SSH agent.
+
 ## OTalk Secrets Vault
 
 Use the vault only for work the person authorized. Run these commands

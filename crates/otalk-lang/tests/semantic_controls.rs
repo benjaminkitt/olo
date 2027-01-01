@@ -163,3 +163,20 @@ fn completion_explains_the_shape_of_the_date_and_checkbox_inputs() {
     assert!(matrix.description.contains("128 rows") && matrix.description.contains("4,096 cells"));
     assert!(matrix.description.contains("one boolean per column"));
 }
+
+#[test]
+fn a_saved_login_can_be_located_but_cannot_be_scripted() {
+    let form = |control: &str| format!("app Accounts {{ view {{ DisplayLogin {{ ComputerField(); AccountField(); RemotePassword(); {control}; ConnectionIssue(); ConnectButton() }} }} }}");
+    index(&form(r#"SavedLogin(id: "saved-login")"#));
+    for invalid in [
+        r#"SavedLogin("host")"#,
+        r#"SavedLogin(account: "account")"#,
+        r#"SavedLogin(value: "value")"#,
+        r#"SavedLogin(name: "Connect")"#,
+        "SavedLogin(press: () => {})",
+        "SavedLogin(change: result => {})",
+        r#"SavedLogin { Field("", name: "Account") }"#,
+    ] {
+        assert!(compile(Inputs { app: &form(invalid), ..Default::default() }).is_err(), "{invalid}");
+    }
+}

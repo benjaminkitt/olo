@@ -608,6 +608,17 @@ fn publication_queues_input_until_both_windows_are_ready_and_releases_it_on_disc
     b.close();
 }
 
+/// The receipt watch can fire while the broker still owns the edit.
+pub(crate) fn publish_during_review(review: WindowHandle<crate::permissions::Access>, path: std::path::PathBuf) {
+    let desktop = Desktop::new("olo.otalk-review", "Ledger", || counter(1)).revisions(path, || counter(2));
+    let mut host = Participant::pause(desktop, 1);
+    host.hub.access = Some(review);
+    host.hub.event(HubEvent::Changed);
+    host.stage().unwrap();
+    host.release(Ok(()));
+    host.hub.windows[&1].close();
+}
+
 struct Participant {
     hub: Hub,
     events: mpsc::Receiver<HubEvent>,

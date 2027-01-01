@@ -13593,7 +13593,18 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             // passed before a terminal's first screen came, one after
             // another, and over SSH more.)
             let connection = ConnectionAttempt { instance: host_inst_id, retry: retry.clone(), screen };
-            let login = screen.map(crate::ui::sign_in::SigningIn::new);
+            let login = screen.map(|screen| {
+                let state = Arc::downgrade(&self.state);
+                let opening = connection.clone();
+                let expected = endpoint_raw.clone();
+                crate::ui::sign_in::SigningIn::new(screen, host_key.clone(), move |key| {
+                    let Some(state) = state.upgrade() else { return false };
+                    let st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    opening.current(&st, key)
+                        && st.hosts.get(key).is_some_and(|h| !h.is_local && h.key == key && h.endpoint_raw == expected)
+                        && st.settings.saved_hosts.iter().any(|h| h.id == key && h.endpoint == expected)
+                })
+            });
             let mut helper_seen = false;
             let mut agent_issue = None;
             let connected = async {

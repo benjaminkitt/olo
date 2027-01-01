@@ -33,5 +33,6 @@
   "view-mode.options.0": "Dados",
   "view-mode.options.1": "Esquema",
   "view-mode.options.2": "Consulta",
-  "spec.databases.review": "Se o texto colado for longo demais, o campo mantém o valor e o histórico de edição. Revise as alterações antes de confirmar. “Desfazer” cancela a última operação. “Reverter” descarta o lote inteiro."
+  "spec.databases.review": "Se o texto colado for longo demais, o campo mantém o valor e o histórico de edição. Revise as alterações antes de confirmar. “Desfazer” cancela a última operação. “Reverter” descarta o lote inteiro.",
+  "spec.databases.login": "Para PostgreSQL ou MySQL, digite sua senha ou escolha um login no Passwords."
 }

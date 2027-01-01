@@ -56677,6 +56677,9 @@ NetworkManager не смог прочитать настройки этого п
 These settings changed elsewhere. Choose Revert to load them.
 Эти настройки изменились в другом месте. Чтобы загрузить новые настройки, нажмите «Восстановить».
 
+Olo can’t save this change without losing an IPv4 address label.
+Olo не может сохранить это изменение без потери метки IPv4-адреса.
+
 Olo can’t change the address or router without losing other saved addresses.
 Olo не может изменить IP-адрес или маршрутизатор без потери других сохранённых адресов.
 
@@ -56736,3 +56739,51 @@ The sensor has no room for more fingerprints.
 
 The fingerprint sensor was disconnected.
 Сканер отпечатков пальцев отключён.
+
+Choose from Passwords…
+Выбрать из Passwords…
+
+Passwords couldn’t provide this login.
+Приложение Passwords не смогло предоставить эти данные для входа.
+
+Choose a Login
+Выбрать данные для входа
+
+Choose a saved login for “{}” ({}).
+Выберите сохранённые данные для входа в «{}» ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Разрешить приложению «{}» ({}) войти с помощью данных «{}» из сейфа «{}»?
+
+Enter a server, port, database and username.
+Укажите сервер, порт, базу данных и имя пользователя.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Приложение «Базы данных» открывает подключения только для чтения с доверенным сертификатом TLS. Введите пароль или выберите сохранённые данные для входа. Passwords проверяет разрешение при каждом подключении.
+
+Saved logins
+Сохранённые данные для входа
+
+Review Saved Logins…
+Проверить сохранённые данные для входа…
+
+Passwords couldn’t list this app’s login permissions.
+Приложение Passwords не смогло показать разрешения на вход для этого приложения.
+
+Passwords couldn’t revoke this permission.
+Приложение Passwords не смогло отозвать это разрешение.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords снова запросит разрешение, прежде чем приложение воспользуется данными для входа. Данные останутся в Passwords.
+
+This app has no saved login permissions.
+У этого приложения нет разрешений на использование сохранённых данных для входа.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+В Passwords сохранено несколько паролей для этого архива. Введите нужный пароль.
+
+Swipe your finger across the sensor.
+Проведите пальцем по сканеру.
+
+Swipe the same finger again.
+Проведите тем же пальцем еще раз.

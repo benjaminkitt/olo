@@ -55709,6 +55709,9 @@ NetworkManager इस कनेक्शन की सेटिंग नही�
 These settings changed elsewhere. Choose Revert to load them.
 ये सेटिंग कहीं और बदली गई हैं। नई सेटिंग लोड करने के लिए “बदलाव लौटाएँ” चुनें।
 
+Olo can’t save this change without losing an IPv4 address label.
+Olo इस बदलाव को सहेज नहीं सकता, क्योंकि इससे एक IPv4 पते का लेबल हट जाएगा।
+
 Olo can’t change the address or router without losing other saved addresses.
 Olo दूसरे सहेजे गए पते खोए बिना IP पता या राउटर नहीं बदल सकता।
 
@@ -55768,3 +55771,51 @@ The sensor has no room for more fingerprints.
 
 The fingerprint sensor was disconnected.
 फ़िंगरप्रिंट सेंसर का कनेक्शन टूट गया।
+
+Choose from Passwords…
+Passwords से चुनें…
+
+Passwords couldn’t provide this login.
+Passwords यह लॉगिन उपलब्ध नहीं करा सका।
+
+Choose a Login
+लॉगिन चुनें
+
+Choose a saved login for “{}” ({}).
+“{}” ({}) के लिए सहेजा गया लॉगिन चुनें।
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+क्या “{0}” ({1}) को “{3}” तिजोरी के “{2}” लॉगिन से साइन इन करने दें?
+
+Enter a server, port, database and username.
+सर्वर, पोर्ट, डेटाबेस और उपयोगकर्ता नाम दर्ज करें।
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+डेटाबेस ऐप भरोसेमंद TLS प्रमाणपत्र का इस्तेमाल करके सिर्फ़ पढ़ने के लिए कनेक्शन खोलता है। पासवर्ड दर्ज करें या सहेजा गया लॉगिन चुनें। हर बार कनेक्ट करने पर Passwords अनुमति की जाँच करता है।
+
+Saved logins
+सहेजे गए लॉगिन
+
+Review Saved Logins…
+सहेजे गए लॉगिन की समीक्षा करें…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords इस ऐप की लॉगिन अनुमतियाँ नहीं दिखा सका।
+
+Passwords couldn’t revoke this permission.
+Passwords यह अनुमति वापस नहीं ले सका।
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+इस ऐप के लॉगिन इस्तेमाल करने से पहले Passwords फिर से आपकी अनुमति माँगेगा। लॉगिन Passwords में ही रहेगा।
+
+This app has no saved login permissions.
+इस ऐप को सहेजे गए लॉगिन इस्तेमाल करने की अनुमति नहीं है।
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords में इस संग्रह के लिए कई पासवर्ड हैं। जो पासवर्ड आप इस्तेमाल करना चाहते हैं, उसे टाइप करें।
+
+Swipe your finger across the sensor.
+सेंसर पर अपनी उँगली सरकाएँ।
+
+Swipe the same finger again.
+उसी उँगली को फिर से सरकाएँ।

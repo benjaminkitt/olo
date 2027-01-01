@@ -122,7 +122,7 @@ fn only_the_same_remote_display_restores_the_account_from_a_draft_or_handoff() -
     use otalk_package::{Package, Proof, Registry};
 
     let _lint = Lint::new();
-    for source in ["../otalk-examples/history/rdp-v1", "../../data/otalk/apps/rdp"] {
+    for source in ["../otalk-examples/history/rdp-v1", "../otalk-examples/history/rdp-v2", "../../data/otalk/apps/rdp"] {
         let root = tempfile::tempdir()?;
         let registry = Registry::new(root.path());
         let package = Package::open(source)?;

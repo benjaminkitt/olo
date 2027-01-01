@@ -17,5 +17,6 @@
   "size-label.content.case.1": "大小",
   "spec.rdp.layout": "連線前選擇「僅檢視」，就不會將鍵盤和滑鼠輸入傳到遠端桌面。你也可以在「工作階段」選單中設定工作階段列的位置，以及是否顯示桌面大小和登入提示。",
   "view-only.label": "僅檢視",
-  "viewer-mode.label": "精簡檢視器"
+  "viewer-mode.label": "精簡檢視器",
+  "spec.rdp.login": "輸入電腦和使用者名稱，然後輸入密碼或從 Passwords 選擇登入資訊。"
 }

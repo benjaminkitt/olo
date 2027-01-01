@@ -55709,6 +55709,9 @@ O NetworkManager não conseguiu ler as configurações desta conexão.
 These settings changed elsewhere. Choose Revert to load them.
 Estas configurações foram alteradas em outro lugar. Escolha “Reverter” para carregar as novas configurações.
 
+Olo can’t save this change without losing an IPv4 address label.
+O Olo não pode salvar esta alteração sem perder o rótulo de um endereço IPv4.
+
 Olo can’t change the address or router without losing other saved addresses.
 O Olo não pode alterar o endereço IP ou o roteador sem perder outros endereços salvos.
 
@@ -55768,3 +55771,51 @@ O sensor não tem espaço para mais impressões digitais.
 
 The fingerprint sensor was disconnected.
 O sensor de impressão digital foi desconectado.
+
+Choose from Passwords…
+Escolher no Passwords…
+
+Passwords couldn’t provide this login.
+O Passwords não conseguiu fornecer esses dados de acesso.
+
+Choose a Login
+Escolher dados de acesso
+
+Choose a saved login for “{}” ({}).
+Escolha os dados de acesso salvos para “{}” ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Permitir que “{}” ({}) entre usando “{}” de “{}”?
+
+Enter a server, port, database and username.
+Informe o servidor, a porta, o banco de dados e o nome de usuário.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Bancos de dados abre conexões somente para leitura com um certificado TLS confiável. Digite uma senha ou escolha dados de acesso salvos. O Passwords verifica a permissão a cada conexão.
+
+Saved logins
+Dados de acesso salvos
+
+Review Saved Logins…
+Revisar dados de acesso salvos…
+
+Passwords couldn’t list this app’s login permissions.
+O Passwords não conseguiu listar as permissões de login deste app.
+
+Passwords couldn’t revoke this permission.
+O Passwords não conseguiu revogar essa permissão.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+O Passwords pedirá sua permissão de novo antes que este app use os dados de acesso. Os dados continuarão no Passwords.
+
+This app has no saved login permissions.
+Este app não tem permissão para usar dados de acesso salvos.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+O Passwords tem mais de uma senha para este arquivo compactado. Digite a que você quer usar.
+
+Swipe your finger across the sensor.
+Deslize o dedo sobre o sensor.
+
+Swipe the same finger again.
+Deslize o mesmo dedo novamente.

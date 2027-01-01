@@ -33,5 +33,6 @@
   "view-mode.options.0": "Gegevens",
   "view-mode.options.1": "Schema",
   "view-mode.options.2": "Query",
-  "spec.databases.review": "Als de geplakte tekst te lang is, blijven de veldwaarde en de bewerkingsgeschiedenis behouden. Controleer je wijzigingen voordat je ze vastlegt. ‘Ongedaan maken’ draait één bewerking terug. ‘Terugdraaien…’ verwerpt alle wijzigingen die je nog niet hebt vastgelegd."
+  "spec.databases.review": "Als de geplakte tekst te lang is, blijven de veldwaarde en de bewerkingsgeschiedenis behouden. Controleer je wijzigingen voordat je ze vastlegt. ‘Ongedaan maken’ draait één bewerking terug. ‘Terugdraaien…’ verwerpt alle wijzigingen die je nog niet hebt vastgelegd.",
+  "spec.databases.login": "Typ voor PostgreSQL of MySQL je wachtwoord of kies inloggegevens uit Passwords."
 }

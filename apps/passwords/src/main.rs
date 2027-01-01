@@ -17,6 +17,7 @@ mod access_test;
 mod agent;
 mod allow;
 mod allowed;
+mod app_login;
 mod app_ssh;
 mod cli;
 mod cli_write;
@@ -759,6 +760,7 @@ pub struct Passwords {
     pub lock: Lock,
     questions: Questions,
     clients: Clients,
+    app_login: app_login::Service,
     app_ssh: app_ssh::Service,
     screen_locked: bool,
     private_screen: bool,
@@ -1524,6 +1526,7 @@ impl Passwords {
         self.retire_questions();
         self.history.clear();
         self.allowed.clear();
+        self.app_login.grants.clear();
         self.index.clear();
         self.end_review();
         self.close_editor();
@@ -1726,6 +1729,7 @@ impl Passwords {
         let waits = !matches!(
             incoming.request,
             Request::AppSsh { .. }
+                | Request::AppLogin { .. }
                 | Request::Vault { .. }
                 | Request::BackgroundSecrets { .. }
                 | Request::BackgroundReference { .. }
@@ -1766,8 +1770,8 @@ impl Passwords {
         let automatic = decision == Some(true);
         // The items the request may concern, by their websites.
         let fits: Box<dyn Fn(&onepassword::Website) -> bool> = match &incoming.request {
-            // Only the checked socket path in app_ssh can deliver these.
-            Request::AppSsh { .. } => return incoming.reply(Response::Declined),
+            // Only the checked socket paths can deliver these.
+            Request::AppSsh { .. } | Request::AppLogin { .. } => return incoming.reply(Response::Declined),
             Request::Vault { .. } => return self.vault_request(incoming),
             Request::Unlock => return incoming.reply(Response::Unlocked),
             // An Olo program's own secrets: the items with that title.
@@ -2431,6 +2435,7 @@ impl Passwords {
     fn retire_questions(&mut self) {
         self.clients.cancel();
         self.retire_app_ssh();
+        self.retire_app_logins();
         self.grants.clear();
         self.close_questions();
     }
@@ -2458,6 +2463,7 @@ impl Passwords {
     /// may already be queued on another looper.
     fn close_questions(&mut self) {
         self.cancel_app_ssh_question();
+        self.cancel_login_question();
         self.logout.questions_closed();
         self.questions.retire();
         self.discarding = None;
@@ -2510,6 +2516,7 @@ impl Passwords {
         self.items.clear();
         self.index.clear();
         self.allowed.clear();
+        self.app_login.grants.clear();
         self.vaults.clear();
         self.vault_accounts.clear();
         self.missing.clear();
@@ -3782,6 +3789,8 @@ impl Passwords {
             Reply::OtpFound { incoming, uri, logins } => self.ask_otp(incoming, uri, logins),
             Reply::Index(index) => self.index = index,
             Reply::Allowed(list) => self.allowed = list,
+            Reply::AppLogins(list) => self.app_login.grants = list,
+            Reply::ChooseLogin(offer) => self.choose_app_login(offer),
             Reply::WeakSshKeyUsed { title, algorithm } => {
                 if self.warned_weak_ssh_keys.insert(title.clone()) {
                     let note = legacy_key_note(&title, &algorithm);
@@ -4610,6 +4619,10 @@ impl Passwords {
             Ok(status) => return self.screen_changed(status.0),
             Err(m) => m,
         };
+        let msg = match msg.downcast::<app_login::Event>() {
+            Ok(event) => return self.app_login_event(*event),
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<app_ssh::Event>() {
             Ok(event) => return self.app_ssh_event(*event),
             Err(m) => m,
@@ -4968,9 +4981,10 @@ fn main() {
         }
         // Logins for Chrome's pages, the palette's search and op.
         let clients = Clients::default();
+        let app_login = app_login::Service::default();
         let app_ssh = app_ssh::Service::default();
         let mut served = Vec::new();
-        match olo_keychain::serve(app_ssh.deliver(proxy.clone(), clients.deliver(proxy.clone()))) {
+        match olo_keychain::serve(app_login.deliver(proxy.clone(), app_ssh.deliver(proxy.clone(), clients.deliver(proxy.clone())))) {
             Ok(()) => served.extend(Served::now(olo_keychain::socket_path())),
             Err(e) => tracing::warn!("keychain: {e}"),
         }
@@ -5095,6 +5109,7 @@ fn main() {
             asking: HashMap::new(),
             questions: Questions::default(),
             clients,
+            app_login,
             app_ssh,
             screen_locked: false,
             private_screen: false,

@@ -32,7 +32,7 @@ app Databases {
     }
     // @end
 
-    view for lines databases.views, databases.return, databases.layout, databases.records, databases.schema, databases.sql, databases.review {
+    view for lines databases.views, databases.return, databases.layout, databases.records, databases.schema, databases.sql, databases.review, databases.login {
         let modes = ["browse", "schema", "query"]
         let selected = modes.index_of(mode) ?? 0
         let page = modes[selected]
@@ -53,7 +53,9 @@ app Databases {
             Pane(.document) {
                 DocumentModel(provider: "databases", mode: page, id: "browser", name: "Database", value: page,
                     change: next => choose(next)) {
-                    DatabaseStart(server: true, id: "start")
+                    DatabaseStart(server: true, id: "start") {
+                        SavedLogin(id: "saved-login")
+                    }
                     if window.height >= 345 {
                         Row {
                             ConnectionPicker(span: if window.wide { 240.0 } else { 132.0 }, id: "connection")

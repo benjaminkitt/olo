@@ -499,7 +499,15 @@ fn the_remote_desktop_preview_shows_the_chosen_sign_in_options_without_live_inpu
         let find = |role: &str, name: &str| nodes.iter().find(|n| !n.offscreen && n.role == role && n.name.as_deref() == Some(name));
         let inputs = [("TextInput", "Computer:"), ("TextInput", "Username:"), ("PasswordInput", "Password:")].map(|(role, label)| find(role, label_name(tr(label))).expect("empty field"));
         let connect = find("Button", tr(if viewer { "Connect to View" } else { "Connect" })).expect("disabled connection command");
-        for part in inputs.into_iter().chain([connect]) {
+        let choice = find("Button", tr(olo_remote_display::SignInLayout::SAVED));
+        if width >= 780. {
+            assert!(choice.is_some(), "the form should show the saved login option");
+        }
+        if let Some(button) = choice {
+            assert!(inputs[2].y + inputs[2].height < button.y);
+            assert!(button.x + button.width < connect.x || button.y + button.height < connect.y);
+        }
+        for part in inputs.into_iter().chain([connect]).chain(choice) {
             assert!(!part.enabled && !part.clickable && !part.focused && part.value.is_none(), "{part:?}");
         }
         assert!(inputs.windows(2).all(|pair| pair[0].x == pair[1].x && pair[0].y + pair[0].height < pair[1].y));

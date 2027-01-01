@@ -82,3 +82,12 @@ check databases.review "Review and undo stay available in every layout." {
     expect screen.has("changes")
     expect screen.has("decide")
 }
+
+check databases.login "Keep the login choice when the database toolbar folds." {
+    expect screen.count("saved-login") == 1
+    click("Query")
+    resize(346, 220)
+    expect !screen.has("tools")
+    expect screen.count("saved-login") == 1
+    expect screen.text("browser") == "query"
+}

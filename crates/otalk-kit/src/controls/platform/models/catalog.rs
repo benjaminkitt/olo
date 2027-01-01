@@ -259,6 +259,7 @@ pub(super) static PROVIDERS: &[Provider] = &[
         primary: "DataGrid",
         controls: &[
             "DatabaseStart",
+            "SavedLogin",
             "ConnectionPicker",
             "DatabaseSplit",
             "TableNavigator",

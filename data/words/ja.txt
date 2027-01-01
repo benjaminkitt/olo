@@ -55225,6 +55225,9 @@ NetworkManager はこの接続の設定を読み取れませんでした。
 These settings changed elsewhere. Choose Revert to load them.
 この設定は別の場所で変更されました。新しい設定を読み込むには「元に戻す」を選んでください。
 
+Olo can’t save this change without losing an IPv4 address label.
+この変更を保存すると IPv4 アドレスのラベルが失われるため、Olo は保存できません。
+
 Olo can’t change the address or router without losing other saved addresses.
 IP アドレスやルーターを変更すると、保存済みのほかのアドレスが失われるため、Olo は変更できません。
 
@@ -55284,3 +55287,51 @@ The sensor has no room for more fingerprints.
 
 The fingerprint sensor was disconnected.
 指紋センサーの接続が切れました。
+
+Choose from Passwords…
+Passwords から選択…
+
+Passwords couldn’t provide this login.
+Passwords からこのログイン情報を取得できませんでした。
+
+Choose a Login
+ログイン情報を選択
+
+Choose a saved login for “{}” ({}).
+「{}」（{}）に使う保存済みのログイン情報を選択してください。
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+「{0}」（{1}）が保管庫「{3}」の「{2}」を使ってサインインすることを許可しますか？
+
+Enter a server, port, database and username.
+サーバー、ポート、データベース、ユーザー名を入力してください。
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+データベースは信頼できる TLS 証明書を使い、読み取り専用で接続します。パスワードを入力するか、保存済みのログイン情報を選択してください。接続するたびに Passwords がアクセス権を確認します。
+
+Saved logins
+保存済みのログイン情報
+
+Review Saved Logins…
+保存済みのログイン情報を確認…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords でこのアプリのログイン許可の一覧を表示できませんでした。
+
+Passwords couldn’t revoke this permission.
+Passwords でこの許可を取り消せませんでした。
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+このアプリがログイン情報を使う前に、Passwords がもう一度許可を求めます。ログイン情報は Passwords に残ります。
+
+This app has no saved login permissions.
+このアプリには保存済みのログイン情報の使用が許可されていません。
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords にこのアーカイブのパスワードが複数保存されています。使用するパスワードを入力してください。
+
+Swipe your finger across the sensor.
+センサーの上で指をスライドしてください。
+
+Swipe the same finger again.
+同じ指をもう一度スライドしてください。

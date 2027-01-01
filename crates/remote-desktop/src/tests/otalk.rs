@@ -188,9 +188,9 @@ async fn disconnect_during_drag(client: Client, mut input: mpsc::Receiver<Vec<Re
     assert_eq!(wait("the end of RDP input", input.recv()).await, None);
 }
 
-// End the first negotiation while the person is comparing fingerprints.
-// Wait for the client to release that socket before answering the original prompt.
-async fn approve_after_close(listener: &TcpListener, identity: &cert::Identity, events: &mut mpsc::UnboundedReceiver<Event>) {
+// Close the first connection during certificate review or login selection.
+// Hold the pending answer until the client has released the original socket.
+async fn close_during_review(listener: &TcpListener, identity: &cert::Identity, events: &mut mpsc::UnboundedReceiver<Event>, selecting: Option<tokio::sync::oneshot::Receiver<()>>) {
     let (stream, _) = wait("the connection for certificate review", listener.accept()).await.unwrap();
     let socket = stream.into_std().unwrap();
     let stream = TcpStream::from_std(socket.try_clone().unwrap()).unwrap();
@@ -203,11 +203,20 @@ async fn approve_after_close(listener: &TcpListener, identity: &cert::Identity, 
     };
     let Event::Certificate { fingerprint, reply } = request else { panic!("OTalk skipped the certificate prompt") };
     assert_eq!(fingerprint, identity.fingerprint);
+    let deferred = if let Some(selecting) = selecting {
+        reply.send(true).unwrap();
+        wait("Passwords to open", selecting).await.unwrap();
+        None
+    } else {
+        Some(reply)
+    };
     socket.shutdown(std::net::Shutdown::Write).unwrap();
     let mut closing = TcpStream::from_std(socket).unwrap();
     wait("OTalk to release the first connection", tokio::io::copy(&mut closing, &mut tokio::io::sink())).await.unwrap();
     assert!(matches!(events.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
-    reply.send(true).unwrap();
+    if let Some(reply) = deferred {
+        reply.send(true).unwrap();
+    }
 }
 
 #[test]
@@ -241,7 +250,7 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
             })
             .unwrap();
             if delayed {
-                approve_after_close(&listener, &identity, &mut events).await;
+                close_during_review(&listener, &identity, &mut events, None).await;
             }
             let (stream, _) = wait("OTalk to connect", listener.accept()).await.unwrap();
             stream.set_nodelay(true).unwrap();
@@ -292,5 +301,244 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
             }
             wait("the RDP server to finish", served).await.unwrap();
         }
+    });
+}
+
+#[test]
+fn otalk_uses_a_saved_login_only_for_the_approved_computer_and_account() {
+    use olo_rdp_client::SavedLogin;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+
+    #[derive(Clone, Copy)]
+    enum Case {
+        Decline,
+        Cancel,
+        ChangedCertificate,
+        ChangedDuringChoice,
+        FailedReconnect,
+        SameDuringChoice,
+        OtherHost,
+        OtherPort,
+        OtherUser,
+        OtherDomain,
+        OtherCertificate,
+        Revoked,
+        Accepted,
+    }
+    run(async || {
+        let dir = test_dir::new("olo-otalk-login-");
+        let original = cert::load_or_make(dir.path()).unwrap();
+        let replacement = cert::load_or_make(&dir.path().join("other")).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        for case in [
+            Case::Decline,
+            Case::Cancel,
+            Case::ChangedCertificate,
+            Case::ChangedDuringChoice,
+            Case::FailedReconnect,
+            Case::SameDuringChoice,
+            Case::OtherHost,
+            Case::OtherPort,
+            Case::OtherUser,
+            Case::OtherDomain,
+            Case::OtherCertificate,
+            Case::Revoked,
+            Case::Accepted,
+        ] {
+            let allowed = Arc::new(AtomicBool::new(true));
+            let permission = Arc::clone(&allowed);
+            let (asking, selecting) = tokio::sync::oneshot::channel();
+            let (approve, decision) = tokio::sync::oneshot::channel();
+            let during = matches!(case, Case::ChangedDuringChoice | Case::FailedReconnect | Case::SameDuringChoice);
+            let (asked, mut chosen) = mpsc::unbounded_channel();
+            let (used, mut consumed) = mpsc::unbounded_channel();
+            let fingerprint = original.fingerprint.clone();
+            let (name, domain) = if matches!(case, Case::OtherDomain) { (r"OFFICE\otalk", "OFFICE") } else { (USER, "") };
+            let options = Options::with_saved_login(&addr.to_string(), name, INITIAL.width, INITIAL.height, move |mut target| async move {
+                assert_eq!((target.hostname.as_str(), target.port, target.domain.as_str(), target.user.as_str()), ("127.0.0.1", addr.port(), domain, USER));
+                assert_eq!(target.certificate.iter().map(|n| format!("{n:02X}")).collect::<Vec<_>>().join(":"), fingerprint);
+                asked.send(()).unwrap();
+                if during {
+                    asking.send(()).unwrap();
+                    decision.await.unwrap();
+                }
+                match case {
+                    Case::OtherHost => target.hostname = "other.invalid".into(),
+                    Case::OtherPort => target.port = addr.port().wrapping_add(1),
+                    Case::OtherUser => target.user = "another".into(),
+                    Case::OtherDomain => target.domain = "OTHER".into(),
+                    Case::OtherCertificate => target.certificate[31] ^= 1,
+                    Case::Revoked => permission.store(false, SeqCst),
+                    Case::Cancel => return Ok(None),
+                    _ => {}
+                }
+                Ok(Some(SavedLogin::new(target, move || {
+                    used.send(()).unwrap();
+                    Ok(PASSWORD.to_owned().into())
+                })))
+            })
+            .unwrap()
+            .before_sign_in(move || allowed.load(SeqCst));
+            let (send, mut events) = mpsc::unbounded_channel();
+            let _client = Client::start(options, move |event| {
+                let _ = send.send(event);
+            })
+            .unwrap();
+            let changed = matches!(case, Case::ChangedCertificate | Case::ChangedDuringChoice);
+            if during {
+                close_during_review(&listener, &original, &mut events, Some(selecting)).await;
+                approve.send(()).unwrap();
+            } else if changed {
+                close_during_review(&listener, &original, &mut events, None).await;
+            }
+            let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
+            let (_display, changes) = mpsc::unbounded_channel();
+            let mut peer = Box::new(server(addr, if changed { &replacement } else { &original }, session, changes));
+            let stop = peer.event_sender().clone();
+            let (stream, _) = wait("the native login", listener.accept()).await.unwrap();
+            let accepted = matches!(case, Case::Accepted | Case::SameDuringChoice);
+            let served = tokio::task::spawn_local(async move {
+                if matches!(case, Case::FailedReconnect) {
+                    // The computer went away after the chooser opened.
+                    drop(stream);
+                    return;
+                }
+                let result = peer.run_connection_handshake(stream).await;
+                if accepted {
+                    peer.run_connection_session(result.unwrap()).await.unwrap();
+                } else {
+                    assert!(result.is_err(), "unexpected sign-in");
+                }
+            });
+            if !changed && !during {
+                let Event::Certificate { reply, .. } = next(&mut events, "certificate review").await else { panic!("missing certificate") };
+                assert!(matches!(chosen.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+                reply.send(!matches!(case, Case::Decline)).unwrap();
+            }
+            if accepted {
+                assert!(matches!(next(&mut events, "NLA").await, Event::Authenticating));
+                assert!(matches!(next(&mut events, "the desktop").await, Event::Connected { .. }));
+                stop.send(ServerEvent::UserRequestedDisconnect).unwrap();
+            }
+            let Some(Event::Disconnected(result)) = wait("the end of the sign-in attempt", events.recv()).await else { panic!("unexpected sign-in progress") };
+            assert_eq!(result.is_ok(), accepted || matches!(case, Case::Cancel));
+            assert_eq!(chosen.try_recv().is_ok(), !matches!(case, Case::Decline | Case::ChangedCertificate));
+            assert_eq!(wait("the login to be used or discarded", consumed.recv()).await.is_some(), accepted);
+            wait("the loopback peer to finish", served).await.unwrap();
+        }
+    });
+}
+
+// Manual GUI trial only. One private loopback connection, a disposable
+// certificate and the existing test account. No desktop is captured.
+#[test]
+#[ignore = "manual: the isolated OTalk login trial with a disposable home"]
+fn an_installed_otalk_display_can_click_a_moving_target() {
+    use std::{
+        env, fs,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
+        path::Path,
+    };
+
+    let dir = Path::new("/work/rdp");
+    assert!(env::args().any(|a| a == "--exact") && env::args().any(|a| a == "--ignored"));
+    assert_eq!(dir.canonicalize().unwrap(), dir);
+    let owner = fs::metadata("/proc/self").unwrap().uid();
+    assert_ne!(owner, 0);
+    let meta = dir.metadata().unwrap();
+    assert_eq!((meta.uid(), meta.mode() & 0o777), (owner, 0o700));
+    assert!(dir.read_dir().unwrap().next().is_none());
+    assert_eq!(env::var("HOME").as_deref(), Ok("/home/sam"));
+    for name in ["SSH_AUTH_SOCK", "SSH_AGENT_PID", "DBUS_SESSION_BUS_ADDRESS", "OLO_SCREEN", "WAYLAND_DISPLAY", "SSLKEYLOGFILE"] {
+        assert!(env::var_os(name).is_none());
+    }
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    assert!(status.lines().any(|line| line == "NoNewPrivs:\t1"));
+    assert!(status.lines().any(|line| line == "CapEff:\t0000000000000000"));
+    let links = fs::read_to_string("/proc/net/dev").unwrap();
+    assert_eq!(links.lines().skip(2).map(|line| line.split_once(':').unwrap().0.trim()).collect::<Vec<_>>(), ["lo"]);
+    for kind in ["net", "mnt", "pid", "user"] {
+        let outer = env::var(format!("OLO_TRIAL_OUTER_{}", kind.to_ascii_uppercase())).unwrap();
+        assert!(outer.starts_with(&format!("{kind}:[")) && outer.ends_with(']'));
+        assert_ne!(fs::read_link(format!("/proc/self/ns/{kind}")).unwrap(), Path::new(&outer));
+    }
+    let click = match env::var("OLO_RDP_TRIAL").as_deref() {
+        Ok("click") => true,
+        Ok("close") => false,
+        _ => panic!("missing private RDP trial"),
+    };
+
+    fn publish(name: &str, value: serde_json::Value) {
+        let folder = Path::new("/work/rdp");
+        let pending = folder.join(".status");
+        let file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&pending).unwrap();
+        serde_json::to_writer(file, &value).unwrap();
+        fs::rename(pending, folder.join(name)).unwrap();
+    }
+
+    fn tile(left: u16, color: [u8; 4]) -> DisplayUpdate {
+        DisplayUpdate::Bitmap(BitmapUpdate {
+            x: left,
+            y: 208,
+            width: NonZeroU16::new(64).unwrap(),
+            height: NonZeroU16::new(64).unwrap(),
+            format: PixelFormat::BgrX32,
+            data: color.repeat(64 * 64).into(),
+            stride: NonZeroUsize::new(64 * 4).unwrap(),
+        })
+    }
+
+    run(async || {
+        let private = test_dir::create(dir, "temporary-", 10);
+        let identity = cert::load_or_make(private.path()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let session = Session::new(Device { name: "OTalk".into(), network: "Loopback".into() }, false, false).unwrap();
+        let mut input = session.input_queue().unwrap();
+        let (display, changes) = mpsc::unbounded_channel();
+        let mut peer = Box::new(server(address, &identity, session, changes));
+        let control = peer.event_sender().clone();
+        publish("ready.json", serde_json::json!({"address":address.to_string(),"fingerprint":identity.fingerprint}));
+        let (stream, source) = timeout(Duration::from_secs(60), listener.accept()).await.expect("no client").unwrap();
+        drop(listener);
+        assert_eq!(source.ip(), address.ip());
+        stream.set_nodelay(true).unwrap();
+        let handshake = timeout(Duration::from_secs(20), peer.run_connection_handshake(stream)).await.expect("incomplete RDP handshake");
+        if !click {
+            assert!(handshake.is_err(), "unexpected desktop access");
+            drop(private);
+            publish("result.json", serde_json::json!({"accepted":false,"clicks":0}));
+            return;
+        }
+        let Ok(accepted) = handshake else { panic!("the synthetic client did not sign in") };
+        let interaction = async {
+            for (left, color) in [(160u16, [19, 145, 233, 0]), (416, [207, 161, 5, 0])] {
+                assert!(display.send(tile(left, color)).is_ok());
+                let (mut inside, mut held) = (false, false);
+                'click: loop {
+                    let Some(batch) = input.recv().await else { panic!("the desktop closed before the click") };
+                    for event in batch {
+                        match event {
+                            Received::Pointer { x, y } => inside = (f64::from(left)..f64::from(left + 64)).contains(&x) && (208.0..272.0).contains(&y),
+                            Received::Button { button: 0x110, pressed } => {
+                                assert!(inside && held != pressed, "unexpected click");
+                                held = pressed;
+                                if !held {
+                                    break 'click;
+                                }
+                            }
+                            _ => panic!("unexpected input"),
+                        }
+                    }
+                }
+                assert!(display.send(tile(left, [0; 4])).is_ok());
+            }
+            assert!(control.send(ServerEvent::UserRequestedDisconnect).is_ok());
+        };
+        let connection = async { assert!(peer.run_connection_session(accepted).await.is_ok(), "desktop did not end cleanly") };
+        timeout(Duration::from_secs(45), async { tokio::join!(connection, interaction) }).await.expect("missing click or disconnect");
+        drop(private);
+        publish("result.json", serde_json::json!({"accepted":true,"clicks":2}));
     });
 }

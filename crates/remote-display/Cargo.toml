@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 fast_image_resize = "5"
+olo-keychain.workspace = true
 olo-kit.workspace = true
 olo-rdp-client = { path = "../rdp-client" }
 serde_json.workspace = true

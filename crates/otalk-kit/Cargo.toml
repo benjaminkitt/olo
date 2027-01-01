@@ -23,6 +23,7 @@ olo-tables = { path = "../tables" }
 olo-disk-usage = { path = "../../apps/disk-usage" }
 olo-tracker = { path = "../../apps/tracker" }
 olo-screenshot = { path = "../../apps/screenshot" }
+olo-keychain.workspace = true
 olo-kit.workspace = true
 olo-protocol.workspace = true
 olo-remote-display = { path = "../remote-display" }

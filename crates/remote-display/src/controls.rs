@@ -19,6 +19,8 @@ pub struct SignInLayout {
     pub gap: f32,
     pub connect: &'static str,
     pub button_width: f32,
+    pub saved_width: Option<f32>,
+    pub stacked: bool,
     width: f32,
     height: f32,
     minimum: f32,
@@ -27,6 +29,7 @@ pub struct SignInLayout {
 impl SignInLayout {
     pub const WIDTH: f32 = 460.;
     pub const SHORT: f32 = 260.;
+    pub const SAVED: &str = "Choose from Passwords…";
     pub const LABELS: [&str; 3] = ["Computer:", "Username:", "Password:"];
     pub const HINT: &str = "Host name or IP address";
     pub const TIPS: &str = "Use the account and Remote Desktop password on the other computer.";
@@ -39,7 +42,24 @@ impl SignInLayout {
         let connect = if view_only { "Connect to View" } else { "Connect" };
         let button_width = olo_kit::widgets::button_width(connect, false);
         let minimum = 4. * m::CONTROL_HEIGHT + 3. * gap + if height < Self::SHORT { 2. * m::TIGHT } else { m::TIGHT };
-        Self { width, height, divider, fields, gap, connect, button_width, minimum }
+        Self { width, height, divider, fields, gap, connect, button_width, minimum, saved_width: None, stacked: false }
+    }
+
+    /// Keep typed sign-in available even in a tile too small for a
+    /// second button. The native view and the sample use the same rows.
+    pub fn with_saved_login(mut self, enabled: bool) -> Self {
+        if enabled {
+            let width = self.width.min(Self::WIDTH);
+            let button = olo_kit::widgets::button_width(Self::SAVED, false);
+            let stacked = width < self.button_width + m::SPACING + 2. + button + m::TIGHT;
+            let row = if stacked { m::CONTROL_HEIGHT + self.gap } else { 0. };
+            if width >= button + m::TIGHT && self.minimum + row <= self.height {
+                self.saved_width = Some(button);
+                self.stacked = stacked;
+                self.minimum += row;
+            }
+        }
+        self
     }
 
     pub fn password_fits(&self, extra: f32) -> bool {
@@ -47,7 +67,8 @@ impl SignInLayout {
     }
 
     pub fn intro_fits(&self, extra: f32, problem: bool) -> bool {
-        self.password_fits(extra) && self.height >= extra + if problem { 330. } else { 298. }
+        let row = if self.stacked { m::CONTROL_HEIGHT + self.gap } else { 0. };
+        self.password_fits(extra) && self.height >= extra + row + if problem { 330. } else { 298. }
     }
 }
 
@@ -109,7 +130,7 @@ impl RemoteDisplay {
         match &self.state {
             State::Form(problem) => {
                 let form = SignInLayout::new(width, height, self.view_only);
-                let SignInLayout { divider, fields, gap, connect: label, minimum, .. } = form;
+                let SignInLayout { divider, fields, gap, connect: label, .. } = form;
                 let field_width = width.min(SignInLayout::WIDTH) - divider - 2. * m::TEXT_INSET - 3.;
                 let mut details = [None, None];
                 let mut extra = 0.;
@@ -126,6 +147,20 @@ impl RemoteDisplay {
                         }
                     }
                 }
+                let mut form = form.with_saved_login(layout.offers_login());
+                if form.stacked && !form.password_fits(extra) {
+                    form = SignInLayout::new(width, height, self.view_only);
+                }
+                // In a short window the failure shares the Connect row.
+                if problem.is_some() && !form.stacked && (small || height < form.minimum + extra + 3. * m::LABEL_ROW + gap) {
+                    if height >= form.minimum + extra + m::CONTROL_HEIGHT + gap && form.saved_width.is_some() {
+                        form.minimum += m::CONTROL_HEIGHT + gap;
+                        form.stacked = true;
+                    } else {
+                        form.saved_width = None;
+                    }
+                }
+                let minimum = form.minimum;
                 let password = form.password_fits(extra);
                 let enlarge = || StringView::new(SignInLayout::ENLARGE).lines(3);
                 if width > 0. || height > 0. {
@@ -180,6 +215,20 @@ impl RemoteDisplay {
                                 return column.child(enlarge());
                             }
                             column = column.child(TextControl::new(cx, &self.password).label(SignInLayout::LABELS[2]).divider(divider));
+                        }
+                        SignIn::SavedLogin if form.saved_width.is_some() => {
+                            let attempt = self.attempt;
+                            let view_only = self.view_only;
+                            let choose = Button::new(SignInLayout::SAVED).enabled(self.saved_ready(cx)).on_click(cx.listener(move |v, _, cx| {
+                                if v.attempt == attempt && v.view_only == view_only {
+                                    v.choose_login(cx);
+                                }
+                            }));
+                            if form.stacked {
+                                column = column.child(button_row().child(choose));
+                            } else {
+                                buttons = buttons.child(choose);
+                            }
                         }
                         SignIn::Issue => {
                             if let Some(problem) = problem {

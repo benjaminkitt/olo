@@ -9,3 +9,4 @@ Open or create SQLite files. Connect to PostgreSQL or MySQL for read-only browsi
 - Inspect SQL definitions beside the column list. Relationships links tables by key. Follow Key opens related records. {databases.schema}
 - Run a selection or one SQL statement. Each result keeps its query for paging. Use Plan to inspect SQLite scans and index lookups. {databases.sql}
 - If pasted text is too long, the value and edit history stay intact. Review changes before committing. Undo removes one operation. Roll Back discards the batch. {databases.review}
+- For PostgreSQL or MySQL, type your password or choose a login from Passwords. {databases.login}

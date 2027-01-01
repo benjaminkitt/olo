@@ -32,17 +32,7 @@ pub struct Scope {
 
 impl Scope {
     pub fn valid(&self) -> bool {
-        self.installation != [0; 16]
-            && self.epoch != u64::MAX
-            && (1..=48).contains(&self.app_id.len())
-            && self.app_id.as_bytes()[0].is_ascii_lowercase()
-            && self.app_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !matches!(self.app_id.as_str(), "backups" | "records" | "registry")
-            && (1..=256).contains(&self.app.len())
-            && self.app.trim() == self.app
-            && !self.app.contains(hidden)
-            && self.host_key != [0; 32]
-            && valid_endpoint(&self.user, &self.hostname, self.port, &self.host_id)
+        valid_app(self.installation, self.epoch, &self.app_id, &self.app) && self.host_key != [0; 32] && valid_endpoint(&self.user, &self.hostname, self.port, &self.host_id)
     }
 
     /// Show the same verified endpoint that Passwords binds into the receipt.
@@ -64,7 +54,19 @@ pub fn labeled_account(label: &str) -> Option<&str> {
     valid_endpoint(user, host, port.parse().ok()?, id).then_some(account)
 }
 
-fn valid_endpoint(user: &str, host: &str, port: u16, id: &str) -> bool {
+pub(super) fn valid_app(installation: [u8; 16], epoch: u64, app_id: &str, app: &str) -> bool {
+    installation != [0; 16]
+        && epoch != u64::MAX
+        && (1..=48).contains(&app_id.len())
+        && app_id.as_bytes()[0].is_ascii_lowercase()
+        && app_id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !matches!(app_id, "backups" | "records" | "registry")
+        && (1..=256).contains(&app.len())
+        && app.trim() == app
+        && !app.contains(hidden)
+}
+
+pub(super) fn valid_endpoint(user: &str, host: &str, port: u16, id: &str) -> bool {
     (1..=256).contains(&id.len())
         && !matches!(id, "." | ".." | "local")
         && !id.bytes().all(|b| b == b'0')
@@ -79,7 +81,7 @@ fn valid_endpoint(user: &str, host: &str, port: u16, id: &str) -> bool {
 
 // A published title must fit on one line without hiding or reordering the
 // following app ID or remote account in the question.
-fn hidden(c: char) -> bool {
+pub(super) fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -112,7 +114,7 @@ fn hidden(c: char) -> bool {
         )
 }
 
-fn hostname(name: &str) -> bool {
+pub(super) fn hostname(name: &str) -> bool {
     if let Ok(ip) = name.parse::<IpAddr>() {
         let ip = ip.to_canonical();
         return !ip.is_unspecified() && !ip.is_multicast() && !matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());

@@ -186,3 +186,56 @@ fn the_host_must_match_and_no_parent_can_capture_an_action() {
     assert!(slot(&view(vec![screen(), actions()]), Foundation::Capture).is_some());
     assert!(slot(&view(vec![node("VolumePicker", vec![]), node("UsageMap", vec![])]), Foundation::Storage).is_none());
 }
+
+#[test]
+fn a_saved_login_belongs_only_to_its_native_sign_in_form() {
+    const MIXED: &str = r#"app Connections {
+        view {
+            Row {
+                DisplayModel("1280x800", true, id: "display", change: p => {}) {
+                    DisplayLogin {
+                        ComputerField(); AccountField(); RemotePassword()
+                        SavedLogin(id: "desktop-login")
+                        ConnectionIssue(); ConnectButton()
+                    }
+                    RemoteScreen()
+                    DisplayBar { ConnectedComputer(); DisconnectButton() }
+                }
+                DocumentModel("databases", "browse", id: "browser", change: m => {}) {
+                    DatabaseStart(server: true) { SavedLogin(id: "database-login") }
+                    DataGrid("records")
+                }
+            }
+        }
+    }"#;
+    let read = |source: &str| {
+        let program = otalk_lang::compile(otalk_lang::Inputs { app: source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
+        let inspectors = DocumentModels::inspectors(&program);
+        let mut app = otalk_runtime::Runtime::new(Arc::new(program)).unwrap();
+        app.open().unwrap();
+        let view = app.render(1000., 640.).unwrap();
+        DocumentModels::read(&view, &inspectors)
+    };
+    let mixed = read(MIXED).unwrap();
+    for (owner, key) in [("display", "desktop-login"), ("browser", "database-login")] {
+        let choice = mixed.get(owner).unwrap().find("SavedLogin").unwrap();
+        assert_eq!(choice.key, key);
+        assert!(choice.children.is_empty() && choice.props.keys().all(|k| k == "id"));
+    }
+    let typed = read(&MIXED.replace(r#"SavedLogin(id: "desktop-login")"#, "").replace(r#" { SavedLogin(id: "database-login") }"#, "")).unwrap();
+    assert!(typed.get("browser").unwrap().find("SavedLogin").is_none());
+    assert!(typed.get("display").unwrap().find("SavedLogin").is_none());
+    for (before, after) in [
+        ("server: true", "server: false"),
+        ("RemotePassword()", "RemotePassword(); SavedLogin()"),
+        ("RemoteScreen()", "RemoteScreen(); SavedLogin()"),
+        ("DatabaseStart(server: true)", "Column"),
+        (r#"SavedLogin(id: "database-login")"#, "SavedLogin(); SavedLogin()"),
+        (r#"SavedLogin(id: "database-login")"#, r#"Field("", name: "Account")"#),
+        ("Row {", "Row { SavedLogin()"),
+    ] {
+        assert!(read(&MIXED.replace(before, after)).is_err(), "{after}");
+    }
+    let tables = MIXED.replace(r#""databases", "browse""#, r#""tables", "values""#).replace(r#"DataGrid("records")"#, "SheetGrid()");
+    assert!(read(&tables).is_err());
+}

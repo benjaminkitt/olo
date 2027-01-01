@@ -13,7 +13,7 @@ use crate::{
 };
 use olo_kit::{
     Element, ParentElement as _, Styled as _, WindowHandle,
-    app_access::RememberedAccess,
+    app_access::{InstalledApp, RememberedAccess},
     tr,
     widgets::{Alert, Button, StringView, alert::open_protected_alert_over},
 };
@@ -263,6 +263,7 @@ pub(super) struct Access {
     revision: String,
     epoch: u64,
     temporary: BTreeMap<(String, String), u64>,
+    pub(super) logins: BTreeMap<String, Login>,
     active: DocumentModels,
     question: Option<Question>,
     blocked: bool,
@@ -355,6 +356,89 @@ pub(crate) enum Reply {
     Discard(Weak<()>, bool),
 }
 
+/// Only the approved native tree owns this lifetime. A draft, a saved
+/// document and a callback cannot supply a binding for another control.
+pub(crate) struct Login {
+    owner: Arc<()>,
+    app: InstalledApp,
+    provider: &'static str,
+}
+
+impl Login {
+    pub(crate) fn display(&self) -> Option<(Weak<()>, InstalledApp)> {
+        (self.provider == "rdp" && self.app.current()).then(|| (Arc::downgrade(&self.owner), self.app.clone()))
+    }
+}
+
+pub(crate) fn login_epoch(revision: &str, id: &str, access: &RememberedAccess) -> u64 {
+    let scope = access_key(id);
+    let mut stamp = blake3::Hasher::new();
+    stamp.update(revision.as_bytes()).update(scope.as_bytes()).update(&access.epoch(&scope).to_le_bytes());
+    u64::from_le_bytes(stamp.finalize().as_bytes()[..8].try_into().unwrap())
+}
+
+impl Access {
+    fn bind_logins(&mut self, options: &Arc<crate::Options>, window: u64) {
+        let Some(app) = options.login.as_ref().filter(|app| app.current()) else {
+            self.logins.clear();
+            return;
+        };
+        let provider = |key: &str| {
+            let part = self.active.get(key)?;
+            part.find("SavedLogin")?;
+            match (part.kind.as_str(), part.string("provider")) {
+                ("DocumentModel", "databases") => Some("databases"),
+                ("DisplayModel", "rdp") => Some("rdp"),
+                _ => None,
+            }
+        };
+        self.logins.retain(|key, login| provider(key) == Some(login.provider) && login.app.current());
+        for (key, _) in self.active.all() {
+            if self.logins.contains_key(key) {
+                continue;
+            }
+            let Some(id) = provider(key) else { continue };
+            let access = options.remembered.clone();
+            let scope = access_key(id);
+            let permission = access.epoch(&scope);
+            if permission == u64::MAX {
+                continue;
+            }
+            // The installation stays the same across edits. A new revision
+            // or revoked provider needs a fresh decision in Passwords.
+            let epoch = login_epoch(&self.revision, id, &access);
+            let owner = Arc::new(());
+            let live = Arc::downgrade(&owner);
+            let active = Arc::downgrade(options);
+            let checked = active.clone();
+            let generation = self.epoch;
+            let revision = self.revision.clone();
+            let Some(app) = app.for_control(
+                epoch,
+                move || live.strong_count() > 0 && access.epoch(&scope) == permission && active.upgrade().is_some_and(|o| o.protection.permits(window, generation)),
+                move || checked.upgrade().is_some_and(|o| o.revision().is_ok_and(|r| r.as_ref() == Some(&revision)) && Denied::check(o.access.as_deref(), &revision).is_none()),
+            ) else {
+                continue;
+            };
+            self.logins.insert(key.to_owned(), Login { owner, app, provider: id });
+        }
+    }
+}
+
+impl Window {
+    pub(crate) fn database_login(&self, binding: &platform::Binding) -> Option<InstalledApp> {
+        if self.closing || self.sensitive || self.error.is_some() || self.pending.is_some() || self.component_view().is_none() || agent::invoking() {
+            return None;
+        }
+        let (key, active) = self.controls.platform.database_binding(binding)?;
+        let login = self.model_access.logins.get(&key)?;
+        if login.provider != "databases" {
+            return None;
+        }
+        login.app.for_control(login.app.epoch(), move || active.strong_count() > 0, || true)
+    }
+}
+
 impl Window {
     pub(super) fn approved_models(&mut self, picture: &Picture, saved: Option<&Snapshot>) -> DocumentModels {
         let options = &self.options;
@@ -408,6 +492,7 @@ impl Window {
             state.question = None;
         }
         state.active = active.clone();
+        state.bind_logins(options, self.id);
         active
     }
 

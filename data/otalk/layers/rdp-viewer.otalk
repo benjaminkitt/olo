@@ -1,4 +1,4 @@
-// @layer {"id":"rdp-viewer","name":"Compact viewer","app":"rdp","origin":"olo","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"rdp-viewer","name":"Compact viewer","app":"rdp","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
 // @add viewer-mode
 keep compactViewer = false "Use a compact view-only display for presentations"
 // @after display-menu-end

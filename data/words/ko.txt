@@ -55225,6 +55225,9 @@ NetworkManager가 이 연결의 설정을 읽지 못했습니다.
 These settings changed elsewhere. Choose Revert to load them.
 다른 곳에서 이 설정을 변경했습니다. 새 설정을 불러오려면 ‘되돌리기’를 선택하세요.
 
+Olo can’t save this change without losing an IPv4 address label.
+이 변경 사항을 저장하면 IPv4 주소의 레이블이 사라지므로 Olo에서 저장할 수 없습니다.
+
 Olo can’t change the address or router without losing other saved addresses.
 IP 주소나 라우터를 바꾸면 저장된 다른 주소가 사라지므로 Olo에서 변경할 수 없습니다.
 
@@ -55284,3 +55287,51 @@ The sensor has no room for more fingerprints.
 
 The fingerprint sensor was disconnected.
 지문 센서의 연결이 끊어졌습니다.
+
+Choose from Passwords…
+Passwords에서 선택…
+
+Passwords couldn’t provide this login.
+Passwords에서 이 로그인 정보를 제공할 수 없습니다.
+
+Choose a Login
+로그인 정보 선택
+
+Choose a saved login for “{}” ({}).
+“{}”({})에서 사용할 저장된 로그인 정보를 선택하세요.
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+“{0}”({1})에서 “{3}” 금고의 “{2}” 항목으로 로그인하도록 허용할까요?
+
+Enter a server, port, database and username.
+서버, 포트, 데이터베이스, 사용자 이름을 입력하세요.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+데이터베이스 앱은 신뢰할 수 있는 TLS 인증서를 사용하여 읽기 전용으로 연결합니다. 암호를 입력하거나 저장된 로그인 정보를 선택하세요. 연결할 때마다 Passwords에서 접근 권한을 확인합니다.
+
+Saved logins
+저장된 로그인 정보
+
+Review Saved Logins…
+저장된 로그인 정보 검토…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords에서 이 앱의 로그인 권한 목록을 표시할 수 없습니다.
+
+Passwords couldn’t revoke this permission.
+Passwords에서 이 권한을 취소할 수 없습니다.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+이 앱이 로그인 정보를 사용하기 전에 Passwords에서 다시 허가를 요청합니다. 로그인 정보는 Passwords에 그대로 남습니다.
+
+This app has no saved login permissions.
+이 앱에는 저장된 로그인 정보를 사용할 권한이 없습니다.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords에 이 압축 파일의 암호가 여러 개 저장되어 있습니다. 사용할 암호를 입력하세요.
+
+Swipe your finger across the sensor.
+센서 위로 손가락을 밀어 주세요.
+
+Swipe the same finger again.
+같은 손가락으로 다시 밀어 주세요.

@@ -60,3 +60,12 @@ check rdp.layout "Keep viewing and layout choices without carrying over a connec
     click("view-only")
     expect screen.has("secure-keys")
 }
+
+check rdp.login "Keep the login choice on the form when the sign-in tips disappear." {
+    expect screen.count("saved-login") == 1
+    click("show-tips")
+    resize(346, 220)
+    expect !screen.has("sign-in-tips")
+    expect screen.count("saved-login") == 1
+    expect screen.text("display") == "idle"
+}

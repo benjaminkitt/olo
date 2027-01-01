@@ -39,6 +39,12 @@ See `otalk guide documents` for document actions,
 `otalk guide models` for services and `otalk guide data` for records
 and requests from another app.
 
+In **Review Access…**, **Review Saved Logins…** lists this app's
+remembered sign-ins. The person can select the account and
+destination under **Always allowed** and choose **Revoke Access…**.
+The login stays in Passwords. See `otalk guide models` for the
+Remote Desktop and database forms and `otalk guide rex` for SSH.
+
 ## Build a native window
 
 Run `otalk guide layout` before creating a screen or changing its arrangement.

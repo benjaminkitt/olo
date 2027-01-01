@@ -89,7 +89,7 @@ impl RemoteDisplay {
             State::Certificate(challenge) => self.trust.access.epoch(&challenge.pin.key) != challenge.pin.epoch,
             _ => self.trust.active.get().is_some_and(|pin| !pin.current(&self.trust.access)),
         };
-        if retired {
+        if retired || (self.using_login && !self.login.as_ref().is_some_and(olo_kit::app_access::InstalledApp::current)) {
             self.disconnect(Some(CHANGED.into()), cx);
         }
     }
@@ -144,7 +144,7 @@ impl RemoteDisplay {
         } else {
             tr!("Allow “{}” to control “{}” with this certificate each time you sign in?", self.trust.title, target.computer)
         };
-        let mut message = format!("{question}\n\n{}\n\nSHA-256", tr!("You’ll still need your password."));
+        let mut message = if self.using_login { format!("{question}\n\nSHA-256") } else { format!("{question}\n\n{}\n\nSHA-256", tr!("You’ll still need your password.")) };
         // Eight whole bytes fit each line of a standard alert.
         for row in c.fingerprint.as_bytes().chunks(24) {
             message.push('\n');

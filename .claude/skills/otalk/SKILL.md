@@ -78,6 +78,21 @@ app that holds the records. Choose the row naming the caller. For
 example, in Hours the Billing row controls what Hours can read on
 Billing's behalf. See `guide data` for field limits.
 
+To offer **Choose from Passwords…**, read `guide models` and
+`guide SavedLogin`. Keep the native password field. Place
+`SavedLogin(id: "saved-login")` after `RemotePassword()` in
+`DisplayLogin`, or inside `DatabaseStart(server: true)` for a
+PostgreSQL or MySQL connection. Give each choice its own ID when
+combining models. Check `expect screen.count("saved-login") == 1`
+without pressing the button. Never ask for a password in a script
+field or copy one into a check, draft or saved setting.
+
+The person chooses the login and decides whether Passwords may use
+it again. To review or revoke that choice, direct them to
+**Review Saved Logins…** in the app's **Review Access…** window.
+For a saved SSH host, Rex offers the choice after it verifies the
+host key. See `guide rex`.
+
 For SSH agent forwarding, use `guide RexHostTool` and `guide rex`.
 An installed app can put `RexHostTool("ssh-forwarding", id: "forwarding")`
 in a `Panel` or `Toolbar`. Use `expect screen.has("forwarding")` in a check

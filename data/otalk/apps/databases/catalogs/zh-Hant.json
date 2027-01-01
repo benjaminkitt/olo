@@ -33,5 +33,6 @@
   "view-mode.options.0": "瀏覽",
   "view-mode.options.1": "結構描述",
   "view-mode.options.2": "查詢",
-  "spec.databases.review": "貼上的文字過長時，欄位會保留原值和編輯記錄。提交前請檢查變更。「復原」只會取消上一步操作，「復原交易」則會捨棄整批變更。"
+  "spec.databases.review": "貼上的文字過長時，欄位會保留原值和編輯記錄。提交前請檢查變更。「復原」只會取消上一步操作，「復原交易」則會捨棄整批變更。",
+  "spec.databases.login": "連線到 PostgreSQL 或 MySQL 時，請輸入密碼或從 Passwords 選擇登入資訊。"
 }

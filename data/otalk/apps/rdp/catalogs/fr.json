@@ -17,5 +17,6 @@
   "size-label.content.case.1": "Taille",
   "spec.rdp.layout": "Choisissez « Affichage seul » avant la connexion pour empêcher toute saisie à distance. Le menu « Session » règle aussi la position de la barre, l’affichage de la taille du bureau et les conseils de connexion.",
   "view-only.label": "Affichage seul",
-  "viewer-mode.label": "Vue compacte"
+  "viewer-mode.label": "Vue compacte",
+  "spec.rdp.login": "Indiquez l’ordinateur et le nom d’utilisateur, puis saisissez votre mot de passe ou choisissez un identifiant dans Passwords."
 }

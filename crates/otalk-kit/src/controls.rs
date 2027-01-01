@@ -410,6 +410,7 @@ impl Controls {
             | Control::ComputerField
             | Control::AccountField
             | Control::RemotePassword
+            | Control::SavedLogin
             | Control::ConnectionIssue
             | Control::ConnectButton
             | Control::RemoteScreen

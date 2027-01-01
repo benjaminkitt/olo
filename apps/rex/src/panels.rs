@@ -588,6 +588,12 @@ impl SshAskpass for OloAskpass {
         }
     }
 
+    fn prompt_password(&self, peer: &olo_rex_client::ssh::Verified, prompt: &str) -> Option<Zeroizing<String>> {
+        let Some(attempt) = &self.attempt else { return self.prompt_secret("SSH Password", prompt, false) };
+        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
+        crate::ui::sign_in::password(attempt, peer, prompt)
+    }
+
     fn waiting_for_agent(&self, host: &str, waiting: bool) {
         {
             let mut waits = self.shared.agent_waits.lock().unwrap_or_else(|e| e.into_inner());

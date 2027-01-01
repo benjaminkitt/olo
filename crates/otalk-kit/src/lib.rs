@@ -34,11 +34,12 @@ use std::{
 
 pub use access::{AccessRequest, ReviewWindow};
 pub use author::preview_controls;
-pub use catalog::PreviewCatalog;
 use bridge::{Message, Snapshot, Window};
+pub use catalog::PreviewCatalog;
 pub use document_requests::DocumentRequest;
 use drafts::{Owner, Panel};
 use olo_kit::{Proxy, WindowHandle, WindowOptions, instance};
+pub use olo_rex::app_ssh::LoginRevision;
 pub use olo_rex::automation as terminal_automation;
 pub use olo_rex::program_ui;
 
@@ -159,6 +160,7 @@ pub struct Barrier {
 pub struct Desktop {
     options: Options,
     terminal: Option<olo_rex::HostedRex>,
+    login_revision: Option<LoginRevision>,
     quick: bool,
     force_window: bool,
     terminal_link: Option<String>,
@@ -263,6 +265,7 @@ struct Options {
     added_models: AtomicBool,
     protection: drafts::Protection,
     remembered: olo_kit::app_access::RememberedAccess,
+    login: Option<olo_kit::app_access::InstalledApp>,
     revisions: Option<(PathBuf, Build)>,
     installation: Option<(otalk_package::Registry, String)>,
     refresh: Option<PathBuf>,
@@ -344,6 +347,7 @@ impl Desktop {
                 added_models: AtomicBool::new(false),
                 protection: drafts::Protection::default(),
                 remembered: Default::default(),
+                login: None,
                 revisions: None,
                 installation: None,
                 refresh: None,
@@ -364,6 +368,7 @@ impl Desktop {
             offers: None,
             document_requests: None,
             terminal: None,
+            login_revision: None,
             quick: false,
             force_window: false,
             terminal_link: None,
@@ -400,6 +405,11 @@ impl Desktop {
         );
         if self.options.native_base.as_ref().is_some_and(|base| base.manifest.id == "rex") {
             olo_rex::vault_controls::set_rex_access(self.options.remembered.clone());
+            if let Some(revision) = self.login_revision.take()
+                && let Some(app) = self.options.login.clone().filter(|app| app.app_id() == "rex" && self.options.remembered.installation() == Some(app.installation()) && app.current())
+            {
+                olo_rex::app_ssh::install_login(app, revision);
+            }
             if let Some((access, app_id, app)) = ssh {
                 olo_rex::app_ssh::install(access, app_id, app);
             }
@@ -516,6 +526,16 @@ impl Desktop {
         self
     }
 
+    /// The app launcher verified this installation. Only registered native
+    /// controls and the protected access window receive its identity.
+    pub fn installed_login(mut self, app: olo_kit::app_access::InstalledApp, revision: Option<LoginRevision>) -> Self {
+        if permissions::login_owner(&app).valid() {
+            self.options.login = Some(app);
+            self.login_revision = revision;
+        }
+        self
+    }
+
     pub fn trusted_host(mut self, host: impl TrustedHost + 'static) -> Self {
         self.options.trusted = Some(Arc::new(host));
         self
@@ -596,6 +616,7 @@ impl Desktop {
         self.offers = None;
         self.document_requests = None;
         self.barriers = None;
+        self.login_revision = None;
         let options = &mut self.options;
         options.foundation = Foundation::None;
         options.native_base = None;
@@ -603,6 +624,7 @@ impl Desktop {
         options.drafts = None;
         options.revisions = None;
         options.installation = None;
+        options.login = None;
         options.remembered = Default::default();
         options.refresh = None;
         options.subscription = None;
@@ -641,8 +663,11 @@ impl Desktop {
             self.options.foundation = Foundation::None;
             self.options.native_base = None;
             self.options.document_models = false;
+            self.options.login = None;
             self.options.remembered = Default::default();
         }
+        self.options.login =
+            self.options.login.take().filter(|app| self.options.remembered.installation() == Some(app.installation()) && self.options.installation.as_ref().is_some_and(|(_, id)| id == app.app_id()));
         let mut options = self.options;
         let terminal = options.foundation == Foundation::Rex;
         let id = options.app_id.clone();
@@ -928,7 +953,7 @@ impl Hub {
         if options.remembered.enabled() {
             let to = proxy.clone();
             options.remembered.on_change(move || to.send(HubEvent::AccessChanged));
-            if options.rex_tools.is_some() {
+            if options.rex_tools.is_some() || options.login.is_some() {
                 // The app's own Rex process can change its forwarding decision.
                 options.remembered.watch_external();
             }
@@ -1150,7 +1175,15 @@ impl Hub {
         if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
             Self::bring_forward(window, activation);
         } else if let Some(host) = self.options.trusted.clone() {
-            self.access = Some(permissions::open(&bridge::model_access::requester(&self.options), host, owner, self.parent(owner), self.options.remembered.clone()));
+            self.access = Some(permissions::open(
+                &bridge::model_access::requester(&self.options),
+                host,
+                owner,
+                self.parent(owner),
+                self.options.remembered.clone(),
+                self.options.login.clone(),
+                self.options.installation.as_ref().map(|(registry, _)| registry.clone()),
+            ));
         }
     }
 
@@ -1229,7 +1262,14 @@ impl Hub {
         });
     }
 
+    fn invalidate_login_review(&self) {
+        if let Some(review) = &self.access {
+            review.messenger().send(permissions::Msg::LoginPolicy);
+        }
+    }
+
     fn recover(&mut self) {
+        self.invalidate_login_review();
         // The registry has restored the old receipt. Reopen the matching
         // host before replaying input, even when its source is unchanged.
         self.turn += 1;
@@ -1332,6 +1372,7 @@ impl Hub {
                 } else if broker.ready.is_some() {
                     self.finish(Err("The update arrived before all windows were ready.".into()));
                 } else {
+                    self.invalidate_login_review();
                     let waiting = self.send_all(Message::Prepare);
                     if let Some(d) = &mut self.decision {
                         d.waiting = waiting;
@@ -1351,6 +1392,7 @@ impl Hub {
             // Its notification and the broker's refer to the same revision.
             HubEvent::Changed if self.broker().is_some() => {}
             HubEvent::Changed => {
+                self.invalidate_login_review();
                 if self.decision.is_some() {
                     self.finish(Err("A newer revision arrived.".into()));
                 }

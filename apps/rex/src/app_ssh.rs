@@ -7,7 +7,10 @@ use olo_keychain::{
     app_ssh::{Query, Reply, Scope, Ticket},
     rex::Proof,
 };
-use olo_kit::{app_access::RememberedAccess, tr};
+use olo_kit::{
+    app_access::{InstalledApp, RememberedAccess},
+    tr,
+};
 use olo_rex_client::ssh::Verified;
 use std::{
     fmt,
@@ -28,6 +31,81 @@ struct Installation {
     app: String,
     passwords: Box<Passwords>,
     retired: AtomicBool,
+}
+
+/// The OTalk launcher advances this generation only after checking the
+/// new Rex package in the original installation.
+#[derive(Clone)]
+pub struct LoginRevision(Arc<Mutex<u64>>);
+
+impl LoginRevision {
+    pub fn new(generation: u64) -> Self {
+        Self(Arc::new(Mutex::new(generation)))
+    }
+
+    pub fn generation(&self) -> u64 {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn advance(&self, generation: u64) {
+        let mut active = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if generation > *active {
+            // Retire pending choices before offering the new revision.
+            crate::ui::sign_in::retire_logins();
+            *active = generation;
+        }
+    }
+}
+
+// A shared tool can inherit its parent app's SSH agent. A login
+// belongs only to the installation running Rex itself.
+static LOGIN: OnceLock<(InstalledApp, LoginRevision)> = OnceLock::new();
+static RETIRED: AtomicBool = AtomicBool::new(false);
+
+pub fn install_login(app: InstalledApp, revision: LoginRevision) {
+    if LOGIN.set((app, revision)).is_err() {
+        RETIRED.store(true, Ordering::Release);
+        crate::ui::sign_in::retire_logins();
+        return;
+    }
+    let (app, _) = LOGIN.get().unwrap();
+    app.add_observer(move || {
+        if !app.current() {
+            crate::ui::sign_in::retire_logins();
+        }
+    });
+}
+
+/// Review Access compares saved SSH decisions with the same revision
+/// that a new sign-in would use.
+pub fn login_epoch(app: &InstalledApp) -> u64 {
+    LOGIN.get().filter(|(owner, _)| owner.installation() == app.installation() && owner.app_id() == app.app_id()).map_or(app.epoch(), |(_, revision)| revision.generation())
+}
+
+// Runs on the sign-in worker. Check the installation again before
+// accepting a choice that may have taken time in Passwords.
+pub(crate) fn login_scope(host: &str, peer: &Verified) -> Option<olo_keychain::app_login::Scope> {
+    use olo_keychain::app_login::{Owner, Purpose, Scope};
+    let (app, revision) = LOGIN.get()?;
+    if RETIRED.load(Ordering::Acquire)
+        || crate::alternate::profile().is_none()
+        || crate::server::demo_mode()
+        || olo_xdg::screen().is_some()
+        || peer.key.len() > 64 * 1024
+        || peer.key.trim().is_empty()
+        || peer.key.contains(char::is_control)
+        || !app.refresh()
+    {
+        return None;
+    }
+    let scope = Scope {
+        owner: Owner { installation: app.installation(), epoch: revision.generation(), app_id: app.app_id().to_owned(), app: app.app().to_owned() },
+        hostname: peer.hostname.clone(),
+        port: peer.port,
+        user: peer.user.clone(),
+        purpose: Purpose::RexSsh { host_id: host.into(), host_key: *blake3::hash(peer.key.as_bytes()).as_bytes() },
+    };
+    (scope.valid() && app.current() && !RETIRED.load(Ordering::Acquire)).then_some(scope)
 }
 
 static INSTALLED: OnceLock<Arc<Installation>> = OnceLock::new();

@@ -3,6 +3,7 @@
 
 mod composition;
 mod controls;
+mod login;
 mod surface;
 #[cfg(test)]
 mod tests;
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use olo_kit::{
     Bounds, Child, Cx, Element, FocusHandle, InteractiveElement as _, KeyDownEvent, ParentElement as _, Pixels, Size, Styled as _, View, WindowCx,
-    app_access::RememberedAccess,
+    app_access::{InstalledApp, RememberedAccess},
     div,
     widgets::{TextField, TextFieldEvent},
 };
@@ -54,6 +55,8 @@ pub struct RemoteDisplay {
     client: Option<Client>,
     attempt: u64,
     trust: Trust,
+    login: Option<InstalledApp>,
+    using_login: bool,
 }
 
 impl RemoteDisplay {
@@ -63,6 +66,11 @@ impl RemoteDisplay {
 
     /// Supply the installed app's permission store and trusted display name.
     pub fn with_access(cx: &mut Cx<Self>, remembered: RememberedAccess, title: String) -> Self {
+        Self::with_login(cx, remembered, title, None)
+    }
+
+    /// Only the native app host can supply an installed app identity.
+    pub fn with_login(cx: &mut Cx<Self>, remembered: RememberedAccess, title: String, login: Option<InstalledApp>) -> Self {
         // The form prints the complete value under a shortened field
         // before it accepts a password.
         let computer = cx.new_view(|_| TextField::new().name("Computer").may_shorten().no_controls().hint(SignInLayout::HINT).max_len(320).keeps_enter());
@@ -76,6 +84,7 @@ impl RemoteDisplay {
                 // Even an empty field can have a paste on its way for
                 // the previous computer or account.
                 if i < 2 && matches!(e, TextFieldEvent::Changed) {
+                    v.attempt += 1;
                     v.password.update(cx, TextField::clear_secret);
                 }
                 match e {
@@ -107,6 +116,21 @@ impl RemoteDisplay {
             client: None,
             attempt: 0,
             trust: Trust::new(remembered, title),
+            login,
+            using_login: false,
+        }
+    }
+
+    /// A new app or model permission cannot inherit a pending request.
+    /// A login already used for a connected desktop has no further role.
+    pub fn set_app_login(&mut self, value: Option<InstalledApp>, cx: &mut Cx<Self>) {
+        self.login = value;
+        if self.using_login {
+            self.disconnect(None, cx);
+        } else if matches!(self.state, State::Form(_)) {
+            // Ignore a queued click drawn for the previous permission.
+            self.attempt += 1;
+            cx.invalidate();
         }
     }
 
@@ -139,6 +163,7 @@ impl RemoteDisplay {
         if !matches!(self.state, State::Form(_)) {
             return;
         }
+        self.attempt += 1;
         self.password.update(cx, TextField::clear_secret);
         for (key, field, limit) in [("computer", &self.computer, 320), ("username", &self.username, 512)] {
             if let Some(value) = saved[key].as_str().filter(|s| s.len() <= limit && !s.chars().any(char::is_control)) {
@@ -148,6 +173,9 @@ impl RemoteDisplay {
         if !self.computer.read(cx).text().is_empty() && !self.username.read(cx).text().is_empty() {
             self.password.focus(cx);
         }
+        // set_text refreshes each field without emitting Changed. Redraw
+        // the account details and buttons for the restored computer and account.
+        cx.invalidate();
     }
 
     /// The only information in a change event sent to OTalk.
@@ -176,12 +204,28 @@ impl RemoteDisplay {
         cx.invalidate();
     }
 
+    fn visible_account(&self, cx: &WindowCx) -> bool {
+        self.layout.is_some() && self.password.read(cx).enabled() && !self.computer.read(cx).text().trim().is_empty() && !self.username.read(cx).text().trim().is_empty()
+    }
+
     fn ready(&self, cx: &WindowCx) -> bool {
-        self.layout.is_some()
-            && self.password.read(cx).enabled()
-            && !self.computer.read(cx).text().trim().is_empty()
-            && !self.username.read(cx).text().trim().is_empty()
-            && !self.password.read(cx).text().is_empty()
+        self.visible_account(cx) && !self.password.read(cx).text().is_empty()
+    }
+
+    fn saved_ready(&self, cx: &WindowCx) -> bool {
+        self.layout.as_ref().is_some_and(Layout::offers_login) && self.login.as_ref().is_some_and(InstalledApp::current) && self.visible_account(cx)
+    }
+
+    fn choose_login(&mut self, cx: &mut Cx<Self>) {
+        if olo_kit::agent::invoking() || !cx.is_window_shown() || !cx.is_window_active() || !matches!(self.state, State::Form(_)) || !self.saved_ready(cx) {
+            return;
+        }
+        let Some(app) = self.login.clone() else { return };
+        let (width, height) = self.resolution;
+        let (address, username) = self.identity(cx);
+        let active = self.trust.check();
+        let options = Options::with_saved_login(address, username, width, height, move |target| login::choose(app, target, active));
+        self.start(options, true, cx);
     }
 
     fn connect(&mut self, cx: &mut Cx<Self>) {
@@ -190,10 +234,15 @@ impl RemoteDisplay {
         }
         let (width, height) = self.resolution;
         let options = Options::new(self.computer.read(cx).text(), self.username.read(cx).text(), self.password.read(cx).text().to_owned(), width, height);
+        self.start(options, false, cx);
+    }
+
+    fn start(&mut self, options: Result<Options, String>, saved: bool, cx: &mut Cx<Self>) {
         let options = match options {
             Ok(options) => options,
             Err(why) => return self.show(State::Form(Some(why)), cx),
         };
+        self.using_login = saved;
         self.password.update(cx, |f, cx| f.clear_secret(cx));
         self.focus.focus(cx);
         self.show(State::Connecting, cx);
@@ -203,7 +252,10 @@ impl RemoteDisplay {
         // Keep one pending picture per activation. A slow window must not
         // queue a desktop-sized allocation for each update on the wire.
         let mut pending = Arc::new(Mutex::new(None));
-        let result = Client::start(options.before_sign_in(self.trust.check()), move |event| {
+        let active = self.trust.check();
+        let app = self.login.clone();
+        let options = options.before_sign_in(move || active() && (!saved || app.as_ref().is_some_and(InstalledApp::current)));
+        let result = Client::start(options, move |event| {
             if let Event::Frame(frame) = event {
                 let pending = Arc::clone(&pending);
                 if pending.lock().unwrap().replace(frame).is_none() {
@@ -238,6 +290,7 @@ impl RemoteDisplay {
             Event::Certificate { fingerprint, reply } => self.certificate(fingerprint, reply, cx),
             Event::Authenticating => self.show(State::SigningIn, cx),
             Event::Connected { width, height } => {
+                self.using_login = false;
                 if let State::Desktop(surface, w, h) = &mut self.state {
                     surface.update(cx, RemoteSurface::clear);
                     *w = width;
@@ -291,8 +344,9 @@ impl RemoteDisplay {
 
     fn disconnect(&mut self, error: Option<String>, cx: &mut Cx<Self>) {
         self.release_input(cx);
-        self.client = None;
         self.trust.reset();
+        self.client = None;
+        self.using_login = false;
         if let Some(destination) = self.destination.take() {
             self.computer.update(cx, |f, cx| f.set_text(destination.computer, cx));
             self.username.update(cx, |f, cx| f.set_text(destination.username, cx));

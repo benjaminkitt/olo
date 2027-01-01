@@ -290,3 +290,60 @@ fn remembered_certificates_match_only_one_app_destination_and_mode() {
     viewer.close();
     w.close();
 }
+
+#[test]
+fn the_passwords_chooser_needs_a_complete_visible_account_and_a_current_installation() {
+    use olo_kit::app_access::{InstalledApp, RememberedAccess};
+    use std::os::unix::fs::DirBuilderExt;
+
+    if !lint::own_program_in_own_state("tests::the_passwords_chooser_needs_a_complete_visible_account_and_a_current_installation", |cmd| {
+        cmd.env("OLO_LANGUAGE", "en");
+    }) {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let dir = lint::own_state_dir().join("display");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    let access = RememberedAccess::open(&dir, "test", "rdp", "olo");
+    let installed = InstalledApp::new(access.clone(), "rdp", "Office", 1).unwrap();
+    let mut form = model(false);
+    let mut marker = Part { kind: "SavedLogin".into(), ..Part::default() };
+    marker.props.insert("id".into(), json!("saved-login"));
+    form.children[0].children.insert(3, marker);
+    assert!(valid_composition(&form));
+    let mut invalid = form.clone();
+    invalid.children[0].children[3].props.insert("user".into(), json!("other"));
+    assert!(!valid_composition(&invalid));
+    let mut misplaced = form.clone();
+    misplaced.children[0].children.swap(1, 3);
+    assert!(!valid_composition(&misplaced));
+
+    let window = olo_kit::open_window(WindowOptions::new("Display", 800., 580.), move |cx| {
+        let mut display = RemoteDisplay::with_login(cx, access, "Office".into(), Some(installed));
+        display.set_composition(Some(Arc::new(form)), cx);
+        display.restore(&json!({"computer":"studio.invalid","username":""}), cx);
+        display
+    });
+    lint::until_drawn(&window, "the sign-in fields", |v, _| v.available.width > px(500.));
+    let chooser = || drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(super::SignInLayout::SAVED)).map(|n| n.enabled));
+    assert_eq!(chooser(), Some(false));
+    let address = format!("{}.{}.studio.invalid:3391", "a".repeat(58), "b".repeat(58));
+    let public = json!({"computer":address,"username":r"OFFICE\painter"});
+    let saved = public.clone();
+    window.update(move |v, cx| v.restore(&saved, cx));
+    lint::until_drawn(&window, "the complete account", |v, cx| v.saved_ready(cx) && !v.ready(cx));
+    assert_eq!(chooser(), Some(true));
+    let state = drawn(&window, |cx| cx.update_main_view::<RemoteDisplay, _>(|v, cx| v.snapshot(cx)).unwrap());
+    assert_eq!(state, public);
+
+    drawn(&window, |cx| cx.resize_window(olo_kit::size(px(346.), px(155.))));
+    lint::until_drawn(&window, "the account no longer fits", |v, cx| v.available.height <= px(160.) && !v.saved_ready(cx));
+    assert_eq!(chooser(), None);
+    drawn(&window, |cx| cx.resize_window(olo_kit::size(px(800.), px(580.))));
+    lint::until_drawn(&window, "the account is visible", |v, cx| v.available.width > px(500.) && v.saved_ready(cx));
+    window.update(|v, cx| v.set_app_login(None, cx));
+    assert_eq!(chooser(), Some(false));
+    window.update(|v, cx| v.set_composition(Some(Arc::new(model(false))), cx));
+    assert_eq!(chooser(), None);
+    window.close();
+}
