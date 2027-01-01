@@ -979,7 +979,7 @@ mod tests {
             cx.invalidate();
         });
         olo_kit::lint::settle(&window);
-        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        window.update(|_, cx| drop(cx.headless_key("escape")));
         assert_eq!(done.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
     }
 
