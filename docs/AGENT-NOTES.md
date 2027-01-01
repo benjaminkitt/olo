@@ -2968,6 +2968,17 @@ builder temporarily replaced tracked files with older versions.
 Replacing files under another task can discard work. Coordinate with
 the lead before checking a previous revision.
 
+### Check the draft after a desktop upgrade
+
+`tools/dev/upgrade-check --auto-tiled` compares the windows, their
+positions and their stacking order. A blank StyledEdit window can
+pass all three checks after losing a draft. For a change to startup
+or reconnect, put different unsaved text in two documents in a
+private session. Check the text after each restart, then use Save
+and verify the bytes on disk. Include a disconnect after the display
+list arrives and before the first window opens. Use copies of the
+executables since the check changes their timestamps.
+
 ### Linking Browser on Fedora 45 for Fedora 44
 
 On this Fedora 45 host, GCC looked in `/usr/lib64` before the directory

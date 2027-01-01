@@ -26,34 +26,6 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Ethernet routes and dock changes.** Count a lost default route
-  against the adapter that lost it. Check the active profile and
-  routes before repairing a link, including after the dock changes.
-  Verify that changing DNS, the gateway or the MTU keeps the other
-  addresses and labels in a NetworkManager profile.
-- **Tracker renames on mounted drives ([#350](https://github.com/benmyles/olo/issues/350)).**
-  Offer a warning when a drive cannot protect the destination.
-  Recheck the original file and folder, the computer and the kind
-  of edit before moving anything. Ask again on each Undo or Redo if
-  Tracker cannot identify the original. On a private rclone mount,
-  the same file briefly reported a different inode after a rename.
-  Undo refused to move it even though the backing file was unchanged.
-- **Window placement after Scrolling.** A column that was off the
-  screen can reopen one pixel wide in Standard mode. An app that
-  asks for full screen before its first frame can inherit its old
-  size on a different display.
-- **Desktop names.** A long name in Edit Name covers part of the
-  next icon’s label. It does this again after canceling a rename
-  warning.
-- **Swipe readers in Touch ID.** The panel shows “0 of 0” before
-  the reader is ready. It asks for taps on a swipe reader. The
-  German sentence also capitalizes the adjective in the finger name.
-- **Apps Allowed in Passwords.** The window title stays in the old
-  language after a language change.
-- **Typed passwords in Databases.** Changing the account or server
-  leaves the previous password in the form.
-- **The OTalk command in the User’s Guide.** At phone width the
-  last argument falls outside the page.
 - **Building Browser from a fresh Chromium archive.** The build
   stops before compiling when the archive has a blank Clang revision.
 
@@ -31858,6 +31830,47 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Restoring unsaved documents (`3b671e978`).**~~ StyledEdit
+  keeps the latest text if the display disconnects while the app
+  is still opening its windows.
+- ~~**Upgrading an open desktop (`87bdf23d0`, `0e5a86a7c`).**~~
+  Main and Stack keeps the original tiles when apps disconnect
+  before the desktop restarts. Tracker waits for the new display
+  before restoring its folders.
+- ~~**Window placement (`87bdf23d0`).**~~ Switching from Scrolling
+  to Standard brings offscreen columns back at a usable width.
+  A full-screen app gets the size of the display it requested.
+- ~~**Mounted drives and desktop names (`043021035`, `32c806df0`).**~~
+  In [#350](https://github.com/benmyles/olo/issues/350), the drive
+  couldn’t protect the destination of a rename. Tracker now offers
+  Rename Anyway, checks both names again and asks on Undo and Redo
+  when the drive can’t identify the original. A long name stays
+  clear of the next desktop icon. A warning waits for the icon’s
+  artwork before aligning it with the title.
+- ~~**Ethernet (`989b7e948`, `48bd9d2b8`).**~~ Doctor tracks a
+  missing route on the adapter that lost it and checks the active
+  profile before repairing it. Network keeps secondary addresses and
+  labels, and refuses to save a profile that would lose a label.
+- ~~**Touch ID (`161028e1a`, `57f1ca273`).**~~ The reader tells Touch ID whether
+  to ask for a swipe or a tap. The count appears when the reader
+  is ready. The German prompt uses the right case for the finger name.
+  Only the confirmation can remove that fingerprint while it’s open.
+- ~~**Saved logins (`11f81e214`, `043021035`).**~~ OTalk apps can
+  ask Passwords to sign in to a remote desktop, a database or a
+  saved SSH host. Apps Allowed updates its title on a language change.
+  Databases clears the typed password when the account, database or
+  server changes. Tracker can use the password saved for the archive
+  it’s creating.
+- ~~**Token Manager (`565c745b1`).**~~ The failure count starts
+  over at midnight. Confirming a reset can’t spend a different credit.
+- ~~**Terminal (`db1b2b7c4`).**~~ Output from a program started
+  with `-e` can’t send a new tab to an unrelated folder.
+- ~~**User’s Guide (`305903a8e`).**~~ On a narrow screen the
+  OTalk command wraps between arguments.
+- ~~**Build setup (`dad4d922c`).**~~ Fedora and Arch setup include
+  CMake for Sound Recorder. The Fedora release test machine uses
+  the same list.
 
 - ~~**Fingerprint prompts (`55f4ebb91`).**~~ Cancel releases a
   scan that was still starting. Lock clears a retry message when the
