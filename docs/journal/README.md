@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Remote Desktop offers a saved login
+
+*20:06*
+
+Choose from Passwords opens a private window where you can approve one connection or remember the choice for this app.
+
+![Remote Desktop offers a saved login](2026-12-31/200637-remote-desktop-offers-a-saved-login.png)
+
+### Databases can ask Passwords for a PostgreSQL login
+
+*20:06*
+
+You can type a password or choose a saved login. Changing the server, database or account clears the password you typed.
+
+![Databases can ask Passwords for a PostgreSQL login](2026-12-31/200637-databases-can-ask-passwords-for-a-postgresql-log.png)
+
+### Tracker can use a saved password for a new archive
+
+*20:06*
+
+Use Saved Password appears when Passwords has an entry for the archive you’re creating. Changing the name or format changes which entry Tracker checks.
+
+![Tracker can use a saved password for a new archive](2026-12-31/200637-tracker-can-use-a-saved-password-for-a-new-archi.png)
+
+### Tracker checks before undoing a rename
+
+*20:06*
+
+The mounted drive changed the file’s identifier. Tracker asks again before renaming finished.txt back to draft.txt. Cancel leaves both names alone.
+
+![Tracker checks before undoing a rename](2026-12-31/200637-tracker-checks-before-undoing-a-rename.png)
+
+### Network protects a labeled IPv4 address
+
+*20:06*
+
+Saving this older Ethernet profile would drop a labeled address. Network explains why it left the profile alone.
+
+![Network protects a labeled IPv4 address](2026-12-31/200637-network-protects-a-labeled-ipv4-address.png)
+
 ### Doctor identifies the repair before Undo
 
 *19:55*
