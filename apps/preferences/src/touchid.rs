@@ -1,5 +1,5 @@
 //! Security ▸ Sign In lists fingerprints and lets you add or remove one.
-//! A worker talks to fprintd. Enrollment waits for touches on a
+//! A worker talks to fprintd. Enrollment waits for scans on a
 //! separate thread so you can cancel while the sensor is waiting.
 
 use olo_sync::Mutex;
@@ -28,6 +28,7 @@ struct Enrolling {
     finger: String,
     stages: u32,
     passed: u32,
+    swipe: bool,
     message: &'static str,
     stop: Stop,
 }
@@ -47,13 +48,14 @@ impl Shared {
     fn progress(&mut self, e: EnrollEvent) {
         if let Some(en) = self.enrolling.as_mut() {
             match e {
-                EnrollEvent::Ready { stages } => {
+                EnrollEvent::Ready { stages, swipe } => {
                     en.stages = stages;
-                    en.message = "Touch the sensor, lift, and touch again.";
+                    en.swipe = swipe;
+                    en.message = if swipe { "Swipe your finger across the sensor." } else { "Touch the sensor, lift, and touch again." };
                 }
                 EnrollEvent::Stage => {
                     en.passed += 1;
-                    en.message = "Good. Lift, and touch again, a little differently.";
+                    en.message = if en.swipe { "Swipe the same finger again." } else { "Good. Lift, and touch again, a little differently." };
                 }
                 EnrollEvent::Retry(why) => en.message = fp::retry_label(&why),
                 EnrollEvent::Done => {}
@@ -160,14 +162,14 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
     })
 }
 
-/// Enrol on this (the worker) thread; the window watches `enrolling`.
+/// Enroll on the worker thread while the window watches `enrolling`.
 fn enroll(sh: &Arc<Mutex<Shared>>, proxy: &olo_kit::Proxy, me: &str, finger: String) {
     let stop = Stop::default();
     {
         let mut s = sh.lock().unwrap();
         s.error = None;
         s.note = None;
-        s.enrolling = Some(Enrolling { finger: finger.clone(), stages: 0, passed: 0, message: "Getting the sensor ready…", stop: stop.clone() });
+        s.enrolling = Some(Enrolling { finger: finger.clone(), stages: 0, passed: 0, swipe: false, message: "Getting the sensor ready…", stop: stop.clone() });
     }
     proxy.send(Msg::Redraw);
     let r = fp::enroll(me, &finger, &stop, |e| {
@@ -204,7 +206,7 @@ fn fake_worker(sh: &Arc<Mutex<Shared>>, proxy: &olo_kit::Proxy, rx: &std::sync::
             }
             Request::Enroll(f) => {
                 let stop = Stop::default();
-                sh.lock().unwrap().enrolling = Some(Enrolling { finger: f.clone(), stages: 5, passed: 0, message: "Touch the sensor, lift, and touch again.", stop: stop.clone() });
+                sh.lock().unwrap().enrolling = Some(Enrolling { finger: f.clone(), stages: 5, passed: 0, swipe: false, message: "Touch the sensor, lift, and touch again.", stop: stop.clone() });
                 for _ in 0..5 {
                     proxy.send(Msg::Redraw);
                     std::thread::sleep(Duration::from_millis(1500));
@@ -255,6 +257,11 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
 
 fn finger_name(finger: &str) -> SharedString {
     olo_kit::words::of_text(&fp::finger_name(finger))
+}
+
+fn finger_in_sentence(finger: &str) -> SharedString {
+    let name = finger_name(finger);
+    if olo_kit::words::current().code == "en" && FINGERS.contains(&finger) { olo_kit::words::mid_sentence(&name).into() } else { name }
 }
 
 fn fingers(ui: &mut Ui, st: &mut State) {
@@ -337,8 +344,8 @@ fn fingers(ui: &mut Ui, st: &mut State) {
     );
 
     if let Some((finger, stages, passed, message, stop)) = enrolling {
-        let fraction = if stages == 0 { 0.0 } else { passed as f32 / stages as f32 };
-        ui.add(StatusBar::new(fraction).label(olo_kit::tr!("Enrolling your {}", finger_name(&finger))).trailing(olo_kit::tr!("{} of {}", passed, stages)));
+        let progress = if stages == 0 { StatusBar::new(0.0) } else { StatusBar::new(passed as f32 / stages as f32).trailing(olo_kit::tr!("{} of {}", passed, stages)) };
+        ui.add(progress.label(olo_kit::tr!("Enrolling your {}", finger_in_sentence(&finger))));
         ui.add(StringView::new(message).wrap(true));
         ui.add(Button::new("Cancel").id("finger-enroll-cancel").on_click(move |_, _| {
             let stop = stop.clone();
@@ -349,7 +356,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
             }
         }));
     } else if let Some(finger) = st.confirm.clone() {
-        ui.add(StringView::new(olo_kit::tr!("Remove the {}? It will no longer unlock anything.", finger_name(&finger))).wrap(true));
+        ui.add(StringView::new(olo_kit::tr!("Remove the {}? It will no longer unlock anything.", finger_in_sentence(&finger))).wrap(true));
         let cancel = ui.on_click_view(|v, cx| {
             if let Some(st) = state_of(v) {
                 st.confirm = None;
@@ -396,7 +403,12 @@ mod tests {
             let (w, h) = panel.design();
             let window = olo_kit::open_window(olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
             let shared = drawn(&window, |cx| cx.update_main_view(|view: &mut PanelView, _| state_of(view).unwrap().link.shared.clone()).unwrap());
-            shared.lock().unwrap().enrolling = Some(Enrolling { finger: "left-index-finger".into(), stages: 3, passed: 1, message: "Getting the sensor ready…", stop: Stop::default() });
+            shared.lock().unwrap().enrolling =
+                Some(Enrolling { finger: "left-index-finger".into(), stages: 0, passed: 0, swipe: false, message: "Getting the sensor ready…", stop: Stop::default() });
+            let shows = |text: &'static str| drawn(&window, move |cx| olo_kit::review::drawn_text(cx).iter().any(|t| t.label == text));
+            window.with(|cx| cx.refresh());
+            olo_kit::lint::settle(&window);
+            assert!(!shows("0 von 0"));
             let report = |event| {
                 let mut s = shared.lock().unwrap();
                 let failed = matches!(event, EnrollEvent::Failed(_));
@@ -408,6 +420,17 @@ mod tests {
                 window.with(|cx| cx.refresh());
                 drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter_map(|n| n.name).collect::<Vec<_>>()
             };
+            let ready = report(EnrollEvent::Ready { stages: 3, swipe: true });
+            for label in ["Linker Zeigefinger wird erfasst", "Ziehen Sie den Finger über den Sensor."] {
+                assert!(ready.iter().any(|s| s == label), "{ready:?}");
+            }
+            let next = report(EnrollEvent::Stage);
+            assert!(next.iter().any(|s| s == "Ziehen Sie denselben Finger erneut über den Sensor."), "{next:?}");
+            assert!(shows("1 von 3"));
+            olo_kit::words::set("en");
+            let english = report(EnrollEvent::Stage);
+            assert!(english.iter().any(|s| s == "Enrolling your left index finger"), "{english:?}");
+            olo_kit::words::set("de");
             let retry = report(EnrollEvent::Retry("Swipe was too short; try again".into()));
             let short = "Sie haben zu kurz gewischt. Versuchen Sie es erneut.";
             assert!(retry.iter().any(|s| s == short), "{retry:?}");

@@ -148,13 +148,15 @@ pub fn delete(user: &str, finger: &str) -> Result<()> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnrollEvent {
-    /// Listening; this many good touches are needed in all.
+    /// The reader is listening. A swipe reader needs movement across
+    /// the sensor. Other readers expect a touch.
     Ready {
         stages: u32,
+        swipe: bool,
     },
-    /// One more good touch.
+    /// The reader accepted another scan.
     Stage,
-    /// A bad touch: say this and keep going.
+    /// Ask for another scan and explain why.
     Retry(String),
     Done,
     Failed(String),
@@ -173,8 +175,8 @@ fn describe_enroll(result: &str) -> &'static str {
     }
 }
 
-/// Enrol `finger` for `user`: touch after touch until fprintd has enough
-/// (Ok(true)), `stop` is used (Ok(false)) or it fails. Blocks.
+/// Enroll `finger` for `user`. Blocks until fprintd has enough scans
+/// (`Ok(true)`), the user cancels (`Ok(false)`), or enrollment fails.
 pub fn enroll(user: &str, finger: &str, stop: &Stop, on: impl FnMut(EnrollEvent)) -> Result<bool> {
     enroll_on(&device()?, user, finger, stop, on)
 }
@@ -186,6 +188,7 @@ fn enroll_on(dev: &Proxy<'_>, user: &str, finger: &str, stop: &Stop, mut on: imp
     dev.call_method("Claim", &(user,))?;
     let result = (|| {
         let stages = dev.get_property::<i32>("num-enroll-stages").unwrap_or(0).max(1) as u32;
+        let swipe = dev.get_property::<String>("scan-type").is_ok_and(|s| s == "swipe");
         let mut signals = dev.receive_signal("EnrollStatus")?;
         if stop.stopped() {
             return Ok(false);
@@ -196,7 +199,7 @@ fn enroll_on(dev: &Proxy<'_>, user: &str, finger: &str, stop: &Stop, mut on: imp
         if stop.stopped() {
             return Ok(false);
         }
-        on(EnrollEvent::Ready { stages });
+        on(EnrollEvent::Ready { stages, swipe });
         loop {
             let Some(msg) = signals.next() else { return Ok(false) };
             if stop.stopped() {
