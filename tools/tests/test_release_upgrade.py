@@ -141,16 +141,35 @@ TAG=v2026.12.16
 TITLE=Olo
 MACHINE=guest
 if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$IMAGE_DIR/target"; mkdir "$TARGET_AT"; fi
+case "$CASE" in
+    approved|rejected|stale|notes|local)
+        REVIEW=1
+        mkdir "$TARGET_AT/release"
+        echo verifier > "$TARGET_AT/release/olo-browser-package"
+        ;;
+esac
+# Act as the reviewer as soon as the publisher pauses.
+sleep() {
+    [ -x "$review/olo-browser-package" ] && [ "$(cat "$review/olo-browser-package")" = verifier ] || exit 4
+    [ -f "$review/ready" ] || exit 4
+    case "$CASE" in
+        rejected) touch "$review/failed" ;;
+        stale) sed '1s/^review\.[^ ]*/review.previous/' "$review/ready" > "$review/passed" ;;
+        *) mv "$review/ready" "$review/passed" ;;
+    esac
+}
 DRY=1
 OLO_NO_README_UPDATE=1
 """ + pack + r"""
 if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
+if [ "$CASE" = notes ]; then echo changed > "$NOTES"; fi
 """ + finish
-        for case in ("ok", "local", "version", "copy", "replaced", "checksum"):
+        for case in ("ok", "local", "version", "copy", "replaced", "checksum", "approved", "rejected", "stale", "notes"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
                 work = Path(tmp)
-                for folder in ("target", "guest", "image", "ready"):
+                for folder in ("target", "guest", "image", "ready", "tools"):
                     (work / folder).mkdir(parents=True)
+                (work / "tools/release-notes-check").symlink_to(TOOLS / "release-notes-check")
                 (work / "image/release-artifacts").symlink_to(TOOLS / "dev/release-artifacts")
                 (work / "notes").write_text("Olo VERSION.")
                 version = "other" if case == "version" else "2026.12.16-12345678"
@@ -166,10 +185,12 @@ if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
                         (dist / f"{name}.{algorithm}").write_text("".join(f"{digest}  {f}\n" for f in names))
                 if case == "checksum":
                     (dist / f"{archive}.sha512").write_text("invalid\n")
-                env = private_env(work, "mkdir", "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut", "sed", "cat", CASE=case)
+                env = private_env(work, "mkdir", "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut",
+                                  "sed", "cat", "mktemp", "chmod", "mv", "touch", "cmp", CASE=case)
                 result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10,
                                         capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0 if case in ("ok", "local") else 7, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0 if case in ("ok", "local", "approved") else 7,
+                                 result.stdout + result.stderr)
 
     def test_only_a_verified_release_can_prune_its_predecessors(self):
         script = (TOOLS / "publish-release.sh").read_text()
@@ -262,6 +283,51 @@ if [ "$2" = list ]; then printf '%s\\n' newest second third old; fi
                     if "--dry-run" in args:
                         self.assertIn(b"would delete 2, keep 2", result.stdout)
                     self.assertEqual(calls.read_text().splitlines()[1:], deleted)
+
+    def test_release_swap_stays_on_the_disposable_boot_disk(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        start = script.index('    lap "limits"')
+        setup = script[start:script.index('    # (The kept disk:', start)]
+        harness = """set -eu
+lap() { :; }
+say() { echo "$1"; }
+fail() { echo "$1" >&2; exit 1; }
+"""
+        # The guest only has the commands in the private test directory.
+        vm = r"""#!/bin/bash
+set -eu
+[[ "$1 $2" == "ssh release-test" ]] || exit 2
+findmnt() { echo "$VOLUME"; }
+mktemp() { command mktemp -d "$TMPDIR/boot.XXXXXXXX"; }
+btrfs() {
+    [[ "${!#}" == "$TMPDIR"/boot.*/swap && ! -e "${!#}" ]] || exit 3
+    echo reserved > "${!#}"
+}
+swapon() {
+    case "$1" in
+        --show*) echo "$ACTIVE" ;;
+        *) test -f "$1"; if [ "$ACTIVE" = yes ]; then ACTIVE=$1; fi ;;
+    esac
+}
+source /dev/stdin
+"""
+        boot = "/dev/vda3[/var] btrfs"
+        for memory, volume, active, success, files in (
+            (16384, boot, "yes", True, 1),
+            (32768, boot, "yes", True, 0),
+            (16384, "/dev/vdc btrfs", "yes", False, 0),
+            (16384, "s0 9p", "yes", False, 0),
+            (16384, boot, "/dev/zram0", False, 1),
+        ):
+            with self.subTest(memory=memory, volume=volume, active=active), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                work = Path(tmp)
+                env = private_env(work, "timeout", "mktemp", "grep", VM=work / "vm", LOG=work / "log",
+                                  MACHINE="release-test", memory=str(memory), VOLUME=volume, ACTIVE=active)
+                (work / "vm").write_text(vm)
+                (work / "vm").chmod(0o700)
+                result = subprocess.run(["/bin/bash", "-c", harness + setup], env=env, cwd=work, timeout=5, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(len(list(work.glob("boot.*/swap"))), files)
 
     def test_release_guests_check_zstd_after_installing_their_dependencies(self):
         script = (TOOLS / "publish-release.sh").read_text()

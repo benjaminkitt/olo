@@ -200,6 +200,35 @@ def installed_otalk(home, prefix, env, socket_path):
     print("Verified the installed OTalk host, desktop switch and embedded Rex example.", flush=True)
 
 
+def confirm_legacy_save(path, menus, document, original):
+    """Older desktops didn't record which file StyledEdit opened."""
+    def panel(action):
+        for window in request(menus, tree=True):
+            if window["title"] != "Save As" or not window.get("active"):
+                continue
+            nodes = window["nodes"]
+            if not any(n["role"] == "TextInput" and n.get("focused") and n.get("value") == document.name
+                       for n in nodes):
+                continue
+            if not any(n["role"] == "Button" and n.get("name") == action and n["enabled"] for n in nodes):
+                continue
+            if action == "Save":
+                return any(n["role"] == "Label" and f"can’t tell whether “{document.name}”" in n.get("name", "")
+                           for n in nodes)
+            return any(n["role"] == "Alert" and n.get("name") == f"“{document.name}” already exists. Replace it?"
+                       for n in nodes)
+
+    # Return in the name field chooses Save, then answers the Replace question.
+    for action in ("Save", "Replace"):
+        wait_for(f"{action} in Save As for {document.name}", lambda: panel(action))
+        current = document.stat()
+        require(os.path.samestat(current, original) and current.st_mtime_ns == original.st_mtime_ns
+                and document.read_bytes() == b"Saved text",
+                "The private test file changed before confirmation")
+        request(path, type="synthetic", events=[dict(type="key", key=28, pressed=p) for p in (True, False)])
+    print("Confirmed replacement of the test file from a desktop without file identity.", flush=True)
+
+
 def desktop(home, prefix, archive, version, tag):
     runtime = home / "r"
     # Linux reserves the last byte of the Unix socket address for NUL.
@@ -263,6 +292,7 @@ def desktop(home, prefix, archive, version, tag):
         wait_for("chosen settings", choices)
         document = home / "Across releases.txt"
         document.write_text("Saved text")
+        original = document.stat()
         editor = launch(binary / "olo-styled-edit", document)
         menus = runtime / f"olo-menus-{editor.pid}.sock"
 
@@ -278,12 +308,22 @@ def desktop(home, prefix, archive, version, tag):
         request(path, type="synthetic", events=[dict(type="key", key=key, pressed=p)
                 for key, p in ((29, True), (30, True), (30, False), (29, False))])
         request(path, type="insert_text", text=draft)
-        request(menus, tree=True)
+
+        def draft_visible():
+            return any(n["role"] == "TextInput" and n.get("value") == draft
+                       for w in request(menus, tree=True) if w["title"] == document.name
+                       for n in w["nodes"])
+
+        wait_for("the unsaved edit on the old desktop", draft_visible)
         require(document.read_text() == "Saved text", "The draft was already saved")
         print(f"Opened {document.name} on {old}, session {session.pid}, server {before}, editor {editor.pid}", flush=True)
         # Older updaters create directories with the desktop's umask.
         install = subprocess.run([binary / "olo-release", "install", "--prefix", prefix, "--from", archive],
-                                 cwd=home, env=env, umask=0o002, check=True, timeout=600, stdout=subprocess.PIPE, text=True)
+                                 cwd=home, env=env, umask=0o002, timeout=600, stdout=subprocess.PIPE, text=True)
+        if install.returncode or not install.stdout.strip():
+            # Older updaters print the JSON error on stdout after progress.
+            last = install.stdout.rstrip().splitlines()[-1:] or ["No installer output"]
+            raise RuntimeError(f"Installer {old} exited with {install.returncode}. {last[0]}")
         receipt = json.loads(install.stdout.splitlines()[-1])
         require(receipt.get("version") == version and (share / "version").read_text().strip() == version,
                 f"Expected the updater to install {version}")
@@ -293,10 +333,13 @@ def desktop(home, prefix, archive, version, tag):
         wait_for("upgraded session", lambda: running(session, binary / "olo-session"))
         after = wait_for("new window server", lambda: child if (child := server()) and child != before else None)
         wait_for("upgraded editor", lambda: running(editor, binary / "olo-styled-edit") and open_document())
+        wait_for("the restored draft in StyledEdit", draft_visible)
         require(choices(), "The upgrade lost the person's screen saver settings")
         require(document.read_text() == "Saved text", "The upgrade wrote the unsaved document")
         require(request(menus, invoke="save").get("ok"), "StyledEdit didn't accept Save")
-        wait_for("the exact unsaved edit after the upgrade", lambda: document.read_text() == draft)
+        if number(tag) < number("v2026.12.20"):
+            confirm_legacy_save(path, menus, document, original)
+        wait_for("the saved draft on disk", lambda: document.read_bytes() == draft.encode())
         print(f"Session {session.pid} and editor {editor.pid} kept running, new server {after}. "
               "Verified settings and saved the unsaved edit.", flush=True)
 
@@ -344,7 +387,9 @@ def desktop(home, prefix, archive, version, tag):
 def run(previous, archive, version, tag):
     require(os.geteuid() != 0, "The upgrade test must run as an ordinary account")
     require(archive.name == f"olo-{version}-x86_64.tar.zst", f"Unexpected archive: {archive}")
-    with tempfile.TemporaryDirectory(prefix="olo-jump-") as tmp:
+    # The old updater holds the unpacked files until both programs and
+    # wallpapers are installed. The two copies exceed the guest's /tmp quota.
+    with tempfile.TemporaryDirectory(prefix="olo-jump-", dir="/var/tmp") as tmp:
         home = Path(tmp)
         prefix = home / ".local"
         shutil.copytree(previous, prefix)
