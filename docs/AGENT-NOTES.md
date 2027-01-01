@@ -2968,6 +2968,17 @@ builder temporarily replaced tracked files with older versions.
 Replacing files under another task can discard work. Coordinate with
 the lead before checking a previous revision.
 
+### Linking Browser on Fedora 45 for Fedora 44
+
+On this Fedora 45 host, GCC looked in `/usr/lib64` before the directory
+in `LIBRARY_PATH`. The first `tools/browser/build-codecs` run passed its
+inventory check but still required `sinh` and `cosh` at `GLIBC_2.44`.
+Use the [Fedora 44 math library](BROWSER.md) for the link step. Put its
+directory first with `LDFLAGS="-L$DIR"` for the extra decoders and
+`-L"$DIR"` on the Ladybird GPU and libavutil link commands. Check all
+three outputs with `readelf --dyn-syms --wide`. Both functions should
+require `GLIBC_2.2.5` on x86_64. Keep the math library out of the package.
+
 ### Keep the release candidate fixed through publication
 
 On 2026-11-26 the former push helper sent the revision it started
