@@ -1760,10 +1760,16 @@ else:
                         result[side] = {"view": {"nodes": controls}, "effects": []}
                 return {"ok": True, "revision": op, "result": result}
 
+            removed = []
+
             def menu(invoke_in):
                 self.assertEqual(invoke_in["surface"], 9)
                 self.assertTrue(grouped)
-                field["value"] = field["value"].removesuffix(" 3") if invoke_in["command"] == "undo" else field["value"] + " 3"
+                if invoke_in["command"] == "undo":
+                    removed.append(field["value"][-1])
+                    field["value"] = field["value"][:-1]
+                else:
+                    field["value"] += removed.pop()
                 return {"ok": True}
 
             session.wait, session.kit, session.cli, session.menu = wait, kit, client, menu
