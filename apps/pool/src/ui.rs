@@ -34,12 +34,12 @@ use olo_kit::{
     widgets::{self, Button, CheckBox, Graph, Light, MenuField, ScrollView, Series, StringView, TabView, TextControl, TextField, TextFieldEvent, button_width, light, text_field},
 };
 use olo_token_pool::{
-    activity::{Activity, Direct, DirectUse},
+    activity::{Direct, DirectUse},
     clients,
     codex_daemon::{self, Followed},
     gateway::{ChangeError, Pool, ResetConfirmation, Shared, SignedInAs},
     import::{self, Found},
-    model::{Account, Outcome, Provider, Window as QuotaWindow, now},
+    model::{Account, Outcome, Provider, ResetCredit, Window as QuotaWindow, now},
     running::{Process, Running},
     signin, store,
 };
@@ -172,8 +172,12 @@ pub enum Act {
     Remove(String),
     /// An account paused (false) or resumed.
     Enable(String, bool),
-    /// An account's banked reset claimed.
-    Redeem(String),
+    /// Claim the reset the person confirmed, even if a later quota
+    /// report would put a different one first.
+    Redeem {
+        id: String,
+        credit: String,
+    },
     /// Quota read again: one account's, or every one's.
     Refresh(Option<String>),
     NeverCredits(bool),
@@ -1978,11 +1982,12 @@ impl Hub {
                     self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
                 }
             }
-            Act::Redeem(id) => {
+            Act::Redeem { id, credit } => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 let (shared, proxy) = (self.shared.clone(), self.proxy.clone());
                 self.shared.spawn(async move {
-                    let r = shared.redeem(&id).await.map(|()| olo_kit::tr!("{}’s quota was reset.", name).to_string());
+                    let r = shared.redeem_credit(&id, Some(&credit), olo_token_pool::gateway::Why::Asked).await;
+                    let r = r.map(|()| olo_kit::tr!("{}’s quota was reset.", name).to_string()).map_err(|e| e.to_string());
                     proxy.send(Msg::Done(r));
                 });
             }
@@ -3995,6 +4000,27 @@ impl GatewayFocus {
     }
 }
 
+/// Keep the question tied to the sign-in and credit it opened for.
+/// Codex uses an empty credit ID for resets it chooses itself.
+struct PendingReset {
+    account: String,
+    login: i64,
+    credit: String,
+}
+
+impl PendingReset {
+    fn available<'a>(&self, account: &'a Account, t: i64) -> Option<&'a ResetCredit> {
+        if self.account != account.id || self.login != account.login || account.kept_on.is_some() {
+            return None;
+        }
+        account.credits.iter().find(|c| c.id == self.credit && account.credit_claimable_now(c, t))
+    }
+
+    fn valid(&self, pool: &Pool) -> bool {
+        pool.account(&self.account).and_then(|a| self.available(a, now())).is_some()
+    }
+}
+
 pub struct PoolWindow {
     /// The gateway's "stopped" box over the tabs, as tall as it was last
     /// laid out (0 before it is): what Activity has less of its page.
@@ -4022,7 +4048,7 @@ pub struct PoolWindow {
     sized: bool,
     renaming: Option<(String, Child<TextField>)>,
     removing_account: Option<String>,
-    resetting_credit: Option<String>,
+    resetting_credit: Option<PendingReset>,
     /// Active manual link/code sign-in dialog, if open (closed with this window).
     manual_sheet: Option<WindowHandle<crate::manual::ManualSignInSheet>>,
     // Activity tab
@@ -4196,12 +4222,13 @@ impl PoolWindow {
         cx.after(Duration::from_secs(if busy { 1 } else { 20 }), WinMsg::Tick);
     }
 
-    fn snapshot(&self) -> (Pool, Activity, Option<Running>, Option<[bool; 2]>) {
+    fn snapshot(&self) -> (Pool, Option<Running>, Option<[bool; 2]>) {
         if demo_enabled() {
-            let d = demo_data();
-            return (d.pool, d.activity, Some(d.running), Some(d.uses));
+            let mut d = demo_data();
+            d.pool.activity = d.activity;
+            return (d.pool, Some(d.running), Some(d.uses));
         }
-        (self.shared.snapshot(), self.shared.activity(Clone::clone), self.running.clone(), self.told.clients)
+        (self.shared.snapshot_with_activity(self.tab == Tab::Activity), self.running.clone(), self.told.clients)
     }
 
     /// Whether the pool is turned off whole (`Act::Power`).
@@ -4332,7 +4359,9 @@ impl PoolWindow {
             "sign-in-browser" => self.act(Act::SignInSeparately(a.provider, Some(a.id))),
             "sign-in-link" => self.open_manual_sign_in(a.provider, Some(a.id), cx),
             "remove" => self.removing_account = Some(a.id),
-            "reset" => self.resetting_credit = Some(a.id),
+            "reset" => {
+                self.resetting_credit = a.credit().filter(|_| a.kept_on.is_none()).map(|c| PendingReset { account: a.id.clone(), login: a.login, credit: c.id.clone() });
+            }
             _ => {}
         }
     }
@@ -4816,7 +4845,8 @@ impl PoolWindow {
         // quota"; Opus's second look, 2026-11-28, #2; Astra's second review,
         // #45.)
         let spending = !is_signed_out && kept_on.is_none() && account.enabled && (crate::aggregate::spending_now(&self.shared.pool.lock().unwrap().open, account, t) || demo_spending(&account.id));
-        let asking_inline = self.removing_account.as_deref() == Some(account.id.as_str()) || self.resetting_credit.as_deref() == Some(account.id.as_str());
+        let reset = self.resetting_credit.as_ref().and_then(|r| r.available(account, t));
+        let asking_inline = self.removing_account.as_deref() == Some(account.id.as_str()) || reset.is_some();
 
         // Line 1: checkbox mark + bold account name (+ inline red Signed out / amber Out of quota / grey Paused)
         // Right side: inline Sign In Again button when signed out; a
@@ -4898,9 +4928,11 @@ impl PoolWindow {
         if let Some(plan) = &account.plan {
             facts.push(olo_kit::tr!("{} plan", plan_name(plan)));
         }
-        let credits: u32 = account.credits.iter().map(|c| c.remaining).sum();
+        // A reset waiting for a quota limit is still banked. An expired
+        // one can stay in the provider's last report until the next sync.
+        let credits: u64 = account.credits.iter().filter(|c| c.expires_at.is_none_or(|end| end > t)).map(|c| u64::from(c.remaining)).sum();
         if credits > 0 {
-            facts.push(olo_kit::words::count(credits.into(), "1 banked reset", "{n} banked resets"));
+            facts.push(olo_kit::words::count(credits, "1 banked reset", "{n} banked resets"));
         }
 
         let body_room = (page_width(cx.viewport_size()) - 2.0 * 2.0 - widgets::SCROLL_BAR - 2.0 * 10.0).min(MEASURE) - 19.0;
@@ -4962,7 +4994,10 @@ impl PoolWindow {
             }
             // Concise Today line (+ red failed count when failures occurred).
             let u = &rollup.total_today;
-            let failed_n = rollup.recent.iter().filter(|r| r.request.outcome == Outcome::Failed).count();
+            // The recent list survives midnight. A rejected attempt that
+            // never reached the provider also has no usage to count.
+            let failed_n =
+                if u.requests == 0 { 0 } else { rollup.recent.iter().map(|r| &r.request).filter(|r| r.outcome == Outcome::Failed && r.usage.requests > 0 && r.local_day() == account.today.0).count() };
             let requests = olo_kit::words::count(u.requests, "1 request", "{n} requests");
             let mut today = vec![olo_kit::tr!("Today: {}", requests)];
             if u.requests > 0 {
@@ -4989,8 +5024,8 @@ impl PoolWindow {
             body = body.child(div().pt(px(4.0)).flex().items_center().gap(px(m::SPACING)).child(TextControl::new(cx, field).width(180.0)).child(
                 widgets::button_row().flex_1().child(Button::new("Cancel").on_click(cx.msg(WinMsg::Renamed(false)))).child(Button::new("Rename").default(true).on_click(cx.msg(WinMsg::Renamed(true)))),
             ));
-        } else if self.resetting_credit.as_deref() == Some(account.id.as_str()) {
-            let question = match account.credit().and_then(|c| c.expires_at).map(clock).filter(|time| !time.is_empty()) {
+        } else if let Some(credit) = reset {
+            let question = match credit.expires_at.map(clock).filter(|time| !time.is_empty()) {
                 Some(time) => olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", account.name, time),
                 None => olo_kit::tr!("Claim one of {}’s banked resets now?", account.name),
             };
@@ -5056,7 +5091,7 @@ impl PoolWindow {
 
     // ---- Tab 2: Activity --------------------------------------------------
 
-    fn activity_tab(&self, pool: &Pool, local_activity: &Activity, p: &olo_kit::palette::Palette, cx: &mut Cx<Self>) -> Element {
+    fn activity_tab(&self, pool: &Pool, p: &olo_kit::palette::Palette, cx: &mut Cx<Self>) -> Element {
         let vp = cx.viewport_size();
         let vp_w = f32::from(vp.width);
         let vp_h = f32::from(vp.height);
@@ -5088,7 +5123,7 @@ impl PoolWindow {
         // and label midnight with the weekday.
         let t = now();
         let since = t - span_mins * 60;
-        let combined = merged_activity(local_activity);
+        let combined = merged_activity(&pool.activity);
         let clients_list: Vec<String> = combined.clients();
         let (lines, totals): (Vec<_>, Vec<_>) = clients_list
             .iter()
@@ -6129,10 +6164,12 @@ impl View for PoolWindow {
                 self.removing_account = None;
             }
             WinMsg::ResetCredit(id) => {
-                if let Some(id) = id {
-                    self.act(Act::Redeem(id));
+                if let Some(reset) = self.resetting_credit.take()
+                    && id.as_ref() == Some(&reset.account)
+                    && reset.valid(&self.snapshot().0)
+                {
+                    self.act(Act::Redeem { id: reset.account, credit: reset.credit });
                 }
-                self.resetting_credit = None;
             }
             WinMsg::FoundRunning(r) => self.running = Some(*r),
             WinMsg::Do(act) => self.act(act),
@@ -6227,7 +6264,10 @@ impl View for PoolWindow {
         }
         let p = theme::palette();
         let p = &*p;
-        let (pool, activity, running, uses) = self.snapshot();
+        let (pool, running, uses) = self.snapshot();
+        if self.resetting_credit.as_ref().is_some_and(|reset| !reset.valid(&pool)) {
+            self.resetting_credit = None;
+        }
         // (A host's service that isn't there to show: its tab says so.)
         let service = match self.told.service.stands {
             Stands::Stopped | Stands::Unreachable | Stands::Incompatible => Some(Light::Down),
@@ -6238,7 +6278,7 @@ impl View for PoolWindow {
 
         let page = match self.tab {
             Tab::Accounts => self.accounts_tab(&pool, p, cx),
-            Tab::Activity => self.activity_tab(&pool, &activity, p, cx),
+            Tab::Activity => self.activity_tab(&pool, p, cx),
             Tab::Service => self.service_tab(&pool, running.as_ref(), uses, p, cx),
         };
 

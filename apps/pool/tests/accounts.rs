@@ -2,11 +2,11 @@ use chrono::Local;
 use olo_kit::{WindowOptions, clock, lint, review, words};
 use olo_pool_ui::{
     aggregate::{Tab, demo_data},
-    ui::{Of, PoolWindow, Told, WinMsg},
+    ui::{Act, Of, PoolWindow, Told, WinMsg},
 };
 use olo_token_pool::{
     gateway::Shared,
-    model::{Account, Provider},
+    model::{Account, Outcome, Provider, Request, Usage, now},
     store::Saved,
     upstream::Upstreams,
 };
@@ -27,6 +27,43 @@ fn accounts(host: bool, updated: i64) -> olo_kit::WindowHandle<PoolWindow> {
     account.email = Some("alex@work.example".into());
     account.synced = Some(updated);
     window_of(530., 357., host, vec![account])
+}
+
+fn codex_request(at: i64, outcome: Outcome) -> Request {
+    Request { at, model: "gpt-5".into(), client: "Codex".into(), outcome, status: if outcome == Outcome::Failed { 502 } else { 200 }, ms: 120, usage: Usage { requests: 1, ..Usage::default() } }
+}
+
+#[test]
+fn the_failure_count_rolls_over_with_the_accounts_day() {
+    let _lint = lint::Lint::new();
+    words::set("en");
+    let day = Local::now().date_naive();
+    let midnight = day.and_hms_opt(0, 0, 0).unwrap().and_local_timezone(Local).earliest().unwrap().timestamp();
+    let mut account = Account::new("work".into(), "Work".into(), Provider::Codex);
+    for (at, outcome, booked, count, failed) in [
+        (midnight - 1, Outcome::Failed, true, 0, false),
+        (midnight, Outcome::Completed, true, 1, false),
+        (midnight + 1, Outcome::Failed, false, 1, false),
+        (midnight + 2, Outcome::Failed, true, 2, true),
+    ] {
+        let mut request = codex_request(at, outcome);
+        if booked {
+            account.record(&request.usage, &request.local_day(), at);
+        } else {
+            // A local rejection goes in Recent Requests without any usage.
+            request.usage = Usage::default();
+        }
+        account.finished(request);
+        let window = window_of(760., 480., false, vec![account.clone()]);
+        let lines = lint::drawn(&window, review::drawn_text);
+        window.close();
+        let today = olo_kit::tr!("Today: {}", words::count(count, "1 request", "{n} requests"));
+        assert!(lines.iter().any(|t| t.label.starts_with(&today)), "missing {today}");
+        assert_eq!(lines.iter().any(|t| t.label.contains("failed")), failed, "{today}");
+        if failed {
+            assert!(lines.iter().any(|t| t.label == "1 failed"));
+        }
+    }
 }
 
 #[test]
@@ -324,10 +361,72 @@ fn the_reset_question_keeps_the_account_and_expiration_in_the_selected_language(
 }
 
 #[test]
+fn an_open_reset_question_never_switches_to_a_different_credit() {
+    use olo_token_pool::{host::View, model::ResetCredit};
+
+    let _lint = lint::Lint::new();
+    words::set("en");
+    let mut account = Account::new("work".into(), "Work".into(), Provider::Codex);
+    let grant = |id: &str, expires_at| ResetCredit { id: id.into(), remaining: 1, usable: true, expires_at, ..Default::default() };
+    let first = now() + 3600;
+    account.credits = vec![grant("", None), grant("later", Some(first + 3600)), grant("soon", Some(first))];
+    let mut report = View { loaded: true, accounts: vec![account], ..View::default() };
+    let host = Shared::new(Default::default(), None, Upstreams::fake("http://127.0.0.1:9"), || {});
+    host.show(&report);
+    let shared = host.clone();
+    let (send, claims) = std::sync::mpsc::channel();
+    let window = olo_kit::open_window(WindowOptions::new("Token Manager", 790., 570.), move |cx| {
+        let act = Rc::new(move |action| {
+            if let Act::Redeem { id, credit } = action {
+                send.send((id, credit)).unwrap();
+            }
+        });
+        let mut told = Told::default();
+        told.service.stands = olo_pool_ui::ui::Stands::Running;
+        PoolWindow::new(shared, Of { host: Some("build".into()), act }, told, Tab::Accounts, cx)
+    });
+    let ask = || window.messenger().send(WinMsg::Account("work".into(), "reset".into()));
+    let labels = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| !n.offscreen).filter_map(|n| n.name).collect::<Vec<_>>();
+    ask();
+    assert!(labels().contains(&olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", "Work", olo_pool_ui::clock(first))));
+
+    // The next host report arrives while the question is open. The
+    // expired grant is still in the list, beside two usable resets.
+    report.accounts[0].credits[2].expires_at = Some(now());
+    host.show(&report);
+    window.messenger().send(WinMsg::Changed);
+    let shown = labels();
+    assert!(shown.iter().any(|s| s == "2 banked resets"), "{shown:?}");
+    assert!(!shown.iter().any(|s| s == "Claim Reset"));
+    for id in ["later", ""] {
+        ask();
+        let at = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == "Claim Reset")).unwrap().bounds.center());
+        lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(claims.recv_timeout(lint::DRAWN_GUARD).unwrap(), ("work".to_owned(), id.to_owned()));
+        report.accounts[0].credits.retain(|c| c.id != id);
+        host.show(&report);
+        window.messenger().send(WinMsg::Changed);
+    }
+    assert!(!labels().iter().any(|s| s.contains("banked reset")));
+    window.close();
+}
+
+#[test]
 fn a_narrow_german_day_summary_keeps_the_request_and_failure_counts() {
     let _lint = lint::Lint::new();
     words::set("de");
-    let account = demo_data().pool.saved.accounts.into_iter().find(|a| a.id == "acc-x1").unwrap();
+    // Keep a two-digit request count even in the first minute of the day.
+    let mut account = Account::new("work".into(), "Work".into(), Provider::Codex);
+    let at = now();
+    for i in 0..11 {
+        let mut request = codex_request(at, if i == 10 { Outcome::Failed } else { Outcome::Completed });
+        if request.outcome == Outcome::Completed {
+            request.usage.input_tokens = 9_400;
+            request.usage.output_tokens = 540;
+        }
+        account.record(&request.usage, &request.local_day(), at);
+        account.finished(request);
+    }
     let window = window_of(346., 530., false, vec![account]);
     let lines = lint::drawn(&window, review::drawn_text);
     let today = lines.iter().find(|t| t.label.starts_with("Heute: 11 Anfragen")).unwrap_or_else(|| panic!("the day summary was cut: {lines:?}"));

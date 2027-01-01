@@ -199,7 +199,7 @@ fn a_short_tile_keeps_the_shorter_model_readable_in_every_language() {
     let mut lint = Lint::new();
     for language in &words::LANGUAGES {
         let nodes = activity_tree(&mut lint, language.code, 560., 360., |pool| {
-            pool.served[0].request.model = "gpt-6-astra".into();
+            pool.served.back_mut().unwrap().request.model = "gpt-6-astra".into();
         });
         for model in ["gpt-6-astra", "gpt-5.4-codex"] {
             // A few languages need more space for the word “Running”

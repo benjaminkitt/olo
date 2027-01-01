@@ -1647,9 +1647,9 @@ impl Shared {
         self.snapshot_with_activity(false)
     }
 
-    // Status reports the same requests in the account totals and the
-    // minute counts. Routine window snapshots read activity separately.
-    fn snapshot_with_activity(&self, include_activity: bool) -> Pool {
+    /// Activity and status need the request rows and minute counts from
+    /// the same instant. Other views can skip copying the minute history.
+    pub fn snapshot_with_activity(&self, include_activity: bool) -> Pool {
         let p = self.pool.lock().unwrap();
         let mut saved = p.saved.clone();
         for account in &mut saved.accounts {
@@ -8101,7 +8101,14 @@ mod tests {
         assert!(next.activity_settled(None, HANG_GUARD));
         assert_eq!(store().read().unwrap().accounts[0].total, Usage { requests: 3, input_tokens: 21, output_tokens: 8 });
         let all = crate::activity::Totals { requests: 3, failed: 0, input_tokens: 21, output_tokens: 8 };
-        assert_eq!(next.activity(totals), all);
+        let shown = next.snapshot_with_activity(true);
+        assert_eq!(totals(&shown.activity), all);
+        // Only the request forwarded after the handover is in this
+        // copy's list. Its minute also counts the earlier activity.
+        assert_eq!(shown.served.len(), 1);
+        let late = &shown.served[0].request;
+        assert_eq!((late.usage.input_tokens, late.usage.output_tokens), (11, 4));
+        assert_eq!(shown.activity.series_with_totals("Codex", late.at, 60, 1).1, all);
 
         // Stop before the next minute tick. Reopening Activity must
         // still show the turn the previous copy sent through the pipe.

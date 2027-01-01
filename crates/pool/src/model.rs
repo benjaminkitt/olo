@@ -327,7 +327,8 @@ pub struct Request {
 }
 
 impl Request {
-    pub(crate) fn local_day(&self) -> String {
+    /// The local day used to count this request in Accounts.
+    pub fn local_day(&self) -> String {
         chrono::DateTime::from_timestamp(self.at, 0).map_or_else(today, |t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
     }
 }
