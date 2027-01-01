@@ -1,0 +1,22 @@
+{
+  "bar-top.label": "Barra de sessão no topo",
+  "display.name": "Área de trabalho remota",
+  "resolution-label.content.case.0": "Próxima conexão",
+  "resolution-label.content.case.1": "Resolução",
+  "resolution.name": "Resolução",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Escala",
+  "scale.options.0": "Ajustar à janela",
+  "scale.options.1": "Pixels reais",
+  "session-menu.label": "Sessão",
+  "show-size.label": "Mostrar tamanho da área de trabalho",
+  "show-tips.label": "Mostrar dicas de entrada",
+  "size-label.content.case.0": "Próxima",
+  "size-label.content.case.1": "Tamanho",
+  "spec.rdp.layout": "Antes de se conectar, escolha “Somente visualização” para impedir o envio de teclas e cliques ao computador remoto. Em “Sessão”, escolha a posição da barra e se quer ver o tamanho da área de trabalho e as dicas de entrada.",
+  "view-only.label": "Somente visualização",
+  "viewer-mode.label": "Visualizador compacto",
+  "spec.rdp.login": "Informe o computador e o nome de usuário. Depois, digite sua senha ou escolha um login no Passwords."
+}

@@ -30,7 +30,7 @@ WORK, OUT = rex.WORK, rex.OUT
 check, wait_for, report = rex.check, rex.wait_for, rex.save_report
 SOURCE, NEW = rex.SOURCE, rex.NEW
 SAM = "Sam and the O Rings"
-GAME_SOURCE = SAM + " · Source"
+GAME_SOURCE = SAM + " · Change Request"
 MANAGE = WORK / "management.sock"
 LAYOUTS = ("360x320", "480x432", "719x480", "720x480", "1280x800")
 
@@ -342,7 +342,8 @@ class Embedded(rex.Desktop):
         for side, expected in (("before", rex.DAYS), ("after", rex.PROJECTS)):
             actual = rex.totals(rex.preview_controls(preview[side]["view"]["nodes"]))
             check(actual == expected and not preview[side]["effects"], f"Unexpected {side} example.")
-        reply = self.client("reply", base=base, request=saved["id"], draft=draft)
+        reply = self.client("reply", base=base, request=saved["id"], draft=draft,
+                            summary="Open Hours to see each project’s subtotal above the week total.")
         check(not reply["applied"] and reply["draft"] == draft, "The reply did not wait for approval.")
         return draft
 
@@ -413,13 +414,15 @@ class Embedded(rex.Desktop):
         reply = client("reply", base=base, request=saved["id"], draft=draft)
         check(not reply["applied"] and reply["draft"] == draft, "The game changed before approval.")
         self.button("Accept", GAME_SOURCE)
+        self.click("Show Details", GAME_SOURCE)
+        self.button("Hide Details", GAME_SOURCE)
         _, details = self.find("Details", GAME_SOURCE)
         check("Kite Hollow" in details["value"] and "O ring × " in details["value"],
               "The proposed course or the sprite count is missing from the review.")
         self.snapshot("sam-offer", GAME_SOURCE)
         check(self.cli("status", "sam")["revision"] == base, "Sam changed during review.")
         self.click("Accept", GAME_SOURCE)
-        self.find("Installed source", GAME_SOURCE, role="Label")
+        self.gone(GAME_SOURCE)
         installed = self.cli("status", "sam")
         check(installed["previous"] == base and "sam-trails" in installed["layers"],
               "The approved course is missing from the installed game.")
@@ -473,8 +476,15 @@ class Embedded(rex.Desktop):
             self.terminal(SOURCE)
         window, _ = self.button("Accept", SOURCE)
         _, details = self.find("Details", SOURCE)
-        for label in ("Installed", "Proposed", "Changed files"):
+        for label in ("Installed", "Proposed"):
             self.find(lambda n: (n.get("name") or "").startswith(label), SOURCE)
+        check("Changed files" not in details["value"] and rex.NOTE not in details["value"], "The summary exposed the file list or the live note.")
+        check("Agent’s proposal" in details["value"] and "each project’s subtotal" in details["value"], "The agent’s explanation was missing from the overview.")
+        self.snapshot("overview", SOURCE)
+        self.click("Show Details", SOURCE)
+        self.button("Hide Details", SOURCE)
+        _, details = self.find("Details", SOURCE)
+        check("Changed files" in details["value"], "The detailed review omitted the file list.")
         check("Changing groups keeps the weekly total." in details["value"], "The review omitted the new example.")
         check(all(s in details["value"] for s in ("6 h 45", "Atlas total", "3 h 30", "Ferry total", "3 h 15"))
               and rex.NOTE not in details["value"], "The review must use the bundled example and omit the live note.")
@@ -499,10 +509,13 @@ class Embedded(rex.Desktop):
             self.companion(SOURCE)
             self.button("Accept", SOURCE)
             self.snapshot("resumed-reply", SOURCE)
+            self.click("Show Details", SOURCE)
+            self.button("Hide Details", SOURCE)
             _, details = self.find("Details", SOURCE)
-            check("Changing groups keeps the weekly total." in details["value"], "Resume lost the reviewed draft.")
+            check("Changing groups keeps the weekly total." in details["value"] and "each project’s subtotal" in details["value"], "Resume lost the reviewed proposal.")
         check(self.cli("status", "hours")["revision"] == saved["base"], "The reply changed Hours before acceptance.")
         self.click("Accept", SOURCE)
+        self.gone(SOURCE)
         self.find("Atlas total", "Hours", value=rex.PROJECTS["Atlas total"])
         self.front("Hours")
         self.wait(lambda nodes: rex.totals(nodes) == rex.PROJECTS and
@@ -652,7 +665,7 @@ class Embedded(rex.Desktop):
             width_limited = prefix + "view { if window.width >= 760 {" + code.rstrip() + "\n}\n"
             (source / "app.otalk").write_text(width_limited)
             self.build(stage, app, "preview-app")
-            self.find("Outdated", NEW)
+            self.find("Out of date", NEW)
             self.find(lambda n: "empty window" in (n.get("value") or ""), NEW)
             self.button("Create App", NEW, enabled=False)
             self.find("total", NEW, value="1")
@@ -661,7 +674,7 @@ class Embedded(rex.Desktop):
             self.button("Create App", NEW)
             self.find("total", NEW, value="1")
         rex.edit(source / "app.otalk", "count += 1", "count += 5")
-        self.find("Outdated", NEW)
+        self.find("Out of date", NEW)
         self.find(lambda n: any("Add one" in t and "failed" in t for t in (n.get("name") or "", n.get("value") or "")), NEW)
         self.button("Create App", NEW, enabled=False)
         self.click("Add one", NEW)
@@ -841,7 +854,7 @@ class Embedded(rex.Desktop):
 def desktop_menus(s):
     """Use the visible File menu, title tab, Deskbar app button and O menu."""
     ask, create = "Ask for a Change…", "New App…"
-    group = [ask, "Edit Source…", "Show Rules…", "Rule for Control", "Manage Layers…", "Review Access…"]
+    group = [ask, "Edit Source…", "Show Rules…", "Rule for Control", "Manage Layers…", "Review Access…", "App Versions…"]
     settings = s.ipc("get_settings")["settings"]
     settings["deskbar"]["place"] = "top"
     s.ipc("set_settings", settings=settings)
@@ -856,9 +869,11 @@ def desktop_menus(s):
     def middle(rect):
         return round(rect["x"] + rect["width"] / 2), round(rect["y"] + rect["height"] / 2)
 
-    def node(pid, role, names, selected=False):
+    def node(pid, role, names, selected=False, active=False):
         s.pid = pid
         for tree in s.menu(tree=True):
+            if active and not tree.get("active"):
+                continue
             for n in tree["nodes"]:
                 if (n["role"] == role and n.get("name") in names and n["enabled"] and not n.get("offscreen")
                         and (not selected or n.get("selected")) and s.menu(window_picture=tree["surface"]).get("ready")):
@@ -934,7 +949,6 @@ def desktop_menus(s):
         window, _ = s.find("Requested change", SOURCE, role="TextInput")
         check(window["pid"] == hours["pid"], "The request opened in a different app.")
         s.click("Cancel", SOURCE)
-        s.ipc("close", id=window["id"])
         s.gone(SOURCE)
 
     def new_app(filename, expected):
@@ -977,6 +991,18 @@ def desktop_menus(s):
     suffix = hours["app_id"].rsplit(".", 1)[-1].lower()
     check(any(label.startswith("Quit") for label in labels) and not any(suffix in label.lower() for label in labels),
           f"The Hours menu must name the app without a generated ID. {labels}")
+    # The menu runs on a different Wayland connection. Asking again
+    # must bring the same unfinished request back to the keyboard.
+    s.fill("Requested change", SOURCE, "Keep the project list open.")
+    request = s.front(SOURCE)
+    s.ipc("minimize", id=request["id"])
+    wait_for("the minimized request", lambda: any(w["id"] == request["id"] and w["minimized"] for w in s.screen()))
+    s.front("Hours")
+    x, y = middle(next(w["tab_frame"] for w in s.screen() if w["id"] == hours["id"]))
+    s.kit("click", x, y, "right")
+    change_app(layer("window-menu"), "title-resume", x, y)
+    restored, _ = s.find("Requested change", SOURCE, role="TextInput", value="Keep the project list open.", focused=True)
+    check(restored["id"] == request["id"], "Ask opened a second request and left the first one hidden.")
     dismiss_request()
     s.ipc("close", id=billing["id"])
     s.gone("Billing")
@@ -988,7 +1014,7 @@ def desktop_menus(s):
     s.front("Hours")
     s.kit("run", "olo-palette", "--toggle")
     palette = layer("palette")
-    wait_for("Command Palette search", lambda: node(palette, "TextInput", ["Search"]))
+    wait_for("Command Palette search", lambda: node(palette, "TextInput", ["Search"], active=True))
     s.ipc("insert_text", text=ask.rstrip("…"))
     tree, command = wait_for("Ask in Command Palette", lambda: node(palette, "Row", [ask.rstrip("…")]))
     check("Source" in command.get("value", ""), "The palette lost the Source command path.")
@@ -1002,8 +1028,25 @@ def desktop_menus(s):
     s.gone("Hours")
     check(not any(w["app_id"].startswith("olo.otalk.") for w in s.screen()), "Expected no open otalk windows.")
     new_app("o-menu-idle", ["new-app"])
+
+    # DeskCalc has no menu bar. Open its own menu inside the keypad and
+    # ask for a change without using Deskbar or the title tab.
+    s.profile = s.scratch / "calculator"
+    s.cli("demo", "calculator", "--no-open")
+    s.launch("open", "calculator")
+    calculator = "DeskCalc (otalk)"
+    calc, _ = s.find("Expression", calculator, role="TextInput")
+    x, y = calc["content"]["x"] + 8, calc["content"]["y"] + 8
+    s.kit("click", x, y, "right")
+    labels = change_app(calc["pid"], "calculator-popup", x, y)
+    check("Scientific Keypad" in labels and labels[-1] == "Change App", f"Unexpected DeskCalc menu. {labels}")
+    title = calculator + " · Change Request"
+    window, _ = s.find("Requested change", title, role="TextInput", focused=True)
+    check(window["pid"] == calc["pid"], "The request must belong to DeskCalc.")
+    s.click("Cancel", title)
+    s.gone(title)
     check(not s.failures, f"Review the layout findings in {', '.join(s.failures)}.")
-    print("Checked Hours commands in File, the title tab, Deskbar and Command Palette, plus both New App launches.")
+    print("Checked Hours, DeskCalc’s popup, the title tab, Deskbar, Command Palette and both New App launches.")
 
 
 def desktop(args):
@@ -1053,6 +1096,7 @@ def desktop(args):
 def exercise():
     args = argparse.Namespace(**json.loads(os.environ.pop("OT_EMBEDDED_OPTIONS")))
     args.compact = False
+    args.client_case = None
     check(bool(shutil.which("olo-rex")) == args.rex_client, "Unexpected desktop Rex installation.")
     if args.desktop_menus:
         return desktop(args)

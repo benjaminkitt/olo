@@ -20,10 +20,21 @@ use crate::SharedString;
 /// Only at the end, as a command's ellipsis is: a name with dots inside
 /// it, and an ellipsis of four or more stops, is as it was written.
 pub fn ellipsis(text: SharedString) -> SharedString {
-    match text.strip_suffix("...") {
-        Some(rest) if !rest.is_empty() && !rest.ends_with('.') => SharedString::from(format!("{rest}…")),
-        _ => text,
+    match before_three_dots(&text) {
+        Some(rest) => SharedString::from(format!("{rest}…")),
+        None => text,
     }
+}
+
+fn before_three_dots(text: &str) -> Option<&str> {
+    text.strip_suffix("...").filter(|rest| !rest.is_empty() && !rest.ends_with('.'))
+}
+
+/// A command's name for a shortcut, tooltip or confirmation. Drop the
+/// ellipsis and its space together, as in German “Bearbeiten …”.
+pub fn command_name(label: &str) -> &str {
+    let name = label.trim_end_matches('…');
+    if name.len() != label.len() { name.trim_end() } else { before_three_dots(label).map_or(label, str::trim_end) }
 }
 
 /// A field's label as agents call the field: without the colon it ends

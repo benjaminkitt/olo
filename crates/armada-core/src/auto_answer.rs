@@ -700,10 +700,11 @@ impl ArmadaEngine {
         let persons = || self.countdowns(&key, |all| !all.iter().any(|c| (c.approval_id.as_deref() == Some(box_.approval_id.as_str()) || (ask.is_some() && c.ask == ask)) && c.typing && !c.stopped));
         // (The number of the answer the mark stands on, this box still standing.)
         let marked = || -> Option<usize> {
-            if !same_box(cli, sess, &ag.state, &box_.screen_key) {
+            let screen = sess.active_screen_text();
+            if box_.screen_key.is_empty() || visible_tool(cli, &screen, &ag.state)?.screen_key != box_.screen_key {
                 return None;
             }
-            let asked = olo_agent_screen::parse_approval(agent, &sess.active_screen_text())?;
+            let asked = olo_agent_screen::parse_approval(agent, &screen)?;
             asked.choices.iter().find(|c| c.selected).map(|c| c.number.map_or(c.index + 1, |n| n as usize))
         };
         let at = marked().ok_or("its box, or the mark in it, couldn’t be read again before its No")?;
@@ -752,15 +753,14 @@ impl ArmadaEngine {
     /// still its hook's request `ask` (but Antigravity's, read from its screen alone:
     /// `CliKind::boxes_answered_from_screen`). Anything else: no key.
     pub(super) fn box_still(&self, ag: &StoredAgent, sess: &olo_armada_pty::PtySession, box_: &ApprovalBox, ask: Option<u64>) -> bool {
-        if !same_box(ag.manifest.cli, sess, &ag.state, &box_.screen_key) {
+        let Some(again) = visible_tool(ag.manifest.cli, &sess.active_screen_text(), &ag.state) else { return false };
+        if box_.screen_key.is_empty() || again.screen_key != box_.screen_key {
             return false;
         }
         if ag.manifest.cli.boxes_answered_from_screen() {
             return true;
         }
         let key = (ag.manifest.tree_id.clone(), ag.manifest.handle.clone());
-        let (again, _) = super::classify_screen(ag.manifest.cli, &sess.active_screen_text(), &ag.state);
-        let olo_armada_proto::AgentState::WaitingApproval(again) = again else { return false };
         let now = self.clock_at();
         matches!(self.run_hooks(&key, |run| run.match_box(again.command.as_deref(), &again.summary, now)), Some(super::hooks::BoxMatch::Hook { ask: a, .. }) if Some(a) == ask)
     }
@@ -785,11 +785,16 @@ impl ArmadaEngine {
 /// call's box. (`approve`'s, before its keys: one answered, or another raised in its place,
 /// since its record was read is never typed into.)
 pub(super) fn box_on_screen(cli: olo_armada_proto::CliKind, sess: &olo_armada_pty::PtySession, state: &olo_armada_proto::AgentState, asked: &olo_armada_proto::ApprovalBox) -> bool {
-    if asked.screen_key.is_empty() {
-        let (again, _) = super::classify_screen(cli, &sess.active_screen_text(), state);
-        return matches!(&again, olo_armada_proto::AgentState::WaitingApproval(b) if b.tool.as_deref() != Some(crate::harness::TRUST_TOOL));
-    }
-    same_box(cli, sess, state, &asked.screen_key)
+    visible_tool(cli, &sess.active_screen_text(), state).is_some_and(|shown| asked.screen_key.is_empty() || shown.screen_key == asked.screen_key)
+}
+
+/// Claude can redraw an approval over several frames. The watch keeps
+/// its banner, but a retained box cannot authorize a key.
+fn visible_tool(cli: olo_armada_proto::CliKind, screen: &str, state: &olo_armada_proto::AgentState) -> Option<ApprovalBox> {
+    use olo_armada_proto::{AgentState, CliKind};
+    let prior = if cli == CliKind::Claude && matches!(state, AgentState::WaitingApproval(_)) { &AgentState::Working } else { state };
+    let AgentState::WaitingApproval(shown) = super::classify_screen(cli, screen, prior).0 else { return None };
+    (shown.tool.as_deref() != Some(crate::harness::TRUST_TOOL)).then_some(shown)
 }
 
 /// Whether `sess` shows the box `screen_key` still: a tool call's, never a folder's trust
@@ -798,4 +803,48 @@ fn same_box(cli: olo_armada_proto::CliKind, sess: &olo_armada_pty::PtySession, s
     let (again, _) = super::classify_screen(cli, &sess.active_screen_text(), state);
     matches!(&again, olo_armada_proto::AgentState::WaitingApproval(b)
         if b.tool.as_deref() != Some(crate::harness::TRUST_TOOL) && !screen_key.is_empty() && b.screen_key == screen_key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::box_on_screen;
+    use crate::engine::tests::{SHOWS, ask, bash_box, show, test_engine, until, with_fake_claude};
+    use crate::harness::classify_screen;
+    use olo_armada_proto::{AgentState, CallerContext, CliKind, Request};
+
+    #[test]
+    fn a_kept_approval_cannot_send_keys_during_a_redraw() {
+        let (engine, dir) = test_engine();
+        let work = with_fake_claude(&engine, &dir, SHOWS, Default::default(), vec![]);
+        let caller = CallerContext::operator();
+        let started = ask(&engine, &caller, Request::AgentStart { tree_id: "site".into(), handle: "b-1".into() });
+        assert!(started.ok, "{:?}", started.error);
+        let sess = engine.ptys.get("site", "b-1").unwrap();
+        let menu = bash_box("make check");
+        show(&work, 0, &menu);
+        until("the tool choices", 30, &|| sess.active_screen_text().contains("Tab to amend"));
+        let cli = CliKind::Claude;
+        let prior = classify_screen(cli, &sess.active_screen_text(), &AgentState::Working).0;
+        let AgentState::WaitingApproval(asked) = &prior else { panic!("{prior:?}") };
+        let live = || box_on_screen(cli, &sess, &prior, asked);
+        assert!(live());
+        // The banner can hold the previous choice through a redraw.
+        // An answer still requires the choices in the terminal.
+        show(&work, 1, "Redrawing");
+        until("the redraw", 30, &|| sess.active_screen_text().contains("Redrawing"));
+        assert_eq!(classify_screen(cli, &sess.active_screen_text(), &prior).0, prior);
+        assert!(!live());
+        show(&work, 2, &format!("{menu}\n  1 to review · 2 to send · 0 to dismiss\n────────\n❯ "));
+        until("the feedback offer", 30, &|| sess.active_screen_text().contains("0 to dismiss"));
+        assert!(!live());
+        // The same command and all its choices can be in a pasted draft.
+        show(&work, 3, &format!("────────\n❯ Explain this menu\n{menu}────────\n  ? for shortcuts"));
+        until("the pasted menu", 30, &|| sess.active_screen_text().contains("? for shortcuts"));
+        let mut legacy = asked.clone();
+        legacy.screen_key.clear();
+        assert!(!live() && !box_on_screen(cli, &sess, &prior, &legacy));
+        show(&work, 4, &menu);
+        until("the current approval", 30, &|| live());
+        let _ = ask(&engine, &caller, Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
+    }
 }

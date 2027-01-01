@@ -201,17 +201,63 @@ pub fn rename(path: &Path, typed: &str) -> Option<(String, io::Result<std::path:
 }
 
 fn rename_with(path: &Path, typed: &str, permissions: &OnceLock<xl::Permissions>) -> Option<(String, io::Result<std::path::PathBuf>, bool)> {
-    if let Some(l) = read(path, permissions)
+    match rename_label_with(path, typed, permissions) {
+        RenameTarget::File => Some((xl::shown_name(&crate::fs::leaf_name(path)), crate::fs::rename(path, typed), true)),
+        RenameTarget::Unchanged => None,
+        RenameTarget::Label(name, result, retry) => Some((name, result, retry)),
+    }
+}
+
+pub enum RenameTarget {
+    /// The caller still needs to rename the file.
+    File,
+    Unchanged,
+    /// The old label, the result of changing it and whether the field can reopen.
+    Label(String, io::Result<std::path::PathBuf>, bool),
+}
+
+/// Edit an approved launcher's label on the worker. Leave filename
+/// changes to the caller, even for an unapproved launcher.
+pub fn rename_label(path: &Path, typed: &str, edits_label: Option<bool>) -> io::Result<RenameTarget> {
+    let launcher = checked_launcher(path, edits_label)?;
+    Ok(rename_entry(path, typed, launcher.as_deref()))
+}
+
+/// Consent to a file rename cannot change an application's label.
+pub fn still_file(path: &Path) -> io::Result<()> {
+    if may_be(path) {
+        checked_launcher(path, Some(false))?;
+    }
+    Ok(())
+}
+
+fn checked_launcher(path: &Path, edits_label: Option<bool>) -> io::Result<Option<Arc<Launcher>>> {
+    let generation = olo_xdg::experimental::generation();
+    let launcher = read(path, &OnceLock::new());
+    if let Some(expected) = edits_label {
+        let now = launcher.as_deref().and_then(Launcher::application_name).is_some();
+        if expected != now || generation != olo_xdg::experimental::generation() && launcher.as_ref().is_none_or(|l| l.entry.is_otalk()) {
+            return Err(io::Error::other("The item or its folder changed. Try renaming it again."));
+        }
+    }
+    Ok(launcher)
+}
+
+fn rename_label_with(path: &Path, typed: &str, permissions: &OnceLock<xl::Permissions>) -> RenameTarget {
+    rename_entry(path, typed, read(path, permissions).as_deref())
+}
+
+fn rename_entry(path: &Path, typed: &str, launcher: Option<&Launcher>) -> RenameTarget {
+    if let Some(l) = launcher
         && let Some(name) = l.application_name()
     {
         if name == typed {
-            return None;
+            return RenameTarget::Unchanged;
         }
         let result = set_name(path, typed).map(|()| path.to_owned());
-        return Some((l.label.clone(), result, !path.is_symlink()));
+        return RenameTarget::Label(l.label.clone(), result, !path.is_symlink());
     }
-    let file = crate::fs::leaf_name(path);
-    (typed != file).then(|| (xl::shown_name(&file), crate::fs::rename(path, typed), true))
+    if typed == crate::fs::leaf_name(path) { RenameTarget::Unchanged } else { RenameTarget::File }
 }
 
 /// Sets the name the launcher at `path` shows (Edit Name on a launcher).
@@ -237,6 +283,9 @@ mod tests {
         std::fs::write(&file, contents).unwrap();
         let permissions = OnceLock::from(xl::Permissions::from_entries(&[], &dir.path().join("trusted-launchers")));
         assert_eq!(read(&file, &permissions).unwrap().application_name(), None);
+        assert!(matches!(rename_label_with(&file, "ideas.desktop", &permissions), RenameTarget::File));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), contents);
+        assert!(!dir.path().join("ideas.desktop").exists());
         let moved = rename_with(&file, "ideas.desktop", &permissions).unwrap().1.unwrap();
         assert_eq!(moved, dir.path().join("ideas.desktop"));
         assert!(!file.exists());
@@ -255,6 +304,10 @@ mod tests {
         assert_eq!(read(&file, &permissions).unwrap().application_name(), Some("Calendar"));
         assert_eq!(rename_with(&file, "Schedule", &permissions).unwrap().1.unwrap(), file);
         assert_eq!(xl::read(&file).unwrap().name, "Schedule");
+        assert!(matches!(rename_label_with(&file, "Schedule", &permissions), RenameTarget::Unchanged));
+        let RenameTarget::Label(_, result, _) = rename_label_with(&file, "Agenda", &permissions) else { panic!("expected a label change") };
+        assert_eq!(result.unwrap(), file);
+        assert_eq!(xl::read(&file).unwrap().name, "Agenda");
     }
 
     #[test]

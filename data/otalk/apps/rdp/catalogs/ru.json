@@ -1,0 +1,22 @@
+{
+  "bar-top.label": "Панель сеанса сверху",
+  "display.name": "Удалённый рабочий стол",
+  "resolution-label.content.case.0": "При следующем подключении",
+  "resolution-label.content.case.1": "Разрешение",
+  "resolution.name": "Разрешение",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Масштаб",
+  "scale.options.0": "По размеру окна",
+  "scale.options.1": "В натуральную величину",
+  "session-menu.label": "Сеанс",
+  "show-size.label": "Показывать размер рабочего стола",
+  "show-tips.label": "Показывать подсказки для входа",
+  "size-label.content.case.0": "Далее",
+  "size-label.content.case.1": "Размер",
+  "spec.rdp.layout": "Перед подключением выберите «Только просмотр», чтобы запретить ввод на удалённом компьютере. В меню «Сеанс» также можно выбрать положение панели, включить показ размера рабочего стола и подсказки для входа.",
+  "view-only.label": "Только просмотр",
+  "viewer-mode.label": "Компактный просмотр",
+  "spec.rdp.login": "Укажите компьютер и имя пользователя, затем введите пароль или выберите данные для входа в Passwords."
+}

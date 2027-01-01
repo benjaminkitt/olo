@@ -1,0 +1,8 @@
+{
+  "editor.name": "Registrazione",
+  "scale.name": "Scala della forma d’onda",
+  "scale.options.0": "Fondo scala",
+  "scale.options.1": "Adatta ai picchi",
+  "scale.options.2": "Suoni deboli",
+  "scale-label.content": "Forma d’onda"
+}

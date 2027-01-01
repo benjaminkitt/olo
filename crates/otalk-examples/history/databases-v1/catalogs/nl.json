@@ -1,0 +1,8 @@
+{
+  "browser.name": "Database",
+  "previous.label": "Vorige weergave",
+  "view-mode.name": "Weergave",
+  "view-mode.options.0": "Gegevens",
+  "view-mode.options.1": "Schema",
+  "view-mode.options.2": "Query"
+}

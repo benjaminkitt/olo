@@ -315,6 +315,11 @@ impl Cx {
         id
     }
 
+    #[cfg(test)]
+    pub fn test_window(&self, id: WindowId) -> WindowHandle<Shell> {
+        wins().map[&id].window.clone()
+    }
+
     pub fn close_window(&mut self, id: WindowId) {
         if let Some(h) = wins().map.remove(&id) {
             h.window.close();
@@ -558,6 +563,13 @@ impl View for Shell {
     fn message(&mut self, message: ShellMsg, cx: &mut ShellCx) {
         match message {
             ShellMsg::Redraw => {
+                // The strip and tiled panes use the same selection. Follow it
+                // without waiting for output or recomputing program titles.
+                if let Some(Win::Term(t)) = terminal().windows.get_mut(&self.id)
+                    && t.shown_shell != Some(t.tab().session.id)
+                {
+                    t.show_title(&mut Cx, self.id);
+                }
                 if let Some(p) = &self.panes {
                     p.update(cx, |_, cx| cx.invalidate());
                 }

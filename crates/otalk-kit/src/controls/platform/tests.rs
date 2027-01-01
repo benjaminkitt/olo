@@ -164,9 +164,78 @@ fn the_host_must_match_and_no_parent_can_capture_an_action() {
     assert!(slot(&view(vec![terminal()]), Foundation::None).is_none());
     assert!(slot(&view(vec![terminal(), terminal()]), Foundation::Rex).is_none());
     assert!(slot(&view(vec![node("Button", vec![terminal()])]), Foundation::Rex).is_none());
+    let mut display = node("RemoteDisplay", vec![]);
+    display.callbacks.insert("change".into(), 1);
+    display.props.insert("resolution".into(), "1600x900".into());
+    display.props.insert("fit".into(), true.into());
+    let mount = |nodes| slot(&view(nodes), Foundation::RemoteDisplay).is_some();
+    assert!(mount(vec![node("Panel", vec![display.clone()])]));
+    assert!(slot(&view(vec![display.clone()]), Foundation::None).is_none());
+    assert!(!mount(vec![display.clone(), display.clone()]));
+    assert!(!mount(vec![node("TerminalLayout", vec![display.clone()])]));
+    for prop in ["hidden", "away", "disabled", "drag"] {
+        let mut parent = node("Panel", vec![display.clone()]);
+        parent.props.insert(prop.into(), if prop == "drag" { "item".into() } else { true.into() });
+        assert!(!mount(vec![parent]));
+    }
+    display.props.insert("resolution".into(), "8192x8192".into());
+    assert!(!mount(vec![display]));
     let screen = || node("CapturePreview", vec![]);
     let actions = || node("CaptureActions", vec![]);
     assert!(slot(&view(vec![screen(), actions(), actions()]), Foundation::Capture).is_none());
     assert!(slot(&view(vec![screen(), actions()]), Foundation::Capture).is_some());
     assert!(slot(&view(vec![node("VolumePicker", vec![]), node("UsageMap", vec![])]), Foundation::Storage).is_none());
+}
+
+#[test]
+fn a_saved_login_belongs_only_to_its_native_sign_in_form() {
+    const MIXED: &str = r#"app Connections {
+        view {
+            Row {
+                DisplayModel("1280x800", true, id: "display", change: p => {}) {
+                    DisplayLogin {
+                        ComputerField(); AccountField(); RemotePassword()
+                        SavedLogin(id: "desktop-login")
+                        ConnectionIssue(); ConnectButton()
+                    }
+                    RemoteScreen()
+                    DisplayBar { ConnectedComputer(); DisconnectButton() }
+                }
+                DocumentModel("databases", "browse", id: "browser", change: m => {}) {
+                    DatabaseStart(server: true) { SavedLogin(id: "database-login") }
+                    DataGrid("records")
+                }
+            }
+        }
+    }"#;
+    let read = |source: &str| {
+        let program = otalk_lang::compile(otalk_lang::Inputs { app: source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
+        let inspectors = DocumentModels::inspectors(&program);
+        let mut app = otalk_runtime::Runtime::new(Arc::new(program)).unwrap();
+        app.open().unwrap();
+        let view = app.render(1000., 640.).unwrap();
+        DocumentModels::read(&view, &inspectors)
+    };
+    let mixed = read(MIXED).unwrap();
+    for (owner, key) in [("display", "desktop-login"), ("browser", "database-login")] {
+        let choice = mixed.get(owner).unwrap().find("SavedLogin").unwrap();
+        assert_eq!(choice.key, key);
+        assert!(choice.children.is_empty() && choice.props.keys().all(|k| k == "id"));
+    }
+    let typed = read(&MIXED.replace(r#"SavedLogin(id: "desktop-login")"#, "").replace(r#" { SavedLogin(id: "database-login") }"#, "")).unwrap();
+    assert!(typed.get("browser").unwrap().find("SavedLogin").is_none());
+    assert!(typed.get("display").unwrap().find("SavedLogin").is_none());
+    for (before, after) in [
+        ("server: true", "server: false"),
+        ("RemotePassword()", "RemotePassword(); SavedLogin()"),
+        ("RemoteScreen()", "RemoteScreen(); SavedLogin()"),
+        ("DatabaseStart(server: true)", "Column"),
+        (r#"SavedLogin(id: "database-login")"#, "SavedLogin(); SavedLogin()"),
+        (r#"SavedLogin(id: "database-login")"#, r#"Field("", name: "Account")"#),
+        ("Row {", "Row { SavedLogin()"),
+    ] {
+        assert!(read(&MIXED.replace(before, after)).is_err(), "{after}");
+    }
+    let tables = MIXED.replace(r#""databases", "browse""#, r#""tables", "values""#).replace(r#"DataGrid("records")"#, "SheetGrid()");
+    assert!(read(&tables).is_err());
 }

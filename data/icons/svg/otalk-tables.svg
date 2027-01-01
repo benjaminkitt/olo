@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Tables. A selected cell and a pie chart with its gold slice pulled out. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<clipPath id="board"><path d="M-6 -2.5Q-6 -4.5 -4 -4.5H35Q36 -4.5 36.8 -3.9L41.2 -.6Q42 0 42 1V37Q42 39 40 39H1Q0 39 -.8 38.4L-5.2 35.1Q-6 34.5 -6 33.5Z"/></clipPath>
+<linearGradient id="edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#249c43"/><stop offset="1" stop-color="#0c5729"/></linearGradient>
+<linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#aef497"/><stop offset="1" stop-color="#54ce61"/></linearGradient>
+<linearGradient id="front" x1="0" y1="0" x2=".52" y2="1"><stop offset="0" stop-color="#48ce55"/><stop offset=".46" stop-color="#26a744"/><stop offset="1" stop-color="#117239"/></linearGradient>
+<linearGradient id="grid" x1="0" y1="0" x2=".42" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#deefe5"/></linearGradient>
+<linearGradient id="selection" x1="0" y1="0" x2=".45" y2="1"><stop offset="0" stop-color="#58b8ff"/><stop offset="1" stop-color="#1266d9"/></linearGradient>
+<linearGradient id="blueEdge" x1="-9" y1="-17" x2="-13" y2="12" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a6daff"/><stop offset=".25" stop-color="#307ce2"/><stop offset=".6" stop-color="#0b51af"/><stop offset="1" stop-color="#072f7d"/></linearGradient>
+<linearGradient id="blue" x1="-12" y1="-12" x2="10" y2="15" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#69bbff"/><stop offset=".53" stop-color="#237ef3"/><stop offset="1" stop-color="#0c50bd"/></linearGradient>
+<linearGradient id="gold" x1="0" y1="0" x2=".62" y2="1"><stop offset="0" stop-color="#fff484"/><stop offset=".6" stop-color="#ffcf16"/><stop offset="1" stop-color="#f69c07"/></linearGradient>
+<linearGradient id="goldEdge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6ad21"/><stop offset="1" stop-color="#c66505"/></linearGradient>
+</defs>
+<ellipse class="from48" transform="matrix(1 -.25 0 1 28 53)" rx="26" ry="3.5" fill="url(#shadow)"/>
+<ellipse class="from48" cx="41" cy="59.5" rx="17" ry="3" fill="url(#shadow)"/>
+<g transform="matrix(1 -.25 0 1 10 18)">
+<path class="o" fill="url(#edge)" d="M-6 -2.5Q-6 -4.5 -4 -4.5H35Q36 -4.5 36.8 -3.9L41.2 -.6Q42 0 42 1V37Q42 39 40 39H1Q0 39 -.8 38.4L-5.2 35.1Q-6 34.5 -6 33.5Z"/>
+<g clip-path="url(#board)">
+<path fill="url(#top)" d="M-6 -4.5H36L42 0H0Z"/>
+<rect width="42" height="39" rx="1.4" fill="url(#front)"/>
+<path class="h from48" stroke-width=".65" stroke-opacity=".8" d="M.6 37V2Q.6 .6 2 .6H40"/>
+<path fill="url(#grid)" d="M6 8H40V36.5H6Z"/>
+<g class="from48">
+<path fill="#ceebdd" d="M6 15H40V22H6ZM6 29H40V36.5H6Z"/>
+<path fill="none" stroke="#559573" stroke-width=".8" d="M6 8H40V36.5H6ZM6 15H40M6 22H40M6 29H40M17 8V36.5M28 8V36.5"/>
+<path fill="none" stroke="#defdec" stroke-opacity=".6" stroke-width=".8" d="M6 1V8M17 1V8M28 1V8M1 8H6M1 15H6M1 22H6M1 29H6"/>
+<path fill="#fff" fill-opacity=".8" d="M1.5 6.6L4.6 3.5V6.6Z"/>
+<path class="from96" stroke="#efffed" stroke-width="1.5" d="M9 4.5H14M20 4.5H25M31.5 4.5H36.5"/>
+<path stroke="#809b91" stroke-width="1.6" d="M9 18.5H14.5M21 11.5H25.5M30 11.5H37M19.5 18.5H25.5M10 25.5H14.5M8.5 32.5H14.5"/>
+<path fill="#c1e2ff" stroke="#135ed1" stroke-width="1.7" d="M6 8H17V15H6Z"/>
+<rect x="15.5" y="13.5" width="3.5" height="3.5" stroke="#fff" stroke-width=".6" fill="#135ed1"/>
+</g>
+<g class="upto32">
+<path fill="url(#grid)" d="M4 7H40V36.5H4Z"/>
+<path fill="none" stroke="#337757" stroke-width="1.8" d="M4 7H40V36.5H4ZM16 7V36.5M28 7V36.5M4 17H40M4 27H40"/>
+<path fill="url(#selection)" d="M3 6H17V18H3Z"/>
+</g>
+</g>
+</g>
+<g transform="matrix(1 -.25 0 1 44.5 46.6) scale(.9)">
+<path class="o" fill="url(#blueEdge)" d="M-3 -17.25L0 -15V-2.25H12L15 0A15 15 0 0 1 -9 12L-12 9.75A15 15 0 0 1 -3 -17.25Z"/>
+<path fill="#8ccfff" d="M0 -2.25H12L15 0H0Z"/>
+<path fill="url(#blue)" d="M0 -15V0H15A15 15 0 1 1 0 -15Z"/>
+<path class="h from48" stroke-width=".75" stroke-opacity=".78" d="M-14.1 2A14.3 14.3 0 0 1 -.8 -14.28"/>
+<g transform="translate(3 -4.5)">
+<path class="o" fill="url(#goldEdge)" d="M0 0L-3 -2.25V-17.25A15 15 0 0 1 6 -14.25L9 -12A15 15 0 0 1 15 0Z"/>
+<path fill="#fff399" d="M-3 -17.25A15 15 0 0 1 6 -14.25L9 -12A15 15 0 0 0 0 -15Z"/>
+<path fill="url(#gold)" d="M0 -15A15 15 0 0 1 15 0H0Z"/>
+<path class="h from48" stroke-width=".75" stroke-opacity=".8" d="M.7 -.9V-14.2Q5 -14 8.2 -11.6"/>
+</g>
+</g>
+</svg>

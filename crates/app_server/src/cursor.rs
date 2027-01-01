@@ -474,6 +474,20 @@ const GAP_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 impl Track {
     /// A pointer report: at `at` the pointer was at `pos`.
     pub fn note(&mut self, at: std::time::Duration, pos: Point<f64, Logical>) {
+        // Two devices can deliver their reports out of timestamp order.
+        // Their motion has already moved the pointer, so begin a new path
+        // at its real position. Only the rate counter goes in time order.
+        let latest = self.recent.back().copied().or_else(|| self.reports.back().map(|r| r.0));
+        if let Some(latest) = latest
+            && at < latest
+        {
+            self.reports.clear();
+            self.reports.push_back((at, pos));
+            let slot = self.recent.partition_point(|&stamp| stamp <= at);
+            self.recent.insert(slot, at);
+            self.expire(latest);
+            return;
+        }
         if let Some(&(last, _)) = self.reports.back()
             && at > last
         {
@@ -545,12 +559,12 @@ impl Track {
         }
     }
 
-    /// The last report's time, and the interval from the one before.
+    /// The last report's time and the interval since its predecessor.
+    /// A new motion path has a timestamp before it has an interval.
     pub fn last(&self) -> Option<(std::time::Duration, std::time::Duration)> {
-        let n = self.reports.len();
-        let (t1, _) = *self.reports.get(n.checked_sub(1)?)?;
-        let t0 = self.reports.get(n.checked_sub(2)?).map_or(t1, |(t, _)| *t);
-        Some((t1, t1 - t0))
+        let mut recent = self.reports.iter().rev().map(|(at, _)| *at);
+        let last = recent.next()?;
+        Some((last, last - recent.next().unwrap_or(last)))
     }
 
     /// Where the pointer is drawn for a frame shown at `target`, given
@@ -677,6 +691,22 @@ mod track_tests {
         new.note(us(0), Point::from((0.0, 0.0)));
         new.note(us(20_000), Point::from((0.0, 0.0)));
         assert_eq!(new.health(ms(20)).gaps_minute, 0);
+    }
+
+    #[test]
+    fn a_late_pointer_report_starts_a_new_motion_path() {
+        let mut t = Track::default();
+        let actual = Point::from((24.0, 0.0));
+        t.note(ms(100), Point::from((0.0, 0.0)));
+        t.note(ms(108), Point::from((8.0, 0.0)));
+        // An older report from a second pointer arrives before the frame.
+        t.note(ms(104), actual);
+        assert_eq!(t.last(), Some((ms(104), Duration::ZERO)));
+        assert_eq!(t.at(ms(110), actual), actual);
+        assert_eq!(t.health(ms(110)).reports_second, 3);
+        t.note(ms(112), Point::from((32.0, 0.0)));
+        assert_eq!(t.last(), Some((ms(112), ms(8))));
+        assert_eq!(t.health(ms(1105)).reports_second, 2, "only 108 and 112 ms are still in the last second");
     }
 
     #[test]

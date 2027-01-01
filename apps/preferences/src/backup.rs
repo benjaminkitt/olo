@@ -4545,7 +4545,7 @@ fn put_back(files: &dyn Files, from: &Path, wanted: &Path, shown: &Path, avoid: 
         let display = shown.with_file_name(to.file_name().ok_or(io::ErrorKind::InvalidInput)?);
         match files.rename_new(from, &to, &display) {
             Ok(()) => {
-                sync_folder(&to, &display);
+                sync_published(&to, &display, files);
                 return Ok(display);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -4691,9 +4691,9 @@ fn read_prune_stage(path: &Path, directory: u64) -> StageInspection {
     inspect().unwrap_or_else(StageInspection::Uncertain)
 }
 
-fn return_staged(from: &Path, wanted: &Path, stage: &Path, display_dir: &Path) -> io::Result<()> {
+fn return_staged(files: &dyn Files, from: &Path, wanted: &Path, stage: &Path, display_dir: &Path) -> io::Result<()> {
     let shown = display_dir.join(wanted.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    match put_back(&Disk, from, wanted, &shown, None) {
+    match put_back(files, from, wanted, &shown, None) {
         Ok(at) => {
             if at != shown {
                 tracing::warn!("backup: returned {} as {}", shown.display(), at.display());
@@ -4724,7 +4724,7 @@ fn recover_prune(dir: &Path, display_dir: &Path, directory: u64) -> io::Result<(
         let aside = stage_contents(&private).join(&record.name);
         match aside.symlink_metadata() {
             Ok(_) => {
-                return_staged(&aside, &dir.join(&record.name), &stage, display_dir)?;
+                return_staged(&Disk, &aside, &dir.join(&record.name), &stage, display_dir)?;
                 sync_file(&private)?;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -4830,7 +4830,7 @@ impl PruneCandidate {
         };
         let result = remove();
         if result.is_err() {
-            return_staged(&aside, &self.path, &stage, display_dir)?;
+            return_staged(&Disk, &aside, &self.path, &stage, display_dir)?;
         }
         sync_file(&private)?;
         std::fs::remove_dir(stage)?;
@@ -7755,6 +7755,14 @@ mod tests {
         assert!(log.contains(&format!("couldn't recover interrupted pruning in {}", setup.dir.display())), "{log}");
     }
 
+    // Keep the real write and rename. Fail only the folder sync after publication.
+    struct LateError;
+    impl Files for LateError {
+        fn sync_parent(&self, _: &Path) -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(libc::EIO))
+        }
+    }
+
     #[test]
     fn a_recovered_undo_with_a_sync_error_logs_the_backups_path() {
         let (base, _) = dirs("sync-recovery");
@@ -7769,20 +7777,11 @@ mod tests {
         let staged = stage.join(name);
         write_atomic(&staged, b"undo", 0o600).unwrap();
         let wanted = stage_contents(&held).join(name);
-        let permissions = |mode| std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(mode)).unwrap();
-        permissions(0o300);
-        let probe = File::open(&moved);
-        let (returned, log) = logged(|| return_staged(&staged, &wanted, &stage, &backups));
-        permissions(0o700);
+        let (returned, log) = logged(|| return_staged(&LateError, &staged, &wanted, &stage, &backups));
         returned.unwrap();
         assert_eq!(std::fs::read(moved.join(name)).unwrap(), b"undo");
-        assert!(!backups.join(name).exists());
-        if let Err(e) = probe {
-            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
-            assert!(log.contains(&format!("saved {}, but its folder couldn't be synced", backups.join(name).display())) && !log.contains("/proc/self/fd/"), "{log}");
-        } else {
-            println!("mode 0300 still allows this user to read the backups folder");
-        }
+        assert!(!staged.exists() && !backups.join(name).exists());
+        assert!(log.contains(&format!("saved {}, but its folder couldn't be synced", backups.join(name).display())) && !log.contains("/proc/self/fd/"), "{log}");
     }
 
     /// The check box for all of a list's parts: checked with all of them
@@ -8429,13 +8428,6 @@ mod tests {
 
     #[test]
     fn a_late_disk_error_warns_the_exporter_and_keeps_the_published_copy_usable() {
-        struct LateError;
-        impl Files for LateError {
-            fn sync_parent(&self, _: &Path) -> io::Result<()> {
-                Err(io::Error::from_raw_os_error(libc::EIO))
-            }
-        }
-
         let (base, roots) = dirs("late-write");
         let current = roots[0].1.join("terminal.json");
         let keys = Memory::default();

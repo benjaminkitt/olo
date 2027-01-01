@@ -1,4 +1,6 @@
 {
+  "spec.calculator.errors": "Wenn eine Berechnung fehlschlägt, erklärt DeskCalc den Fehler in Ihrer Sprache. Der Ausdruck bleibt in der Anzeige, damit Sie ihn bearbeiten können.",
+  "spec.calculator.modes": "Klicken Sie mit der rechten Maustaste oder drücken Sie Shift+F10, um einen Ziffernblock zu wählen oder „App ändern“ zu öffnen. DeskCalc merkt sich Ihre Wahl.",
   "degrees.label": "Grad",
   "display.name": "Anzeige",
   "entry.name": "Ausdruck",

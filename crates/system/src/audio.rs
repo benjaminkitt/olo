@@ -282,8 +282,8 @@ pub fn remove_output(name: &str) -> Result<()> {
 /// for the person's choice ([`set_default`] remembers whether None is
 /// chosen; a program's own output is never that choice).
 pub fn set_default_output_for_now(name: &str) -> Result<()> {
-    let name = CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
-    Conn::connect()?.ack(&Command::SetDefaultSink(name))
+    let command = default_command(Kind::Output, name)?;
+    Conn::connect()?.ack(&command)
 }
 
 /// [`set_default_output_for_now`], once the sound server says `name` is
@@ -647,22 +647,74 @@ pub fn stand_in() -> bool {
     Conn::connect().and_then(|mut c| c.request::<protocol::ServerInfo>(&Command::GetServerInfo)).is_ok_and(|s| s.server_name.as_deref() == Some(c"fakesound"))
 }
 
-/// Make `name` where new sound goes (or comes from).
-pub fn set_default(kind: Kind, name: &str) -> Result<()> {
-    if kind == Kind::Output {
-        remember_no_output(name == NO_OUTPUT);
-    }
+fn default_command(kind: Kind, name: &str) -> Result<Command> {
     let name = CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
-    let mut c = Conn::connect()?;
-    c.ack(&match kind {
+    Ok(match kind {
         Kind::Output => Command::SetDefaultSink(name),
         Kind::Input => Command::SetDefaultSource(name),
     })
 }
 
+/// Make `name` where new sound goes (or comes from).
+pub fn set_default(kind: Kind, name: &str) -> Result<()> {
+    let command = default_command(kind, name)?;
+    Conn::connect()?.ack(&command)?;
+    if kind == Kind::Output {
+        remember_no_output(name == NO_OUTPUT);
+    }
+    Ok(())
+}
+
+/// Switch automatically only while the devices still match. Leave the
+/// person's saved choice alone, including None before Deskbar restores
+/// the silent output. Return whether the server accepted a change.
+pub fn set_default_automatically_if(kind: Kind, name: &str, current: &dyn Fn(&Devices) -> bool) -> Result<bool> {
+    let command = default_command(kind, name)?;
+    let mut c = Conn::connect()?;
+    let devices = c.devices()?;
+    let initial = devices.default_device(kind).map(|d| d.name.clone());
+    let now = devices.presented();
+    if !current(&now) || kind == Kind::Output && (now.no_output || olo_protocol::sound::SoundChoice::load().no_output) {
+        return Ok(false);
+    }
+    // The server named the default before listing sinks, sources and
+    // cards. Check again on that connection after the last reply. Use
+    // the server's name even when the voice service hides its source.
+    let server: protocol::ServerInfo = c.request(&Command::GetServerInfo)?;
+    let latest = match kind {
+        Kind::Output => server.default_sink_name,
+        Kind::Input => server.default_source_name,
+    };
+    if latest.as_ref().map_or(&[][..], |s| s.as_bytes()) != initial.as_deref().unwrap_or_default().as_bytes() {
+        return Ok(false);
+    }
+    c.ack(&command)?;
+    Ok(true)
+}
+
 /// Set every channel of device `name` to `level` (0.0–1.0).
 pub fn set_device_volume(kind: Kind, name: &str, level: f32, channels: usize) -> Result<()> {
     set_device_volume_unless(kind, name, level, channels, || false).map(|_| ())
+}
+
+fn volume_command(kind: Kind, name: &str, level: f32, channels: usize) -> Result<Command> {
+    let params = SetDeviceVolumeParams { device_index: None, device_name: Some(CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?), volume: channel_volume(level, channels) };
+    Ok(match kind {
+        Kind::Output => Command::SetSinkVolume(params),
+        Kind::Input => Command::SetSourceVolume(params),
+    })
+}
+
+/// Set a volume only if the devices still match. Check and write on
+/// one connection. Return false when the change no longer applies.
+pub fn set_device_volume_if(kind: Kind, name: &str, level: f32, channels: usize, current: impl FnOnce(&Devices) -> bool) -> Result<bool> {
+    let command = volume_command(kind, name, level, channels)?;
+    let mut c = Conn::connect()?;
+    if !current(&c.devices()?.presented()) {
+        return Ok(false);
+    }
+    c.ack(&command)?;
+    Ok(true)
 }
 
 /// [`set_device_volume`], unless `cancelled` says so once the sound server
@@ -671,15 +723,12 @@ pub fn set_device_volume(kind: Kind, name: &str, level: f32, channels: usize) ->
 /// changed: the voice service's reset of its source, and an app that began
 /// to record from it. Whether it was set.
 pub fn set_device_volume_unless(kind: Kind, name: &str, level: f32, channels: usize, cancelled: impl FnOnce() -> bool) -> Result<bool> {
-    let params = SetDeviceVolumeParams { device_index: None, device_name: Some(CString::new(name).map_err(|e| ProtocolError::Invalid(e.to_string()))?), volume: channel_volume(level, channels) };
+    let command = volume_command(kind, name, level, channels)?;
     let mut c = Conn::connect()?;
     if cancelled() {
         return Ok(false);
     }
-    c.ack(&match kind {
-        Kind::Output => Command::SetSinkVolume(params),
-        Kind::Input => Command::SetSourceVolume(params),
-    })?;
+    c.ack(&command)?;
     Ok(true)
 }
 
@@ -840,7 +889,84 @@ fn watch_once(report: &mut impl FnMut(Option<Volume>)) -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
+    /// A refused switch must leave None selected at the next login.
+    /// Run the client with private settings and a private sound server.
+    #[test]
+    fn a_failed_output_change_keeps_none_for_next_login() {
+        use olo_protocol::sound::SoundChoice;
+        use std::{env, os::unix::net::UnixListener, time::Instant};
+
+        let test = "audio::tests::a_failed_output_change_keeps_none_for_next_login";
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_SOUND_CHOICE", test, args: &["--exact", test, "--nocapture"] };
+        if !invocation.is_child() {
+            let dir = crate::test_dir::with_limit("sound-choice-", 96);
+            let root = dir.path();
+            let mut cmd = std::process::Command::new(env::current_exe().unwrap());
+            cmd.env_clear().current_dir(root).env("HOME", root).env("XDG_CONFIG_HOME", root).env("PULSE_RUNTIME_PATH", root).env("XDG_RUNTIME_DIR", root).env("TMPDIR", root);
+            let mut child = invocation.prepare(&mut cmd).stdout(std::process::Stdio::null()).spawn().unwrap();
+            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(20)).success());
+            assert!(root.join("olo/sound.json").is_file());
+            return;
+        }
+
+        let root = env::current_dir().unwrap();
+        assert_eq!(SoundChoice::path(), root.join("olo/sound.json"));
+        let server = UnixListener::bind(root.join("native")).unwrap();
+        assert_eq!(socket_path(), Some(root.join("native")));
+        let peer = std::thread::spawn(move || {
+            let version = protocol::MAX_VERSION;
+            let outputs = ["speakers", "usb", "airpods"]
+                .into_iter()
+                .map(|name| protocol::SinkInfo { name: CString::new(name).unwrap(), cvolume: ChannelVolume::norm(2), ..Default::default() })
+                .collect::<Vec<_>>();
+            for (latest, expected) in [("speakers", Some(NO_OUTPUT)), ("speakers", Some("removed")), ("speakers", None), ("speakers", Some("speakers")), ("usb", None), ("speakers", Some("airpods"))] {
+                let mut client = BufReader::new(server.accept().unwrap().0);
+                let mut selected = None;
+                let mut default = "speakers";
+                while let Ok((seq, command)) = protocol::read_command_message(&mut client, version) {
+                    let out = client.get_mut();
+                    match command {
+                        Command::Auth(_) => protocol::write_reply_message(out, seq, &protocol::AuthReply { version, ..Default::default() }, version),
+                        Command::SetClientName(_) => protocol::write_reply_message(out, seq, &protocol::SetClientNameReply { client_id: 1 }, version),
+                        Command::GetServerInfo => {
+                            let info = protocol::ServerInfo { default_sink_name: Some(CString::new(default).unwrap()), ..Default::default() };
+                            default = latest;
+                            protocol::write_reply_message(out, seq, &info, version)
+                        }
+                        Command::GetSinkInfoList => protocol::write_reply_message(out, seq, &outputs, version),
+                        Command::GetSourceInfoList => protocol::write_reply_message(out, seq, &protocol::SourceInfoList::new(), version),
+                        Command::GetCardInfoList => protocol::write_reply_message(out, seq, &protocol::CardInfoList::new(), version),
+                        Command::SetDefaultSink(name) => {
+                            assert!(selected.replace(name.into_string().unwrap()).is_none());
+                            if selected.as_deref() == Some("removed") { protocol::write_error(out, seq, &protocol::PulseError::AccessDenied) } else { protocol::write_ack_message(out, seq) }
+                        }
+                        _ => panic!("unexpected sound request"),
+                    }
+                    .unwrap();
+                }
+                assert_eq!(selected.as_deref(), expected);
+            }
+        });
+        let automatic = || set_default_automatically_if(Kind::Output, "airpods", &|d| d.default_device(Kind::Output).is_some_and(|o| o.name == "speakers")).unwrap();
+        set_default(Kind::Output, NO_OUTPUT).unwrap();
+        assert!(SoundChoice::load().no_output);
+        assert!(set_default(Kind::Output, "removed").is_err());
+        assert!(SoundChoice::load().no_output);
+        assert!(!automatic(), "Deskbar has yet to restore None");
+        set_default(Kind::Output, "speakers").unwrap();
+        assert!(!SoundChoice::load().no_output);
+        assert!(!automatic(), "the person switched to USB while the server listed cards");
+        assert!(automatic());
+        peer.join().unwrap();
+    }
 
     // Feed a private connection a complete device listing. Version 33
     // carries the availability of a port without the newer grouping data.

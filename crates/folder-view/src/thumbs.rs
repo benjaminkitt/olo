@@ -19,6 +19,7 @@ pub enum Of {
     Picture,
     /// A frame of it (the first it can show).
     Video,
+    Project(olo_kit_base::files::Kind),
 }
 
 /// A picture made small, and its size in device pixels.
@@ -29,6 +30,8 @@ pub struct Thumb {
     /// Device pixels a pixel of it takes, drawn (nearest: a tiny picture
     /// kept as it is, `TINY`); 1 for the rest.
     pub whole: u32,
+    /// Document facts decoded with the thumbnail for the last column.
+    pub summary: Option<Arc<str>>,
 }
 
 /// A picture this many pixels a side or fewer is tiny: kept as it is and

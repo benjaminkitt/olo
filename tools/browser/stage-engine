@@ -152,6 +152,21 @@ def native_flags(build):
     return cache, flags
 
 
+def check_adapter(binary, sources):
+    # Match adapter.cmake. A cache can describe a successful configure
+    # even if the build stopped before linking the new library.
+    manifest = "".join(f"{digest}  {name}\n" for name, digest in sorted(sources.items())
+                       if name.startswith(("adapter/", "patches/")))
+    digest = hashlib.sha256(manifest.encode()).hexdigest()
+    marker = b"olo-browser-dmabuf:" + digest.encode("ascii") + b"\0"
+    if binary.stat().st_size:
+        with binary.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            if data.find(marker) >= 0:
+                return digest
+    raise SystemExit("Rebuild libolo-ladybird.so with tools/browser/build-engine. "
+                     "The adapter does not match the DMA-BUF sources and backports in this checkout.")
+
+
 def stage_ladybird(src, cache, flags, dest, profile, inputs, metadata):
     build = src / "Build/olo"
     pins = dict(re.findall(r"^(\w+)=(\S+)$", (HERE / "revisions").read_text(), re.M))
@@ -373,6 +388,8 @@ def package(args):
                 copy(item, dest / "share/olo" / directory / item.relative_to(source))
     metadata["sources"] = {str(f.relative_to(HERE)): hashlib.sha256(f.read_bytes()).hexdigest()
                            for f in inputs if f.is_file()}
+    if not args.chromium_only:
+        metadata["adapter_inputs"] = check_adapter(dest / "lib/libolo-ladybird.so", metadata["sources"])
     (info.parent / "Shield.txt").write_text(rules)
     info.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
     if args.develop:

@@ -35,7 +35,7 @@ fn checked(rig: &CodexWaitPty) {
 
 fn prompt(rig: &CodexWaitPty) {
     rig.draw("quote");
-    until("the prompt below the reply", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("blue cards") && s.contains("Ask Codex to do anything")));
+    until("the prompt below the reply", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("blue cards") && empty_prompt_drawn(s)));
     rig.wait_for_redraw_check();
 }
 

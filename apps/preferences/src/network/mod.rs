@@ -38,6 +38,7 @@ use olo_system::{
     network::{
         self as nm, Device, Enterprise, Kind, Network, Status,
         health::{Issue, Problem},
+        repair::{self, Candidate, Outcome},
     },
     shaping::{self, Shaping},
 };
@@ -63,12 +64,16 @@ enum Request {
     Forget(String),
     /// A wired link connected (its saved connection, or a new one).
     Connect(String),
+    /// The exact connection the person saw when they asked for a repair.
+    Repair(Box<Candidate>),
     /// A connection's IPv4 settings, and its link given them.
     Addressing {
         device: String,
         profile: String,
-        ipv4: nm::Addressing,
+        owner: String,
         identity: Option<nm::observed::WiredProfile>,
+        before: Box<nm::Addressing>,
+        ipv4: nm::Addressing,
     },
     /// The services' order and DNS of one's own (root).
     Conf(NetConf),
@@ -100,8 +105,8 @@ enum Request {
     },
 }
 
-/// What the tabs past Wi-Fi show, read at the start, after each change
-/// and as the links change (not polled).
+/// Settings follow link changes. The Ethernet page also follows traffic
+/// while it is visible.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Extra {
     /// Olo's conf.d file: the order and DNS of one's own.
@@ -110,35 +115,109 @@ pub(crate) struct Extra {
     pub hosts: Option<Result<(Vec<Host>, String), String>>,
     /// Each link's shaping (its interface).
     pub shaping: Vec<(String, Shaping)>,
-    /// Each wired link's connection (its path, its saved connection) and
-    /// that one's IPv4 settings.
-    pub ipv4: Vec<(String, Option<String>, nm::Addressing)>,
-    /// Received and sent bytes, sampled with the other link information.
+    /// Device and profile paths, then the settings. None in the last
+    /// column means a failed read. A new link has no profile and starts
+    /// with the ordinary defaults.
+    pub ipv4: Vec<(String, Option<String>, Option<nm::Addressing>)>,
+    /// Received and sent bytes, sampled on the worker while Ethernet is open.
     pub traffic: Vec<(String, (u64, u64))>,
     /// The VPNs saved, and whether each is up.
     pub vpns: Vec<nm::Vpn>,
     /// The hotspot this computer makes, if it's on.
     pub hotspot: Option<nm::Hotspot>,
+    /// None if the worker could not check the lease against the active routes.
+    repairs: Option<Vec<Candidate>>,
+    last_repair: Option<(Candidate, RepairNotice)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum RepairNotice {
+    Submitted,
+    Blocked,
+    Failed,
+}
+
+impl Extra {
+    fn candidate(&self, d: &Device) -> Option<&Candidate> {
+        self.repairs.as_ref()?.iter().find(|c| d.connected() && d.gateway.is_none() && c.device == d.path && c.interface == d.interface)
+    }
+}
+
+/// NetworkManager can still call a link primary after its routes disappear.
+/// Check the route and gateway on the same adapter and in the same family.
+fn primary(status: &Status) -> Option<Kind> {
+    if status.health.available {
+        let d = status.health.device(status.health.primary.as_deref()?)?;
+        let routed = |f: &nm::observed::Family| f.default == Some(true) && f.gateway.is_some();
+        return (d.device.connected() && (routed(&d.v4) || routed(&d.v6)) && d.device.kind != Kind::Other).then_some(d.device.kind);
+    }
+    let path = status.primary_device.as_deref()?;
+    let d = status.devices.iter().find(|d| d.connected() && d.path == path && Some(d.kind) == status.primary)?;
+    (status.primary_ipv6 || d.gateway.is_some()).then_some(d.kind)
+}
+
+fn read_repairs(status: &Status) -> Option<Vec<Candidate>> {
+    let eligible = |d: &nm::observed::ObservedDevice| {
+        let device = &d.device;
+        device.kind == Kind::Ethernet
+            && device.connected()
+            && d.v4.default == Some(false)
+            && d.v4.gateway.is_none()
+            && d.v4.lease_address.is_some()
+            && d.v4.lease_router.is_some()
+            && !d.behind_portal()
+            && !status.portal.as_ref().is_some_and(|portal| portal.device == device.path)
+            && status.health.problem(&device.path).is_none_or(|p| matches!(p.issue, Issue::MissingRoute | Issue::RepeatedLoss))
+    };
+    if !status.health.devices.iter().any(eligible) {
+        return Some(Vec::new());
+    }
+    let mut candidates = repair::for_panel(&status.health).map_err(|e| tracing::warn!("NetworkManager: {e}")).ok()?;
+    candidates.retain(|c| status.health.device(&c.device).is_some_and(eligible));
+    Some(candidates)
+}
+
+fn read_traffic(interfaces: &[String], next: &mut Option<Instant>) -> Vec<(String, (u64, u64))> {
+    let traffic: Vec<_> = interfaces.iter().filter_map(|name| nm::traffic(name).map(|totals| (name.clone(), totals))).collect();
+    // A private bus without a fixture has no counters. Wait for a link
+    // change before looking again if none of the interfaces can be read.
+    *next = (!traffic.is_empty()).then(|| Instant::now() + TRAFFIC_EVERY);
+    traffic
 }
 
 fn read_extra(status: &Status, profiles: &nm::observed::Profiles) -> Extra {
     let devices = &status.devices;
+    // A simulated adapter can have the same name as a host interface.
+    let local = if private_bus() { &[] } else { devices.as_slice() };
     Extra {
         conf: NetConf::read(),
         hosts: Some(HostsFile::read().map(|(f, text)| (f.hosts(), text)).map_err(|e| e.to_string())),
-        shaping: devices.iter().map(|d| (d.interface.clone(), shaping::read(&d.interface).unwrap_or_default())).collect(),
+        shaping: local.iter().map(|d| (d.interface.clone(), shaping::read(&d.interface).unwrap_or_default())).collect(),
         ipv4: devices
             .iter()
             .filter(|d| d.kind == Kind::Ethernet)
             .map(|d| {
-                let profile = status.health.device(&d.path).and_then(|d| d.profile.clone()).or_else(|| profiles.profile_of(&d.path).ok().flatten());
-                let ipv4 = profile.as_deref().and_then(|p| profiles.addressing(p).ok()).unwrap_or_default();
-                (d.path.clone(), profile, ipv4)
+                let profile = match status.health.device(&d.path).and_then(|d| d.profile.clone()) {
+                    Some(path) => Ok(Some(path)),
+                    None => profiles.profile_of(&d.path),
+                };
+                match profile {
+                    Ok(Some(path)) => {
+                        let saved = profiles.addressing(&path).ok();
+                        (d.path.clone(), Some(path), saved)
+                    }
+                    Ok(None) => (d.path.clone(), None, Some(nm::Addressing::default())),
+                    Err(_) => (d.path.clone(), None, None),
+                }
             })
             .collect(),
-        traffic: devices.iter().filter(|d| d.kind == Kind::Ethernet).filter_map(|d| nm::traffic(&d.interface).map(|pair| (d.interface.clone(), pair))).collect(),
+        traffic: Vec::new(),
         vpns: profiles.vpns().unwrap_or_default(),
         hotspot: profiles.hotspot().ok().flatten(),
+        // Finish the profile reads on their shared deadline before
+        // checking whether a wired lease can be repaired.
+        repairs: read_repairs(status),
+        last_repair: None,
     }
 }
 
@@ -162,6 +241,7 @@ struct Link {
 
 /// How often to ask the Wi-Fi adapter for a fresh look around.
 const SCAN_EVERY: Duration = Duration::from_secs(30);
+const TRAFFIC_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum ScanState {
@@ -250,20 +330,39 @@ fn work(
     let mut targets: Vec<(String, Option<i64>)> = Vec::new();
     let mut scan: Option<Scan> = None;
     let mut scan_at = Instant::now();
+    let mut wired = Vec::new();
+    let mut traffic_at = None;
     // The subscription sends an initial wake once signals are registered.
     // Start reading when both that wake and the first page have arrived.
     let mut listening = false;
     let mut retry: Option<(Instant, usize)> = None;
     let mut result = None;
     loop {
-        // A pending status read takes precedence over scanning the previous
-        // radios. Closing the panel or receiving a signal interrupts the wait.
-        let next = retry.map(|(at, _)| at).or_else(|| scan.as_ref().map(|s| s.deadline)).or_else(|| (showing == Some(Page::Wifi) && manager.is_some() && !targets.is_empty()).then_some(scan_at));
+        // A retry takes precedence over sampling the previous devices.
+        // If the person switched to Ethernet during a scan, keep updating
+        // its counters while waiting for the final Wi-Fi status read.
+        let refresh_at = retry.map(|(at, _)| at).or_else(|| scan.as_ref().map(|s| s.deadline));
+        let next = match showing {
+            Some(Page::Ethernet) if retry.is_none() => refresh_at.into_iter().chain(traffic_at).min(),
+            Some(Page::Wifi) if manager.is_some() && !targets.is_empty() => refresh_at.or(Some(scan_at)),
+            _ => refresh_at,
+        };
         let request = if let Some(next) = next {
             match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(req) => Some(req),
-                // One final read if the completion signal never arrived.
-                Err(RecvTimeoutError::Timeout) if retry.is_some() || scan.is_some() => None,
+                Err(RecvTimeoutError::Timeout) if refresh_at == Some(next) => None,
+                Err(RecvTimeoutError::Timeout) if showing == Some(Page::Ethernet) => {
+                    // Counters change without a NetworkManager signal. Read
+                    // only those counters, with no panel lock held.
+                    let traffic = read_traffic(&wired, &mut traffic_at);
+                    let mut s = sh.lock().unwrap();
+                    if s.extra.traffic != traffic {
+                        s.extra.traffic = traffic;
+                        drop(s);
+                        wake();
+                    }
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => Some(Request::Scan { owner: None }),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -317,6 +416,8 @@ fn work(
                 scan = None;
                 manager = None;
                 targets.clear();
+                wired.clear();
+                traffic_at = None;
                 retry = None;
                 result = None;
                 *sh.lock().unwrap() = Shared::default();
@@ -324,6 +425,9 @@ fn work(
                 continue;
             }
             Some(Request::Showing(page)) => {
+                if page == Page::Ethernet {
+                    traffic_at = Some(Instant::now());
+                }
                 if showing.replace(page).is_some() || !listening {
                     continue;
                 }
@@ -360,7 +464,7 @@ fn work(
             }
         }
 
-        let (status, extra, unavailable) = match read() {
+        let (status, mut extra, unavailable) = match read() {
             Ok((status, extra)) => (Ok(status), extra, None),
             Err(error) => {
                 let failures = retry.map_or(1, |(_, failures)| failures + 1);
@@ -377,9 +481,15 @@ fn work(
         retry = None;
         let old_manager = manager.take();
         targets.clear();
+        wired.clear();
+        traffic_at = None;
         if let Ok(status) = &status {
             manager.clone_from(&status.owner);
             targets.extend(radios(status));
+            wired.extend(status.devices.iter().filter(|d| d.kind == Kind::Ethernet).map(|d| d.interface.clone()));
+            if showing == Some(Page::Ethernet) {
+                extra.traffic = read_traffic(&wired, &mut traffic_at);
+            }
         }
         let mut s = sh.lock().unwrap();
         let before = s.scan;
@@ -403,10 +513,17 @@ fn work(
                 scan = None;
             }
         }
-        if let Some((error, done)) = result.take() {
+        // Reapply only submits the repair. Keep its result across signals
+        // while this exact activation and lease still lack the route.
+        let notice = match &mut result {
+            Some(change) => change.repair.take(),
+            None => s.extra.last_repair.clone(),
+        };
+        extra.last_repair = notice.filter(|(target, _)| extra.repairs.as_ref().is_some_and(|repairs| repairs.contains(target)));
+        if let Some(change) = result.take() {
             s.busy = false;
-            s.error = error;
-            s.done = done;
+            s.error = change.error;
+            s.done = change.done;
         } else if before == s.scan && s.status.as_ref() == Some(&status) && s.extra == extra && s.unavailable == unavailable {
             continue;
         }
@@ -418,7 +535,14 @@ fn work(
     }
 }
 
-fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<String>) {
+#[derive(Default)]
+struct Change {
+    error: Option<String>,
+    done: Option<String>,
+    repair: Option<(Candidate, RepairNotice)>,
+}
+
+fn change(req: Request, admin: &mut admin::Admin) -> Change {
     let mut done = None;
     // The root helper's own words, when it said no.
     let mut said: Option<String> = None;
@@ -426,9 +550,11 @@ fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<Str
     #[allow(clippy::result_large_err)]
     let mut ask = |request: serde_json::Value| {
         admin.ask(&request).map_err(|e| {
-            said = Some(match (request.get("checked_profile"), e.as_str()) {
+            said = Some(match (request.get("edited_profile"), e.as_str()) {
                 (Some(_), nm::observed::WIRED_CHANGED) => tr(nm::observed::WIRED_CHANGED).to_owned(),
-                (Some(_), nm::observed::MANAGER_CHANGED) => tr("The connection couldn’t be changed.").to_owned(),
+                (Some(_), nm::LEGACY_ADDRESSES) => tr(nm::LEGACY_ADDRESSES).to_owned(),
+                (_, nm::ADDRESS_LABEL) => tr(nm::ADDRESS_LABEL).to_owned(),
+                (Some(_), _) => tr("The connection couldn’t be changed.").to_owned(),
                 _ => e.clone(),
             });
             (olo_system::Error::Failure(e), "")
@@ -436,6 +562,18 @@ fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<Str
     };
     let r = match req {
         Request::EndAdmin | Request::Showing(_) | Request::Refresh | Request::Scan { .. } | Request::Doctor { .. } => unreachable!(),
+        Request::Repair(candidate) => {
+            let result = match repair::attempt(&candidate, false) {
+                Ok(Outcome::Submitted) => Some(RepairNotice::Submitted),
+                Ok(Outcome::Blocked) => Some(RepairNotice::Blocked),
+                Ok(Outcome::Obsolete) => None,
+                Err(e) => {
+                    tracing::warn!("NetworkManager: {e}");
+                    Some(RepairNotice::Failed)
+                }
+            };
+            return Change { repair: result.map(|r| (*candidate, r)), ..Change::default() };
+        }
         Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn’t be connected."))),
         Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn’t be disconnected."))),
         Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn’t be removed."))),
@@ -455,24 +593,20 @@ fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<Str
         }
         Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
         Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
-        Request::Addressing { device, profile, ipv4, identity } => {
-            // NetworkManager decides whether the account can make this change.
-            let own = match &identity {
-                Some(target) => target.apply(&device, &profile, &ipv4),
-                None => nm::update_profile(&profile, |s| nm::set_addressing_in(s, &ipv4)).and_then(|_| nm::reapply(&device)),
-            };
-            match own {
+        Request::Addressing { device, profile, owner, identity, before, ipv4 } => {
+            let edit = nm::observed::WiredEdit { device, profile, owner, identity, before: *before, ipv4 };
+            match edit.apply() {
                 Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
-                    // A distinct request keeps an older helper from ignoring the identity.
-                    if let Some(identity) = identity {
-                        ask(serde_json::json!({ "checked_profile": { "profile": profile, "ipv4": ipv4, "device": device, "identity": identity } }))
-                    } else {
-                        ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
-                    }
+                    // An older helper must refuse the edit if it cannot check the original settings.
+                    ask(serde_json::json!({ "edited_profile": edit }))
                 }
                 r => r.map_err(|e| {
-                    let detail =
-                        if matches!(&e, olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED) { nm::observed::WIRED_CHANGED } else { "The connection couldn’t be changed." };
+                    let detail = match &e {
+                        olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED => nm::observed::WIRED_CHANGED,
+                        olo_system::Error::Failure(msg) if msg == nm::LEGACY_ADDRESSES => nm::LEGACY_ADDRESSES,
+                        olo_system::Error::Failure(msg) if msg == nm::ADDRESS_LABEL => nm::ADDRESS_LABEL,
+                        _ => "The connection couldn’t be changed.",
+                    };
                     (e, tr(detail))
                 }),
             }
@@ -514,7 +648,7 @@ fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<Str
         tracing::warn!("NetworkManager: {e}");
         said.take().unwrap_or_else(|| what.to_owned())
     });
-    (error, done.filter(|_| ok))
+    Change { error, done: done.filter(|_| ok), repair: None }
 }
 
 /// `OLO_FAKE_NETWORKS=1` (debug builds): made-up Wi-Fi networks, so
@@ -524,8 +658,11 @@ fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<Str
 /// empty value, or one that isn't text, names none: `olo_system` would go to
 /// this computer's NetworkManager with it.
 fn fake_networks() -> bool {
-    let own_bus = std::env::var("OLO_NM_BUS").is_ok_and(|address| !address.is_empty());
-    (cfg!(test) && !own_bus) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
+    (cfg!(test) && !private_bus()) || (cfg!(debug_assertions) && std::env::var_os("OLO_FAKE_NETWORKS").is_some())
+}
+
+fn private_bus() -> bool {
+    std::env::var("OLO_NM_BUS").is_ok_and(|address| !address.is_empty())
 }
 
 fn fake_status() -> Status {
@@ -542,6 +679,9 @@ fn fake_status() -> Status {
     };
     Status {
         owner: Some(":1.42".into()),
+        primary: None,
+        primary_device: None,
+        primary_ipv6: false,
         health: Arc::default(),
         wireless_enabled: true,
         wireless_hardware: true,
@@ -666,10 +806,8 @@ impl State {
     }
 }
 
-fn field(cx: &mut Cx<PanelView>, hint: &str) -> Child<TextField> {
-    // (The panel's own words, found by what they say: copied into a
-    // String they were never looked up.)
-    let hint = olo_kit::words::of_text(hint);
+fn field(cx: &mut Cx<PanelView>, hint: &'static str) -> Child<TextField> {
+    // Keep the hint's catalog key as long as the field stays open.
     let f = crate::form::text_field(cx, |f| f.hint(hint));
     cx.subscribe(&f, |_, e: &TextFieldEvent, cx| {
         if matches!(e, TextFieldEvent::Changed) {
@@ -887,7 +1025,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
         Page::Dns => dns::ui(ui, st, &status, &extra, busy),
         Page::Hosts => hosts_tab::ui(ui, st, &extra, busy),
         Page::Shaping => shaping_tab::ui(ui, st, &status, &extra, busy),
-        Page::Details => details(ui, st, &status),
+        Page::Details => details(ui, st, &status, &extra),
     }
     if busy {
         ui.note("Working…");
@@ -919,7 +1057,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool, scan: ScanStat
             olo_kit::words::tr("Making a hotspot (below)").to_owned()
         } else if behind {
             olo_kit::tr!("Connected to “{}”: {}", name, olo_kit::words::tr(SIGN_IN_NEEDED))
-        } else if status.health.fallback(&dev.path) {
+        } else if primary(status) == Some(Kind::Ethernet) && status.health.fallback(&dev.path) {
             olo_kit::tr!("{} · {}", olo_kit::tr!("Connected to “{}”", name), tr("Available as a fallback"))
         } else {
             olo_kit::tr!("Connected to “{}”", name)
@@ -1381,7 +1519,7 @@ fn interface_name(d: &Device) -> SharedString {
     olo_kit::tr!("{} ({})", d.interface, tr(kind)).into()
 }
 
-fn details(ui: &mut Ui, st: &mut State, status: &Status) {
+fn details(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra) {
     if status.devices.is_empty() {
         ui.note("There are no network interfaces.");
         return;
@@ -1398,7 +1536,9 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
         cx.notify();
     });
 
-    let mut info = vec![("Status:", tr(d.state_text()).to_owned()), ("Connection:", d.connection.clone().unwrap_or_else(|| tr("None").to_owned()))];
+    let repair = extra.candidate(d);
+    let state = if repair.is_some() { "No default IPv4 route" } else { d.state_text() };
+    let mut info = vec![("Status:", tr(state).to_owned()), ("Connection:", d.connection.clone().unwrap_or_else(|| tr("None").to_owned()))];
     let mut families = Vec::new();
     if let Some(observed) = status.health.device(&d.path) {
         info.push(("Current MAC address:", observed.current_mac.clone().unwrap_or_else(|| tr("Unknown").to_owned())));
@@ -1407,8 +1547,8 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
         {
             info.push(("Permanent MAC address:", mac.clone()));
         }
-        families.push(("IPv4", family_info(&observed.v4, true, ui.s.clock.twenty_four_hour)));
-        families.push(("IPv6", family_info(&observed.v6, false, ui.s.clock.twenty_four_hour)));
+        families.push(("IPv4", family_info(&observed.v4, true, ui.s.clock.twenty_four_hour, repair)));
+        families.push(("IPv6", family_info(&observed.v6, false, ui.s.clock.twenty_four_hour, None)));
     } else {
         // A legacy hardware address may be permanent even when Wi-Fi uses another one.
         let none = || tr("None").to_owned();
@@ -1432,7 +1572,7 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
     }
 }
 
-fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(&'static str, String)>) {
+fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(impl Into<SharedString>, String)>) {
     let lines = rows.into_iter().map(|(label, value)| {
         div()
             .flex()
@@ -1446,7 +1586,7 @@ fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(&'static str, String)>) {
 
 /// Each value comes from this family. A router or a configured route metric
 /// alone says nothing about whether a default route is present.
-fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool) -> Vec<(&'static str, String)> {
+fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool, repair: Option<&Candidate>) -> Vec<(&'static str, String)> {
     let missing = |known| if known { tr("None").to_owned() } else { tr("Unknown").to_owned() };
     let assignment = match f.method.as_deref() {
         Some("disabled") => tr("Off"),
@@ -1471,6 +1611,9 @@ fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool) -> Vec<(&'static
         Some(1) => tr("None"),
         Some(2) => tr("Sign-in required"),
         Some(3) => tr("Limited"),
+        // NetworkManager can keep a successful result after losing this
+        // family's route. The other family may still have full access.
+        Some(4) if f.default == Some(false) => tr("Last check passed"),
         Some(4) => tr("Full"),
         _ => tr("Unknown"),
     };
@@ -1481,7 +1624,10 @@ fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool) -> Vec<(&'static
     };
     rows.extend([
         ("IP address:", if f.addresses.is_empty() { missing(f.addresses_known) } else { f.addresses.join(", ") }),
-        ("Router:", f.gateway.clone().unwrap_or_else(|| missing(f.gateway_known))),
+        match repair {
+            Some(c) => ("DHCP router:", c.router().to_string()),
+            None => ("Router:", f.gateway.clone().unwrap_or_else(|| missing(f.gateway_known))),
+        },
         ("DNS servers:", if f.dns.is_empty() { missing(f.dns_known) } else { f.dns.join(", ") }),
         ("Internet access:", access.to_owned()),
         ("Default route:", default.to_owned()),
@@ -1508,7 +1654,7 @@ mod tests {
             wired.kind = Kind::Ethernet;
             wired.interface = "olo-test-no-adapter".into();
             let mut extra = Extra { hosts: Some(Ok((Vec::new(), String::new()))), ..Extra::default() };
-            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), nm::Addressing::default()));
+            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), Some(nm::Addressing::default())));
             Link { shared: Arc::new(Mutex::new(Shared { status: Some(Ok(status)), extra, ..Shared::default() })), tx: channel().0 }
         });
         network_window(section, link)
@@ -1622,6 +1768,63 @@ mod tests {
         }
     }
 
+    /// Both interfaces have addresses. Wi-Fi can carry traffic even with
+    /// Ethernet first, and NetworkManager can leave a stale primary after
+    /// a route disappears.
+    #[test]
+    fn service_order_marks_only_a_working_primary() {
+        if own_program_with("network::tests::service_order_marks_only_a_working_primary", |cmd| {
+            cmd.env_remove("OLO_NM_BUS");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::Network;
+        let section = panel.sections().iter().position(|s| s.page == panel::Page::Network(Page::Order)).unwrap();
+        let (width, height) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), width, height).fits_content();
+        let mut status = fake_status();
+        let wifi = &mut status.devices[0];
+        wifi.state = 100;
+        wifi.addresses = vec!["192.0.2.2/24".into()];
+        wifi.gateway = Some("192.0.2.1".into());
+        let mut wired = wifi.clone();
+        wired.path = "/fake/eth0".into();
+        wired.interface = "eth0".into();
+        wired.kind = Kind::Ethernet;
+        wired.addresses = vec!["198.51.100.2/24".into()];
+        status.devices.push(wired);
+        for (primary, gateway, ipv6, in_use) in [(0, true, false, Some("Wi-Fi")), (1, false, false, None), (1, false, true, Some("Ethernet"))] {
+            let mut snapshot = status.clone();
+            snapshot.devices[1].gateway = gateway.then(|| "198.51.100.1".into());
+            snapshot.primary = Some(snapshot.devices[primary].kind);
+            snapshot.primary_device = Some(snapshot.devices[primary].path.clone());
+            snapshot.primary_ipv6 = ipv6;
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| PanelView::new(panel, Default::default(), cx),
+                move |view, cx| {
+                    // Keep each snapshot independent of the Wi-Fi example worker.
+                    static FIXTURE: OnceLock<Link> = OnceLock::new();
+                    let link = FIXTURE.get_or_init(|| Link { shared: Default::default(), tx: channel().0 });
+                    link.shared.lock().unwrap().status = Some(Ok(snapshot.clone()));
+                    state_of(view).unwrap().link = link;
+                    view.show_section(section, cx);
+                },
+            );
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+            assert!(rows.iter().any(|r| r.contains(tr("Ethernet"))) && rows.iter().any(|r| r.contains(tr("Wi-Fi"))), "{rows:?}");
+            let marked: Vec<_> = rows.iter().filter(|r| r.contains(tr("In use"))).collect();
+            match in_use {
+                Some(service) => assert!(marked.len() == 1 && marked[0].contains(tr(service)), "{rows:?}"),
+                None => assert!(marked.is_empty(), "{rows:?}"),
+            }
+        }
+    }
+
     /// What NetworkManager wouldn't do is told in the person's language.
     /// (A program of its own, on a bus that isn't there: every request
     /// fails, and none reaches this computer's NetworkManager.)
@@ -1654,7 +1857,10 @@ mod tests {
             (Request::ImportWireguard("/nonexistent/office.conf".into()), "Die Datei konnte nicht gelesen werden."),
             (Request::StartHotspot { device: path(), ssid: "Studio".into(), password: "correct horse".into() }, "Der Hotspot konnte nicht gestartet werden."),
             (Request::Connect(path()), "Die Leitung konnte nicht verbunden werden."),
-            (Request::Addressing { device: path(), profile: path(), identity: None, ipv4: Default::default() }, "Die Verbindung konnte nicht geändert werden."),
+            (
+                Request::Addressing { device: path(), profile: path(), owner: ":1.42".into(), identity: None, before: Default::default(), ipv4: Default::default() },
+                "Die Verbindung konnte nicht geändert werden.",
+            ),
         ] {
             link.shared.lock().unwrap().error = None;
             link.tx.send(request).unwrap();

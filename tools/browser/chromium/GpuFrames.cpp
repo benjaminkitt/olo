@@ -134,7 +134,7 @@ struct Device {
         if (!current.bound)
             return false;
         const char* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
-        if (!renderer || strcasestr(renderer, "llvmpipe") || strcasestr(renderer, "softpipe")
+        if (!renderer || !*renderer || strcasestr(renderer, "llvmpipe") || strcasestr(renderer, "softpipe") || strcasestr(renderer, "lavapipe")
             || strcasestr(renderer, "swrast") || strcasestr(renderer, "swiftshader") || strcasestr(renderer, "software"))
             return false;
         attach = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
@@ -309,7 +309,7 @@ public:
             if (changed_) {
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                // The software path also needs this popup, in BGRA order.
+                // CEF popup pixels arrive in BGRA order.
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
                 glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, popup.width, popup.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, popupPixels);
@@ -332,9 +332,9 @@ public:
         return glGetError() == GL_NO_ERROR ? &target : nullptr;
     }
 
-    // CEF fixes the capture mode when the tab opens. If Stage declines
-    // a dma-buf we can still copy the live tab into a sealed bitmap.
-    bool read(const CefAcceleratedPaintInfo& info, const CefRect& source, unsigned char* dst, int dstWidth) override
+    // A popup and the page paint separately. Retain only the clipped popup
+    // across callbacks, then composite it on the GPU with the next page.
+    bool readPopup(const CefAcceleratedPaintInfo& info, const CefRect& source, unsigned char* dst, int dstWidth) override
     {
         auto layout = sourceLayout(info);
         Current current(device_->display, device_->context);

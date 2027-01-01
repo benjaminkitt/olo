@@ -24,6 +24,7 @@
   "projects-button.label": "Projects",
   "rate-error.content": "Enter a rate from 0 to 1,000,000 cents.",
   "rate-label.label": "Rate (¢/h)",
+  "spec.billing.charges": "In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.",
   "unbilled.label": "Unbilled",
   "void.label": "Void Invoice",
   "voided.content": "Void"

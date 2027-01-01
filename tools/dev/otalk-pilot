@@ -23,7 +23,8 @@ DONOR = re.compile(rb"(?i)\bply3\b|\bply[-_](?:draw|agent|store|lang|spec|share|
 ROOTS = [HOST, SOURCE, *sorted((ROOT / "crates").glob("otalk-*"))]
 SHARED = ("hours", "billing", "notebook")
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp",
+         "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint")
 
 
 def check(ok, message):

@@ -43,7 +43,8 @@ public:
     CefRefPtr<Passkeys> passkeys = new Passkeys(*this);
     bool dark;
     bool forceDark = false;
-    bool textureFailed = false;
+    // Keep the verified EGL context alive until the first page takes it.
+    std::unique_ptr<GpuFrames> firstFrames;
     std::set<std::string> exceptions;
 
 private:

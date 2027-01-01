@@ -182,6 +182,26 @@ pub fn program_that_ends(startup: impl FnOnce(&mut crate::AppCx) + Send + 'stati
 
 static ONE: Mutex<()> = Mutex::new(());
 
+type Cleanup = (Box<dyn FnOnce() + Send>, Box<dyn FnOnce(Instant) + Send>);
+static CLEANUP: Mutex<Option<Vec<Cleanup>>> = Mutex::new(None);
+
+/// Stop a window worker before the next headless test can start. Register
+/// before spawning it. All stops run before any wait, on the test thread.
+/// Each wait gets the same start time. A late registration after the last
+/// lint ends gets an immediate stop. Does nothing outside the resident lint.
+pub fn on_lint_end(stop: impl FnOnce() + Send + 'static, wait: impl FnOnce(Instant) + Send + 'static) {
+    if !resident() {
+        return;
+    }
+    let mut scope = CLEANUP.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tasks) = scope.as_mut() {
+        tasks.push((Box::new(stop), Box::new(wait)));
+    } else {
+        drop(scope);
+        stop();
+    }
+}
+
 /// A headless program for linting windows in.
 pub struct Lint {
     /// Room the next window keeps below what the lint draws of it, for a
@@ -197,6 +217,21 @@ pub struct Lint {
 impl Default for Lint {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Drop for Lint {
+    fn drop(&mut self) {
+        let tasks = CLEANUP.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+        let start = Instant::now();
+        let mut waits = Vec::with_capacity(tasks.len());
+        for (stop, wait) in tasks {
+            stop();
+            waits.push(wait);
+        }
+        for wait in waits {
+            wait(start);
+        }
     }
 }
 
@@ -323,7 +358,7 @@ pub fn own_program_with(test: &str, setup: impl FnOnce(&mut std::process::Comman
     });
     match followed {
         Ok(Followed { status, errors }) => {
-            assert!(status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{errors}");
+            assert!(status.success() && said.contains("1 passed"), "{test} failed in its own program ({status})\n{said}\n{errors}");
             Some(said)
         }
         Err(Hung(waited)) => panic!("{test} hit the hang guard in its own program, waiting {waited}, after:\n{said}"),
@@ -731,7 +766,9 @@ fn check<V: View>(window: &WindowHandle<V>, dark: bool) -> (Vec<(String, String)
 impl Lint {
     pub fn new() -> Self {
         program();
-        Lint { room: 0.0, held: false, clicked: 0, _one: ONE.lock().unwrap_or_else(|e| e.into_inner()) }
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        *CLEANUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+        Lint { room: 0.0, held: false, clicked: 0, _one: one }
     }
 
     /// How many tabs it has clicked so far, to look at their pages: none

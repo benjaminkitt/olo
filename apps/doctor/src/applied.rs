@@ -8,10 +8,10 @@
 //! (`~/.local/state/olo/doctor/applied.json`), and listed in the window
 //! under Fixed with Undo, and by `olo-doctor --fix` as `applied:ID`.
 //!
-//! Undone, an entry goes. One whose finding is found again goes too
-//! (the fix isn't in force: there's nothing of it to undo), as does one
-//! a suggestion has its own undo for (brush, the start-up screen: theirs
-//! knows more than a file put back).
+//! Doctor removes the entry after Undo. It also removes an entry when
+//! the finding returns, unless a verified change is still in force.
+//! When a suggestion such as the start-up screen has its own Undo,
+//! Doctor uses that action in place of the saved steps.
 
 use std::{
     io::{self, Write as _},
@@ -78,8 +78,38 @@ impl Applied {
         self.network_adapters.as_ref().filter(|names| Self::valid_names(names))
     }
 
-    pub(crate) fn repair_time(&self) -> String {
-        olo_kit::clock::full(self.at as i64, olo_kit::clock::twenty_four_hour())
+    pub(crate) fn repair_time(&self, report: Option<&Report>) -> String {
+        use olo_kit::clock;
+        let h24 = clock::twenty_four_hour();
+        let mut when = clock::full(self.at as i64, h24);
+        let Some(report) = report.filter(|r| r.applied.len() > 1) else { return when };
+        // Docks can reuse both interface names. Show seconds only where
+        // needed, then number same-second repairs in Fixed's display order.
+        let names = self.adapter_names();
+        let (mut seconds, mut position, mut count) = (false, 0, 0);
+        for other in report.undo.iter().filter_map(|u| report.applied.get(&u.id)) {
+            if other.adapter_names() != names || !matches!(crate::network::step(&other.undo), Some(crate::network::Repair::RestoreArp(_))) {
+                continue;
+            }
+            if other.at != self.at && clock::full(other.at as i64, h24) != when {
+                continue;
+            }
+            if other.at % 60 != self.at % 60 && when != "—" {
+                seconds = true;
+            } else {
+                count += 1;
+                if other.id == self.id {
+                    position = count;
+                }
+            }
+        }
+        if seconds {
+            let t = clock::local(self.at as i64);
+            let date = clock::written_date(t.year, (t.month + 1) as u8, t.day as u8, true, true);
+            let time = clock::time(t.hour as u32, t.minute as u32, Some(t.second as u32), h24);
+            when = clock::with_time(&date, &time);
+        }
+        if count > 1 && position > 0 { olo_kit::tr!("{} ({})", when, olo_kit::tr!("{} of {}", position, count)) } else { when }
     }
 
     fn from_fix(id: &str, title: &str, fix: &Fix) -> Self {
@@ -105,14 +135,14 @@ impl Applied {
 
     /// When the repair ran, what Undo changes and what stays in place.
     pub fn line(&self) -> String {
-        self.line_for(&self.undo)
+        self.line_for(&self.undo, None)
     }
 
     /// A saved repair can outlive the device it changed. Describe the
     /// steps Doctor can still perform, keeping the original for removal.
-    pub(crate) fn line_for(&self, steps: &[Step]) -> String {
+    pub(crate) fn line_for(&self, steps: &[Step], report: Option<&Report>) -> String {
         if let Some(repair) = crate::network::step(steps) {
-            let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time() } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
+            let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time(report) } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
             return format!("{when}  {}", olo_kit::words::tr(repair.undo_line()));
         }
         let when = olo_kit::when::day(self.at as i64, olo_kit::when::now());
@@ -138,8 +168,11 @@ fn undo_action(step: &Step) -> String {
         n => tr!("{} and {} more", names[..3].join(", "), n - 3),
     };
     match step {
-        Step::WriteFile { path, .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
-        Step::RemoveFile { path } => tr!("Undo removes {}.", path.display()),
+        Step::RestorePowerFile { restore, .. } => undo_action(restore),
+        Step::KeptCoreSettings { after: Some(_), .. } => tr!("Undo restores {}.", olo_system::cores::SYSTEM_CONF),
+        Step::KeptCoreSettings { after: None, .. } => tr!("Undo removes {}.", olo_system::cores::SYSTEM_CONF),
+        Step::WriteFile { path, .. } | Step::KacheSettings { path, content: Some(_), .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
+        Step::RemoveFile { path } | Step::KacheSettings { path, content: None, .. } => tr!("Undo removes {}.", path.display()),
         Step::MakeDir { path, .. } => tr!("Undo creates the folder {}.", path.display()),
         Step::RemoveEmptyDir { path } => tr!("Undo removes {} if the folder is empty.", path.display()),
         Step::WriteSysfs { path, value } | Step::UsbPower { path, value, .. } => tr!("Undo sets {} to {}.", path.display(), value),
@@ -363,7 +396,19 @@ impl Pending {
 }
 
 /// Keep the last fix for a finding, if it has anything to undo or say.
-pub fn add(mut entry: Applied) -> io::Result<()> {
+pub fn add(entry: Applied) -> io::Result<()> {
+    record(entry, |_| {})
+}
+
+/// A partial repair can appear under a different ID in Fixed. Return
+/// the exact entry that was saved so a later rescan can match the error.
+pub(crate) fn add_recorded(entry: Applied) -> io::Result<Option<Applied>> {
+    let mut saved = None;
+    record(entry, |a| saved = Some(a.clone()))?;
+    Ok(saved)
+}
+
+fn record(mut entry: Applied, keep: impl FnOnce(&Applied)) -> io::Result<()> {
     if entry.undo.is_empty() && entry.kept.is_empty() {
         return Ok(());
     }
@@ -374,10 +419,10 @@ pub fn add(mut entry: Applied) -> io::Result<()> {
         entry.id = RTKIT_INSTALL.into();
     }
     update(|entries| {
-        // A different receiver can appear at a port while its previous
-        // occupant is away. Keep the original ID intact for an Undo in
-        // flight. Reusing the same receipt still replaces only that row.
-        if crate::port::power_history(&entry.id, &entry.undo) {
+        // A replacement receiver can reuse a port. Different docks can
+        // cause the same finding on one Wi-Fi profile. Keep the original
+        // ID intact for an Undo in flight. Only replace the same receipt.
+        if crate::port::power_history(&entry.id, &entry.undo) || matches!(crate::network::step(&entry.undo), Some(crate::network::Repair::RestoreArp(_))) {
             let prefix = format!("{}:saved:", entry.id);
             if let Some(previous) = entries.iter().find(|a| (a.id == entry.id || a.id.starts_with(&prefix)) && a.undo == entry.undo) {
                 entry.id.clone_from(&previous.id);
@@ -393,7 +438,24 @@ pub fn add(mut entry: Applied) -> io::Result<()> {
                 }
             }
         }
+        // A retry can start the installed follower without writing
+        // another file. Keep one Undo that stops it before restoring
+        // the files the first attempt changed.
+        if entry.id == "power-modes:stopped"
+            && matches!(entry.undo.as_slice(), [Step::Unit { name, action: crate::fix::UnitAction::Stop }] if name == olo_system::gpu_tuning::FOLLOWER_SERVICE)
+            && let Some(old) = entries.iter().find(|a| a.id == entry.id)
+            && old.undo.iter().any(|s| matches!(s, Step::RestorePowerFile { .. }))
+            && old.undo.iter().all(Step::power_file_current)
+        {
+            let stop = entry.undo.remove(0);
+            entry.undo.clone_from(&old.undo);
+            if !entry.undo.contains(&stop) {
+                entry.undo.insert(0, stop);
+            }
+            entry.kept.clone_from(&old.kept);
+        }
         entries.retain(|a| a.id != entry.id);
+        keep(&entry);
         entries.push(entry);
         true
     })
@@ -443,6 +505,11 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         let gone: Vec<Applied> = before
             .into_iter()
             .filter(|a| {
+                // A Kept Core warning can mean the file could not be
+                // verified. Check the saved selection before offering Undo.
+                if a.id == "kept-core" {
+                    return false;
+                }
                 // A route can still be down after a successful ARP change.
                 // Only the saved settings establish whether Undo applies.
                 if crate::network::step(&a.undo).is_some() || crate::port::power_history(&a.id, &a.undo) {
@@ -458,7 +525,10 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
                         }
                     };
                 }
-                report.find(&a.id).is_some()
+                // The follower can still be stopped after its files
+                // changed. A repeat finding alone cannot retire that Undo.
+                let partial = a.id.starts_with("power-modes:") && a.undo.iter().any(|s| matches!(s, Step::RestorePowerFile { .. }));
+                (report.find(&a.id).is_some() && !partial)
                     || report.undo.iter().any(|u| u.id.strip_prefix("undo:").or_else(|| u.id.strip_suffix(":undo")).or_else(|| u.id.strip_suffix("-undo")) == Some(a.id.as_str()))
             })
             .collect();
@@ -487,7 +557,7 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         }
     };
     for a in current {
-        if a.undo.is_empty() || unverified.as_ref() == Some(&a) {
+        if a.undo.is_empty() || unverified.as_ref() == Some(&a) || !a.undo.iter().all(Step::power_file_current) || !crate::kept_core::ready(root, &a.undo) {
             continue;
         }
         if let Some(repair) = crate::network::step(&a.undo)
@@ -576,6 +646,60 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_unverified_service_file_hides_kept_core_undo_without_losing_it() {
+        if !own_history("an_unverified_service_file_hides_kept_core_undo_without_losing_it") {
+            return;
+        }
+        use crate::checks::{Finding, Severity};
+        use olo_system::cores;
+        use std::fs;
+
+        let scratch = crate::test_dir::new("doctor-kept-history-");
+        let root = scratch.path();
+        let file = crate::kept_core::conf_path(root);
+        let cpus = root.join(cores::CPU_DIR.trim_start_matches('/'));
+        fs::create_dir_all(&cpus).unwrap();
+        fs::write(cpus.join("online"), "0-9").unwrap();
+        let online: Vec<_> = (0..10).collect();
+        let first = cores::system_conf(&online, &[9]);
+        let second = cores::system_conf(&online, &[8]);
+        let legacy = Applied { root: true, undo: vec![Step::KeepOffCores { kept: vec![9], on: false }, Step::RemoveFile { path: cores::SYSTEM_CONF.into() }], ..fix("kept-core") };
+        let visible = || with_history_at(root, Report::default).applied.remove("applied:kept-core");
+        crate::kept_core::apply(root, None, Some(&first)).unwrap();
+        add(legacy.clone()).unwrap();
+        assert_eq!(visible().as_ref(), Some(&legacy));
+
+        // The same file is hidden behind a link for one scan. Doctor
+        // cannot tell whether the administrator changed the contents.
+        let aside = root.join("aside");
+        fs::rename(&file, &aside).unwrap();
+        std::os::unix::fs::symlink(&aside, &file).unwrap();
+        let blocked = with_history_at(root, || {
+            let mut report = Report::default();
+            report.findings.push(Finding { id: legacy.id.clone(), severity: Severity::Advice, title: "Kept Core".into(), detail: crate::kept_core::protected().into(), fix: None });
+            report
+        });
+        assert!(blocked.action("applied:kept-core").is_none());
+        assert_eq!(all(), [legacy.clone()]);
+        fs::remove_file(&file).unwrap();
+        fs::rename(&aside, &file).unwrap();
+        assert_eq!(visible().as_ref(), Some(&legacy));
+
+        // A later choice never borrows the old Undo. Doctor replaces
+        // the record when its own change succeeds.
+        let changes = crate::kept_core::steps(true, &[8], &online, root).unwrap();
+        crate::kept_core::apply(root, Some(&first), Some(&second)).unwrap();
+        assert!(visible().is_none());
+        let (undo, _) = crate::fix::undo_of(changes.iter().map(Step::inverse).collect());
+        let updated = Applied { root: true, undo, ..fix("kept-core") };
+        add(updated.clone()).unwrap();
+        assert_eq!(all(), [updated.clone()]);
+        assert_eq!(visible().as_ref(), Some(&updated));
+        crate::kept_core::apply(root, Some(&second), Some(&first)).unwrap();
+        assert!(visible().is_none());
+    }
+
+    #[test]
     fn two_receivers_at_one_port_keep_independent_undo() {
         if !own_history("two_receivers_at_one_port_keep_independent_undo") {
             return;
@@ -627,6 +751,42 @@ pub(crate) mod tests {
     fn installed_rule(path: &Path, contents: &str) {
         std::fs::write(path, contents).unwrap();
         std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    }
+
+    #[test]
+    fn a_second_dock_on_the_same_profile_keeps_both_arp_undos() {
+        if !own_history("a_second_dock_on_the_same_profile_keeps_both_arp_undos") {
+            return;
+        }
+        // The finding ID and both interface names can stay the same.
+        // The installed rules have different generation receipts.
+        let entry = |n: u8| {
+            let receipt = serde_json::from_value(serde_json::json!({"generation": vec![n; 32]})).unwrap();
+            Applied {
+                root: true,
+                network_adapters: Some(["wifi0".into(), "dock0".into()]),
+                undo: vec![Step::Network(Box::new(crate::network::Repair::RestoreArp(receipt)))],
+                kept: vec![],
+                ..fix("network-000000000000000000000001")
+            }
+        };
+        let (first, second) = (entry(1), entry(2));
+        add(first.clone()).unwrap();
+        add(second.clone()).unwrap();
+        add(second.clone()).unwrap();
+        let mut report = Report::default();
+        for saved in all() {
+            saved.show_in(&mut report);
+        }
+        assert_eq!(report.undo.len(), 2);
+        let old = Applied::selected(&report, &report.undo[0].id).unwrap();
+        let new = Applied::selected(&report, &report.undo[1].id).unwrap();
+        assert_eq!(old, first);
+        assert_eq!(new.undo, second.undo);
+        remove(&new).unwrap();
+        assert_eq!(all(), [first]);
+        remove(&old).unwrap();
+        assert!(all().is_empty());
     }
 
     #[test]

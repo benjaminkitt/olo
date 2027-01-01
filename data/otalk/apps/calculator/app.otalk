@@ -60,7 +60,7 @@ app Calculator {
         }
         Panel {
             let previous = if !problem.is_empty { expression } else if result && !worked.is_empty { "{worked} =" } else { "" }
-            Readout(previous: previous, problem: problem, name: "Display", id: "display", selected: result,
+            Readout(previous: previous, problem: problem, localize_problem: true, name: "Display", id: "display", selected: result,
                     value: if problem.is_empty { previous } else { problem }, press: () => problem = "") {
                 Field(expression, id: "entry", name: "Expression", focus: true, at_end: true,
                     change: text => edit(text), enter: () => evaluate())

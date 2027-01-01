@@ -120,7 +120,7 @@ pub(crate) fn markdown_while(path: &Path, cancel: &AtomicBool) -> Result<Update,
     }
     let text = read_text(path)?;
     let blocks = parse_markdown_while(&text, path.parent(), cancel);
-    Ok(Update::Body(Body::Rich { blocks, note: "Markdown document".into() }))
+    Ok(Update::Body(Body::Rich { blocks, note: olo_kit_base::tr!("Markdown document").into() }))
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
@@ -540,9 +540,9 @@ pub fn office(path: &Path, ext: &str) -> Result<Update, String> {
 pub(crate) fn office_while(path: &Path, ext: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<Update, String> {
     let unreadable = || "This document can't be read.".to_string();
     if let Some(kind) = match ext {
-        "docx" => Some("Word document"),
-        "odt" => Some("OpenDocument text"),
-        "rtf" => Some("Rich Text document"),
+        "docx" => Some(olo_kit_base::words::tr_keyed("Word Document", "Word document")),
+        "odt" => Some(olo_kit_base::words::tr_keyed("OpenDocument Text", "OpenDocument text")),
+        "rtf" => Some(olo_kit_base::words::tr_keyed("Rich Text Document", "Rich Text document")),
         _ => None,
     } {
         let (bytes, _) = read_document(path, |_| {}, || cancel.load(std::sync::atomic::Ordering::Relaxed))?;
@@ -552,8 +552,8 @@ pub(crate) fn office_while(path: &Path, ext: &str, cancel: &std::sync::atomic::A
     let (file, _) = open_regular_file(path)?;
     let mut z = zip::ZipArchive::new(file).map_err(|_| unreadable())?;
     // (A PowerPoint presentation is drawn, slide by slide: `pptx`.)
-    let (blocks, kind) = (odf(&zip_text(&mut z, "content.xml").ok_or_else(unreadable)?, true), "OpenDocument presentation");
-    Ok(Update::Body(Body::Rich { blocks, note: kind.into() }))
+    let blocks = odf(&zip_text(&mut z, "content.xml").ok_or_else(unreadable)?, true);
+    Ok(Update::Body(Body::Rich { blocks, note: olo_kit_base::tr!("OpenDocument presentation").into() }))
 }
 
 /// A word processor's document as blocks: headings, paragraphs, lists
@@ -821,7 +821,9 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
         "ods" => "OpenDocument spreadsheet",
         _ => "Excel spreadsheet",
     };
-    Ok(Update::Body(Body::Table { sheets, limited: false, note: format!("{kind}, {n} sheet{}", if n == 1 { "" } else { "s" }) }))
+    let count = olo_kit_base::words::count(n as u64, "1 sheet", "{n} sheets");
+    let note = super::load::counted(olo_kit_base::words::tr(kind), &count);
+    Ok(Update::Body(Body::Table { sheets, limited: false, note }))
 }
 
 /// Follow Calamine's extension rules and try its usual formats for an unknown suffix.
@@ -896,6 +898,10 @@ mod tests {
 
     #[test]
     fn the_spreadsheet_probe_starts_each_format_at_the_beginning() {
+        crate::test_language::in_language("de", check_spreadsheet_preview);
+    }
+
+    fn check_spreadsheet_preview() {
         use std::io::Write;
 
         let dir = tempfile::tempdir().unwrap();
@@ -919,7 +925,8 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link).unwrap();
 
         for path in [path, link] {
-            let Update::Body(Body::Table { sheets, .. }) = table(&path, "ods").unwrap() else { panic!("expected a spreadsheet") };
+            let Update::Body(Body::Table { sheets, note, .. }) = table(&path, "ods").unwrap() else { panic!("expected a spreadsheet") };
+            assert_eq!(note, "OpenDocument-Tabelle, 1 Blatt");
             assert_eq!(sheets[0].0, "Sheet1");
             assert_eq!(sheets[0].1.as_slice(), [["Entry"]]);
         }

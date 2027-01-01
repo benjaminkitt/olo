@@ -37,6 +37,15 @@ use crate::{
 
 use super::{FullscreenSurface, PointerMoveSurfaceGrab, PointerResizeSurfaceGrab, ResizeData, ResizeEdge, ResizeState, SurfaceData, WindowElement, place_new_window, tiling::CASCADE};
 
+/// A layer cannot be an xdg parent. Remember a direct interruption of
+/// Tracker's desktop and keep the layer only if an alert actually draws.
+struct DesktopAlert {
+    output: smithay::output::WeakOutput,
+    workspace: u32,
+    since: std::cell::Cell<(std::time::Instant, u64)>,
+    layer: RefCell<Option<smithay::desktop::LayerSurface>>,
+}
+
 impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
@@ -81,9 +90,16 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             window.meta().kept_back.set(true);
         }
         let behind = self.quiet(&window);
+        let mut desktop = None;
         let before = match self.focused_window().filter(|w| !w.meta().placed.get()) {
             Some(new) => new.meta().focus_before.borrow().clone(),
-            None => (self.seat.get_keyboard().and_then(|k| k.current_focus()), self.space.elements().find(|w| w.decoration().focused).cloned()),
+            None => {
+                let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
+                if !behind && let Some(KeyboardFocusTarget::LayerSurface(layer)) = &focus {
+                    desktop = self.alert_desktop_output(layer, surface.wl_surface());
+                }
+                (focus, self.space.elements().find(|w| w.decoration().focused).cloned())
+            }
         };
         let opener = before.1.clone();
         *window.meta().focus_before.borrow_mut() = before;
@@ -111,6 +127,16 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             tracing::info!(window = window.id(), "a new window of a raise group: behind, without the keyboard");
         } else {
             self.focus_window(&window);
+            if let Some(output) = desktop
+                && self.keyboard_on(&window)
+            {
+                window.user_data().insert_if_missing(|| DesktopAlert {
+                    output: output.downgrade(),
+                    workspace: self.showing(&output),
+                    since: std::cell::Cell::new((t, self.keyboard_moves)),
+                    layer: RefCell::new(None),
+                });
+            }
         }
 
         compositor::add_post_commit_hook(surface.wl_surface(), |state: &mut Self, _, surface| {
@@ -157,6 +183,9 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         if !window.meta().placed.get() {
             return;
         }
+        if let Some(before) = window.user_data().get::<DesktopAlert>() {
+            before.layer.take();
+        }
         window.meta().centred.set(None);
         let Some(parent) = self.parent_window(&window) else { return };
         tracing::info!(window = window.id(), parent = parent.id(), "given another parent: to its workspace, where it is on the screen");
@@ -166,7 +195,15 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         });
     }
 
-    fn app_id_changed(&mut self, _surface: ToplevelSurface) {
+    fn app_id_changed(&mut self, surface: ToplevelSurface) {
+        // Smithay clears the role, including the app ID and parent, before
+        // we see an unmap. An explicit change to either after the alert
+        // first draws cancels the return. A null buffer alone does not.
+        if let Some(window) = self.window_for_surface(surface.wl_surface())
+            && let Some(before) = window.user_data().get::<DesktopAlert>()
+        {
+            before.layer.take();
+        }
         self.check_window_names();
     }
 
@@ -249,10 +286,11 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         window.meta().parkings.set(window.meta().parkings.get() + 1);
         self.put_down(&window);
         let had_focus = self.keyboard_on(&window) || self.seat.get_keyboard().is_some_and(|k| k.current_focus().is_none());
+        let returned = self.return_desktop_keyboard(&window);
         self.space.unmap_elem(&window);
         // The pointer, if it was on it, is on what was behind it.
         self.repoint_soon();
-        if had_focus {
+        if had_focus && !returned {
             self.hand_back_keyboard(&surface);
         }
     }
@@ -862,6 +900,7 @@ struct MenuPress<C> {
     client: C,
     input: Serial,
     returned: Option<Serial>,
+    deferred: bool,
     at: std::time::Instant,
 }
 
@@ -897,7 +936,7 @@ impl<F, C: PartialEq> MenuBook<F, C> {
     // generates a newer enter serial before the app can raise its panel.
     // Remember the exact input we delivered, only for that return.
     pub(crate) fn press(&mut self, client: C, input: Serial) {
-        self.press = Some(MenuPress { client, input, returned: None, at: std::time::Instant::now() });
+        self.press = Some(MenuPress { client, input, returned: None, deferred: false, at: std::time::Instant::now() });
     }
 
     fn returned(&mut self, owner: &C, enter: Serial) {
@@ -909,6 +948,21 @@ impl<F, C: PartialEq> MenuBook<F, C> {
         } else {
             self.press = None;
         }
+    }
+
+    /// The popup has gone but its idle callback has yet to return the
+    /// keyboard. Only the input delivered to this menu may wait for it.
+    pub(crate) fn defer_activation(&mut self, client: &C, input: Serial) -> bool {
+        let Some(press) = &mut self.press else { return false };
+        if !self.gone.as_ref().is_some_and(|(g, owner)| *g == self.generation && owner == client) || press.deferred || press.returned.is_some() || press.client != *client || press.input != input {
+            return false;
+        }
+        press.deferred = true;
+        true
+    }
+
+    pub(crate) fn activation_returned(&self, client: &C, input: Serial) -> bool {
+        self.press.as_ref().is_some_and(|p| p.deferred && p.returned.is_some() && p.client == *client && p.input == input)
     }
 
     pub(crate) fn take_activation(&mut self, client: &C, input: Serial, enter: Serial) -> bool {
@@ -1579,7 +1633,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if window.meta().put_back.get() || window.meta().pip.get() || window.meta().launch_place.borrow().is_some() {
             return None;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) {
+        if super::groups::placed_as_dialog(window) {
             return None;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() || self.settings.tiling.app_pin(&window.app_id()).is_some() {
@@ -1637,7 +1691,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Center {
             return;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) || crate::layout::opens_under_pointer(surface) {
+        if super::groups::placed_as_dialog(window) || crate::layout::opens_under_pointer(surface) {
             return;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() {
@@ -1730,6 +1784,73 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    /// Only the desktop of this same direct Olo connection, on a live
+    /// output. Check again when the alert closes.
+    fn alert_desktop_output(&self, layer: &smithay::desktop::LayerSurface, surface: &WlSurface) -> Option<Output> {
+        let owner = surface.client()?;
+        let client = owner.get_data::<crate::state::ClientState>()?;
+        if !layer.alive() {
+            return None;
+        }
+        let state = layer.cached_state();
+        if layer.namespace() != "desktop"
+            || state.layer != super::Layer::Background
+            || state.keyboard_interactivity != super::KeyboardInteractivity::OnDemand
+            || layer.wl_surface().client()?.id() != owner.id()
+            || !client.ours.load(std::sync::atomic::Ordering::Relaxed)
+            || client.proxied
+            || client.security_context.is_some()
+            || self.lock.locked()
+            || crate::rescue::active()
+            || self.seat.get_keyboard()?.is_grabbed()
+            || self.menu_holds_pointer()
+            || self.keyboard_layer().is_some()
+        {
+            return None;
+        }
+        self.space.outputs().find(|o| layer_map_for_output(o).layers().any(|l| l == layer)).cloned()
+    }
+
+    /// Someone can select another desktop icon before clicking OK. Only
+    /// the trip from this alert to its own desktop and straight back by
+    /// that click keeps the association.
+    pub(crate) fn clicked_desktop_alert(&self, from: &smithay::desktop::LayerSurface) {
+        let Some(KeyboardFocusTarget::Window(window)) = self.seat.get_keyboard().and_then(|k| k.current_focus()) else { return };
+        if let Some(before) = window.user_data().get::<DesktopAlert>()
+            && before.since.get().1 + 2 == self.keyboard_moves
+            && before.layer.borrow().as_ref() == Some(from)
+            && super::groups::is_parentless_alert(&WindowElement(window.clone()))
+        {
+            before.since.set((std::time::Instant::now(), self.keyboard_moves));
+        }
+    }
+
+    /// Consume the return on the first unmap or close. Even if the alert
+    /// has the keyboard again, respect a choice made since it opened.
+    pub(super) fn return_desktop_keyboard(&mut self, window: &WindowElement) -> bool {
+        let Some(before) = window.user_data().get::<DesktopAlert>() else { return false };
+        let Some(layer) = before.layer.take() else { return false };
+        let Some(output) = before.output.upgrade() else { return false };
+        let Some(top) = window.0.toplevel() else { return false };
+        let (at, moves) = before.since.get();
+        if moves != self.keyboard_moves
+            || self.chose_since(at)
+            || !self.keyboard_on(window)
+            || self.space.element_location(window).is_none()
+            || top.parent().is_some()
+            || (!window.meta().taken_off.get() && window.app_id() != "olo.tracker")
+            || self.own_menus_up(window)
+            || self.showing(&output) != before.workspace
+            || self.window_output(window).as_ref() != Some(&output)
+            || self.alert_desktop_output(&layer, top.wl_surface()).as_ref() != Some(&output)
+            || !self.restore_layer_keyboard(&layer)
+        {
+            return false;
+        }
+        self.seat.get_keyboard().unwrap().set_focus(self, Some(layer.into()), smithay::utils::SERIAL_COUNTER.next_serial());
+        true
+    }
+
     /// `surface`'s window, which had the keyboard, has gone: a sheet or
     /// dialog hands it back to its parent if that is there
     /// (`SHEET-FOCUS`), else the window in front takes it.
@@ -1805,12 +1926,25 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // A file panel can close and its app open an alert before
             // the client hears which window got the keyboard back.
             // restore_placement consumes this record of the previous focus.
-            let document = match &*window.meta().focus_before.borrow() {
-                (Some(KeyboardFocusTarget::Window(focused)), Some(active)) if *focused == active.0 => Some(active.clone()),
-                _ => None,
+            let (document, desktop) = match &*window.meta().focus_before.borrow() {
+                (Some(KeyboardFocusTarget::Window(focused)), Some(active)) if *focused == active.0 => (Some(active.clone()), None),
+                (Some(KeyboardFocusTarget::LayerSurface(layer)), _) => (None, Some(layer.clone())),
+                _ => (None, None),
             };
             if self.restore_placement(surface) && !self.hold_for_parent(window) {
-                self.place_alert(window, document.as_ref());
+                self.place_independent_dialog(window, document.as_ref());
+                // The kit destroys xdg_dialog before xdg_toplevel. Check
+                // the modal hint here, while both are still present.
+                if let Some(layer) = desktop
+                    && let Some(before) = window.user_data().get::<DesktopAlert>()
+                    && super::groups::is_parentless_alert(window)
+                    && window.app_id() == "olo.tracker"
+                    && !self.quiet(window)
+                    && window.meta().born_in.get().is_none()
+                    && window.meta().launch_place.borrow().is_none()
+                {
+                    *before.layer.borrow_mut() = Some(layer);
+                }
                 self.place_first_content_now(surface, window);
             }
         }

@@ -74,7 +74,7 @@ fn title() -> String {
 
 /// The window, on the Rex server of the host `key` (`update`: straight
 /// to the question of updating it, once it has been looked at).
-pub fn open(key: &str, update: bool) {
+pub fn open(parent: Option<olo_kit::WindowId>, key: &str, update: bool) {
     let key = key.to_owned();
     let mut window = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(open) = window.as_ref().filter(|w| w.is_open()) {
@@ -85,7 +85,7 @@ pub fn open(key: &str, update: bool) {
         olo_kit::raise(Some(open));
         return;
     }
-    *window = Some(olo_kit::open_window(options(), move |cx| ServerWindow::new(&key, update, cx)));
+    *window = Some(crate::rex_windows::open_over(parent, options(), move |cx| ServerWindow::new(&key, update, cx)));
 }
 
 /// The window's own: as tall as what it shows, which is one height at
@@ -167,6 +167,7 @@ impl ServerWindow {
             });
         }
         let (list, rows, log) = (self.list.clone(), self.rows.clone(), self.log.element());
+        let passwords = managed.passwords_target().cloned();
         server_panel::render_server_panel(
             cx,
             managed,
@@ -175,7 +176,15 @@ impl ServerWindow {
             &rows,
             chosen,
             Some(log),
-            cx.msg_with(|what: &ServerDo| Msg::Do(what.clone())),
+            cx.listener(move |view, what: &ServerDo, cx| {
+                if matches!(what, ServerDo::OpenPasswords) {
+                    if passwords.as_ref().is_some_and(|target| rex_live::server_offers_passwords(cx.window_id(), target)) {
+                        let _ = olo_xdg::spawn_detached("olo-passwords");
+                    }
+                } else {
+                    view.message(Msg::Do(what.clone()), cx);
+                }
+            }),
             cx.msg_with(|i: &usize| Msg::Key(*i)),
             cx.msg_with(|i: &usize| Msg::Page(*i)),
             cx.msg_with(|i: &usize| Msg::Person(*i)),
@@ -220,11 +229,6 @@ impl View for ServerWindow {
             // (A turn there and back in two seconds.)
             Msg::Tick => self.phase += 0.05,
             Msg::Do(ServerDo::Close) => cx.request_close(),
-            // (Olo Passwords has the keys: opened from here, where the
-            // person is; and the log copied here, whole.)
-            Msg::Do(ServerDo::OpenPasswords) => {
-                let _ = olo_xdg::spawn_detached("olo-passwords");
-            }
             Msg::Do(ServerDo::Copy) => {
                 if let Of::Said(managed) = rex_live::server()
                     && let Some(lines) = managed.log.filter(|lines| !lines.is_empty())
@@ -273,6 +277,7 @@ impl View for ServerWindow {
             said => {
                 let why = match said {
                     Of::Other => "Olo Rex Client and Preferences are of different releases. Quit both and open them again.",
+                    _ if !rex_live::there() && rex_live::otalk() => rex_live::REOPEN,
                     _ if !rex_live::there() => "Olo Rex Client isn’t running. It looks after the host’s Rex server: open it, then open this again.",
                     _ => "Asking Olo Rex Client…",
                 };

@@ -27,6 +27,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -96,7 +97,10 @@ pub fn try_resolve_path(raw: &str) -> io::Result<PathBuf> {
 }
 
 fn stat_entry(path: &Path) -> io::Result<FsEntry> {
-    let lmeta = fs::symlink_metadata(path)?;
+    entry_from_metadata(path, &fs::symlink_metadata(path)?)
+}
+
+fn entry_from_metadata(path: &Path, lmeta: &fs::Metadata) -> io::Result<FsEntry> {
     let is_link = lmeta.file_type().is_symlink();
     let lstat_dev = lmeta.dev();
     let lstat_ino = lmeta.ino();
@@ -108,7 +112,7 @@ fn stat_entry(path: &Path) -> io::Result<FsEntry> {
     let followed = is_link.then(|| fs::metadata(path));
     let broken = followed.as_ref().map(Result::is_err);
     let link_target = is_link.then(|| fs::read_link(path).ok()).flatten().and_then(|t| t.into_os_string().into_string().ok());
-    let meta = match followed {
+    let meta = match &followed {
         Some(Ok(target)) => target,
         _ => lmeta,
     };
@@ -139,6 +143,35 @@ fn stat_entry(path: &Path) -> io::Result<FsEntry> {
         broken,
         link_target,
     })
+}
+
+/// Tracker uses the entry's own birth time for Undo, including for links.
+/// Only `stat` sends it. Listings and `mkdir` keep the same fields.
+fn stat_reply(path: &Path) -> io::Result<serde_json::Value> {
+    let lmeta = fs::symlink_metadata(path)?;
+    let entry = entry_from_metadata(path, &lmeta)?;
+    Ok(stat_json(path, &entry, lmeta.created().ok()))
+}
+
+fn stat_json(path: &Path, entry: &FsEntry, created: Option<SystemTime>) -> serde_json::Value {
+    let mut reply = serde_json::json!({
+        "ok": true,
+        "resolved": path.to_string_lossy(),
+        "exists": true,
+        "entry": entry,
+    });
+    if let Some(created) = created {
+        // Before 1970, round seconds down to keep nanoseconds nonnegative.
+        let ns = match created.duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_nanos() as i128,
+            Err(e) => -(e.duration().as_nanos() as i128),
+        };
+        if let Ok(seconds) = i64::try_from(ns.div_euclid(1_000_000_000)) {
+            reply["entry"]["lstat_btime_secs"] = seconds.into();
+            reply["entry"]["lstat_btime_nanos"] = (ns.rem_euclid(1_000_000_000) as u32).into();
+        }
+    }
+    reply
 }
 
 #[cfg(unix)]
@@ -850,13 +883,8 @@ pub fn run(args: Vec<String>) -> ! {
                 Ok(p) => p,
                 Err(e) => fail_json(1, e),
             };
-            match stat_entry(&path) {
-                Ok(entry) => print_json(serde_json::json!({
-                    "ok": true,
-                    "resolved": path.to_string_lossy(),
-                    "exists": true,
-                    "entry": entry,
-                })),
+            match stat_reply(&path) {
+                Ok(reply) => print_json(reply),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => print_json(serde_json::json!({
                     "ok": true,
                     "resolved": path.to_string_lossy(),
@@ -1344,6 +1372,40 @@ mod tests {
         assert!(do_remove(&user_dir, &IdentityExpect::default(), true).is_err());
         assert!(user_dir.exists());
 
+    }
+
+    #[test]
+    fn stat_reports_the_birth_time_of_the_file_or_link_when_available() {
+        let (_fixture, dir) = crate::scratch::new("fs-birth");
+        let file = dir.join("report");
+        let link = dir.join("shortcut");
+        let dangling = dir.join("dangling");
+        fs::write(&file, b"report").unwrap();
+        symlink("report", &link).unwrap();
+        symlink("missing", &dangling).unwrap();
+        let file_ino = fs::metadata(&file).unwrap().ino();
+
+        for path in [&file, &link, &dangling] {
+            let own = fs::symlink_metadata(path).unwrap();
+            let entry = stat_entry(path).unwrap();
+            let mut expected = serde_json::to_value(&entry).unwrap();
+            assert!(expected.get("lstat_btime_secs").is_none() && expected.get("lstat_btime_nanos").is_none());
+            assert_eq!(stat_json(path, &entry, None)["entry"], expected);
+            if let Ok(created) = own.created() {
+                let since_epoch = created.duration_since(UNIX_EPOCH).unwrap();
+                expected["lstat_btime_secs"] = since_epoch.as_secs().into();
+                expected["lstat_btime_nanos"] = since_epoch.subsec_nanos().into();
+            }
+            let reply = stat_reply(path).unwrap();
+            assert_eq!(reply["entry"], expected);
+            assert_eq!(reply["entry"]["lstat_ino"], own.ino());
+            assert_eq!(reply["entry"]["ino"], if path == &dangling { own.ino() } else { file_ino });
+        }
+
+        let early = UNIX_EPOCH - std::time::Duration::from_millis(250);
+        let reply = stat_json(&link, &stat_entry(&link).unwrap(), Some(early));
+        assert_eq!(reply["entry"]["lstat_btime_secs"], -1);
+        assert_eq!(reply["entry"]["lstat_btime_nanos"], 750_000_000);
     }
 
     /// A link says whether what it names is there (Astra #13, 2026-11-28:

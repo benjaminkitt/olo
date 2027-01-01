@@ -70,10 +70,10 @@ pub struct Timings {
     /// each kind took in all and how many there were (which requests of
     /// a dispatch of clients' requests held the loop).
     inner: BTreeMap<String, (Duration, u32)>,
-    /// The longest part of the loop since the last input event, of
-    /// `HELD` or more, counted whether watched or not: what held the
-    /// loop when input comes late (`input`).
-    held: Option<(String, Duration)>,
+    /// Long operations since the last input, with their end time on
+    /// the input clock. An older, longer operation may have finished
+    /// before the event even happened.
+    held: std::collections::VecDeque<(String, Duration, u64)>,
     /// When late input was last said (a stall's queued events are all
     /// late: the first says it).
     late_said: Option<Instant>,
@@ -118,15 +118,14 @@ impl Timings {
     /// Something done (a request, an input event, clients' requests, the
     /// tick), `what` it was, since `start`.
     pub fn handled(&mut self, what: impl FnOnce() -> String, start: Instant) {
-        // (One reading of the clock, as before: it says both.)
         let now = Instant::now();
         let took = now.saturating_duration_since(start);
-        let held = took >= HELD && self.held.as_ref().is_none_or(|(_, t)| took > *t);
+        let held = took >= HELD;
         let slowest = self.watched_until.is_some_and(|t| now < t) && self.slowest.as_ref().is_none_or(|(_, t)| took > *t);
         if held || slowest {
             let what = what();
             if held {
-                self.held = Some((what.clone(), took));
+                self.note_held(took, || what.clone());
             }
             if slowest {
                 self.slowest = Some((what, took));
@@ -134,29 +133,54 @@ impl Timings {
         }
     }
 
-    /// `took` of the loop, `what` it was: kept if it's the longest since
-    /// the last input event.
     fn note_held(&mut self, took: Duration, what: impl FnOnce() -> String) {
-        if took >= HELD && self.held.as_ref().is_none_or(|(_, t)| took > *t) {
-            self.held = Some((what(), took));
+        if took < HELD {
+            return;
         }
+        // A later hold at least as long covers as much of every
+        // pending input delay. Bound the history during long idle spells.
+        while self.held.back().is_some_and(|(_, earlier, _)| *earlier <= took) {
+            self.held.pop_back();
+        }
+        if self.held.len() == 64 {
+            self.held.pop_front();
+        }
+        let end = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
+        self.held.push_back((what(), took, end));
     }
 
-    /// An input event (`kind`) handled, `late` after the kernel stamped
-    /// it: said in the log when it's late enough to be felt (the pointer
-    /// stood still meanwhile), with the longest thing the loop did since
-    /// the last event, or that it did nothing long (then app_server
-    /// wasn't given a processor, or the event came late to it).
-    pub fn input(&mut self, kind: &str, late: Duration) {
-        let held = self.held.take();
+    /// The warning for an event stamped and handled at these monotonic
+    /// times, if due. Attribute only time while this event was waiting.
+    pub fn input(&mut self, stamped: u64, handled: u64) -> Option<LateInput> {
+        let late = Duration::from_micros(handled.saturating_sub(stamped));
         if late < LATE || late > Duration::from_secs(60) {
-            return;
+            self.held.clear();
+            return None;
         }
+        let pending = self.held.drain(..);
         let now = Instant::now();
         if self.late_said.is_some_and(|t| now.duration_since(t) < Duration::from_secs(2)) {
-            return;
+            return None;
         }
         self.late_said = Some(now);
+        let held = pending
+            .map(|(what, took, end)| (what, took.min(Duration::from_micros(end.min(handled).saturating_sub(stamped)))))
+            .filter(|(_, overlap)| *overlap >= HELD)
+            .max_by_key(|(_, overlap)| *overlap);
+        Some(LateInput { late, held })
+    }
+}
+
+/// How long input took to arrive and how much of that delay overlapped work in this loop.
+#[derive(Debug)]
+pub struct LateInput {
+    late: Duration,
+    held: Option<(String, Duration)>,
+}
+
+impl LateInput {
+    pub fn say(self, kind: &str) {
+        let Self { late, held } = self;
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         // (What the computer was short of meanwhile, read now, on the way
         // to a warning: a look held a second and more wasn't app_server's
@@ -172,11 +196,17 @@ impl Timings {
                 )
             }
             None => {
-                tracing::warn!("input ({kind}) came {:.0} ms late, with nothing in the loop as long as {} ms: app_server wasn't run, or the event came late to it; {under}", ms(late), HELD.as_millis())
+                tracing::warn!(
+                    "input ({kind}) came {:.0} ms late, with no recorded hold of {} ms during that delay: app_server wasn't run, or the event came late to it; {under}",
+                    ms(late),
+                    HELD.as_millis()
+                )
             }
         }
     }
+}
 
+impl Timings {
     /// A part of something being done (a commit within clients'
     /// requests), the kind `what` it was, since `start`: the kind that
     /// took longest in all names it ([`Timings::handled_naming_parts`]).
@@ -278,6 +308,21 @@ mod tests {
     use olo_protocol::{Reply, Request};
 
     use super::*;
+
+    #[test]
+    fn a_late_event_excludes_a_frame_that_finished_before_the_event() {
+        let mut t = Timings::default();
+        t.frame("panel", Duration::from_millis(200));
+        let end = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
+        let delay = t.input(end + 5_000_000, end + 5_110_000).unwrap();
+        assert!(delay.held.is_none());
+
+        let mut t = Timings::default();
+        t.frame("panel", Duration::from_millis(200));
+        let end = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
+        let delay = t.input(end.saturating_sub(59_000_000), end).unwrap();
+        assert_eq!(delay.held.map(|(_, took)| took), Some(Duration::from_millis(200)));
+    }
 
     /// A share's picture is drawn after the tick of its turn, and the next
     /// tick can wait. An ask in between must count that picture.

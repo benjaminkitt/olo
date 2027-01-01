@@ -560,7 +560,10 @@ fn overflows(p: &Parts, ppp: f32) -> Vec<(String, Rect, f32)> {
         let inside = |b: &Rect| {
             held.is_none_or(|h| b.min.x >= h.min.x - SAME && b.min.y >= h.min.y - SAME && b.max.x <= h.max.x + SAME && b.max.y <= h.max.y + SAME)
         };
-        let starts_in = p.containers.iter().filter(|b| b.contains(r.min) && inside(b)).min_by(|a, b| a.area().total_cmp(&b.area())).copied();
+        // A sibling can start exactly at the bottom of a box, as Tracker's
+        // scroll bar does below its preview. The tree still identifies a
+        // real child laid out entirely below the box.
+        let starts_in = p.containers.iter().filter(|b| b.contains(r.min) && r.min.y < b.max.y && inside(b)).min_by(|a, b| a.area().total_cmp(&b.area())).copied();
         let Some(b) = starts_in.or(held) else { continue };
         let d = r.max.y - b.max.y;
         // (A device pixel is layout's rounding at 1×.)
@@ -1557,8 +1560,24 @@ fn centred(p: &Parts, t: &Text) -> bool {
     band_of(p, caps(t)).is_some_and(|b| (b.center().x - t.rect.center().x).abs() <= 1.0 && b.width() <= 240.0)
 }
 
+/// An alert's leading icon starts level with its title. The explanation
+/// and buttons below the title add to the height of the whole alert.
+fn alert_title_top(p: &Parts, band: Rect, icon: Rect) -> Option<f32> {
+    let within = p.controls.iter().filter(|c| c.rect.is_positive() && encloses(band, c.rect) && encloses(c.clip, c.rect));
+    if !within.clone().any(|c| c.role == "Alert" && encloses(c.rect, band)) {
+        return None;
+    }
+    let labels = within.clone().filter(|c| c.role == "Label").map(|c| c.rect);
+    let title = labels.clone().min_by(|a, b| a.top().total_cmp(&b.top()))?;
+    if !(0.0..=icon.width()).contains(&(title.left() - icon.right())) || !title.y_range().intersects(icon.y_range()) {
+        return None;
+    }
+    let detail = labels.filter(|r| r.top() >= title.bottom() && (r.left() - title.left()).abs() <= SAME).min_by(|a, b| a.top().total_cmp(&b.top()))?;
+    within.filter(|c| c.role == "Button").any(|c| c.rect.top() >= detail.bottom() && c.rect.left() >= title.left() - SAME).then_some(title.top())
+}
+
 fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
-    let mut items: Vec<(Rect, f32, String)> = p.texts.iter().map(|t| (caps(t), t.middle, quote(t))).collect();
+    let texts = p.texts.iter().map(|t| (caps(t), Some(t)));
     // An icon level with text beside it on its line (an emoji in a
     // message, a mark after a name) goes with that line: the line is
     // judged, and the icon against it (near-level), not the band.
@@ -1568,17 +1587,44 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
             (t.middle - r.center().y).abs() <= 1.0 && gap <= t.size * 1.5 && t.rect.y_range().intersects(r.y_range())
         })
     };
-    items.extend(p.icons.iter().filter(|i| i.whole).map(|i| i.rect).filter(|r| !in_line(*r)).map(|r| (r, r.center().y, "an icon".to_owned())));
-    for (r, middle, name) in items {
-        let Some(band) = band_of(p, r) else { continue };
+    let icons = p.icons.iter().filter(|i| i.whole && !in_line(i.rect)).map(|i| (i.rect, None));
+    for (r, line) in texts.chain(icons) {
+        let Some(mut band) = band_of(p, r) else { continue };
+        // A short list's background can look like a single band. Only
+        // replace a band covering the viewport, preserving a button's
+        // own face. Measure the full row even when the view clips it.
+        if line.is_none()
+            && let Some(row) = p.controls.iter().find(|c| {
+                c.role == "Row"
+                    && c.rect.height() < band.height()
+                    && c.shown().expand(SAME).contains_rect(r)
+                    && p.scrolls.iter().any(|s| band.expand(SAME).contains_rect(*s) && s.expand(SAME).contains_rect(c.shown()))
+            })
+        {
+            band = row.rect;
+        }
+        let middle = line.map_or_else(|| r.center().y, |t| t.middle);
         // Lines one over the other in one band (the two characters on a
         // key of a keyboard's picture) are centred in it together.
         let stacked = p.texts.iter().map(caps).filter(|t| (t.center().y - middle).abs() > SAME && t.x_range().intersects(r.x_range()) && band.contains_rect(*t));
         let all = stacked.fold(r, |all, t| all.union(t));
         let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
-            let way = if d > 0.0 { "low" } else { "high" };
-            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height());
+            let text = if line.is_none()
+                && all == r
+                && let Some(top) = alert_title_top(p, band, r)
+            {
+                let by = r.top() - top;
+                if by.abs() <= 1.0 {
+                    continue;
+                }
+                let way = if by > 0.0 { "low" } else { "high" };
+                format!("an alert icon sits {:.0} pt {way} beside its title. Align their top edges", by.abs())
+            } else {
+                let way = if d > 0.0 { "low" } else { "high" };
+                let name = line.map_or_else(|| "an icon".to_owned(), quote);
+                format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height())
+            };
             push(out, finding(Level::Review, "off-centre", text, band));
         }
     }

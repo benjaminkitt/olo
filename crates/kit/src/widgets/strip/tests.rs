@@ -318,13 +318,99 @@ fn a_tinted_chosen_tab_stands_out_and_reads() {
     }
 }
 
+// Apply the default 3,600 K gains used in app_server's night::white_point.
+fn at_night(ink: Hsla, fill: Hsla) -> f32 {
+    let seen = |color| {
+        let [r, g, b, a] = opaque(color);
+        [r, (g as f32 * 0.769).round() as u8, (b as f32 * 0.585).round() as u8, a]
+    };
+    olo_theme::contrast(seen(ink), seen(fill))
+}
+
 #[test]
-fn a_custom_grey_tab_has_readable_ink() {
+fn a_custom_tab_has_readable_ink_with_or_without_a_tint() {
     let grey = |v| style::c([v, v, v, 255]);
     let tabs = vec![StripTab { group: Some(0), ..Default::default() }];
     let strip = TabStrip::new("t", tabs, 0).groups(vec![StripGroup { name: "Garden".into(), color: grey(171) }]).content(grey(96), grey(226)).tint_chosen(true);
     let tab = strip.chosen_folder(Folder::of(strip.content), 0);
     assert!(contrast(tab.front_ink, tab.front) >= 4.5);
+
+    let blue = style::c([35, 69, 103, 255]);
+    let dark = style::c([19, 26, 38, 255]);
+    let light = style::c([229, 230, 235, 255]);
+    // This custom color clears 4.5 on the blue by a small margin.
+    let custom = style::c([172, 175, 179, 255]);
+    for (fill, ink) in [(blue, dark), (white(), light), (blue, blue), (white(), dark), (blue, custom)] {
+        let strip = TabStrip::new("tabs", vec![StripTab::default()], 0).content(fill, ink);
+        let tab = strip.chosen_folder(Folder::of(strip.content), 0);
+        assert_eq!(tab.front, fill);
+        assert!(contrast(tab.front_ink, tab.front) >= 4.5, "{ink:?} on {fill:?}");
+        if contrast(ink, fill) >= 4.5 {
+            assert_eq!(tab.front_ink, ink);
+        } else {
+            assert!(at_night(tab.front_ink, fill) >= 4.5, "{ink:?} on {fill:?} under Night Light");
+        }
+    }
+}
+
+#[test]
+fn close_stays_visible_on_a_terminal_background() {
+    use crate::lint::{DRAWN_GUARD, Lint, drawn};
+    use olo_interface::{Cx, View};
+
+    struct Tabs {
+        side: bool,
+        fill: Hsla,
+        ink: Hsla,
+    }
+
+    impl View for Tabs {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let tab = StripTab { label: "Proofs".into(), ..Default::default() };
+            let strip = TabStrip::new("tabs", vec![tab], 0).content(self.fill, self.ink);
+            let strip = if self.side { strip.side() } else { strip };
+            strip.into_element()
+        }
+    }
+
+    let _lint = Lint::new();
+    let dark = style::c([19, 26, 38, 255]);
+    let blue = style::c([35, 69, 103, 255]);
+    let gray = style::c([112, 112, 112, 255]);
+    for (side, fill, ink) in [(false, blue, dark), (true, blue, blue), (false, white(), gray), (true, style::c(theme::palette().failure), dark)] {
+        let window = crate::open_window(crate::WindowOptions::new("Tabs", 300., 120.), move |_| Tabs { side, fill, ink });
+        // At 1× each row of the Close mark is drawn in whole pixels.
+        drawn(&window, |cx| cx.set_headless_scale(1.));
+        crate::lint::until_drawn(&window, "tab scale", |_, cx| cx.scale_factor() == 1.);
+        let label = crate::tr!("Close {}", "Proofs");
+        let nodes = crate::lint::nodes(&window);
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label.as_str())).unwrap();
+        let (x, y) = (button.x + button.width / 2., button.y + button.height / 2.);
+        let mark = || {
+            let fills = drawn(&window, crate::review::drawn_fills);
+            let stroke = fills.iter().rev().find(|f| {
+                let c = f.rect.center();
+                f.rect.height() == 1. && f.rect.width() <= CROSS && (c.x - x).abs() < 1. && (c.y - y).abs() < 1.
+            });
+            let [h, s, l, a] = stroke.expect("no Close mark").color;
+            Hsla { h, s, l, a }
+        };
+        let rest = mark();
+        drawn(&window, move |cx| cx.headless_move(point(px(x), px(y)), None, Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+        let hover = mark();
+        window.close();
+        assert!(contrast(rest, fill) >= 3.0, "Close {rest:?} on {fill:?}");
+        assert!(contrast(hover, fill) >= 3.0, "Close under the pointer {hover:?} on {fill:?}");
+        assert_ne!(rest, hover);
+        if fill == blue {
+            assert!(at_night(hover, fill) >= 3.0, "Close under the pointer {hover:?} on {fill:?} under Night Light");
+        }
+        if fill == blue || fill == white() {
+            assert!(at_night(rest, fill) >= 3.0, "Close {rest:?} on {fill:?} under Night Light");
+        }
+    }
 }
 
 #[test]

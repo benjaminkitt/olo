@@ -570,6 +570,7 @@
 /* (Its pages' text set to read, 15 points on 22, the site's own size for
    reading at length; not the covers', drawn to the page's width below.) */
 .book[data-fit="flow"] .page:not(.cover) .pg-body { font-size: 15px; line-height: 1.467; }
+.book[data-fit="flow"] code.command { white-space: normal; }
 .book[data-fit="flow"] .pg-folio { position: static; flex: none; margin: 24px 18px 14px; padding-top: 9px; border-top: 1px solid var(--m-rule); justify-content: center; flex-direction: row; font-size: 12px; }
 .book[data-fit="flow"] .ob { margin: -12px -18px 18px; padding: 26px 18px 0; height: auto; min-height: 13em; }
 .book[data-fit="flow"] .ob-icons { left: 18px; }

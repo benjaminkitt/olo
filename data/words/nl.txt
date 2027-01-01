@@ -572,7 +572,7 @@ A little room
 Weinig ruimte
 
 A login server gives each person a Rex server of their own account. Setting it up needs root.
-De aanmeldserver geeft elk account een eigen Rex-server. Voor de installatie zijn rootrechten nodig.
+De aanmeldserver geeft elke gebruiker een Rex-server die onder het eigen account draait. Voor de installatie zijn rootrechten nodig.
 
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 U kunt met de infraroodcamera in plaats van uw wachtwoord sudo in Terminal, beheerdersverzoeken en Passwords goedkeuren en het scherm ontgrendelen. Alleen infrarood telt, dus een foto op een scherm werkt niet.
@@ -1226,6 +1226,18 @@ Agentschermen:
 Agent Settings
 Agentinstellingen
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Een andere client vergelijkt de agentinstellingen. Sluit die vergelijking en probeer het opnieuw.
+
+Close the agent settings comparison, then try again.
+Sluit de vergelijking van de agentinstellingen en probeer het opnieuw.
+
+Compare settings on “{}”
+Instellingen op ‘{}’ vergelijken
+
+{}, {} new
+{}, {} nieuw
+
 Agent Settings on “{}”
 Agentinstellingen op ‘{}’
 
@@ -1514,11 +1526,11 @@ Slaapstand toestaan
 Allow Sleep (awake until {})
 Slaapstand toestaan (wakker tot {})
 
+Allow This Session
+Deze sessie toestaan
+
 Allow This Terminal
 Deze terminal toestaan
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-Met ‘Deze terminal toestaan’ voegt het zonder te vragen onderdelen toe en wijzigt het ze, tot Passwords vergrendelt.
 
 Allow it on the phone
 Sta het toe op de telefoon
@@ -1563,7 +1575,7 @@ Allow {} to sign in to your hosts with your SSH keys?
 Mag {} zich met uw SSH-sleutels aanmelden op uw hosts?
 
 Allow {}’s programs to keep running
-Programma’s van {} laten doorlopen
+Programma’s van {} laten doordraaien
 
 Allow “{}” to sign in with your SSH keys?
 Mag ‘{}’ zich met uw SSH-sleutels aanmelden?
@@ -2391,9 +2403,6 @@ Gevraagd door ‘{}’ vanuit {}.
 
 Asked by “{}”.
 Gevraagd door ‘{}’.
-
-Asked now:
-Gebruikte servers:
 
 Asking
 Vraagt
@@ -3685,8 +3694,8 @@ one: {n} conflict
 other: {n} conflicten
 
 {n} remembered
-one: {n} onthouden
-other: {n} onthouden
+one: {n} keuze onthouden
+other: {n} keuzes onthouden
 
 Remember {n} choices
 one: {n} keuze onthouden
@@ -5419,6 +5428,9 @@ Tsjechisch
 DNS
 DNS
 
+DNS Servers by Connection
+DNS-servers per verbinding
+
 DNS servers:
 DNS-servers:
 
@@ -5971,10 +5983,10 @@ The host couldn’t start sign-in. Try again in a moment.
 De host kon de aanmelding niet starten. Probeer het over een ogenblik opnieuw.
 
 This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-Deze installatie is voor Linux. Op die computer draait een ander systeem. Raadpleeg de documentatie van Rex.
+Deze installatie van Rex is voor Linux. De computer draait op een ander systeem. Raadpleeg de documentatie van Rex.
 
 This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-Deze installatie is voor Linux. Op die computer draait {}. Raadpleeg de documentatie van Rex voor dat systeem.
+Deze installatie van Rex is voor Linux. De computer draait op {}. Raadpleeg de documentatie van Rex voor dat systeem.
 
 This sign-in is no longer available. Start a new sign-in.
 Deze aanmelding is niet meer beschikbaar. Meld u opnieuw aan.
@@ -8614,7 +8626,7 @@ Hasn’t answered for {} seconds
 Antwoordt al {} seconden niet
 
 Have {}’s Rex server start by itself
-De Rex-server van {} automatisch starten
+Rex-server van {} automatisch starten
 
 Header & Footer…
 Kop- en voettekst…
@@ -9781,7 +9793,7 @@ Manage Layers…
 Lagen beheren…
 
 Ask for a Change…
-Wijziging aanvragen…
+Om een wijziging vragen…
 
 Review Access…
 Toegang controleren…
@@ -9826,7 +9838,7 @@ Allow for 15 Minutes
 15 minuten toestaan
 
 Allow for an Hour
-Een uur toestaan
+1 uur toestaan
 
 Allow for 24 Hours
 24 uur toestaan
@@ -9838,7 +9850,7 @@ Revoke Access
 Toegang intrekken
 
 Apply Mapping
-Koppeling toepassen
+Toewijzing toepassen
 
 Couldn’t open the agent picker
 De agentkiezer kon niet worden geopend
@@ -10868,7 +10880,7 @@ Your account can’t read {}.
 Uw account kan {} niet lezen.
 
 Your own Rex server there, as your account. No root needed.
-Uw eigen Rex-server draait onder uw account. U hebt geen rootrechten nodig.
+Uw eigen Rex-server draait daar onder uw account. U hebt geen rootrechten nodig.
 
 another app was in use
 een andere app was in gebruik
@@ -13501,7 +13513,7 @@ Name the SSH key field “private key”.
 Geef het veld voor de SSH-sleutel de naam ‘private key’.
 
 Name the account to connect as: ssh://you@host
-Geef aan met welk account u verbinding wilt maken, bijvoorbeeld ssh://you@host.
+Geef het account voor de verbinding op, zoals in ssh://you@host
 
 Name, vault, username or address
 Naam, kluis, gebruikersnaam of adres
@@ -13985,6 +13997,9 @@ Lease verloopt:
 
 Internet access:
 Internettoegang:
+
+Last check passed
+Laatste controle geslaagd
 
 Default route:
 Standaardroute:
@@ -14920,7 +14935,7 @@ No: it did no better ({}), so the weights before stay
 Geen verbetering ({}). De oude gewichten blijven in gebruik
 
 Nobody can sign in through it until it is started again. Open sessions keep running.
-Niemand kan zich via deze server aanmelden tot de server opnieuw is gestart. Open sessies blijven actief.
+Niemand kan zich via deze server aanmelden totdat hij weer draait. Open sessies blijven actief.
 
 Nobody holds it.
 Niemand houdt hem vast.
@@ -15730,7 +15745,7 @@ Olo Rex Client Settings…
 Olo Rex Client-instellingen…
 
 Only a host reached over SSH (ssh://you@host) is set up from here.
-Hier kunt u alleen hosts instellen die via SSH (ssh://you@host) bereikbaar zijn.
+Hier kunt u alleen hosts instellen die via SSH bereikbaar zijn (ssh://you@host).
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 Alleen accounts in {} kunnen zich aanmelden. Rex behoudt het standaardaccount als dat er is.
@@ -18525,7 +18540,7 @@ Removes the QUIC bridge wrapper and “oa” symlink while leaving ~/.local/bin/
 Verwijdert de QUIC-bridgewrapper en de symbolische koppeling ‘oa’ en laat ~/.local/bin/olo onaangeroerd.
 
 Removes the copy in /usr/local/bin, so only the package’s Rex runs.
-Verwijdert de kopie in /usr/local/bin zodat alleen de versie van Rex uit het pakket draait.
+Verwijdert de kopie in /usr/local/bin zodat alleen Rex uit het pakket wordt uitgevoerd.
 
 Removes the dedicated Olo Agent Armada sudoers drop-in.
 Verwijdert de aparte sudoers-drop-in van Olo Agent Armada.
@@ -18992,6 +19007,12 @@ Hergebruikt wachtwoord
 Revert
 Terugdraaien
 
+Restore the host list and permissions from when you opened this panel?
+De hostlijst en machtigingen herstellen zoals ze waren toen u dit paneel opende?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex verwijdert of vervangt opgeslagen adressen in alle profielen. Kopieën uit de kluis kunnen offline bruikbaar blijven. Als u eerst wilt stoppen met delen, pauzeer dan de toegang in het oorspronkelijke OTalk-profiel en wacht in Hostsynchronisatie op “Toegang gepauzeerd”.
+
 Revert to Saved
 Opgeslagen versie terugzetten
 
@@ -19080,10 +19101,10 @@ Rex server
 Rex-server
 
 Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Het installatieprogramma voegt de pakketbron van Rex toe aan de pakketbeheerder en installeert het pakket rex. Zo krijgt Rex tegelijk met het systeem updates.
+Het installatieprogramma van Rex voegt de pakketbron toe aan het pakketbeheer van het systeem en installeert het pakket rex. Zo wordt Rex tegelijk met het systeem bijgewerkt.
 
 Rex’s own installer puts it in ~/.local/bin.
-Het installatieprogramma van Rex zet Rex in ~/.local/bin.
+Het installatieprogramma van Rex plaatst het in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 De eigen server van Rex. Deze kan niet worden losgekoppeld of verwijderd.
@@ -21316,6 +21337,21 @@ Minder en bijbehorende subagenten stoppen…
 Stop Minder…
 Minder stoppen…
 
+Stop Minder
+Minder stoppen
+
+Stop Minder and Its Subagents
+Minder en subagenten
+
+Stop Minder & Its Subagents
+Minder en bijbehorende subagenten stoppen
+
+Rex interrupts each subagent before stopping the minder.
+Rex onderbreekt eerst elke subagent en stopt daarna de minder.
+
+Any subagents it minds continue under their parent tab.
+De subagenten die de minder beheert, blijven onder hun bovenliggende tabblad actief.
+
 Stop Process
 Proces stoppen
 
@@ -21404,7 +21440,7 @@ Stop Subagents
 Subagenten stoppen
 
 Stop Subagents and Commands
-Subagenten en opdrachten stoppen
+Subagenten en opdrachten
 
 Stop Subagent
 Subagent stoppen
@@ -22133,7 +22169,7 @@ That isn’t one of the repository’s worktrees.
 Dit is geen werkboom van deze repository.
 
 That isn’t an SSH address: ssh://you@host
-Dit is geen geldig SSH-adres. Gebruik de vorm ssh://you@host.
+Ongeldig SSH-adres. Gebruik de vorm ssh://you@host
 
 That isn’t the backup’s password.
 Dit is niet het wachtwoord van de back-up.
@@ -23654,7 +23690,7 @@ This display reports no modes.
 Dit scherm meldt geen beschikbare weergavemodi.
 
 This ends every session on the shared server, and every program running in them.
-Alle sessies op de gedeelde server en alle programma’s in die sessies worden beëindigd.
+Hiermee beëindigt u alle sessies op de gedeelde server en alle programma’s die daarin draaien.
 
 This event
 Deze afspraak
@@ -28225,7 +28261,7 @@ Elsewhere
 Elders
 
 Not shown
-Niet zichtbaar
+Niet getoond
 
 olo-termd isn’t running.
 olo-termd is niet actief.
@@ -30591,6 +30627,9 @@ nog {}
 {} left Token Manager.
 {} heeft Token Manager verlaten.
 
+{} lets commands add, edit, move and restore items without asking again.
+Met ‘{}’ kunnen opdrachten zonder verdere bevestiging onderdelen toevoegen, bewerken, verplaatsen en terugzetten.
+
 {} likely from {}
 {} waarschijnlijk vanaf {}
 
@@ -32185,6 +32224,27 @@ Afspraak
 
 New Event
 Nieuwe afspraak
+
+It ends before it starts.
+De afspraak eindigt voordat deze begint.
+
+It stops repeating before it starts.
+De herhaling eindigt voordat de afspraak begint.
+
+Start Day
+Begindatum
+
+Start Time
+Begintijd
+
+End Day
+Einddatum
+
+End Time
+Eindtijd
+
+Repeats Until
+Herhalen tot
 
 Change
 Wijzigen
@@ -37879,6 +37939,18 @@ Browser kon je keuze niet opslaan. Probeer het opnieuw.
 Browser couldn’t verify {}. Reinstall Browser, then check again.
 Browser kon {} niet verifiëren. Installeer Browser opnieuw en controleer nogmaals.
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+Deze versie van Ladybird heeft geen GPU-ondersteuning. Werk Olo bij om Browser te gebruiken.
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser kon de GPU-rendering niet starten. Controleer de grafische driver en laad de pagina opnieuw.
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser kon deze pagina niet via de GPU weergeven. Laad de pagina opnieuw om het nog eens te proberen.
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser kon de video niet via de GPU weergeven. De video staat weer op het oorspronkelijke tabblad.
+
 Browser couldn’t verify the site’s certificate.
 Browser kon het certificaat van de site niet controleren.
 
@@ -38175,9 +38247,6 @@ Geheugen vrijmaken na 20 minuten op de achtergrond
 
 From your last session
 Uit uw laatste sessie
-
-GPU unavailable. Using software rendering.
-GPU niet beschikbaar. Softwarerendering is actief.
 
 Generate Password
 Wachtwoord genereren
@@ -41250,8 +41319,14 @@ Tot
 Only index.db changes. The store keeps copy-on-write.
 Alleen index.db verandert. De opslag blijft copy-on-write gebruiken.
 
-This briefly restarts kache.
-Hierdoor start kache kort opnieuw.
+Olo restarts kache if it’s running.
+Als kache actief is, start Olo het opnieuw.
+
+Copy-on-write is off for index.db.
+Copy-on-write staat uit voor index.db.
+
+Copy-on-write is on for index.db.
+Copy-on-write staat aan voor index.db.
 
 Saved settings take effect when kache restarts.
 Opgeslagen instellingen gelden zodra kache opnieuw start.
@@ -41700,6 +41775,42 @@ Geen ethernetadapter
 
 Plug in a USB or Thunderbolt adapter to see its settings.
 Sluit een USB- of Thunderbolt-adapter aan om de instellingen te zien.
+
+No IPv4 router
+Geen IPv4-router
+
+No default IPv4 route
+Geen standaardroute voor IPv4
+
+Repair Ethernet
+Ethernet herstellen
+
+Move services into the order you prefer. The check mark shows the one in use.
+Zet de diensten in de gewenste volgorde. Het vinkje geeft aan welke dienst in gebruik is.
+
+Ethernet has no default IPv4 route.
+Ethernet heeft geen standaardroute voor IPv4.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet heeft geen standaardroute voor IPv4. Wifi is in gebruik.
+
+Olo can retry automatically while this connection is active.
+Zolang deze verbinding actief is, kan Olo het automatisch opnieuw proberen.
+
+Apply or revert your changes in {} first.
+Pas eerst de wijzigingen in ‘{}’ toe of draai ze terug.
+
+Repair requested. The default IPv4 route is still missing.
+Herstel aangevraagd. De standaardroute voor IPv4 ontbreekt nog steeds.
+
+NetworkManager didn’t allow the repair.
+NetworkManager heeft het herstel niet toegestaan.
+
+Ethernet couldn’t be repaired.
+Ethernet kon niet worden hersteld.
+
+DHCP router:
+Router (DHCP):
 
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Bij het starten van een hotspot verbreekt deze adapter de wifi-verbinding.
@@ -44224,6 +44335,9 @@ Het oorspronkelijke bestand is in deze map bewaard als ‘{}’.
 The original file was kept in “{}” as “{}”.
 Het oorspronkelijke bestand is in ‘{}’ bewaard als ‘{}’.
 
+The existing picture will be lost.
+De bestaande afbeelding gaat verloren.
+
 Replace “{}”?
 ‘{}’ vervangen?
 
@@ -45873,8 +45987,8 @@ Extern {} → {}
 Remove Host…
 Host verwijderen…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-‘{}’ ({}) uit de opgeslagen hosts verwijderen? De verbinding met de host wordt verbroken en de verleende rechten worden ingetrokken. De programma’s op de host blijven actief.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+“{}” ({}) en de bijbehorende bureaubladrechten verwijderen? Rex verbreekt in elk profiel de verbinding met dit adres. Programma’s blijven draaien. Kopieën uit een andere kluis kunnen bruikbaar blijven.
 
 Rename Pane…
 Paneel hernoemen…
@@ -48115,7 +48229,7 @@ The server took too long. Try refreshing.
 De server reageerde te traag. Probeer te vernieuwen.
 
 This connection ended. Open Host Tools again to check the current server.
-Deze verbinding is beëindigd. Open ‘Host Tools’ opnieuw om de huidige server te controleren.
+Deze verbinding is beëindigd. Open ‘Hosthulpmiddelen’ opnieuw om de huidige server te controleren.
 
 {} to {}
 {} tot {}
@@ -48706,7 +48820,7 @@ To restart:
 Opnieuw starten:
 
 What went wrong:
-Oorzaak van de fout:
+Wat er misging:
 
 Put Back…
 Herstellen…
@@ -48823,7 +48937,7 @@ It starts now, and whenever the machine starts.
 De server start nu en telkens als de computer opstart.
 
 It stays stopped, even when the machine restarts, until you start it here.
-De server blijft gestopt tot je hem hier start, ook na een herstart van de computer.
+Ook na een herstart van de computer blijft de server uit totdat u deze hier weer start.
 
 New accounts get the shell they were given before, and each account Rex changed gets its own again.
 Nieuwe accounts krijgen weer de vorige shell en elk door Rex gewijzigd account krijgt de oorspronkelijke shell terug.
@@ -48931,7 +49045,7 @@ The table shows what is configured for the next start; the running server still 
 De tabel toont de waarden voor de volgende start. De actieve server gebruikt nog de eerdere limieten.
 
 Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop gebruiken het account rex.
+Bij de volgende aanmelding kan {} de gedeelde server gebruiken. Alle terminals daarop draaien onder het account rex.
 
 This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
 De nieuwe limieten gelden vanaf de volgende start voor de gedeelde Rex-server op {}. Een herstart sluit alle programma’s in alle tabbladen. Start de server zelf opnieuw via het venster Server wanneer je klaar bent. Met ‘Herstellen…’ in Fijnafstemming zet je de oude limieten terug.
@@ -48956,6 +49070,6334 @@ De eigen Rex-server van {} behoudt zijn limieten.
 
 “{}” is removed from “accounts” and “defaults”.
 ‘{}’ wordt verwijderd uit ‘accounts’ en ‘defaults’.
+
+Computer:
+Computer:
+
+Host name or IP address
+Hostnaam of IP-adres
+
+Use the account and Remote Desktop password on the other computer.
+Gebruik het account en het wachtwoord voor Extern bureaublad van de andere computer.
+
+Verify the certificate
+Certificaat controleren
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Vergelijk deze SHA-256-vingerafdruk met die op de externe computer voordat u zich aanmeldt.
+
+Connect Once
+Eenmalig verbinden
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Voer een computernaam of IP-adres in. Gebruik een poort van 1 tot en met 65535.
+
+Enter a user name or a domain and user name separated by a backslash.
+Voer uw gebruikersnaam in, eventueel voorafgegaan door het domein en een backslash.
+
+Enter the Remote Desktop password.
+Voer het wachtwoord voor Extern bureaublad in.
+
+Sign-in failed. Check the user name, domain and password.
+Aanmelden is mislukt. Controleer de gebruikersnaam, het domein en het wachtwoord.
+
+The remote computer took too long to connect.
+Het duurde te lang om verbinding te maken met de externe computer.
+
+The remote computer closed the RDP connection.
+De externe computer heeft de RDP-verbinding gesloten.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Het certificaat van de externe computer is gewijzigd. Controleer de vingerafdruk voordat u het opnieuw probeert.
+
+Remote Desktop requires TLS and Network Level Authentication.
+Extern bureaublad vereist TLS en verificatie op netwerkniveau.
+
+Couldn’t connect to the remote computer.
+Kan geen verbinding maken met de externe computer.
+
+The remote computer’s certificate is invalid.
+Het certificaat van de externe computer is ongeldig.
+
+Check the computer name and port, then try again.
+Controleer de computernaam en de poort en probeer het opnieuw.
+
+The remote computer denied access to this account.
+De externe computer heeft dit account de toegang geweigerd.
+
+Change your password on the remote computer before signing in.
+Wijzig uw wachtwoord op de externe computer voordat u zich aanmeldt.
+
+The remote computer has locked this account.
+De externe computer heeft dit account vergrendeld.
+
+The remote computer couldn’t verify this account.
+De externe computer kon dit account niet verifiëren.
+
+The connection failed during sign-in.
+De verbinding is tijdens het aanmelden mislukt.
+
+The remote computer took too long to sign you in.
+Het aanmelden bij de externe computer duurde te lang.
+
+0 rows
+0 rijen
+
+1 face found
+1 stijl gevonden
+
+1 family
+1 lettertypefamilie
+
+1 glyph
+1 glief
+
+1 pixel differs
+1 afwijkende pixel
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A of U+0041
+
+A quoted field has text after its closing quote.
+Na het afsluitende aanhalingsteken van een veld staat nog tekst.
+
+A quoted field is missing its closing quote.
+Het afsluitende aanhalingsteken van een veld ontbreekt.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Een werkblad kan 524.288 velden en 8 MiB aan CSV-tekst bevatten.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Een blad kan maximaal 524.288 velden en 8 MiB aan CSV- of TSV-tekst bevatten.
+
+Actual Pixels
+Ware grootte
+
+Add Layer
+Laag toevoegen
+
+Add Row…
+Rij toevoegen…
+
+Add a row to “{}”
+Rij toevoegen aan ‘{}’
+
+Aligning lines…
+Regels uitlijnen…
+
+All Fonts
+Alle lettertypen
+
+Another file has replaced this database. Open it again.
+Een ander bestand heeft deze database vervangen. Open de database opnieuw.
+
+Another program changed this file. Use Save As to keep both versions.
+Een ander programma heeft dit bestand gewijzigd. Gebruik ‘Opslaan als’ om beide versies te bewaren.
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Apps kunnen deze kopie niet meer gebruiken. Je kunt het bestand herstellen via ‘Verwijderd’ in de Lettertypecatalogus.
+
+Arrow
+Pijl
+
+Ascender
+Stokhoogte
+
+Average
+Gemiddelde
+
+Axis
+As
+
+BLOB (hex)
+BLOB (hexadecimaal)
+
+BLOB · {} bytes
+BLOB · {} bytes
+
+Both files are empty.
+Beide bestanden zijn leeg.
+
+Both files have the same bytes.
+Beide bestanden zijn byte voor byte gelijk.
+
+Both folders are empty.
+Beide mappen zijn leeg.
+
+Bring to Front
+Naar de voorgrond
+
+Browse
+Gegevens
+
+Cells
+Cellen
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+Een cel kan maximaal 32 KiB tekst bevatten. Het nulteken is niet toegestaan.
+
+Change {} of {}
+Wijziging {} van {}
+
+Changed
+Gewijzigd
+
+Character width
+Tekenbreedte
+
+Characters
+Tekens
+
+Check the files in this folder. A copy remains under “{}”.
+Controleer de bestanden in deze map. Er staat nog een kopie met de naam ‘{}’.
+
+Check the value in “{}”.
+Controleer de waarde in ‘{}’.
+
+Checking font…
+Lettertype controleren…
+
+Checking {} items…
+{} onderdelen controleren…
+
+Choose Left
+Links kiezen
+
+Choose Left…
+Links kiezen…
+
+Choose Right
+Rechts kiezen
+
+Choose Right…
+Rechts kiezen…
+
+Choose a CSV file up to 8 MiB.
+Kies een CSV-bestand van maximaal 8 MiB.
+
+Choose a TrueType or OpenType font for this account.
+Kies een TrueType- of OpenType-lettertype voor dit account.
+
+Choose a WAV file with up to 256 MiB of audio.
+Kies een WAV-bestand met maximaal 256 MiB aan audio.
+
+Choose a database in the file panel.
+Kies een database in het bestandsvenster.
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+Kies een ander bestand voor de PNG. Dit bestand bevat de lagen van je afbeelding.
+
+Choose a different name for the SVG to keep your editable drawing.
+Geef het SVG-bestand een andere naam om de bewerkbare tekening te behouden.
+
+Choose a drawing saved by Draw (.olodraw).
+Kies een tekening die met Draw is opgeslagen (.olodraw).
+
+Choose a drawing tool
+Kies tekengereedschap
+
+Choose a file name.
+Kies een bestandsnaam.
+
+Choose a file smaller than 48 MiB.
+Kies een bestand dat kleiner is dan 48 MiB.
+
+Choose a folder for the new database.
+Kies een map voor de nieuwe database.
+
+Choose a folder. “{}” is not a folder or is a link.
+Kies een map. ‘{}’ is geen map of is een koppeling.
+
+Choose a font for your account. Font Book can only change files in its own folders.
+Kies een lettertype voor je account. De Lettertypecatalogus kan alleen bestanden in de eigen mappen wijzigen.
+
+Choose a font to preview without installing it.
+Kies een lettertype om het te bekijken zonder het te installeren.
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Kies een mono- of stereo-WAV-bestand met PCM of 32-bits drijvende komma.
+
+Choose a name ending in “.{}”.
+Kies een naam die eindigt op ‘.{}’.
+
+Choose a name that no file uses yet.
+Kies een bestandsnaam die nog vrij is.
+
+Choose a regular SQLite file.
+Kies een gewoon SQLite-bestand.
+
+Choose a regular file or a folder.
+Kies een gewoon bestand of een map.
+
+Choose a regular font file up to 64 MiB.
+Kies een gewoon lettertypebestand van maximaal 64 MiB.
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Kies een stilstaande PNG-afbeelding. Paint kan geen bewegende PNG’s bewerken.
+
+Choose a value type.
+Kies een gegevenstype.
+
+Choose a visible layer with opacity above zero to paint.
+Kies een zichtbare laag met een dekking van meer dan nul om te schilderen.
+
+Choose another name for the recording.
+Kies een andere naam voor de opname.
+
+Choose folders with at most 64 levels of subfolders.
+Kies mappen met maximaal 64 niveaus aan submappen.
+
+Choose one or two files or folders.
+Kies een of twee bestanden of mappen.
+
+Choose two files or two folders.
+Kies twee bestanden of twee mappen.
+
+Choosing a file…
+Bestand kiezen…
+
+Clear Layer
+Laag wissen
+
+Clear Selection
+Selectie wissen
+
+Clearing…
+Wissen…
+
+Click a character to copy it.
+Klik op een teken om het te kopiëren.
+
+Click a shape to label it or click the page to add text.
+Klik op een vorm voor een bijschrift of op de pagina voor losse tekst.
+
+Click an object to select it or drag to move it.
+Klik op een object om het te selecteren of versleep het om het te verplaatsen.
+
+Collection
+Verzameling
+
+Column
+Kolom
+
+Columns:
+Kolommen:
+
+Compare
+Vergelijken
+
+Compare Again
+Opnieuw vergelijken
+
+Compare as Files
+Als bestanden vergelijken
+
+Compare as Images
+Als afbeeldingen vergelijken
+
+Compare the selected pair of files.
+Vergelijk de twee geselecteerde bestanden.
+
+Compare two files
+Vergelijk 2 bestanden
+
+Compare two folders
+Vergelijk 2 mappen
+
+Compare two images
+Vergelijk 2 afbeeldingen
+
+Comparing bytes · {} MiB
+Bytes vergelijken · {} MiB
+
+Comparing files…
+Bestanden vergelijken…
+
+Comparing folders…
+Mappen vergelijken…
+
+Comparing images…
+Afbeeldingen vergelijken…
+
+Comparing line {}…
+Regel {} vergelijken…
+
+Comparing pixels · {}%
+Pixels vergelijken · {}%
+
+Comparing “{}” · {} MiB
+‘{}’ vergelijken · {} MiB
+
+Constraints
+Beperkingen
+
+Copied {} in Font Book
+{} gekopieerd
+
+Copy Row
+Rij kopiëren
+
+Couldn’t compare these items
+Kan deze onderdelen niet vergelijken
+
+Couldn’t export “{}”.
+Kan ‘{}’ niet exporteren.
+
+Couldn’t make a preview of these images.
+Kan geen voorvertoning van deze afbeeldingen maken.
+
+Couldn’t open the file panel.
+Kan het bestandsvenster niet openen.
+
+Couldn’t open “{}”.
+Kan ‘{}’ niet openen.
+
+Couldn’t open “{}”. {}
+Kan ‘{}’ niet openen. {}
+
+Couldn’t read
+Onleesbaar
+
+Couldn’t read the left folder. {}
+Kan de linkermap niet lezen. {}
+
+Couldn’t read the right folder. {}
+Kan de rechtermap niet lezen. {}
+
+Couldn’t read “{}” as an image. {}
+Kan ‘{}’ niet als afbeelding lezen. {}
+
+Couldn’t read “{}”. {}
+Kan ‘{}’ niet lezen. {}
+
+Couldn’t save “{}”.
+Kan ‘{}’ niet opslaan.
+
+Count
+Aantal
+
+Create Table
+Tabel maken
+
+Create a table to start adding rows.
+Maak een tabel om rijen toe te voegen.
+
+Creating database…
+Database aanmaken…
+
+Cutting…
+Knippen…
+
+Definition
+Definitie
+
+Delete Row…
+Rij verwijderen…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Rij {} uit ‘{}’ verwijderen?\n\n{}\n\nJe kunt dit niet ongedaan maken.
+
+Descender
+Staartlengte
+
+Deselect
+Deselecteren
+
+Designer
+Ontwerper
+
+Diamond
+Ruit
+
+Difference
+Verschil
+
+Differences Only
+Alleen verschillen
+
+Differences only
+Alleen verschillen
+
+Discard the SQL query?
+SQL-query verwerpen?
+
+Discard the unfinished edit and the SQL query?
+De onvoltooide bewerking en de SQL-query verwerpen?
+
+Discard the unfinished edit?
+De onvoltooide bewerking verwerpen?
+
+Drag a handle to resize. Double-click to edit a label.
+Versleep een greep om de grootte aan te passen. Dubbelklik om een bijschrift te bewerken.
+
+Drag an end to change where the line meets a shape.
+Versleep een uiteinde om het verbindingspunt op de vorm te verplaatsen.
+
+Drag from one shape to another to connect them.
+Sleep van de ene vorm naar de andere om ze te verbinden.
+
+Drag to draw a diamond. Press Escape to select it.
+Sleep om een ruit te tekenen. Druk op Esc om deze te selecteren.
+
+Drag to draw a rectangle. Hold Shift for a square.
+Sleep om een rechthoek te tekenen. Houd Shift ingedrukt voor een vierkant.
+
+Drag to draw an ellipse. Hold Shift for a circle.
+Sleep om een ellips te tekenen. Houd Shift ingedrukt voor een cirkel.
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Sleep om audio te selecteren. Pas de selectie aan met Shift en de pijltoetsen.
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+Tekening
+
+Draw Line
+Lijn
+
+Draw can open drawings up to 1 MiB.
+Draw kan tekeningen tot 1 MiB openen.
+
+Draw can’t open this version of the document or read all its shapes.
+Draw ondersteunt deze documentversie niet of kan niet alle vormen lezen.
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw kan niet naar dit bestand schrijven. Kies een andere naam via ‘Opslaan als’.
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw kon het bestand hier niet veilig opslaan. Kies een andere map.
+
+Drawing tools
+Tekengereedschappen
+
+Duplicate Layer
+Laag dupliceren
+
+Edit Cell
+Cel bewerken
+
+Edit Label…
+Bijschrift bewerken…
+
+Edit Row…
+Rij bewerken…
+
+Edit a row in “{}”
+Rij in ‘{}’ bewerken
+
+Ellipse
+Ellips
+
+Enter a cell such as B4 or a range such as A1:C8.
+Voer een cel in zoals B4 of een bereik zoals A1:C8.
+
+Enter a decimal number.
+Voer een decimaal getal in.
+
+Enter a finite number.
+Voer een eindig getal in.
+
+Enter a label
+Voer een bijschrift in
+
+Enter a table name of up to 256 bytes.
+Voer een tabelnaam van maximaal 256 bytes in.
+
+Enter a whole number.
+Voer een geheel getal in.
+
+Enter one short SELECT statement.
+Voer één korte SELECT-instructie in.
+
+Enter two hexadecimal digits per byte.
+Voer voor elke byte twee hexadecimale cijfers in.
+
+Exchange the left and right sides.
+Wissel de linker- en rechterkant om.
+
+Export PNG
+Exporteren als PNG
+
+Export PNG…
+Exporteren als PNG…
+
+Export SVG
+SVG exporteren
+
+Export SVG…
+SVG exporteren…
+
+Exporting PNG…
+Exporteren als PNG…
+
+Exporting SVG…
+SVG wordt geëxporteerd…
+
+Face in collection
+Stijl in de verzameling
+
+Family
+Familie
+
+Files match · {}
+Bestanden gelijk · {}
+
+Fill
+Vulling
+
+Fill Down
+Omlaag vullen
+
+Fill Right
+Naar rechts vullen
+
+Filled
+Gevuld
+
+Filling…
+Vullen…
+
+Find a font
+Lettertype zoeken
+
+Find changed and missing files, including those in subfolders.
+Zoek ook in submappen naar gewijzigde en ontbrekende bestanden.
+
+Find character
+Teken zoeken
+
+Finding fonts…
+Lettertypen zoeken…
+
+First difference at byte {} (0x{})
+Eerste verschil bij byte {} (0x{})
+
+Fit
+Passend
+
+Fit to Window
+Aan venster aanpassen
+
+Fixed Width
+Vaste breedte
+
+Fixed width
+Vaste breedte
+
+Folders match
+Mappen gelijk
+
+Follow changes line by line, or see where the bytes first differ.
+Bekijk elke gewijzigde regel of zoek de eerste afwijkende byte.
+
+Font Book
+Lettertypecatalogus
+
+Font Book can remove and restore fonts in its own folders.
+De Lettertypecatalogus kan lettertypen in de eigen mappen verwijderen en herstellen.
+
+Font Book couldn’t change this font.
+De Lettertypecatalogus kon dit lettertype niet wijzigen.
+
+Font Book couldn’t locate your account’s data folder.
+De Lettertypecatalogus kon de gegevensmap van je account niet vinden.
+
+Font Book couldn’t open a file panel.
+De Lettertypecatalogus kon de bestandskiezer niet openen.
+
+Font Book couldn’t open the confirmation window.
+De Lettertypecatalogus kon het bevestigingsvenster niet openen.
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+De Lettertypecatalogus kopieert dit bestand naar de lettertypemap van je account. Het origineel blijft staan.
+
+Font Book will move this file back into your account’s fonts folder.
+De Lettertypecatalogus zet dit bestand terug in de lettertypemap van je account.
+
+Font Info
+Lettertype-info
+
+Font weight
+Letterdikte
+
+Fonts
+Lettertypen
+
+Formula bar
+Formulebalk
+
+Full name
+Volledige naam
+
+Generated
+Berekend
+
+Glyphs
+Gliefen
+
+Go to Cell…
+Ga naar cel…
+
+Go to cell
+Ga naar cel
+
+Hexadecimal bytes
+Hexadecimale bytes
+
+Hidden
+Verborgen
+
+Hold Shift for a horizontal or vertical line.
+Houd Shift ingedrukt voor een horizontale of verticale lijn.
+
+Images
+Afbeeldingen
+
+Insert Row
+Rij invoegen
+
+Insert a SUM formula for the selected range.
+Voeg een SUM-formule toe voor het geselecteerde bereik.
+
+Install Font
+Lettertype installeren
+
+Install Font…
+Lettertype installeren…
+
+Install “{} {}” for your account?
+‘{} {}’ installeren voor je account?
+
+Integer
+Geheel getal
+
+Keep only the selected audio
+Alleen de geselecteerde audio behouden
+
+Label
+Bijschrift
+
+Label:
+Bijschrift:
+
+Large values are read-only.
+Grote waarden zijn alleen-lezen.
+
+Layer
+Laag
+
+Layer name
+Laagnaam
+
+Layer name:
+Laagnaam:
+
+Layer {}
+Laag {}
+
+Layers
+Lagen
+
+Leave blank for the column default
+Laat dit leeg voor de standaardwaarde van de kolom
+
+Left image
+Linkerafbeelding
+
+Left only
+Alleen links
+
+Left size
+Grootte links
+
+Left…
+Links…
+
+Line Width
+Lijndikte
+
+Loading font…
+Lettertype laden…
+
+Manufacturer
+Fabrikant
+
+Maximum
+Maximum
+
+Minimum
+Minimum
+
+Missing row ID.
+De rij-ID ontbreekt.
+
+Mono
+Monogeluid
+
+My Fonts
+Mijn lettertypen
+
+New Canvas
+Nieuw canvas
+
+New Database
+Nieuwe database
+
+New Database…
+Nieuwe database…
+
+New Recording
+Nieuwe opname
+
+New Table…
+Nieuwe tabel…
+
+New drawing
+Nieuwe tekening
+
+New table
+Nieuwe tabel
+
+Next Change
+Volgende wijziging
+
+No differences.
+Geen verschillen.
+
+No matching fonts
+Geen overeenkomende lettertypen
+
+No removed fonts
+Geen verwijderde lettertypen
+
+No tables yet
+Nog geen tabellen
+
+No values have changed.
+Er zijn geen waarden gewijzigd.
+
+Open Database
+Database openen
+
+Open Database…
+Database openen…
+
+Open Drawing
+Tekening openen
+
+Open Font
+Lettertype openen
+
+Open WAV File
+WAV-bestand openen
+
+Open a SQLite database to browse its tables and edit rows.
+Open een SQLite-database om tabellen te bekijken en rijen te bewerken.
+
+Open a SQLite database to inspect its schema.
+Open een SQLite-database om het schema te bekijken.
+
+Open a SQLite database to inspect its tables, views and indexes.
+Open een SQLite-database om de tabellen, weergaven en indexen te bekijken.
+
+Open a SQLite database to run a read-only query.
+Open een SQLite-database om een alleen-lezenquery uit te voeren.
+
+Open a drawing from the File menu.
+Open een tekening via het menu Bestand.
+
+Opened file
+Geopend bestand
+
+Opening database…
+Database openen…
+
+Opening drawing…
+Tekening wordt geopend…
+
+Opening file panel…
+Bestandskiezer openen…
+
+Opening microphone…
+Microfoon openen…
+
+Opening the file panel…
+Bestandsvenster openen…
+
+Opening “{}”…
+‘{}’ openen…
+
+Outline
+Omtrek
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint kan afbeeldingen openen van maximaal 4.096 pixels per zijde, met in totaal maximaal 36 MiB aan pixelgegevens voor alle lagen.
+
+Paint couldn’t find the file.
+Paint kon het bestand niet vinden.
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint kon het vervangen van het bestand niet voltooien. Controleer ‘{}’ in dezelfde map.
+
+Paint couldn’t restore this painting.
+Paint kon deze afbeelding niet herstellen.
+
+Paint couldn’t save the file here. Choose another folder.
+Paint kon het bestand hier niet opslaan. Kies een andere map.
+
+Painting
+Afbeelding
+
+Pasting…
+Plakken…
+
+Path
+Pad
+
+Pixels match
+Pixels gelijk
+
+Play the selection or start at the cursor
+De selectie afspelen of bij de cursor beginnen
+
+Playback stopped because the output is unavailable.
+Het afspelen is gestopt omdat de geluidsuitgang niet beschikbaar is.
+
+PostScript name
+PostScript-naam
+
+Press Enter to apply the label or Escape to cancel.
+Druk op Enter om het bijschrift toe te passen of op Esc om te annuleren.
+
+Previous Change
+Vorige wijziging
+
+Primary key {}
+Primaire sleutel {}
+
+Proportional
+Proportioneel
+
+Query
+Query
+
+Query results
+Queryresultaten
+
+Read-only query
+Alleen-lezenquery
+
+Reading audio…
+Audio lezen…
+
+Reading database…
+Database lezen…
+
+Reading folder…
+Map lezen…
+
+Reading “{}”…
+‘{}’ lezen…
+
+Ready to record
+Klaar voor opname
+
+Real
+Kommagetal
+
+Recalculate
+Opnieuw berekenen
+
+Recording stopped at 256 MiB. Save this take before starting another.
+De opname is gestopt bij 256 MiB. Sla deze opname op voordat je een nieuwe begint.
+
+Recording stopped because the audio could not be written fast enough.
+De opname is gestopt omdat de audio niet snel genoeg kon worden weggeschreven.
+
+Recording.wav
+Opname.wav
+
+Rectangle
+Rechthoek
+
+Refresh the database to see the latest rows.
+Vernieuw de database om de nieuwste rijen te zien.
+
+Refresh the row before editing.
+Vernieuw de rij voordat je die bewerkt.
+
+Remove Font
+Lettertype verwijderen
+
+Remove Font…
+Lettertype verwijderen…
+
+Remove Layer
+Laag verwijderen
+
+Remove “{} {}” from your account?
+‘{} {}’ uit je account verwijderen?
+
+Removed
+Verwijderd
+
+Removed fonts appear here.
+Verwijderde lettertypen verschijnen hier.
+
+Rename Layer…
+Laag hernoemen…
+
+Required
+Vereist
+
+Restore Font
+Lettertype herstellen
+
+Restore Font…
+Lettertype herstellen…
+
+Restore “{} {}” to your account?
+‘{} {}’ voor je account herstellen?
+
+Restoring recording…
+Opname herstellen…
+
+Return to the folder comparison.
+Terug naar de mapvergelijking.
+
+Right image
+Rechterafbeelding
+
+Right only
+Alleen rechts
+
+Right size
+Grootte rechts
+
+Right…
+Rechts…
+
+Row {}
+Rij {}
+
+Rows {} to {}
+Rijen {} tot en met {}
+
+Run Query
+Query uitvoeren
+
+Run a read-only SELECT or WITH statement.
+Voer een SELECT- of WITH-instructie uit die alleen gegevens leest.
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Voer één SELECT- of WITH-instructie uit. De resultaten verschijnen hier met 64 rijen per pagina.
+
+Running query…
+Query uitvoeren…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL-definities
+
+SQL query
+SQL-query
+
+SQL view
+SQL-weergave
+
+SQLite computes this value.
+SQLite berekent deze waarde.
+
+SQLite could not identify this row.
+SQLite kon deze rij niet identificeren.
+
+SQLite could not read the columns.
+SQLite kon de kolommen niet lezen.
+
+Sample text
+Voorbeeldtekst
+
+Save Drawing
+Tekening opslaan
+
+Save Recording As
+Opname opslaan als
+
+Save Row
+Rij opslaan
+
+Save the CSV file as UTF-8 text before opening it.
+Sla het CSV-bestand op als UTF-8-tekst voordat je het opent.
+
+Saving changes…
+Wijzigingen opslaan…
+
+Saving drawing…
+Tekening wordt opgeslagen…
+
+Schema
+Schema
+
+See both images at the same scale and mark pixels that differ.
+Bekijk beide afbeeldingen op dezelfde schaal en markeer afwijkende pixels.
+
+Select a range with an empty cell below it for the result.
+Selecteer een bereik met daaronder een lege cel voor het resultaat.
+
+Select fewer cells to copy.
+Selecteer minder cellen om te kopiëren.
+
+Separate columns with commas. The table gets an integer id automatically.
+Scheid kolommen met komma’s. De tabel krijgt automatisch een kolom ‘id’ voor gehele getallen.
+
+Separate the columns with commas. Use one word for each column name.
+Scheid kolommen met komma’s. Gebruik één woord per kolomnaam.
+
+Sheet
+Werkblad
+
+Show Difference
+Verschil tonen
+
+Show Formulas
+Formules tonen
+
+Show Waveform
+Golfvorm tonen
+
+Side by Side
+Naast elkaar
+
+Skipped link
+Link overgeslagen
+
+Slate
+Leigrijs
+
+Sound Recorder
+Geluidsrecorder
+
+Special file
+Speciaal bestand
+
+Specimen
+Letterproef
+
+Sphinx of black quartz, judge my vow.
+Pa’s wijze lynx bezag vroom het fikse aquaduct.
+
+Start recording from the default microphone
+Opnemen met de standaardmicrofoon
+
+Start the query with SELECT or WITH.
+Begin de query met SELECT of WITH.
+
+Stereo
+Stereogeluid
+
+Styles
+Stijlen
+
+Sum
+Som
+
+Swap Sides
+Kanten wisselen
+
+Table name
+Tabelnaam
+
+Table name:
+Tabelnaam:
+
+Table or view
+Tabel of weergave
+
+Tables
+Tables
+
+Tables and views
+Tabellen en weergaven
+
+Tables can’t safely save here. Choose a different folder.
+Tables kan hier niet veilig opslaan. Kies een andere map.
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables slaat formules op in het CSV-bestand. Andere programma’s kunnen die formules berekenen.
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables ondersteunt 65.536 rijen en 1.024 kolommen.
+
+Tables with triggers are read-only.
+Tabellen met triggers zijn alleen-lezen.
+
+That name is already in use. Choose a new file name.
+Deze naam is al in gebruik. Kies een andere bestandsnaam.
+
+The WAV file contains no audio.
+Het WAV-bestand bevat geen audio.
+
+The cell is outside the sheet.
+De cel valt buiten het werkblad.
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+De selectie kon niet naar het klembord worden gekopieerd. De inhoud van de cellen is behouden.
+
+The destination already has a file with that name. Font Book left both files in place.
+Er staat al een bestand met die naam in de doelmap. De Lettertypecatalogus heeft beide bestanden laten staan.
+
+The destination changed. Choose the file again.
+De bestemming is gewijzigd. Kies het bestand opnieuw.
+
+The destination no longer exists.
+De bestemming bestaat niet meer.
+
+The drawing contains a shape that can’t be saved.
+De tekening bevat een vorm die niet kan worden opgeslagen.
+
+The file changed during comparison.
+Het bestand is tijdens het vergelijken gewijzigd.
+
+The file changed during the save. Check “{}” before saving again.
+Het bestand is tijdens het opslaan gewijzigd. Controleer ‘{}’ voordat je opnieuw opslaat.
+
+The file changed during the save. Check “{}” before trying again.
+Het bestand is tijdens het opslaan gewijzigd. Controleer ‘{}’ en probeer het opnieuw.
+
+The file changed on disk. Choose another name to keep both versions.
+Het bestand op de schijf is gewijzigd. Kies een andere naam om beide versies te behouden.
+
+The file changed on disk. Use Save As to choose where to save your changes.
+Het bestand op de schijf is gewijzigd. Kies met ‘Opslaan als’ waar je de wijzigingen wilt opslaan.
+
+The file changed while Draw was reading it. Open it again.
+Het bestand is gewijzigd terwijl Draw het las. Open het opnieuw.
+
+The file changed while Paint was reading it. Open it again.
+Het bestand is gewijzigd terwijl Paint het las. Open het opnieuw.
+
+The file changed while Tables was reading it. Open it again.
+Het bestand is gewijzigd terwijl Tables het las. Open het opnieuw.
+
+The file no longer exists.
+Het bestand bestaat niet meer.
+
+The font file changed. Refresh the list and try again.
+Het lettertypebestand is gewijzigd. Vernieuw de lijst en probeer het opnieuw.
+
+The item disappeared during comparison.
+Het onderdeel is tijdens het vergelijken verdwenen.
+
+The microphone is off on a test desktop.
+Op een testbureaublad is de microfoon uitgeschakeld.
+
+The microphone stopped sending audio.
+De microfoon geeft geen geluid meer door.
+
+The new table already includes an id column.
+De nieuwe tabel heeft al een kolom ‘id’.
+
+The query returned no rows.
+De query heeft geen rijen opgeleverd.
+
+The recording could not be restored.
+De opname kon niet worden hersteld.
+
+The recording ended before all the samples could be saved.
+De opname eindigde voordat alle samples waren opgeslagen.
+
+The recording is too large to restore.
+De opname is te groot om te herstellen.
+
+The row has changed. Refresh the table before editing it again.
+De rij is gewijzigd. Vernieuw de tabel voordat je deze rij opnieuw bewerkt.
+
+The schema has changed. Refresh the database before editing.
+Het schema is gewijzigd. Vernieuw de database voordat je verdergaat met bewerken.
+
+The table has changed since the window closed. Databases left it untouched.
+De tabel is gewijzigd nadat het venster werd gesloten. De app heeft de tabel ongemoeid gelaten.
+
+The table no longer exists.
+De tabel bestaat niet meer.
+
+The two images need more than 16 megapixels when aligned.
+Na uitlijning zijn de twee afbeeldingen samen groter dan 16 megapixels.
+
+These folders are too large. Compare a pair of subfolders instead.
+Deze mappen zijn te groot. Vergelijk twee submappen.
+
+This WAV file contains invalid samples.
+Dit WAV-bestand bevat ongeldige samples.
+
+This affects all {} faces in the collection.
+Dit geldt voor alle {} stijlen in de verzameling.
+
+This change would affect other rows. SQLite rolled it back.
+Deze wijziging zou ook andere rijen aanpassen. SQLite heeft de wijziging teruggedraaid.
+
+This database has too many tables or an unusually long table name.
+Deze database heeft te veel tabellen of een ongewoon lange tabelnaam.
+
+This database is read-only.
+Deze database is alleen-lezen.
+
+This drawing exceeds the 1 MiB limit.
+Deze tekening is groter dan 1 MiB.
+
+This face has no matching character.
+Deze stijl bevat het gezochte teken niet.
+
+This file changed while it was opening. Choose it again.
+Het bestand is tijdens het openen gewijzigd. Kies het opnieuw.
+
+This file doesn’t contain a readable TrueType or OpenType font.
+Dit bestand bevat geen leesbaar TrueType- of OpenType-lettertype.
+
+This file is incomplete or uses a format Paint can’t read.
+Dit bestand is onvolledig of heeft een indeling die Paint niet kan lezen.
+
+This file is read-only. Use Save As to choose another file.
+Dit bestand is alleen-lezen. Kies met ‘Opslaan als’ een ander bestand.
+
+This file is read-only. Use Save As to save a copy.
+Dit bestand is alleen-lezen. Gebruik ‘Opslaan als’ om een kopie op te slaan.
+
+This file no longer exists.
+Dit bestand bestaat niet meer.
+
+This page has 768 objects. Delete one to add another.
+Deze pagina bevat 768 objecten. Verwijder er een om een ander toe te voegen.
+
+This table has more than 256 columns.
+Deze tabel heeft meer dan 256 kolommen.
+
+This table has no rows.
+Deze tabel bevat geen rijen.
+
+This table has too many definitions to show.
+Deze tabel heeft te veel definities om ze allemaal te tonen.
+
+This table hides its row ID.
+Deze tabel verbergt de rij-ID.
+
+Try another name or collection.
+Probeer een andere naam of verzameling.
+
+Type changed
+Ander type
+
+Type to replace NULL
+Typ om NULL te vervangen
+
+Units per em
+Eenheden per em
+
+Untitled.csv
+Naamloos.csv
+
+Updating fonts…
+Lettertypen bijwerken…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Gebruik INTEGER, REAL, TEXT, BLOB of NUMERIC.
+
+Use at most 255 columns in addition to id.
+Gebruik naast ‘id’ maximaal 255 kolommen.
+
+Use at most 4 KiB per value and 8 KiB per row.
+Gebruik maximaal 4 KiB per waarde en 8 KiB per rij.
+
+Use one read-only query without parameters.
+Gebruik één query zonder parameters die alleen gegevens leest.
+
+Use the .wav extension for a WAV file.
+Gebruik de extensie .wav voor een WAV-bestand.
+
+Use the default microphone or open a WAV file.
+Gebruik de standaardmicrofoon of open een WAV-bestand.
+
+Value or formula
+Waarde of formule
+
+Value type
+Gegevenstype
+
+Views are read-only.
+Weergaven zijn alleen-lezen.
+
+Waiting for audio…
+Wachten op audio…
+
+Waveform
+Golfvorm
+
+White marks changed pixels.
+Afwijkende pixels zijn wit.
+
+name TEXT, price REAL
+naam TEXT, prijs REAL
+
+{} differ · {} skipped
+{} afwijkend · {} overgeslagen
+
+{} faces found
+{} stijlen gevonden
+
+{} families
+{} lettertypefamilies
+
+{} glyphs
+{} gliefen
+
+{} of {} differ
+{} van {} afwijkend
+
+{} pixels differ
+{} afwijkende pixels
+
+{} selected. Trim keeps the selection.
+{} geselecteerd. Met ‘Bijsnijden’ behoud je alleen de selectie.
+
+{} skipped
+{} overgeslagen
+
+{} · Modified
+{} · Gewijzigd
+
+{} · Sum {} · Count {}
+{} · Som {} · Aantal {}
+
+{} · Unsaved
+{} · Niet opgeslagen
+
+{}… · {} bytes
+{}… · {} bytes
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+‘{}’ is te groot. Kies een afbeelding van minder dan 64 MiB en 16 megapixels.
+
+Paint Background
+Achtergrond
+
+Couldn’t open these items
+Kan deze onderdelen niet openen
+
+Choose up to 32 items with absolute paths.
+Kies maximaal 32 onderdelen met absolute paden.
+
+Closing…
+Sluiten…
+
+This file isn’t a readable SQLite database.
+Dit bestand is niet als SQLite-database te lezen.
+
+A pivot table groups by this column.
+Een draaitabel groepeert op deze kolom.
+
+A pivot table uses all the data you would delete.
+Een draaitabel gebruikt alle gegevens die u wilt verwijderen.
+
+A pivot table uses this measure.
+Een draaitabel gebruikt deze waardekolom.
+
+A workbook can contain up to 128 sheets.
+Een werkmap kan maximaal 128 bladen bevatten.
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+Voor AAC-export is libfdk-aac nodig. Je kunt wel een WAV-bestand exporteren.
+
+Above and Left of Selection
+Boven en links van selectie
+
+Across
+Kolomveld
+
+Activate
+Activeren
+
+Activate for This Session…
+Voor deze sessie activeren…
+
+Activate “{} {}” for this session?
+‘{} {}’ voor deze sessie activeren?
+
+Active Sheet
+Actief blad
+
+Active Sheet as CSV…
+Actief blad als CSV…
+
+Active for this session
+Actief voor deze sessie
+
+Add Audio Track
+Audiospoor toevoegen
+
+Add Audio Track…
+Audiospoor toevoegen…
+
+Add Chart
+Grafiek toevoegen
+
+Add Column
+Kolom toevoegen
+
+Add Foreign Key
+Refererende sleutel toevoegen
+
+Add Marker
+Markering toevoegen
+
+Add Mask
+Masker toevoegen
+
+Add Page
+Pagina toevoegen
+
+Add Row
+Rij toevoegen
+
+Add Shape
+Vorm toevoegen
+
+Add Sheet
+Blad toevoegen
+
+Add Tag
+Tag toevoegen
+
+Add Template
+Sjabloon toevoegen
+
+Add Track
+Spoor toevoegen
+
+Add a page
+Pagina toevoegen
+
+Add marker
+Markering toevoegen
+
+Add to Collection
+Aan verzameling toevoegen
+
+Add to Favorites
+Aan favorieten toevoegen
+
+Add track
+Spoor toevoegen
+
+Adding audio…
+Audio toevoegen…
+
+Adjust Axis
+As aanpassen
+
+Adjustment
+Aanpassing
+
+Adjustments
+Aanpassingen
+
+Airbrush
+Verfspuit
+
+Align
+Uitlijnen
+
+Alignment
+Uitlijning
+
+All Files
+Alle bestanden
+
+All classes
+Alle klassen
+
+All collections
+Alle verzamelingen
+
+All columns
+Alle kolommen
+
+All languages
+Alle talen
+
+All tags
+Alle tags
+
+All unsaved edits and conflict choices in this comparison will be lost.
+Alle onbewaarde wijzigingen en conflictoplossingen in deze vergelijking gaan verloren.
+
+All weights
+Alle diktes
+
+Allow One Edit?
+Eén wijziging toestaan?
+
+Allow One Read?
+Eenmalig lezen toestaan?
+
+Alternates
+Alternatieven
+
+Amount
+Sterkte
+
+An agent wants to read this document. The reply can include its contents.
+Een agent wil dit document lezen. Het antwoord kan de inhoud van het document bevatten.
+
+An agent wants to run “{}” on this document. No file will be saved.
+Een agent wil ‘{}’ op dit document uitvoeren. Er wordt geen bestand opgeslagen.
+
+Another window is updating the font collections.
+Een ander venster werkt de lettertypeverzamelingen bij.
+
+Apply Changes
+Wijzigingen toepassen
+
+Apply EQ
+Equalizer toepassen
+
+Apply Filters
+Filters toepassen
+
+Apply Gain
+Versterking toepassen
+
+Apply Mask
+Masker toepassen
+
+Apply Patch
+Patch toepassen
+
+Apply Patch…
+Patch toepassen…
+
+Apply Pattern
+Patroon toepassen
+
+Apply Routing
+Kanalen toewijzen
+
+Apply gain
+Versterking toepassen
+
+Apply these changes?
+Deze wijzigingen toepassen?
+
+Approval Flow
+Goedkeuringsproces
+
+Approved?
+Goedgekeurd?
+
+Arabic
+Arabisch
+
+Arrange
+Schikken
+
+Artboard
+Tekengebied
+
+Ascending
+Oplopend
+
+Assets
+Bronnen
+
+Audio Project
+Audioproject
+
+Back Up Database
+Database back-uppen
+
+Back Up Database…
+Database back-uppen…
+
+Bar
+Staaf
+
+Base
+Basis
+
+Bass
+Lage tonen
+
+Begin Transaction
+Transactie starten
+
+Bilinear
+Bilineair
+
+Black point
+Zwartpunt
+
+Blend Mode
+Mengmodus
+
+Blink
+Wisselen
+
+Block size
+Blokgrootte
+
+Blur
+Vervagen
+
+Borders
+Randen
+
+Both
+Beide
+
+Both copies were kept. Check “{}”. {}
+Beide kopieën zijn bewaard. Controleer ‘{}’. {}
+
+Brush
+Penseel
+
+Bytes {} to {}
+Bytes {} tot {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+CSV bewaart alleen de invoer van het actieve blad. Opmaak, grafieken, regels en andere bladen vervallen.
+
+Canvas Size
+Canvasgrootte
+
+Canvas Size…
+Canvasgrootte…
+
+Cell
+Cel
+
+Cell color
+Celkleur
+
+Cell size
+Celgrootte
+
+Cell value
+Celwaarde
+
+Change Chart
+Grafiek wijzigen
+
+Change Handles
+Handgrepen wijzigen
+
+Change Layer
+Laag wijzigen
+
+Change Object
+Object wijzigen
+
+Change Size
+Grootte wijzigen
+
+Change Weight
+Dikte wijzigen
+
+Change title
+Titel wijzigen
+
+Changed regions
+Gewijzigde gebieden
+
+Channel routing
+Kanaaltoewijzing
+
+Channels
+Kanalen
+
+Chart
+Grafiek
+
+Chart Type
+Grafiektype
+
+Chart {}
+Grafiek {}
+
+Charts
+Grafieken
+
+Charts…
+Grafieken…
+
+Check Integrity
+Integriteit controleren
+
+Check the font, size and number format.
+Controleer het lettertype, de grootte en de getalnotatie.
+
+Check the list entries, limits or condition.
+Controleer de lijstitems, grenzen of voorwaarde.
+
+Check the number or enter a color as #RRGGBB.
+Controleer het getal of voer een kleur in als #RRGGBB.
+
+Check these tables: {}
+Controleer deze tabellen: {}
+
+Checkbox
+Selectievakje
+
+Checking database…
+Database controleren…
+
+Checking patch context…
+Patchcontext controleren…
+
+Checking the destination…
+Doel controleren…
+
+Chinese
+Chinees
+
+Choose Common Ancestor
+Gemeenschappelijke basis kiezen
+
+Choose Common Ancestor…
+Gemeenschappelijke basis kiezen…
+
+Choose Folder…
+Map kiezen…
+
+Choose Git File…
+Git-bestand kiezen…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+Kies PNG, JPEG, WebP, TIFF, BMP of GIF om de afbeelding te exporteren.
+
+Choose Recordings Folder
+Opnamemap kiezen
+
+Choose UTF-8 text up to 8 MiB.
+Kies UTF-8-tekst van maximaal 8 MiB.
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+Kies WAV, FLAC, MP3, AAC, M4A of Ogg.
+
+Choose a File in a Git Working Tree
+Bestand in Git-werkmap kiezen
+
+Choose a GIMP palette with up to 64 colors.
+Kies een GIMP-palet met maximaal 64 kleuren.
+
+Choose a PDF file.
+Kies een pdf-bestand.
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+Kies een Tables-werkmap om alle bladen, opmaak en grafieken te behouden.
+
+Choose a UTF-8 patch.
+Kies een UTF-8-patch.
+
+Choose a UTF-8 text file.
+Kies een UTF-8-tekstbestand.
+
+Choose a Value
+Waarde kiezen
+
+Choose a Whisper Model
+Whisper-model kiezen
+
+Choose a chart.
+Kies een grafiek.
+
+Choose a column inside the selected range.
+Kies een kolom binnen het geselecteerde bereik.
+
+Choose a column width from 16 to 2,048 points.
+Kies een kolombreedte van 16 tot 2.048 punten.
+
+Choose a common ancestor first.
+Kies eerst een gemeenschappelijke basis.
+
+Choose a completion
+Aanvulling kiezen
+
+Choose a delimiter that gives at most 1,024 columns.
+Kies een scheidingsteken dat hoogstens 1.024 kolommen oplevert.
+
+Choose a destination other than the opposite file.
+Kies een ander doel dan het bestand aan de overkant.
+
+Choose a destination within the sheet.
+Kies een bestemming binnen het blad.
+
+Choose a different file for the image. This file holds your painting’s layers.
+Kies een ander bestand voor de afbeelding. Dit bestand bevat de lagen van je schilderij.
+
+Choose a different file to keep the original workbook.
+Kies een ander bestand om de oorspronkelijke werkmap te behouden.
+
+Choose a different name to keep your editable drawing.
+Kies een andere naam om de bewerkbare tekening te behouden.
+
+Choose a file in a Git working tree.
+Kies een bestand in een Git-werkmap.
+
+Choose a file in this working tree.
+Kies een bestand in deze werkmap.
+
+Choose a file up to 24 MiB.
+Kies een bestand van maximaal 24 MiB.
+
+Choose a font size from 5 to 96.
+Kies een lettergrootte van 5 tot 96.
+
+Choose a highlight color.
+Kies een markeringskleur.
+
+Choose a larger sheet or a smaller type size.
+Kies groter papier of verklein de letters.
+
+Choose a local Whisper model
+Lokaal Whisper-model kiezen
+
+Choose a local Whisper model in GGML format.
+Kies een lokaal Whisper-model in GGML-indeling.
+
+Choose a margin from 0 to 144 points.
+Kies een marge van 0 tot 144 punten.
+
+Choose a mono or stereo recording.
+Kies een mono- of stereo-opname.
+
+Choose a name ending in “.gpl”.
+Kies een naam die eindigt op ‘.gpl’.
+
+Choose a named range.
+Kies een benoemd bereik.
+
+Choose a page range within this sheet.
+Kies een paginabereik binnen dit blad.
+
+Choose a pivot table to refresh.
+Kies een draaitabel om te vernieuwen.
+
+Choose a recordings folder
+Kies een map met opnamen
+
+Choose a row height from 12 to 1,024 points.
+Kies een rijhoogte van 12 tot 1.024 punten.
+
+Choose a shape to add it to this page.
+Kies een vorm voor deze pagina.
+
+Choose a smaller print area or fewer repeating headers.
+Kies een kleiner afdrukbereik of minder herhaalde koppen.
+
+Choose a smaller range or a valid cell format.
+Kies een kleiner bereik of een geldige celopmaak.
+
+Choose a source with a header, data rows and the selected columns.
+Kies een bron met een koprij, gegevensrijen en de gekozen kolommen.
+
+Choose a supported specimen edit.
+Kies een ondersteunde bewerking voor het lettervoorbeeld.
+
+Choose a unified patch for one file.
+Kies een uniforme patch voor één bestand.
+
+Choose a unique sheet name of up to 63 characters.
+Kies een unieke bladnaam van maximaal 63 tekens.
+
+Choose a valid operation and text range.
+Kies een geldige bewerking en een geldig tekstbereik.
+
+Choose a valid saved comparison.
+Kies een geldige bewaarde vergelijking.
+
+Choose a visible pixel layer or mask.
+Kies een zichtbare pixellaag of een masker.
+
+Choose a visible, unlocked layer to draw.
+Kies een zichtbare, ontgrendelde laag om op te tekenen.
+
+Choose an audio file smaller than 256 MiB.
+Kies een audiobestand kleiner dan 256 MiB.
+
+Choose an audio file to add as a track.
+Kies een audiobestand voor het nieuwe spoor.
+
+Choose at least one column to import.
+Kies minstens één kolom om te importeren.
+
+Choose at least two rows and a column to sort by.
+Kies minstens twee rijen en een sorteerkolom.
+
+Choose fewer files. Together they exceed 128 MiB.
+Kies minder bestanden. Samen zijn ze groter dan 128 MiB.
+
+Choose fewer groups or column labels for this pivot table.
+Kies minder groepen of kolomlabels voor deze draaitabel.
+
+Choose one or two files, two folders or a pair and their common ancestor.
+Kies een of twee bestanden, twee mappen of twee bestanden met hun gemeenschappelijke basis.
+
+Choose two separate folders.
+Kies twee afzonderlijke mappen.
+
+Choose up to 128 repeating rows.
+Kies maximaal 128 te herhalen rijen.
+
+Choose up to 32 repeating columns.
+Kies maximaal 32 te herhalen kolommen.
+
+Choose up to {} font files at a time.
+Kies maximaal {} lettertypebestanden tegelijk.
+
+Class
+Klasse
+
+Clear Clipping
+Oversturing wissen
+
+Clear Formatting
+Opmaak wissen
+
+Clear Guides
+Hulplijnen wissen
+
+Clear Recent Files
+Lijst met recente bestanden wissen
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+Klik voor een hoek of sleep voor een kromme. Klik op het beginpunt om te sluiten. Enter laat het pad open.
+
+Clip
+Overstuurd
+
+Clone stamp
+Kloonstempel
+
+Close Query Tab
+Querytabblad sluiten
+
+Close a query tab before opening another.
+Sluit een querytabblad voordat u er nog een opent.
+
+Close or Open Path
+Pad sluiten of openen
+
+Cloud
+Cloud
+
+Collection or tag
+Verzameling of tag
+
+Collections
+Verzamelingen
+
+Color wheel
+Kleurencirkel
+
+Colors per channel
+Kleuren per kanaal
+
+Column Type
+Kolomtype
+
+Column type
+Kolomtype
+
+Combine Paths
+Paden combineren
+
+Combining paths…
+Paden combineren…
+
+Comma
+Komma
+
+Commit all {} operations? You can’t undo them after they’re saved.
+Alle {} bewerkingen vastleggen? Na het opslaan kunt u ze niet meer ongedaan maken.
+
+Commit saves all operations together.
+Bij het vastleggen worden alle bewerkingen samen opgeslagen.
+
+Commit this transaction before adding more changes.
+Leg de transactie vast voordat u meer wijzigingen toevoegt.
+
+Committing changes…
+Wijzigingen vastleggen…
+
+Commit…
+Vastleggen…
+
+Common ancestor
+Gemeenschappelijke basis
+
+Compact Database
+Database comprimeren
+
+Compact Database…
+Database comprimeren…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+Database comprimeren? SQLite bouwt het bestand opnieuw op en kan rij-ID’s wijzigen.
+
+Compare Git Revisions…
+Git-versies vergelijken…
+
+Compare Schemas
+Schema’s vergelijken
+
+Compare Schemas…
+Schema’s vergelijken…
+
+Comparing Git revisions…
+Git-versies vergelijken…
+
+Comparison tools
+Vergelijkingsgereedschap
+
+Complete Word
+Woord aanvullen
+
+Compressor
+Compressor
+
+Condition
+Voorwaarde
+
+Conditional Color
+Voorwaardelijke kleur
+
+Conflict {} of {} · {} unresolved
+Conflict {} van {} · {} onopgelost
+
+Connect to Server
+Verbinden met server
+
+Connect to Server…
+Verbinden met server…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+Verbindingen zijn alleen-lezen en vereisen een vertrouwd TLS-certificaat. Het wachtwoord blijft in het geheugen tot u de verbinding verbreekt.
+
+Connector
+Verbindingslijn
+
+Contrast
+Contrast
+
+Convert SVG masks, clips and filters to paths before importing.
+Zet SVG-maskers, uitsneden en filters vóór het importeren om naar paden.
+
+Convert to Path
+Omzetten naar pad
+
+Copied specimen
+Lettervoorbeeld gekopieerd
+
+Copy Change to Left
+Wijziging naar links kopiëren
+
+Copy Change to Right
+Wijziging naar rechts kopiëren
+
+Copy Left Image
+Linkerafbeelding kopiëren
+
+Copy Merged
+Samengevoegd kopiëren
+
+Copy Right Image
+Rechterafbeelding kopiëren
+
+Copy Specimen
+Lettervoorbeeld kopiëren
+
+Copy a WAV recording first.
+Kopieer eerst een WAV-opname.
+
+Copy a bitmap image first.
+Kopieer eerst een bitmapafbeelding.
+
+Copy drawing objects, an image or text to paste here.
+Kopieer objecten, een afbeelding of tekst om hier te plakken.
+
+Copy from “{}” to “{}”
+Van ‘{}’ naar ‘{}’ kopiëren
+
+Copy these changes before closing.
+Kopieer deze wijzigingen voordat u sluit.
+
+Copy to Left
+Naar links kopiëren
+
+Copy to Right
+Naar rechts kopiëren
+
+Copying image…
+Afbeelding kopiëren…
+
+Copying objects…
+Objecten kopiëren…
+
+Couldn’t discard the recovery copy.
+De herstelkopie kon niet worden verwijderd.
+
+Couldn’t open this file.
+Dit bestand kon niet worden geopend.
+
+Couldn’t read Git revision “{}”. {}
+Kan Git-versie ‘{}’ niet lezen. {}
+
+Couldn’t read the recovery folder.
+De herstelmap kon niet worden gelezen.
+
+Couldn’t recover this document.
+Dit document kon niet worden hersteld.
+
+Couldn’t restore this working copy.
+Kan deze werkkopie niet herstellen.
+
+Couldn’t save a recovery copy.
+Er kon geen herstelkopie worden opgeslagen.
+
+Couldn’t update recent files.
+De lijst met recente bestanden kon niet worden bijgewerkt.
+
+Create Chart…
+Grafiek maken…
+
+Create Index
+Index maken
+
+Create Pivot Table
+Draaitabel maken
+
+Create file
+Bestand maken
+
+Create folder
+Map maken
+
+Crop to Selection
+Bijsnijden tot selectie
+
+Currency
+Valuta
+
+Curves
+Curven
+
+Custom Size…
+Aangepaste grootte…
+
+Darken
+Donkerder
+
+Dashed
+Gestreept
+
+Database tools
+Databasehulpmiddelen
+
+Database type:
+Databasetype:
+
+Database:
+Database:
+
+Deactivate
+Deactiveren
+
+Deactivate Font…
+Lettertype deactiveren…
+
+Deactivate “{} {}”?
+‘{} {}’ deactiveren?
+
+Default value
+Standaardwaarde
+
+Define
+Definiëren
+
+Define Name
+Naam definiëren
+
+Define Name…
+Naam definiëren…
+
+Delete Columns
+Kolommen verwijderen
+
+Delete Layer
+Laag verwijderen
+
+Delete Node
+Knoop verwijderen
+
+Delete Page
+Pagina verwijderen
+
+Delete Rows
+Rijen verwijderen
+
+Delete Sheet
+Blad verwijderen
+
+Delete rows
+Rijen verwijderen
+
+Delimited Text
+Gescheiden tekst
+
+Delimiter
+Scheidingsteken
+
+Descending
+Aflopend
+
+Desktop · {}
+Bureaublad · {}
+
+Discard Changes…
+Wijzigingen verwerpen…
+
+Discard Copy
+Kopie weggooien
+
+Discard all pending changes and unsaved queries?
+Alle openstaande wijzigingen en niet-opgeslagen query’s verwerpen?
+
+Discard all pending changes?
+Alle openstaande wijzigingen verwerpen?
+
+Discard all unsaved queries?
+Alle niet-opgeslagen query’s verwerpen?
+
+Discard all {} pending operations?
+Alle {} openstaande bewerkingen verwerpen?
+
+Discard changes?
+Wijzigingen verwerpen?
+
+Discard the unsaved query in this tab?
+De niet-opgeslagen query op dit tabblad verwerpen?
+
+Discretionary ligatures
+Optionele ligaturen
+
+Distraction-Free Mode
+Focusmodus
+
+Distribute
+Verdelen
+
+Distribute Horizontally
+Horizontaal verdelen
+
+Distribute Vertically
+Verticaal verdelen
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+Sleep een knoop of handgreep. Dubbelklik op een rand voor een nieuwe knoop of op een knoop om de handgrepen te wijzigen.
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+Sleep een verticale hulplijn. Houd Shift ingedrukt voor een horizontale lijn of Alt om te verwijderen.
+
+Drag around objects or Shift-click to select several.
+Sleep om objecten heen of klik met Shift om er meerdere te selecteren.
+
+Draw Path
+Pad tekenen
+
+Draw Shape
+Vorm tekenen
+
+Draw can open files up to 32 MiB.
+Draw opent bestanden tot 32 MiB.
+
+Draw couldn’t copy the selected objects.
+Draw kon de geselecteerde objecten niet kopiëren.
+
+Drop Column
+Kolom verwijderen
+
+Drop Index
+Index verwijderen
+
+Dropdown List
+Keuzelijst
+
+Dropping a column deletes all its values.
+Als u een kolom verwijdert, gaan alle waarden erin verloren.
+
+Duplicate Sheet
+Blad dupliceren
+
+Duplicates
+Duplicaten
+
+Edit Both Sides
+Beide kanten bewerken
+
+Edit Label
+Label bewerken
+
+Edit Mask
+Masker bewerken
+
+Edit Nodes
+Knopen bewerken
+
+Edit Path
+Pad bewerken
+
+Edit Range
+Bereik bewerken
+
+Edit Row
+Rij bewerken
+
+Edit Schema…
+Schema bewerken…
+
+Edit Specimen
+Lettervoorbeeld bewerken
+
+Edit Text…
+Tekst bewerken…
+
+Edit marker
+Markering bewerken
+
+Edit metadata
+Metadata bewerken
+
+Edit notes
+Notities bewerken
+
+Edit or rasterize the text before painting on this layer.
+Bewerk de tekst of zet deze om in pixels voordat je op deze laag schildert.
+
+Edit “{}”
+‘{}’ bewerken
+
+Effects
+Effecten
+
+Embed the linked images in the SVG before importing.
+Sluit de gekoppelde afbeeldingen voor het importeren in de SVG in.
+
+Encoding
+Tekencodering
+
+English
+Engels
+
+Enter a branch, tag or commit.
+Voer een branch, tag of commit in.
+
+Enter a column letter, such as B.
+Voer een kolomletter in, bijvoorbeeld B.
+
+Enter a page size from 48 to 16384 pt.
+Voer een paginaformaat van 48 tot 16384 pt in.
+
+Enter a server, port, database, username and password.
+Vul de server, poort, database, gebruikersnaam en het wachtwoord in.
+
+Enter a six-digit hexadecimal color, such as #486481.
+Voer een hexadecimale kleur van zes cijfers in, bijvoorbeeld #486481.
+
+Enter a value or condition to filter by.
+Voer een filterwaarde of voorwaarde in.
+
+Enter text to find.
+Voer de zoektekst in.
+
+Enter text, a font and a size from 1 to 512 pixels.
+Voer tekst in en kies een lettertype en een grootte van 1 tot 512 pixels.
+
+Equalizer
+Equalizer
+
+Eraser
+Gum
+
+Example
+Voorbeeld
+
+Example data
+Voorbeeldgegevens
+
+Example notebook
+Voorbeeldlaptop
+
+Example SSD
+Voorbeeld-SSD
+
+Integrated graphics
+Geïntegreerde grafische kaart
+
+Excel Workbook…
+Excel-werkmap…
+
+Exclude files and folders
+Bestanden en mappen uitsluiten
+
+Exclude names
+Namen uitsluiten
+
+Export Audio
+Audio exporteren
+
+Export Audio…
+Audio exporteren…
+
+Export CSV
+CSV exporteren
+
+Export CSV…
+CSV exporteren…
+
+Export Image
+Afbeelding exporteren
+
+Export Image…
+Afbeelding exporteren…
+
+Export JSON
+JSON exporteren
+
+Export JSON…
+JSON exporteren…
+
+Export PDF
+PDF exporteren
+
+Export PDF…
+PDF exporteren…
+
+Export Patch
+Patch exporteren
+
+Export Patch…
+Patch exporteren…
+
+Export filtered rows
+Gefilterde rijen exporteren
+
+Exported {} rows.
+{} rijen geëxporteerd.
+
+Exporting audio…
+Audio exporteren…
+
+Exporting drawing…
+Tekening exporteren…
+
+Fade In
+Infaden
+
+Fade Out
+Uitfaden
+
+Fade in
+Infaden
+
+Fade out
+Uitfaden
+
+Families
+Families
+
+Favorite
+Favoriet
+
+Fill Series
+Reeks vullen
+
+Filter Families
+Families filteren
+
+Filter Rows
+Rijen filteren
+
+Filter by Value
+Filteren op waarde
+
+Filter rows
+Rijen filteren
+
+Filters
+Filters
+
+Find and Replace
+Zoeken en vervangen
+
+Find and Replace…
+Zoeken en vervangen…
+
+Find recordings
+Opnamen zoeken
+
+Finding character…
+Teken zoeken…
+
+Finding inputs…
+Invoer zoeken…
+
+Finding recordings…
+Opnamen zoeken…
+
+Finding…
+Zoeken…
+
+Finish Path
+Pad voltooien
+
+Finish the current operation first.
+Voltooi eerst de huidige bewerking.
+
+Firewall
+Firewall
+
+First Column
+Eerste kolom
+
+Fit Images
+Afbeeldingen passend maken
+
+Fit Project
+Hele project tonen
+
+Fit to width
+Aan breedte aanpassen
+
+Flatten Image
+Afbeelding samenvoegen
+
+Flowchart
+Stroomdiagram
+
+Flower Study
+Bloemstudie
+
+Fold Unchanged Lines
+Ongewijzigde regels invouwen
+
+Follow Key
+Sleutel volgen
+
+Follow Key…
+Sleutel volgen…
+
+Font Book couldn’t copy the specimen.
+Lettertypecatalogus kon het lettervoorbeeld niet kopiëren.
+
+Font Book couldn’t locate a private folder for these fonts.
+Lettertypecatalogus kon geen privémap voor deze lettertypen vinden.
+
+Font Book will delete the temporary copy. The original stays where it is.
+Lettertypecatalogus verwijdert de tijdelijke kopie. Het origineel blijft staan.
+
+Font Inspector
+Lettertype-inspectie
+
+Font Tools
+Lettertypegereedschap
+
+Font family
+Lettertypefamilie
+
+Font size
+Lettergrootte
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+Gebruik voor AAC een standaardbemonsteringsfrequentie van 8 tot 48 kHz.
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Gebruik voor Excel bladnamen van hoogstens 31 tekens zonder blokhaken, schuine strepen, dubbele punten, vraagtekens of sterretjes.
+
+Foreign key
+Refererende sleutel
+
+Format Cells
+Cellen opmaken
+
+Format Cells…
+Cellen opmaken…
+
+Format SQL
+SQL opmaken
+
+Freeze Panes
+Deelvensters blokkeren
+
+From table
+Brontabel
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+Vanaf de veerboot zagen we de hele stad. De zon weerkaatste op de bovenste verdiepingen en de laatste mist trok op boven de baai.
+
+From “{}”
+Van ‘{}’
+
+Gain
+Versterking
+
+Gamma × 100
+Gamma × 100
+
+Git
+Git
+
+Go to Range
+Naar bereik
+
+Go to frame
+Naar frame gaan
+
+Gradient
+Verloop
+
+Grayscale
+Grijstinten
+
+Greek
+Grieks
+
+Grid lines
+Rasterlijnen
+
+Group by
+Groeperen op
+
+Hardness
+Hardheid
+
+Header row
+Koprij
+
+Heading
+Kop
+
+Headphone monitoring
+Meeluisteren via koptelefoon
+
+Headphones disconnected.
+De koptelefoon is losgekoppeld.
+
+Hebrew
+Hebreeuws
+
+Height:
+Hoogte:
+
+Hexadecimal
+Hexadecimaal
+
+Hide Columns
+Kolommen verbergen
+
+Hide Inspector
+Inspectie verbergen
+
+Hide Panels
+Panelen verbergen
+
+Hide Rows
+Rijen verbergen
+
+Highlight Whole Words
+Hele woorden markeren
+
+Highlight whole words
+Hele woorden markeren
+
+Highlights
+Hooglichten
+
+Hindi
+Hindi
+
+Hue
+Tint
+
+Ignore Case
+Hoofdletters negeren
+
+Ignore Line Endings
+Regeleinden negeren
+
+Ignore Whitespace
+Witruimte negeren
+
+Ignore pattern
+Patroon negeren
+
+Image Size
+Afbeeldingsgrootte
+
+Image Size…
+Afbeeldingsgrootte…
+
+Import CSV
+CSV importeren
+
+Import CSV…
+CSV importeren…
+
+Import JSON
+JSON importeren
+
+Import JSON…
+JSON importeren…
+
+Import SVG
+SVG importeren
+
+Import SVG…
+SVG importeren…
+
+Import Text
+Tekst importeren
+
+Import Text…
+Tekst importeren…
+
+Import rows
+Rijen importeren
+
+Import {} rows
+{} rijen importeren
+
+Include names
+Namen opnemen
+
+Input gain
+Invoerversterking
+
+Input or Output
+Invoer of uitvoer
+
+Input unavailable
+Invoer niet beschikbaar
+
+Insert Columns
+Kolommen invoegen
+
+Insert Node
+Knoop invoegen
+
+Insert Rows
+Rijen invoegen
+
+Inserting here would push data off the sheet.
+Invoegen zou gegevens buiten het blad schuiven.
+
+Inspect Value…
+Waarde inspecteren…
+
+Inspector
+Inspecteur
+
+Install Fonts
+Lettertypen installeren
+
+Install {} font files for your account? The originals stay where they are.
+{} lettertypebestanden voor je account installeren? De originelen blijven staan.
+
+Integrity Check
+Integriteitscontrole
+
+Internet
+Internet
+
+Intersect
+Doorsnede
+
+Invert Colors
+Kleuren omkeren
+
+Keep at least one row and column visible.
+Houd minstens één rij en één kolom zichtbaar.
+
+Keep at least one sheet in the workbook.
+Bewaar minstens één blad in de werkmap.
+
+Keep original in “{}”
+Origineel bewaren in ‘{}’
+
+Korean
+Koreaans
+
+Landscape
+Liggend
+
+Language sample
+Taalvoorbeeld
+
+Lasso
+Lasso
+
+Layer Mask
+Laagmasker
+
+Left branch
+Linkerbranch
+
+Left revision
+Linkerversie
+
+Left text
+Linkertekst
+
+Levels
+Niveaus
+
+Library
+Bibliotheek
+
+Lighten
+Lichter
+
+Line endings
+Regeleinden
+
+Line {}, column {} · {}
+Regel {}, kolom {} · {}
+
+Lining
+Kapitaalcijfers
+
+List items
+Lijstitems
+
+Loading fonts…
+Lettertypen laden…
+
+Loading image…
+Afbeelding laden…
+
+Lock Alpha
+Alfa vergrendelen
+
+Lock Object
+Object vergrendelen
+
+Locked
+Vergrendeld
+
+Lower
+Omlaag
+
+Magic wand
+Toverstaf
+
+Margin
+Marge
+
+Marker name
+Naam markering
+
+Marker {}
+Markering {}
+
+Markers
+Markeringen
+
+Master volume
+Hoofdvolume
+
+Merge Down
+Omlaag samenvoegen
+
+Merge from Git Base
+Vanaf Git-basis samenvoegen
+
+Merge result
+Samenvoegresultaat
+
+Merging changes…
+Wijzigingen samenvoegen…
+
+Middle
+Midden
+
+Midrange
+Middentonen
+
+Midtones
+Middentonen
+
+Minimum gap
+Kortste stilte
+
+Missing characters
+Ontbrekende tekens
+
+Mixer
+Mengpaneel
+
+Monospace
+Vaste breedte
+
+Mountain Lake
+Bergmeer
+
+Move Columns
+Kolommen verplaatsen
+
+Move Layer
+Laag verplaatsen
+
+Move Left
+Naar links
+
+Move Page
+Pagina verplaatsen
+
+Move Right
+Naar rechts
+
+Move Rows
+Rijen verplaatsen
+
+Move Selection Here
+Selectie hierheen verplaatsen
+
+Move clip
+Fragment verplaatsen
+
+Move the clip to a gap long enough to hold it.
+Verplaats het fragment naar een ruimte die lang genoeg is.
+
+Move to Layer
+Naar laag verplaatsen
+
+Multiply
+Vermenigvuldigen
+
+Name, character or U+0041
+Naam, teken of U+0041
+
+Named ranges
+Benoemde bereiken
+
+Navigator
+Navigator
+
+Nearest neighbor
+Dichtstbijzijnde buur
+
+Needs Review
+Te controleren
+
+New Query Tab
+Nieuw querytabblad
+
+New Shapes
+Nieuwe vormen
+
+New name
+Nieuwe naam
+
+Next Marker
+Volgende markering
+
+Next Region
+Volgend gebied
+
+No change selected.
+Geen wijziging geselecteerd.
+
+No conflict selected.
+Geen conflict geselecteerd.
+
+No differences with these filters.
+Geen verschillen met deze filters.
+
+No fonts are available.
+Er zijn geen lettertypen beschikbaar.
+
+No indexes
+Geen indexen
+
+No markers
+Geen markeringen
+
+No matching cells.
+Geen overeenkomende cellen.
+
+No matching columns, tables or keywords.
+Geen overeenkomende kolommen, tabellen of trefwoorden.
+
+No matching font
+Geen passend lettertype
+
+No matching recordings
+Geen overeenkomende opnamen
+
+No numeric values
+Geen getallen
+
+No objects on this layer
+Geen objecten op deze laag
+
+No pending changes.
+Geen openstaande wijzigingen.
+
+No quiet section matches these settings.
+Geen stille passage voldoet aan deze instellingen.
+
+No tables found
+Geen tabellen gevonden
+
+No transcript
+Geen transcriptie
+
+Noise and silence
+Ruis en stilte
+
+Noise floor
+Ruisvloer
+
+Normalize
+Normaliseren
+
+Number format
+Getalnotatie
+
+Numerals
+Cijfers
+
+Objects
+Objecten
+
+Office Network
+Kantoornetwerk
+
+Oldstyle
+Uithangende cijfers
+
+Opacity (%)
+Dekking (%)
+
+Open Comparison
+Vergelijking openen
+
+Open Comparison…
+Vergelijking openen…
+
+Open Palette
+Palet openen
+
+Open Palette…
+Palet openen…
+
+Open Query
+Query openen
+
+Open Query…
+Query openen…
+
+Open Recent
+Recente bestanden openen
+
+Open Recording
+Opname openen
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+Wilt u een kopie van ‘{}’ openen met uw niet-opgeslagen wijzigingen? Het oorspronkelijke bestand blijft ongewijzigd.
+
+Open or record audio first.
+Open eerst audio of maak een opname.
+
+Open these comparison inputs?
+Deze items openen om te vergelijken?
+
+Open two text files first.
+Open eerst twee tekstbestanden.
+
+OpenDocument Spreadsheet…
+OpenDocument-rekenblad…
+
+OpenType
+OpenType
+
+Opening comparison…
+Vergelijking openen…
+
+Opening input…
+Invoer openen…
+
+Operation
+Bewerking
+
+Optimize Database
+Database optimaliseren
+
+Optimize Database…
+Database optimaliseren…
+
+Outside image
+Buiten afbeelding
+
+Overlay
+Over elkaar
+
+Page Setup
+Pagina-instelling
+
+Page Setup…
+Pagina-instelling…
+
+Page height
+Paginahoogte
+
+Page width
+Paginabreedte
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+Paint en Lettertypecatalogus kunnen een tijdelijke kopie gebruiken totdat je die deactiveert of uitlogt.
+
+Paint couldn’t copy the image to the clipboard.
+Paint kon de afbeelding niet naar het klembord kopiëren.
+
+Paint couldn’t save the palette. Choose another file.
+Paint kon het palet niet opslaan. Kies een ander bestand.
+
+Palette
+Palet
+
+Pan
+Verschuiven
+
+Paper
+Papier
+
+Parent table
+Bovenliggende tabel
+
+Paste Specimen
+Lettervoorbeeld plakken
+
+Paste rows
+Rijen plakken
+
+Pasting objects…
+Objecten plakken…
+
+Patch context differs at line {}.
+De patchcontext wijkt af op regel {}.
+
+Pen
+Pen
+
+Pencil
+Potlood
+
+Pending changes
+Openstaande wijzigingen
+
+Pending changes · {}
+Openstaande wijzigingen · {}
+
+Percent
+Percentage
+
+Pick color
+Pipet
+
+Pie
+Cirkel
+
+Pin Face
+Stijl vastzetten
+
+Pin View
+Weergave vastzetten
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+Zet maximaal drie stijlen vast en kies een andere familie om te vergelijken. Combineren gebruikt de eerste stijl voor de hoofdtekst.
+
+Pinned Faces
+Vastgezette stijlen
+
+Pinned View
+Vastgezette weergave
+
+Pivot Table
+Draaitabel
+
+Pivot Table…
+Draaitabel…
+
+Pixel
+Pixel
+
+Pixel Art
+Pixelkunst
+
+Pixel Grid
+Pixelraster
+
+Pixelate
+Pixeleren
+
+Place Guide
+Hulplijn plaatsen
+
+Place Image
+Afbeelding plaatsen
+
+Place Image…
+Afbeelding plaatsen…
+
+Place the text inside the canvas.
+Plaats de tekst binnen het canvas.
+
+Plan
+Plan
+
+Plan {}
+Plan {}
+
+Posterize
+Posteriseren
+
+Preparing folder changes…
+Mapwijzigingen voorbereiden…
+
+Preparing rows…
+Rijen voorbereiden…
+
+Preparing specimen…
+Lettervoorbeeld voorbereiden…
+
+Preparing the comparison…
+Vergelijking voorbereiden…
+
+Preparing the patch…
+Patch voorbereiden…
+
+Preview Left to Right…
+Voorvertoning links naar rechts…
+
+Preview Right to Left…
+Voorvertoning rechts naar links…
+
+Previous Marker
+Vorige markering
+
+Previous Region
+Vorig gebied
+
+Print Specimen
+Lettervoorbeeld afdrukken
+
+Print area
+Afdrukbereik
+
+Printing…
+Afdrukken…
+
+Processing audio…
+Audio verwerken…
+
+Processing file…
+Bestand verwerken…
+
+Properties
+Eigenschappen
+
+Proposed migration
+Voorgestelde migratie
+
+Publish
+Publiceren
+
+Query History
+Querygeschiedenis
+
+Query plan
+Queryplan
+
+Query {}
+Query {}
+
+Queue
+Wachtrij
+
+Radius
+Straal
+
+Raise
+Omhoog
+
+Range name
+Bereiknaam
+
+Rasterize Text
+Tekst omzetten in pixels
+
+Ratio
+Verhouding
+
+Reading Git branches…
+Git-branches lezen…
+
+Reading clipboard…
+Klembord lezen…
+
+Reading query…
+Query lezen…
+
+Reading relationships…
+Relaties lezen…
+
+Reading text…
+Tekst lezen…
+
+Reading value…
+Waarde lezen…
+
+Recent
+Recent
+
+Record a new track at the cursor
+Nieuw spoor opnemen vanaf de cursor
+
+Recording source
+Opnamebron
+
+Recording tools
+Opnamegereedschap
+
+Recordings
+Opnamen
+
+Recover
+Herstellen
+
+Recover Document
+Document herstellen
+
+Recover Documents
+Documenten herstellen
+
+Recovered changes
+Herstelde wijzigingen
+
+Reduce Noise
+Ruis verminderen
+
+Reduce noise
+Ruis verminderen
+
+Refresh Automatically
+Automatisch verversen
+
+Refresh Inputs
+Invoer vernieuwen
+
+Refresh Pivot Table
+Draaitabel vernieuwen
+
+Refresh automatically
+Automatisch verversen
+
+Region {} of {} · ({}, {}) to ({}, {})
+Gebied {} van {} · ({}, {}) tot ({}, {})
+
+Regular expression
+Reguliere expressie
+
+Related rows
+Gerelateerde rijen
+
+Relationships
+Relaties
+
+Relationships…
+Relaties…
+
+Remote tables are read-only.
+Externe tabellen zijn alleen-lezen.
+
+Remove Chart
+Grafiek verwijderen
+
+Remove Effects
+Effecten verwijderen
+
+Remove Fonts
+Lettertypen verwijderen
+
+Remove Fonts…
+Lettertypen verwijderen…
+
+Remove Guide
+Hulplijn verwijderen
+
+Remove Mask
+Masker verwijderen
+
+Remove Name
+Naam verwijderen
+
+Remove Rules
+Regels verwijderen
+
+Remove Silence
+Stilte verwijderen
+
+Remove Track
+Spoor verwijderen
+
+Remove effects
+Effecten verwijderen
+
+Remove from Favorites
+Uit favorieten verwijderen
+
+Remove marker
+Markering verwijderen
+
+Remove silence
+Stilte verwijderen
+
+Remove track
+Spoor verwijderen
+
+Remove {} files from your account? You can restore them from Removed.
+{} bestanden uit je account verwijderen? Je kunt ze herstellen via ‘Verwijderd’.
+
+Rename Column
+Kolom hernoemen
+
+Rename Layer
+Laag hernoemen
+
+Rename Page
+Pagina hernoemen
+
+Rename Sheet
+Bladnaam wijzigen
+
+Rename track
+Spoor hernoemen
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Open Olo Rex Client (otalk) opnieuw met hetzelfde profiel om dit venster opnieuw te verbinden.
+
+Repeat columns
+Kolommen herhalen
+
+Repeat rows
+Rijen herhalen
+
+Replace Text
+Tekst vervangen
+
+Replace and keep backup
+Vervangen en reservekopie bewaren
+
+Replace the selected swatch
+Gekozen kleurstaal vervangen
+
+Resampling
+Opnieuw bemonsteren
+
+Reset Clone Source
+Kloonbron herstellen
+
+Reset Typography
+Typografie herstellen
+
+Resize Cells
+Celgrootte wijzigen
+
+Resize Page
+Paginaformaat wijzigen
+
+Resize Selection
+Selectie schalen
+
+Resize Selection…
+Selectie schalen…
+
+Resolve Conflict
+Conflict oplossen
+
+Restore Fonts
+Lettertypen herstellen
+
+Restore Fonts…
+Lettertypen herstellen…
+
+Restore {} font files to your account?
+{} lettertypebestanden voor je account herstellen?
+
+Result {}
+Resultaat {}
+
+Review Changes…
+Wijzigingen nakijken…
+
+Review SQL…
+SQL nakijken…
+
+Review the schema changes and back up your database before running this migration.
+Controleer de schemawijzigingen en maak een back-up van de database voordat u de migratie uitvoert.
+
+Revise
+Herzien
+
+Right branch
+Rechterbranch
+
+Right revision
+Rechterversie
+
+Right text
+Rechtertekst
+
+Roll Back…
+Terugdraaien…
+
+Rotate
+Draaien
+
+Rotation
+Draaiing
+
+Router
+Router
+
+Row
+Rij
+
+Rule
+Regel
+
+Run a SELECT to see its rows. SQLite writes go to review.
+Voer SELECT uit om de rijen te zien. SQLite-wijzigingen kunt u eerst nakijken.
+
+SQL completion
+SQL-aanvulling
+
+SQL statement
+SQL-instructie
+
+SQLite compacted the database.
+SQLite heeft de database gecomprimeerd.
+
+SQLite found no foreign keys.
+SQLite heeft geen refererende sleutels gevonden.
+
+SQLite found no integrity or foreign key errors.
+SQLite heeft geen fouten in de integriteit of de refererende sleutels gevonden.
+
+SQLite updated the query planner statistics.
+SQLite heeft de statistieken van de queryplanner bijgewerkt.
+
+Sans serif
+Schreefloos
+
+Saturation
+Verzadiging
+
+Save Comparison
+Vergelijking bewaren
+
+Save Comparison…
+Vergelijking bewaren…
+
+Save Left
+Links bewaren
+
+Save Left As
+Links bewaren als
+
+Save Merge Result
+Samenvoegresultaat bewaren
+
+Save Migration
+Migratie opslaan
+
+Save Migration…
+Migratie opslaan…
+
+Save Palette
+Palet opslaan
+
+Save Palette…
+Palet opslaan…
+
+Save Project As
+Project opslaan als
+
+Save Query
+Query opslaan
+
+Save Query As…
+Query opslaan als…
+
+Save Result…
+Resultaat bewaren…
+
+Save Right
+Rechts bewaren
+
+Save Right As
+Rechts bewaren als
+
+Save Value
+Waarde opslaan
+
+Save Value…
+Waarde opslaan…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+Sla op als Tables-werkmap om grafieken, regels, draaitabelinstellingen en afdrukindeling te behouden.
+
+Save or discard your edits before switching comparisons.
+Bewaar of verwerp je wijzigingen voordat je van vergelijking wisselt.
+
+Save the result separately to keep both inputs and the common ancestor.
+Bewaar het resultaat apart om beide bronnen en hun gemeenschappelijke basis te behouden.
+
+Saved Comparison
+Opgeslagen vergelijking
+
+Saved PDF
+Pdf opgeslagen
+
+Saved. Backup in “{}”.
+Bewaard. Reservekopie in ‘{}’.
+
+Saving file…
+Bestand opslaan…
+
+Saving query…
+Query opslaan…
+
+Scatter
+Spreiding
+
+Script
+Schrijfletter
+
+Search column
+Zoekkolom
+
+Search table
+Tabel doorzoeken
+
+Select a family.
+Kies een familie.
+
+Select a shorter section to copy.
+Kies een korter stuk om te kopiëren.
+
+Select a shorter section to join.
+Kies een korter stuk om samen te voegen.
+
+Select a shorter section to remove silence.
+Kies een korter stuk om stilte te verwijderen.
+
+Select a smaller range to fill.
+Kies een kleiner op te vullen bereik.
+
+Select by color
+Selectie op kleur
+
+Select fewer cells to format.
+Kies minder cellen om op te maken.
+
+Select one SQL statement to run.
+Selecteer één SQL-instructie om uit te voeren.
+
+Selecting…
+Selecteren…
+
+Selection only
+Alleen selectie
+
+Semicolon
+Puntkomma
+
+Sent to printer
+Naar printer verzonden
+
+Set Cell
+Cel instellen
+
+Set Rule
+Regel instellen
+
+Set peak to −1 dB
+Piek op −1 dB instellen
+
+Shadow
+Schaduw
+
+Shadows
+Schaduwen
+
+Shapes
+Vormen
+
+Sharpen
+Verscherpen
+
+Sheet Options…
+Bladopties…
+
+Sheet name
+Bladnaam
+
+Shorten the specimen or reduce the type size.
+Maak het lettervoorbeeld korter of verklein de letters.
+
+Show All Columns
+Alle kolommen tonen
+
+Show All Rows
+Alle rijen tonen
+
+Show Inspector
+Inspectie tonen
+
+Show Line Numbers
+Regelnummers tonen
+
+Show Object
+Object tonen
+
+Show Query Plan
+Queryplan weergeven
+
+Show line numbers
+Regelnummers tonen
+
+Show rulers
+Linialen tonen
+
+Show {} families
+{} families tonen
+
+Skipped columns use their SQLite defaults.
+Overgeslagen kolommen krijgen hun standaardwaarden van SQLite.
+
+Smooth or Corner
+Vloeiend of hoekig
+
+Smoothing
+Vloeiendheid
+
+Smudge
+Uitsmeren
+
+Solo
+Solo
+
+Some formatting could not be preserved.
+Een deel van de opmaak kon niet worden behouden.
+
+Some formulas use features outside Tables. Check the results before saving.
+Sommige formules gebruiken functies die Tables niet ondersteunt. Controleer de resultaten voor het opslaan.
+
+Some text can’t be read with this encoding. Choose another encoding.
+Een deel van de tekst is niet leesbaar met deze codering. Kies een andere.
+
+Sort Rows
+Rijen sorteren
+
+Sort and Filter
+Sorteren en filteren
+
+Sort and Filter…
+Sorteren en filteren…
+
+Sound Recorder couldn’t recognize this audio file.
+De geluidsrecorder herkent dit audiobestand niet.
+
+Specimen edits appear here.
+Hier staan de bewerkingen van het lettervoorbeeld.
+
+Specimen text
+Voorbeeldtekst
+
+Split
+Splitsen
+
+Spreadsheet Tools
+Rekenbladhulpmiddelen
+
+Stage
+Klaarzetten
+
+Start or End
+Begin of einde
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+Begin de naam met een letter of onderstrepingsteken. Gebruik geen celadres.
+
+Stroke
+Lijn
+
+Stylistic alternates
+Stijlvarianten
+
+Subtract
+Aftrekken
+
+Summarize by
+Samenvatten op
+
+Swap Colors
+Kleuren omwisselen
+
+Swap channels
+Kanalen omwisselen
+
+Synchronize
+Synchroniseren
+
+Synchronize Scrolling
+Synchroon scrollen
+
+Synchronize scrolling
+Synchroon scrollen
+
+Syntax Highlighting
+Syntaxiskleuring
+
+Syntax highlighting
+Syntaxiskleuring
+
+System font
+Systeemlettertype
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+Controlesommen van tabellen komen overeen
+
+Tables omits macros and links to other workbooks.
+Tables laat macro’s en koppelingen naar andere werkmappen weg.
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables opent de celgegevens. Sommige tekeningen, filters en pagina-instellingen worden weggelaten.
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables heeft namen overgeslagen die verwijzen naar formules of niet-ondersteunde bereiken.
+
+Tablet pressure
+Pendruk
+
+Tabular
+Tabelcijfers
+
+Templates
+Sjablonen
+
+Temporary
+Tijdelijk
+
+Text Style
+Tekststijl
+
+Text color
+Tekstkleur
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+Tekstvergelijking ondersteunt 100.000 regels van maximaal 16 KiB.
+
+Thai
+Thais
+
+That playback stream has ended. Refresh the inputs.
+De afspeelstroom is gestopt. Vernieuw de invoer.
+
+The AAC encoder couldn’t finish this recording.
+De AAC-encoder kon de opname niet voltooien.
+
+The backup is ready.
+De back-up is klaar.
+
+The channel count or sample rate changes partway through this file.
+Het aantal kanalen of de bemonsteringsfrequentie verandert in dit bestand.
+
+The clipboard did not accept the recording.
+Het klembord heeft de opname niet geaccepteerd.
+
+The clipboard doesn’t contain a valid range.
+Het klembord bevat geen geldig bereik.
+
+The clipboard has no text or table that fits this sheet.
+Het klembord bevat geen tekst of tabel die op dit blad past.
+
+The database server took too long to respond.
+De databaseserver reageerde niet op tijd.
+
+The decoded recording would exceed 256 MiB.
+De gedecodeerde opname zou groter zijn dan 256 MiB.
+
+The destination folder is missing.
+De doelmap ontbreekt.
+
+The edit history is too large for one project.
+De bewerkingsgeschiedenis is te groot voor één project.
+
+The encoder couldn’t finish the audio file.
+De encoder kon het audiobestand niet voltooien.
+
+The encoder couldn’t open this format at the recording’s sample rate.
+De encoder ondersteunt deze indeling niet bij de bemonsteringsfrequentie van de opname.
+
+The encoder couldn’t write all the audio samples.
+De encoder kon niet alle audiosamples schrijven.
+
+The file changed. Check “{}” before exporting again.
+Het bestand is gewijzigd. Controleer ‘{}’ voordat je opnieuw exporteert.
+
+The files changed on disk. Save a copy before refreshing.
+De bestanden op de schijf zijn gewijzigd. Bewaar een kopie vóór het verversen.
+
+The font collections file is full.
+Het bestand met lettertypeverzamelingen is vol.
+
+The image is incomplete or too complex for Draw.
+De afbeelding is onvolledig of te complex voor Draw.
+
+The library already contains a copy of this font data.
+De bibliotheek bevat al een kopie van deze lettertypegegevens.
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+De samenvoeging is groter dan 8 MiB of heeft meer dan 10.000 conflicten.
+
+The merged text exceeds 8 MiB.
+De samengevoegde tekst is groter dan 8 MiB.
+
+The new column references the parent table’s primary key.
+De nieuwe kolom verwijst naar de primaire sleutel van de bovenliggende tabel.
+
+The page range is outside the specimen.
+Het paginabereik valt buiten het lettervoorbeeld.
+
+The pasted range would extend past the sheet.
+Het geplakte bereik zou buiten het blad vallen.
+
+The patch exceeds 20 MiB.
+De patch is groter dan 20 MiB.
+
+The patched file exceeds 8 MiB.
+Het gepatchte bestand is groter dan 8 MiB.
+
+The print area has no visible cells.
+Het afdrukbereik heeft geen zichtbare cellen.
+
+The repeating headers fill the page. Choose fewer rows or columns.
+De herhaalde koppen vullen de pagina. Kies minder rijen of kolommen.
+
+The replacement would make a cell too long.
+Na vervanging zou de celinhoud te lang zijn.
+
+The result is empty or too complex. The original shapes are unchanged.
+Het resultaat is leeg of te complex. De oorspronkelijke vormen zijn ongewijzigd.
+
+The result is too complex for this page.
+Het resultaat is te complex voor deze pagina.
+
+The schemas match.
+De schema’s komen overeen.
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+Beveiligde verbinding mislukt. Controleer de servernaam, het certificaat en de aanmeldgegevens.
+
+The selected group column is empty.
+De gekozen groepskolom is leeg.
+
+The selection is already at the edge.
+De selectie ligt al aan de rand.
+
+The selection is no longer available.
+De selectie is niet meer beschikbaar.
+
+The selection is silent.
+De selectie is stil.
+
+The selection is too large for this page.
+De selectie is te groot voor deze pagina.
+
+The selection would be outside the canvas.
+De selectie zou buiten het canvas vallen.
+
+The series exceeds the numeric range.
+De reeks valt buiten het getalbereik.
+
+The server could not complete this read-only request.
+De server kon het leesverzoek niet voltooien.
+
+The source sheet is missing.
+Het bronblad ontbreekt.
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+De tekst zou te klein worden. Schakel “Aan breedte aanpassen” uit of kies een kleiner afdrukbereik.
+
+The transcript is too long for this project.
+De transcriptie is te lang voor dit project.
+
+The value in {} doesn’t meet the validation rule.
+De waarde in {} voldoet niet aan de validatieregel.
+
+The workbook exceeds 24 MiB.
+De werkmap is groter dan 24 MiB.
+
+There are no changes to export.
+Er zijn geen wijzigingen om te exporteren.
+
+There are no files to copy in this direction.
+Er zijn geen bestanden om in deze richting te kopiëren.
+
+This Sound Recorder project is damaged or incomplete.
+Dit project van de geluidsrecorder is beschadigd of onvolledig.
+
+This comparison changed. Read it again.
+De vergelijking is gewijzigd. Lees die opnieuw.
+
+This document is unavailable.
+Dit document is niet beschikbaar.
+
+This drawing exceeds the 32 MiB limit.
+Deze tekening overschrijdt de limiet van 32 MiB.
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+Deze encoder vereist libsndfile 1.2 of nieuwer. Je kunt wel een WAV-bestand exporteren.
+
+This file has no supported audio track.
+Dit bestand bevat geen ondersteund audiospoor.
+
+This font family is unavailable.
+Deze lettertypefamilie is niet beschikbaar.
+
+This font has damaged tables. Open it in Font Info to review them.
+Dit lettertype bevat beschadigde tabellen. Controleer ze in de lettertypegegevens.
+
+This project has no room for another take.
+In dit project past geen nieuwe opname meer.
+
+This recording contains invalid samples.
+Deze opname bevat ongeldige samples.
+
+This recording contains no audio.
+Deze opname bevat geen geluid.
+
+This selection cannot take another effect.
+Er past geen extra effect op deze selectie.
+
+This text layer is too large. Reduce the size or shorten the text.
+Deze tekstlaag is te groot. Verklein de letters of kort de tekst in.
+
+This version is read-only.
+Deze versie is alleen-lezen.
+
+This version of Tables can’t read that workbook format.
+Deze versie van Tables kan deze werkmapindeling niet lezen.
+
+This workbook contains too many cells.
+Deze werkmap bevat te veel cellen.
+
+This workbook has an invalid sheet, format or range.
+De werkmap bevat een ongeldig blad, ongeldige opmaak of een ongeldig bereik.
+
+This workbook has too many names.
+Deze werkmap bevat te veel namen.
+
+This workbook is incomplete or damaged.
+Deze werkmap is onvolledig of beschadigd.
+
+This workbook is too large to open in Tables.
+Deze werkmap is te groot om in Tables te openen.
+
+Threshold
+Drempel
+
+Threshold · {}
+Drempelwaarde · {}
+
+To table
+Doeltabel
+
+To “{}”
+Naar ‘{}’
+
+Tolerance
+Tolerantie
+
+Tool Options
+Gereedschapsopties
+
+Top Row
+Bovenste rij
+
+Total
+Totaal
+
+Track
+Spoor
+
+Track mix
+Spoormix
+
+Track name
+Spoornaam
+
+Track volume
+Spoorvolume
+
+Track {}
+Spoor {}
+
+Tracker couldn’t read this project.
+Tracker kon dit project niet lezen.
+
+Tracks
+Sporen
+
+Transaction
+Transactie
+
+Transcribe
+Transcriberen
+
+Transcribe…
+Transcriberen…
+
+Transcribing locally…
+Lokaal transcriberen…
+
+Transcription needs audio at 8 kHz or higher.
+Voor transcriptie is audio van minstens 8 kHz nodig.
+
+Transform
+Transformeren
+
+Transform Selection
+Selectie transformeren
+
+Treble
+Hoge tonen
+
+Turkish
+Turks
+
+Two files have the same name or font data. Choose one copy.
+Twee bestanden hebben dezelfde naam of lettertypegegevens. Kies één kopie.
+
+Ukrainian
+Oekraïens
+
+Undo this resolution to choose another version.
+Maak deze oplossing ongedaan om een andere versie te kiezen.
+
+Unfinished edit
+Onvoltooide bewerking
+
+Unfreeze Panes
+Blokkering opheffen
+
+Unified Diff
+Gecombineerd verschil
+
+Union
+Vereniging
+
+Unique
+Uniek
+
+Unlock alpha or rasterize the text before moving selected pixels.
+Ontgrendel alfa of zet de tekst om in pixels voordat je de geselecteerde pixels verplaatst.
+
+Unpin
+Losmaken
+
+Unpin Face
+Stijl losmaken
+
+Unpin a face before adding another.
+Maak een stijl los voordat je een andere toevoegt.
+
+Unsaved documents are available.
+Er zijn niet-opgeslagen documenten.
+
+Update query planner statistics for this database?
+Statistieken van de queryplanner voor deze database bijwerken?
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+{} van {} bestanden bijgewerkt. Gestopt bij ‘{}’.\n{}
+
+Updating database…
+Database bijwerken…
+
+Use .olorec for a Sound Recorder project.
+Gebruik .olorec voor een opnameproject.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Gebruik .olotables om alle bladen en opmaak te bewaren. Eén blad zonder opmaak kan ook als .csv worden opgeslagen.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Gebruik .olotables om alle bladen en opmaak te bewaren. Eén blad zonder opmaak kan ook als .csv of .tsv worden opgeslagen.
+
+Use Base
+Basis gebruiken
+
+Use Both
+Beide gebruiken
+
+Use Color
+Kleur gebruiken
+
+Use Import Text to choose the file’s character encoding.
+Gebruik “Tekst importeren” om de tekencodering van het bestand te kiezen.
+
+Use Left
+Links gebruiken
+
+Use Right
+Rechts gebruiken
+
+Use Selection
+Selectie gebruiken
+
+Use a .{} file name for this export.
+Gebruik voor deze export een bestandsnaam die eindigt op .{}.
+
+Use a pattern of at most 1,024 bytes.
+Gebruik een patroon van maximaal 1.024 bytes.
+
+Use an .olotables name to save the workbook, or choose an export format.
+Sla de werkmap op met de extensie .olotables of kies een exportindeling.
+
+Use for Body
+Voor hoofdtekst gebruiken
+
+Use shorter filename filters.
+Gebruik kortere filters voor bestandsnamen.
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+Gebruik maximaal 144 punten marge, 128 rijen en 32 kolommen.
+
+Validation
+Validatie
+
+Validation…
+Validatie…
+
+Value format
+Waarde-indeling
+
+Values
+Waarden
+
+Vertical Bar
+Verticale streep
+
+Wait for Compare to finish aligning the text.
+Wacht tot de tekst is uitgelijnd.
+
+Web Application
+Webtoepassing
+
+Weight
+Dikte
+
+Whisper found no speech in this mix.
+Whisper heeft in deze mix geen spraak gevonden.
+
+White
+Wit
+
+White point
+Witpunt
+
+Whitespace
+Witruimte
+
+Width:
+Breedte:
+
+Workbook
+Werkmap
+
+Working tree
+Werkmap
+
+Workstation
+Werkstation
+
+Write “{}”
+‘{}’ schrijven
+
+Writing {} of {} · {}
+{} van {} schrijven · {}
+
+Writing…
+Schrijven…
+
+Yes, No
+Ja, Nee
+
+Zoom in, then drag to pan.
+Zoom in en sleep om de weergave te verschuiven.
+
+Zoom to Selection
+Inzoomen op selectie
+
+Zoom · {}%
+Zoomniveau · {}%
+
+pause
+pauze
+
+track
+spoor
+
+tracks
+sporen
+
+{} isn’t a date.
+{} is geen datum.
+
+{} isn’t a number.
+{} is geen getal.
+
+{} of {} operations completed. “{}” · {}
+{} van {} bewerkingen voltooid. ‘{}’ · {}
+
+{} operations
+{} bewerkingen
+
+{} operations completed.
+{} bewerkingen voltooid.
+
+{} regions
+{} gebieden
+
+{} tracks
+{} sporen
+
+{} · Window {} · Tab {}
+{} · Venster {} · Tabblad {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · Bladen {}
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\nEr worden {} bewerkingen uitgevoerd. Van alle {} vervangen bestanden blijft een reservekopie bewaard. Stoppen behoudt de voltooide bewerkingen.
+
+{}… ({} bytes in all)
+{}… (in totaal {} bytes)
+
+“{}” changed after it was opened. Review the comparison again.
+‘{}’ is na het openen gewijzigd. Controleer de vergelijking opnieuw.
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+‘{}’ is beveiligd, gekoppeld of geen gewoon bestand. Bewaar elders een kopie.
+
+36 pt / 16 pt
+36 pt / 16 pt
+
+A foreign key refers to a missing column.
+Een refererende sleutel verwijst naar een ontbrekende kolom.
+
+A foreign key refers to a missing table.
+Een refererende sleutel verwijst naar een ontbrekende tabel.
+
+A number is not finite.
+Een getal is niet eindig.
+
+Allow Native Controls?
+Ingebouwde bediening toestaan?
+
+Allow “{}” to use {} in this window?
+Mag ‘{}’ in dit venster {} gebruiken?
+
+Broad wash
+Brede wassing
+
+Brush presets
+Penseelvoorinstellingen
+
+Check the cell value.
+Controleer de celwaarde.
+
+Check the size and encoding of the imported values.
+Controleer de grootte en codering van de geïmporteerde waarden.
+
+Choose Use Sample to keep a proof in your draft.
+Kies ‘Voorbeeld gebruiken’ om de drukproef in je concept op te nemen.
+
+Choose a BLOB.
+Kies een BLOB.
+
+Choose a UTF-8 SQL file.
+Kies een SQL-bestand in UTF-8.
+
+Choose a column.
+Kies een kolom.
+
+Choose a complete value.
+Kies een volledige waarde.
+
+Choose a destination column.
+Kies een doelkolom.
+
+Choose a destination folder.
+Kies een doelmap.
+
+Choose a file action.
+Kies een bestandsbewerking.
+
+Choose a filter column.
+Kies een filterkolom.
+
+Choose a nonempty cell.
+Kies een gevulde cel.
+
+Choose a read-only SELECT without locks or file operations.
+Kies een SELECT zonder vergrendeling of bestandsbewerkingen.
+
+Choose a read-only query.
+Kies een alleen-lezenquery.
+
+Choose a relationship for this table.
+Kies een relatie voor deze tabel.
+
+Choose a row with a complete foreign key.
+Kies een rij met een volledige refererende sleutel.
+
+Choose a row.
+Kies een rij.
+
+Choose a search column.
+Kies een zoekkolom.
+
+Choose a single SELECT without session variables or escape sequences.
+Kies één SELECT zonder sessievariabelen of escape-reeksen.
+
+Choose a sort column.
+Kies een sorteerkolom.
+
+Choose a table with at most 256 visible columns.
+Kies een tabel met maximaal 256 zichtbare kolommen.
+
+Choose a table, index or row change.
+Kies een wijziging van tabel, index of rij.
+
+Choose a table.
+Kies een tabel.
+
+Choose a width on the toolbar to adjust the brush.
+Stel de penseelbreedte in op de werkbalk.
+
+Choose an editable column.
+Kies een bewerkbare kolom.
+
+Choose an editable row.
+Kies een bewerkbare rij.
+
+Choose at most 256 columns.
+Kies maximaal 256 kolommen.
+
+Choose up to 256 columns.
+Kies maximaal 256 kolommen.
+
+Clean edge
+Strakke rand
+
+Compact Viewer
+Compacte weergave
+
+Compare Languages
+Talen vergelijken
+
+Compare Numbers
+Cijfers vergelijken
+
+Connect to View
+Verbinden om te kijken
+
+Couldn’t open Rex
+Kan Rex niet openen
+
+Discard…
+Verwerpen…
+
+Editorial Pair
+Kop en tekst
+
+Enter a name.
+Voer een naam in.
+
+Fine ink
+Fijne pen
+
+Generated columns are read-only.
+Gegenereerde kolommen zijn alleen-lezen.
+
+Give each column a short, nonempty name.
+Geef elke kolom een korte naam.
+
+Import a smaller batch of rows.
+Importeer minder rijen tegelijk.
+
+Index lookup
+Zoeken via index
+
+Ink and wash
+Inkt en wassing
+
+Invalid decimal value.
+Ongeldige decimale waarde.
+
+Invalid text value.
+Ongeldige tekstwaarde.
+
+Make the window larger to see the computer and account.
+Vergroot het venster om de computer en het account te zien.
+
+Map at least one column.
+Koppel minstens één kolom.
+
+Map each destination column only once.
+Koppel elke doelkolom maar één keer.
+
+Move the contents of {} before expanding the pivot table.
+Verplaats de inhoud van {} voordat u de draaitabel uitbreidt.
+
+Open a database.
+Open een database.
+
+Open the original SQLite table to inspect a large value.
+Open de oorspronkelijke SQLite-tabel om een grote waarde te bekijken.
+
+Open this Rex tool?
+Dit Rex-hulpmiddel openen?
+
+Paste fewer rows at a time.
+Plak minder rijen tegelijk.
+
+Paste up to 1 MiB at a time.
+Plak maximaal 1 MiB tegelijk.
+
+Paste up to 1,024 rows and 256 columns at a time.
+Plak maximaal 1.024 rijen en 256 kolommen tegelijk.
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+PostgreSQL-omgevingsvariabelen overschrijven deze verbinding. Verwijder ze voordat u verbinding maakt.
+
+Presets
+Voorinstellingen
+
+Proofs
+Drukproeven
+
+Recovered changes can only be copied.
+Herstelde wijzigingen kunt u alleen kopiëren.
+
+Recovered copy of “{}”
+Herstelde kopie van ‘{}’
+
+Refresh the row.
+Vernieuw de rij.
+
+Remote Desktop needs a complete sign-in form and session bar.
+Extern bureaublad vereist een volledig aanmeldformulier en een sessiebalk.
+
+Remove comments and use the server’s identifier quotes.
+Verwijder opmerkingen en gebruik de aanhalingstekens van de server voor namen.
+
+Select a BLOB or text value.
+Selecteer een BLOB of tekstwaarde.
+
+Select complete rows that haven’t been deleted.
+Selecteer volledige rijen die niet zijn verwijderd.
+
+Session Color…
+Sessiekleur…
+
+Show 1 family
+1 familie tonen
+
+Show Edit Shortcuts
+Bewerkingsbalk tonen
+
+Show Layer Colors
+Kleuren boven lagen tonen
+
+Show Presets
+Voorinstellingen tonen
+
+Show Proofs
+Drukproeven tonen
+
+Show Toolbox
+Gereedschapskist tonen
+
+Subquery
+Subquery
+
+Tabular Numbers
+Tabelcijfers
+
+Tabular numbers apply to pinned faces too.
+Tabelcijfers gelden ook voor vastgezette lettertypen.
+
+Temporary index
+Tijdelijke index
+
+The backup took too long. Try again when the database is idle.
+De back-up duurde te lang. Probeer het opnieuw als de database niet in gebruik is.
+
+The controls can connect to a database and run queries you choose.
+U kunt verbinding maken met een database en gekozen query’s uitvoeren.
+
+The controls can connect to a remote desktop you choose.
+U kunt verbinding maken met een extern bureaublad naar keuze.
+
+The controls can preview fonts and ask to install or remove them.
+U kunt lettertypen bekijken. Voor installatie of verwijdering wordt om toestemming gevraagd.
+
+The controls can record audio when you press Record. The app receives display choices only.
+Met ‘Opnemen’ kunt u geluid opnemen. De app ontvangt alleen uw weergavekeuzes.
+
+The controls can request a screenshot.
+U kunt een schermafbeelding aanvragen.
+
+The controls can show local folders and file details.
+U kunt lokale mappen en bestandsdetails bekijken.
+
+The controls show running programs and their resource use.
+U ziet welke programma’s actief zijn en hoeveel bronnen ze gebruiken.
+
+The database is busy. Try the backup again.
+De database is bezet. Probeer opnieuw een back-up te maken.
+
+The file contains no rows.
+Het bestand bevat geen rijen.
+
+The filter column no longer exists.
+De filterkolom bestaat niet meer.
+
+The key column no longer exists.
+De sleutelkolom bestaat niet meer.
+
+The migration script is too large.
+Het migratiescript is te groot.
+
+The night ferry
+De nachtveerboot
+
+The parent key is incomplete.
+De bovenliggende sleutel is onvolledig.
+
+The paste extends beyond the editable rows on this page.
+De geplakte gegevens passen niet in de bewerkbare rijen op deze pagina.
+
+The paste extends beyond the last column.
+De geplakte gegevens lopen voorbij de laatste kolom.
+
+The pending changes are full.
+Er is geen ruimte voor meer openstaande wijzigingen.
+
+The previous pivot range is unknown. Create a new pivot table.
+Het vorige bereik van de draaitabel is onbekend. Maak een nieuwe draaitabel.
+
+The row is unchanged or too large.
+De rij is ongewijzigd of te groot.
+
+The schema is too large to compare.
+Het schema is te groot om te vergelijken.
+
+The table changed. Refresh the database.
+De tabel is gewijzigd. Vernieuw de database.
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+De tabellen hebben geen overeenkomende kolommen. Geef vóór de schemawijziging aan hoe de gegevens moeten worden omgezet.
+
+This change would break a foreign key.
+Deze wijziging zou een verwijzingsregel van een externe sleutel schenden.
+
+This database has too many relationships to draw.
+De database bevat te veel relaties voor een diagram.
+
+This document action isn’t available.
+Deze documentactie is niet beschikbaar.
+
+This edit isn’t available.
+Deze bewerking is niet beschikbaar.
+
+This file is too large. Choose a smaller file.
+Dit bestand is te groot. Kies een kleiner bestand.
+
+This statement would change other rows.
+Deze instructie zou ook andere rijen wijzigen.
+
+Use Sample
+Voorbeeld gebruiken
+
+Use hexadecimal bytes in $blob.
+Gebruik hexadecimale bytes in $blob.
+
+Use one statement of at most 32 KiB.
+Gebruik één instructie van maximaal 32 KiB.
+
+Use one write without parameters or RETURNING.
+Gebruik één schrijfinstructie zonder parameters of RETURNING.
+
+View Once
+Eenmalig bekijken
+
+View only
+Alleen kijken
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+U kunt hier door mappen bladeren en bestanden maken, verplaatsen of verwijderen. De app ontvangt alleen de weergave-instellingen.
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+Hier kunt u documenten openen, bewerken en opslaan. De app ontvangt alleen uw keuzes voor gereedschap en weergave.
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+‘{}’ kan een terminal openen in het eigen Rex-profiel van deze app. De gedeelde voorkeuren blijven gesloten. De app ziet je sessies en keuzes niet.
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+‘{}’ opent de gedeelde bureaubladvoorkeuren en mogelijk een terminal in het eigen Rex-profiel van deze app. De app ziet je hosts en keuzes niet.
+
+{n} layers
+one: {n} laag
+other: {n} lagen
+
+{n} pages
+one: {n} pagina
+other: {n} pagina’s
+
+{n} objects
+one: {n} object
+other: {n} objecten
+
+Open Result Query
+Query van resultaat openen
+
+Open a SQLite database to run queries and review changes.
+Open een SQLite-database om query’s uit te voeren en wijzigingen te bekijken.
+
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+Alle vensters gebruiken nu versie {}. Wil je versie {} herstellen? Klik met rechts op de venstertitel van de app en kies ‘{}’.
+
+App Update
+App-update
+
+App Versions…
+Appversies…
+
+Binary file ({} bytes)
+Binair bestand ({} bytes)
+
+Both you and Olo changed this item. Choose which version to keep.
+Jij en Olo hebben dit onderdeel allebei gewijzigd. Kies welke versie je wilt behouden.
+
+Cancel Edit
+Bewerken annuleren
+
+Checking the app and your layers…
+App en je lagen controleren…
+
+Choose a version of {}
+Kies een versie van {}
+
+Choose how to handle the older layer.
+Kies wat je met de oudere laag wilt doen.
+
+Closing the comparison…
+Vergelijking sluiten…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+Als je de controle sluit, gaat de samengevoegde tekst verloren. De actieve app blijft ongewijzigd.
+
+Combined source
+Samengevoegde broncode
+
+Comparison closed.
+Vergelijking gesloten.
+
+Current version
+Huidige versie
+
+Discard Combined Source?
+Samengevoegde broncode verwerpen?
+
+Included with Olo
+Meegeleverd met Olo
+
+Join Clips
+Clips samenvoegen
+
+Layer · {}
+Laag · {}
+
+Letter case
+Hoofdletters en kleine letters
+
+No file in this version.
+Deze versie bevat het bestand niet.
+
+No update is available.
+Er is geen update beschikbaar.
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo heeft wijzigingen in verschillende regels van {} samengevoegd. Controleer het resultaat voordat je bijwerkt.
+
+Olo found local source edits. Review how they combine with the update.
+Olo heeft lokale wijzigingen in de broncode gevonden. Controleer hoe ze met de update worden samengevoegd.
+
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo heeft versie {} en de bijbehorende lagen hersteld. Klik met rechts op de venstertitel van de app en kies ‘{}’ om opnieuw bij te werken.
+
+Open Edit Source to see the whole file.
+Kies ‘Broncode bewerken’ om het hele bestand te bekijken.
+
+Personal layer
+Persoonlijke laag
+
+Preparing both versions…
+Beide versies voorbereiden…
+
+Previous version
+Vorige versie
+
+Proposed version
+Voorgestelde versie
+
+Removed in this version.
+Verwijderd in deze versie.
+
+Restore Previous Version?
+Vorige versie herstellen?
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+Herstel de app en de lagen zoals ze vóór de update waren. Latere wijzigingen blijven in de geschiedenis van de broncode staan. Je documenten blijven op hun plek.
+
+Restore version {}
+Versie {} herstellen
+
+Restore version {} and its layers in every window? Your documents stay in place.
+Versie {} en de bijbehorende lagen in alle vensters herstellen? Je documenten blijven op hun plek.
+
+Restoring the previous version…
+Vorige versie herstellen…
+
+Review canceled.
+Controle geannuleerd.
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+Sommige lagen zijn voor een oudere versie gemaakt. Probeer ze met deze update of schakel ze uit. Olo bewaart de broncode.
+
+Stop Comparing
+Vergelijking stoppen
+
+The app stayed on its current version. Check the details in Overview.
+De app heeft de huidige versie behouden. Bekijk de details in ‘Overzicht’.
+
+The comparison uses example data.
+De vergelijking gebruikt voorbeeldgegevens.
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+De maker heeft niet aangegeven of deze laag met deze versie werkt. Probeer de laag in de nieuwe app of schakel de laag uit.
+
+The proposed app did not pass its checks.
+De voorgestelde app is niet door de controles gekomen.
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+De voorgestelde app behoudt de lokale wijzigingen in de broncode. Bij het openen kunnen systeemeigen diensten om toestemming vragen.
+
+The update asks for {}. You choose what to allow.
+De update vraagt om {}. Je bepaalt zelf wat je toestaat.
+
+The update includes this layer. You can turn it off and check the update again.
+Deze laag maakt deel uit van de update. Je kunt de laag uitschakelen en de update opnieuw controleren.
+
+The update no longer asks for {}.
+De update vraagt niet meer om {}.
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+Deze app heeft al de versie die bij Olo hoort. Bekijk eerdere wijzigingen via ‘Broncode bewerken’.
+
+This app changed. Refresh the review before continuing.
+De app is gewijzigd. Ververs het overzicht voordat je verdergaat.
+
+This app’s publisher or original source has changed. Check its source before updating.
+De uitgever of de oorspronkelijke broncode van deze app is gewijzigd. Controleer de broncode voordat je de app bijwerkt.
+
+This change would interrupt {}.
+Deze wijziging zou {} onderbreken.
+
+This layer was written for version {}.
+Deze laag is gemaakt voor versie {}.
+
+This layer was written for versions {} through {}.
+Deze laag is gemaakt voor versie {} tot en met {}.
+
+This layer will be off. Its source and settings stay in your profile.
+Deze laag wordt uitgeschakeld. De broncode en instellingen blijven in je profiel staan.
+
+Try Layer
+Laag proberen
+
+Update App?
+App bijwerken?
+
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Alle open vensters bijwerken van versie {} naar {}? Klik met rechts op de venstertitel van de app en kies ‘{}’ om later terug te gaan.
+
+Update to version {}
+Bijwerken naar versie {}
+
+Updating the open windows…
+Open vensters bijwerken…
+
+Use Combined
+Samenvoeging gebruiken
+
+Use Update
+Update gebruiken
+
+Version {} is active.
+Versie {} is actief.
+
+Version {} is available from Olo.
+Versie {} is beschikbaar via Olo.
+
+What changed
+Wijzigingen
+
+You already turned this layer off. It will stay off.
+Je hebt deze laag al uitgeschakeld. De laag blijft uitgeschakeld.
+
+Your app
+Jouw app
+
+Your documents stayed open.
+Je documenten zijn open gebleven.
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+Je gebruikt versie {}. Olo bevat versie {}. Bekijk hier de wijzigingen of kies ‘Later’ om je versie te behouden.
+
+{} checks passed. No permissions changed.
+{} controles geslaagd. De rechten zijn ongewijzigd.
+
+Save the open documents before replacing this editor.
+Bewaar de geopende documenten voordat je deze editor vervangt.
+
+Select at least one visible cell.
+Selecteer minstens één zichtbare cel.
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+Voor het opnieuw openen van sommige niet-opgeslagen documenten is toestemming nodig. Annuleer en controleer de toegang om ze op te slaan of verwerp de wijzigingen.
+
+Copy an image to paste here.
+Kopieer een afbeelding om die hier te plakken.
+
+Enter a font weight from 1 to 1000.
+Voer een letterdikte van 1 tot 1000 in.
+
+Paste as Image
+Plakken als afbeelding
+
+Agent’s proposal
+Voorstel van de agent
+
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Beantwoord de vragen van de agent in de terminal. Klik met rechts op de venstertitel van de app en kies ‘{}’ om deze beoordeling te hervatten.
+
+Ask an Agent…
+Een agent raadplegen…
+
+Ask for a Revision…
+Om aanpassing vragen…
+
+Cancel Request
+Verzoek annuleren
+
+Cancel the update request?
+Updateverzoek annuleren?
+
+Changes to this app
+Wijzigingen in deze app
+
+Check for Reply
+Op antwoord controleren
+
+Describe what you’d like the agent to change.
+Beschrijf wat je door de agent wilt laten veranderen.
+
+Hide Code
+Code verbergen
+
+Keep Waiting
+Blijven wachten
+
+Olo can keep your changes with this update.
+Olo kan je wijzigingen bij deze update behouden.
+
+Only you can approve the update.
+Alleen jij kunt de update goedkeuren.
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+Vergelijk mijn wijzigingen met de nieuwe versie. Vraag bij conflicten mijn mening voordat je beslist wat je wilt behouden, aanpassen of weglaten. Leg het resultaat in gewone taal uit.
+
+Preparing the update for an agent…
+De update wordt voorbereid voor een agent…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+Bekijk het voorstel en vergelijk de twee versies. Er is nog niets veranderd.
+
+Review with an agent
+Samen met een agent bekijken
+
+Show Code
+Code tonen
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+Voor sommige wijzigingen moet je een keuze maken. Een agent kan je helpen ze te behouden, aan te passen of bij deze update weg te laten.
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+De agent kan niet meer op dit verzoek reageren. Je app blijft zoals die is.
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+De agent raadpleegt je bij conflicten en stelt een update voor. Jij bepaalt of je die toepast.
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+Het voorstel van de agent is niet door de controles gekomen. Vraag om een aanpassing of houd je huidige versie.
+
+The update needs your input.
+Voor de update is je keuze nodig.
+
+This proposal is out of date. Refresh the review before continuing.
+Dit voorstel is verouderd. Vernieuw de vergelijking voordat je doorgaat.
+
+Waiting for your agent
+Wachten op je agent
+
+Your changes
+Jouw wijzigingen
+
+Your instructions
+Jouw instructies
+
+Access Not Saved
+Toegang niet opgeslagen
+
+Access changed. Review the current permissions.
+De toegang is gewijzigd. Controleer de huidige rechten.
+
+Access revoked.
+Toegang ingetrokken.
+
+Access updated.
+Toegang bijgewerkt.
+
+Add {}
+{} toevoegen
+
+Align Bottom
+Onder uitlijnen
+
+Align Middle
+Verticaal centreren
+
+Align Top
+Boven uitlijnen
+
+Allow This Edit?
+Deze wijziging toestaan?
+
+Allow This Read?
+Deze leesopdracht toestaan?
+
+Allow activity readings?
+Activiteitsgegevens laten lezen?
+
+Allow in This Window
+In dit venster toestaan
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+Mag ‘{}’ bij elke aanmelding met dit certificaat ‘{}’ bedienen?
+
+Allow “{}” to use {}?
+Mag ‘{}’ {} gebruiken?
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+Mag ‘{}’ bij elke aanmelding met dit certificaat het scherm van ‘{}’ weergeven?
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+Met ‘Altijd toestaan’ mag deze app in elk van zijn vensters schermafdrukken maken, ook als je de app opent.
+
+Always Allow applies to all current and future windows of this app.
+‘Altijd toestaan’ geldt voor alle huidige en toekomstige vensters van deze app.
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+‘Altijd toestaan’ heeft geen tijdslimiet. Je kunt deze toestemming intrekken via ‘Toegang controleren’.
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Met ‘Altijd toestaan’ mag elke lokale client van dit account alle documenten lezen die in {} zijn geopend, nu en telkens wanneer je de app opnieuw opent. Je kunt deze toestemming intrekken via ‘Toegang controleren’.
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Met ‘Altijd toestaan’ mag elke lokale client van dit account ‘{}’ gebruiken op alle documenten die in {} zijn geopend, nu en telkens wanneer je de app opnieuw opent. Je kunt deze toestemming intrekken via ‘Toegang controleren’.
+
+Always Allow lets “{}” open this tool each time you choose it.
+Met ‘Altijd toestaan’ mag ‘{}’ dit hulpmiddel openen telkens als je het kiest.
+
+Always Allow…
+Altijd toestaan…
+
+Always allowed
+Altijd toegestaan
+
+App permissions
+App-rechten
+
+CPU, memory and process readings
+Gegevens over CPU, geheugen en processen
+
+Change {}
+{} wijzigen
+
+Choose Permission…
+Toestemming kiezen…
+
+Control {}
+{} bedienen
+
+Copy Change
+Wijziging kopiëren
+
+Copy text to the clipboard
+Tekst naar het klembord kopiëren
+
+Couldn’t save this permission.
+Deze toestemming kon niet worden opgeslagen.
+
+Couldn’t save this permission. Olo will ask again.
+Deze toestemming kon niet worden opgeslagen. Olo vraagt het opnieuw.
+
+Delete {}
+{} verwijderen
+
+Duplicate Page
+Pagina dupliceren
+
+Fields “{}”
+Velden ‘{}’
+
+Layer “{}”
+Laag ‘{}’
+
+Command:
+Opdracht:
+
+Host default
+Standaardmap van de host
+
+Run this command?
+Deze opdracht uitvoeren?
+
+Live process monitoring
+Processen live volgen
+
+Loading permissions…
+Rechten laden…
+
+Lock Layer
+Laag vergrendelen
+
+OTalk Access
+OTalk-toegang
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk kon deze keuze niet opslaan. Probeer het opnieuw of kies voorlopig ‘Toestaan’.
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk verbergt deze bedieningselementen. Sta opnieuw toegang toe om door te werken aan niet-opgeslagen documenten.
+
+Olo will ask again before allowing this access.
+Olo vraagt het opnieuw voordat deze toegang wordt toegestaan.
+
+Olo will ask before opening this tool again. Existing windows stay open.
+Olo vraagt om toestemming voordat dit hulpmiddel weer opengaat. Geopende vensters blijven open.
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo verbreekt de verbinding van sessies die deze toestemming gebruiken en vraagt het de volgende keer opnieuw.
+
+On behalf of “{}”
+Namens ‘{}’
+
+Open {} in Rex
+{} in Rex openen
+
+Read Documents
+Documenten lezen
+
+Read {}
+{} lezen
+
+Review canceled. Access is unchanged.
+Controle geannuleerd. De toegang blijft ongewijzigd.
+
+Revoke
+Intrekken
+
+Revoke Access?
+Toegang intrekken?
+
+Revoke Access…
+Toegang intrekken…
+
+Revoke “{}” for “{}”?
+‘{}’ intrekken voor ‘{}’?
+
+Revoke…
+Intrekken…
+
+Revoking access…
+Toegang intrekken…
+
+Screenshot countdown
+Aftellen voor schermafdruk
+
+Take Now
+Nu vastleggen
+
+Taking the screenshot in {n} seconds.
+one: Schermafdruk over {n} seconde.
+other: Schermafdruk over {n} seconden.
+
+Show a picture of the active window in this OTalk window?
+Een schermafdruk van het actieve venster in dit OTalk-venster tonen?
+
+Show a picture of the screen under the pointer in this OTalk window?
+In dit OTalk-venster een schermafdruk tonen van het scherm waarop de aanwijzer staat?
+
+Screenshot previews
+Voorbeelden van schermafdrukken
+
+Select Layer
+Laag selecteren
+
+Select Page
+Pagina selecteren
+
+Show notices
+Meldingen tonen
+
+Take a screenshot?
+Een schermafdruk maken?
+
+The app says “{}”
+De app meldt ‘{}’
+
+The countdown lasts {n} seconds.
+one: Het aftellen duurt {n} seconde.
+other: Het aftellen duurt {n} seconden.
+
+This app requests no permissions.
+Deze app vraagt geen rechten.
+
+This permission changed. Review it again.
+Deze toestemming is gewijzigd. Controleer deze opnieuw.
+
+Trust this certificate?
+Dit certificaat vertrouwen?
+
+Use {} controls
+Bedieningselementen van {} gebruiken
+
+Use {} from {}
+{} van {} gebruiken
+
+View {}
+{} bekijken
+
+Waiting for confirmation…
+Wachten op bevestiging…
+
+You can review the picture before copying or saving it.
+Je kunt de afbeelding bekijken voordat je deze kopieert of bewaart.
+
+You’ll still need your password.
+Je hebt nog steeds je wachtwoord nodig.
+
+entries
+vermeldingen
+
+projects
+projecten
+
+{} ({}) requests “{}”
+{} ({}) vraagt om ‘{}’
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+‘Toestaan’ geldt hier tot je dit venster sluit of de app bewerkt. ‘Altijd toestaan’ geldt voor alle bedieningselementen van {} in deze app, ook in nieuwe vensters en na updates. Je kunt deze toestemming intrekken via ‘Toegang controleren’.
+
+“{}” can inspect processes, open files and environment variables your account can read.
+‘{}’ kan processen, geopende bestanden en omgevingsvariabelen bekijken die je account mag lezen.
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+‘{}’ kan het CPU- en geheugengebruik en de namen en ID’s van je processen lezen.
+
+“{}” will show a screenshot of the active window.
+‘{}’ toont een schermafdruk van het actieve venster.
+
+“{}” will show a screenshot of the screen under the pointer.
+‘{}’ toont een schermafdruk van het scherm waarop de aanwijzer staat.
+
+Olo will stop live monitoring and close the process inspectors.
+Olo stopt het live volgen van processen en sluit de procesinspecteurs.
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo stopt het aftellen. Geopende voorbeelden van schermafdrukken blijven open.
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Een openstaande schemawijziging heeft gevolgen voor deze tabel. Kopieer in ‘Wijzigingen nakijken’ de bewerkingen die u wilt bewaren. Maak latere bewerkingen ongedaan en leg daarna de schemawijziging vast.
+
+Commit this operation? You can’t undo it after it’s saved.
+Deze bewerking vastleggen? Na het opslaan kunt u deze niet meer ongedaan maken.
+
+Discard this pending operation?
+Deze openstaande bewerking verwerpen?
+
+Exported 1 row.
+1 rij geëxporteerd.
+
+Import 1 row
+1 rij importeren
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+Als u deze lagen samenvoegt, verandert de afbeelding. Met ‘Afbeelding samenvoegen’ behoudt u het zichtbare beeld en verwijdert u verborgen lagen.
+
+This text is too long for one layer. Split it into shorter sections.
+Deze tekst is te lang voor één laag. Verdeel de tekst in kortere stukken.
+
+This would split the pivot table. Insert or move rows or columns outside it.
+Hierdoor zou de draaitabel worden gesplitst. Voeg rijen of kolommen buiten de draaitabel in of verplaats ze daarheen.
+
+The font file changed. Reopen it to update this preview.
+Het lettertypebestand is gewijzigd. Open het opnieuw om dit voorbeeld bij te werken.
+
+Checks passed.
+Controles geslaagd.
+
+Review record access again after accepting this change.
+Controleer de toegang tot records opnieuw nadat je deze wijziging hebt geaccepteerd.
+
+The app requests new access.
+De app vraagt om extra toegang.
+
+Data changes
+Gegevenswijzigingen
+
+Your request
+Jouw verzoek
+
+Added items
+Toegevoegde items
+
+Removed items
+Verwijderde items
+
+Reordered
+Volgorde gewijzigd
+
+The example shows the same text.
+Het voorbeeld toont dezelfde tekst.
+
+Proposed
+Voorgesteld
+
+No new permissions requested.
+Geen nieuwe rechten aangevraagd.
+
+Enabled
+Ingeschakeld
+
+Requires {}
+Vereist {}
+
+Used by {}
+Gebruikt door {}
+
+Requested access
+Gevraagde toegang
+
+No personal layers are installed.
+Er zijn geen persoonlijke lagen geïnstalleerd.
+
+Enable “{}”
+‘{}’ inschakelen
+
+Disable “{}”
+‘{}’ uitschakelen
+
+Back to Layers
+Terug naar Lagen
+
+Choose Check to test this change.
+Kies ‘Controleren’ om deze wijziging te testen.
+
+Review the results.
+Bekijk de resultaten.
+
+Resolve the conflicts first.
+Los eerst de conflicten op.
+
+Draft
+Concept
+
+Recovered draft
+Hersteld concept
+
+Reviewing layer changes…
+Wijzigingen in lagen controleren…
+
+Preparing a preview…
+Voorbeeld voorbereiden…
+
+Loading revision…
+Revisie laden…
+
+Opening the guide…
+Handleiding openen…
+
+Check the latest edit.
+Controleer de laatste bewerking.
+
+Preview without your records
+Voorbeeld zonder uw records
+
+Safe start command copied.
+Opdracht voor veilig opstarten gekopieerd.
+
+Preparing layer…
+Laag voorbereiden…
+
+Layer exported.
+Laag geëxporteerd.
+
+Finish the current edit before asking for a change.
+Rond uw bewerking af voordat u om een wijziging vraagt.
+
+Enter a layer name.
+Voer een naam voor de laag in.
+
+Couldn’t create a layer ID. Try again.
+Kan geen laag-ID maken. Probeer het opnieuw.
+
+Installed source
+Geïnstalleerde broncode
+
+Revision history
+Revisiegeschiedenis
+
+Safe start
+Veilig opstarten
+
+New access
+Nieuwe toegangsrechten
+
+Rules
+Regels
+
+New Layer
+Nieuwe laag
+
+Export Layer…
+Laag exporteren…
+
+Discard Draft…
+Concept verwerpen…
+
+Enable Layer
+Laag inschakelen
+
+Disable Layer
+Laag uitschakelen
+
+Move Earlier
+Omhoog
+
+Move Later
+Omlaag
+
+Duplicate Layer…
+Laag dupliceren…
+
+Remove Layer…
+Laag verwijderen…
+
+Copy Safe Start Command
+Opdracht voor veilig opstarten kopiëren
+
+Check first.
+Kies eerst ‘Controleren’.
+
+OTalk skipped checks for disabled layers.
+OTalk heeft de controles voor uitgeschakelde lagen overgeslagen.
+
+Active checks passed.
+Actieve controles geslaagd.
+
+Sort the pivot table and the rows around it separately.
+Sorteer de draaitabel en de omliggende rijen afzonderlijk.
+
+Change Request
+Wijzigingsverzoek
+
+Inconclusive
+Geen uitsluitsel
+
+OTalk tried the same steps in both versions with sample data.
+OTalk heeft dezelfde stappen in beide versies met voorbeeldgegevens uitgevoerd.
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk heeft in de voorgestelde versie extra stappen met voorbeeldgegevens uitgeprobeerd.
+
+Base app
+Basisapp
+
+Current app
+Huidige app
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+De bestanden op de schijf zijn gewijzigd. Kies ‘Opnieuw uitvoeren’ en ‘Opslaan als…’ vóór ‘Opnieuw vergelijken’.
+
+What should change in {}?
+Wat moet er veranderen in {}?
+
+Request for {}
+Verzoek voor {}
+
+Requested change
+Gevraagde wijziging
+
+Describe what should change and how to check it.
+Beschrijf wat er moet veranderen en hoe u dat kunt controleren.
+
+Ask with Rex
+Via Rex vragen
+
+Save here for later
+Hier bewaren voor later
+
+Your records and notes stay out of the prompt.
+Uw records en notities komen niet in de prompt.
+
+No reply yet. Your request is saved here.
+Nog geen antwoord. Uw verzoek is hier opgeslagen.
+
+Edit canceled.
+Bewerking geannuleerd.
+
+Request cleared.
+Verzoek gewist.
+
+Request saved.
+Verzoek opgeslagen.
+
+Request saved here.
+Verzoek hier opgeslagen.
+
+Write a request of up to 16 KiB.
+Schrijf een verzoek van maximaal 16 KiB.
+
+Checking for a reply…
+Zoeken naar antwoord…
+
+Saving the request…
+Verzoek opslaan…
+
+The app changed since you asked. Review your request before asking again.
+De app is gewijzigd sinds uw verzoek. Controleer het voordat u het opnieuw verstuurt.
+
+Opening the agent picker…
+Agentkiezer openen…
+
+Choose an agent in Rex.
+Kies een agent in Rex.
+
+Choose an agent in Rex. Your request is saved here.
+Kies een agent in Rex. Uw verzoek is hier opgeslagen.
+
+Rex couldn’t open. Your request is saved here.
+Rex kon niet worden geopend. Uw verzoek is hier opgeslagen.
+
+Request not saved. {}
+Verzoek niet opgeslagen. {}
+
+Check canceled.
+Controle geannuleerd.
+
+The review is still open.
+Het beoordelingsvenster is nog open.
+
+Review the reply before accepting it.
+Controleer het antwoord voordat u het accepteert.
+
+The reply failed its checks. The app is unchanged.
+Het antwoord is niet door de controles gekomen. De app is ongewijzigd.
+
+The reply changed. Refresh the review.
+Het antwoord is gewijzigd. Vernieuw de beoordeling.
+
+Refresh Review
+Beoordeling vernieuwen
+
+Applying the reply…
+Antwoord toepassen…
+
+The reply is no longer available.
+Het antwoord is niet meer beschikbaar.
+
+Apply canceled.
+Toepassen geannuleerd.
+
+Close Preview
+Voorbeeld sluiten
+
+Opening the preview windows…
+Voorbeeldvensters openen…
+
+Closing the preview…
+Voorbeeld sluiten…
+
+Preview open
+Voorbeeld geopend
+
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Als Agentschermen de bediening heeft, kies dan ‘Bediening loslaten’ en probeer het opnieuw.
+
+Couldn’t close the preview. {}
+Het voorbeeld kon niet worden gesloten. {}
+
+Preview closed.
+Voorbeeld gesloten.
+
+Preview canceled.
+Voorbeeld geannuleerd.
+
+Couldn’t open the preview windows. {}
+De voorbeeldvensters konden niet worden geopend. {}
+
+No source files changed.
+Geen bronbestanden gewijzigd.
+
+Changed files
+Gewijzigde bestanden
+
+Preview screen “{}”
+Voorbeeldscherm ‘{}’
+
+The two windows use sample records.
+Beide vensters gebruiken voorbeeldrecords.
+
+Game
+Spel
+
+Expression is nested too deeply
+Te diep genest
+
+Expression is too long
+Uitdrukking te lang
+
+Personal server
+Persoonlijk
+
+Shared server mode
+Gedeeld
+
+Login server mode
+Aanmelding
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+De aanmeldserver laat alleen accounts toe die in het bestand staan. Deze regels worden toegevoegd aan /etc/rex/accounts.jsonc:
+
+Set Up Account Items {}
+{} instellen
+
+Their sessions will run as {}, with that account’s own files and rights.
+De sessies draaien onder {} met de bestanden en rechten van dat account.
+
+"{}" is taken out of "accounts" and "defaults"
+‘{}’ wordt uit ‘accounts’ en ‘defaults’ verwijderd
+
+Rex Sidebar
+Zijbalk van Rex
+
+Olo’s bridge
+Olo’s bridge
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+‘{}’ is gemaakt voor versie {}. Vraag de agent om de laag te testen met versie {}.
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+‘{}’ is gemaakt voor versie {} tot en met {}. Vraag de agent om de laag te testen met versie {}.
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+De agent kan je wijzigingen aanpassen, de gewenste onderdelen behouden of ze weglaten. Jij beslist of je het resultaat goedkeurt.
+
+The app changed. Copy your edits before discarding this draft.
+De app is gewijzigd. Kopieer je wijzigingen voordat je dit concept weggooit.
+
+Resume Request…
+Verzoek hervatten…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Help me om ‘{}’ weer in te schakelen in versie {}. Pas de laag zo nodig aan en controleer of mijn andere wijzigingen nog werken.
+
+Access…
+Toegang…
+
+Add Selected…
+Selectie toevoegen…
+
+Add from Passwords
+Toevoegen uit Passwords
+
+Add from Passwords…
+Toevoegen uit Passwords…
+
+All Entries
+Alle vermeldingen
+
+All hosts
+Alle hosts
+
+All sessions
+Alle sessies
+
+All trusted hosts and sessions
+Alle vertrouwde hosts en sessies
+
+Always
+Altijd
+
+Check host identity
+Identiteit van host controleren
+
+Choose items here, then approve the selection in Passwords.
+Kies hier de gegevens en bevestig de selectie in Passwords.
+
+Connect to this host over SSH
+Via SSH verbinden met deze host
+
+Create a secret or add items from Passwords.
+Maak een geheim aan of voeg gegevens uit Passwords toe.
+
+Delete Entries?
+Vermeldingen verwijderen?
+
+Deleted
+Verwijderd
+
+Deleted entry
+Verwijderde vermelding
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+Als je de selectie verwijdert, trek je ook de toegangsrechten in. De originelen blijven in Passwords staan. Offline hosts ontvangen de wijziging wanneer ze synchroniseren.
+
+Edit Secrets
+Geheimen bewerken
+
+Enter a secret value.
+Voer een geheime waarde in.
+
+Keep the name within 256 bytes.
+De naam mag maximaal 256 bytes lang zijn.
+
+Keep the secret value within 64 KiB.
+De geheime waarde mag maximaal 64 KiB groot zijn.
+
+Remove hidden control characters from the name.
+Verwijder verborgen stuurtekens uit de naam.
+
+Entries {} · Hosts synced {}
+Vermeldingen {} · Hosts gesynchroniseerd {}
+
+Entry added
+Toegevoegd
+
+Entry deleted
+Verwijderd
+
+Entry edited
+Bewerkt
+
+Entry shared
+Gedeeld
+
+Entry updated from Passwords
+Bijgewerkt vanuit Passwords
+
+Entry {} of {}. Leave the value blank to keep it.
+Vermelding {} van {}. Laat het veld leeg om de huidige waarde te behouden.
+
+Expired
+Verlopen
+
+Expires
+Verloopt
+
+Grant revoked
+Toegang ingetrokken
+
+Helper disabled
+Hulpprogramma uitgeschakeld
+
+Host Sync
+Hostsynchronisatie
+
+Host disabled
+Host uitgeschakeld
+
+Host enabled
+Host ingeschakeld
+
+How long should access last?
+Hoe lang moet de toegang gelden?
+
+In memory
+In geheugen
+
+Leave the value blank to keep it.
+Laat de waarde leeg om de huidige waarde te behouden.
+
+Lifetime
+Geldigheidsduur
+
+Linked updates paused
+Gekoppelde updates gepauzeerd
+
+List selection
+Selectie
+
+Loading Passwords…
+Passwords laden…
+
+New Secret
+Nieuw geheim
+
+New Secret…
+Nieuw geheim…
+
+New entries stay private until you share them.
+Nieuwe vermeldingen blijven privé tot je ze deelt.
+
+Next expiration
+Volgende vervaldatum
+
+No changes yet
+Nog geen wijzigingen
+
+No expiration
+Onbeperkt
+
+No hosts
+Geen hosts
+
+No items available from Passwords
+Geen gegevens uit Passwords beschikbaar
+
+No matching grants
+Geen overeenkomende rechten
+
+No matching sessions or hosts
+Geen overeenkomende sessies of hosts
+
+No secrets yet
+Nog geen geheimen
+
+Not shared
+Niet gedeeld
+
+Offline
+Offline
+
+One host
+Eén host
+
+One session
+Eén sessie
+
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Alleen deze sessie krijgt de nieuwe toestemming. Die vervalt als de sessie eindigt of de bijbehorende Rex-server opnieuw opstart.
+
+Open Olo Passwords to update linked entries.
+Open Olo Passwords om gekoppelde vermeldingen bij te werken.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Programma’s kunnen deze geheimen lezen zonder opnieuw toestemming te vragen. Een offline host behoudt toegang totdat het toegangsrecht verloopt of de host je intrekking ontvangt.
+
+Protected
+Beveiligd
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+Na een herstart kunnen beveiligde hosts de rechten voor alle sessies herstellen. Hosts met opslag in het geheugen moeten één keer verbinding maken met het bureaublad. Rechten voor één sessie vervallen bij een herstart van Rex.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Alle toegang tot de selectie intrekken? Offline hosts passen de wijziging toe bij de volgende synchronisatie.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+De geselecteerde rechten intrekken? Andere rechten blijven geldig. Offline hosts ontvangen de wijziging bij de volgende synchronisatie.
+
+Revoked
+Ingetrokken
+
+Search access
+Rechten zoeken
+
+Search entries
+Vermeldingen zoeken
+
+Search history
+Geschiedenis doorzoeken
+
+Search hosts
+Hosts zoeken
+
+Secret value
+Geheime waarde
+
+Secrets Vault
+Geheimenkluis
+
+Select one session or a group. You’ll review access before sharing.
+Kies één sessie of een groep. Je controleert de toegang voordat je de gegevens deelt.
+
+Selected Entries
+Gekozen vermeldingen
+
+Share Secrets
+Geheimen delen
+
+Share Secrets?
+Geheimen delen?
+
+Share the selection with this destination?
+Selectie delen met deze bestemming?
+
+Share with
+Delen met
+
+Share with All Hosts
+Delen met alle hosts
+
+Some hosts still need to sync. Check Host Sync.
+Sommige hosts moeten nog synchroniseren. Bekijk Hostsynchronisatie.
+
+Storage unknown
+Opslag onbekend
+
+Sync status
+Synchronisatie
+
+Sync failed
+Synchronisatie mislukt
+
+Sync pending
+Synchronisatie in afwachting
+
+Synced
+Gesynchroniseerd
+
+This entry stays in this app’s vault.
+Deze vermelding blijft in de kluis van deze app.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+Dit geldt ook voor toekomstige sessies op alle vertrouwde hosts met het hulpprogramma ingeschakeld, ook op hosts die je later toevoegt.
+
+This includes future sessions on this host.
+Dit geldt ook voor toekomstige sessies op deze host.
+
+Type of change
+Wijziging
+
+Unavailable host
+Host niet beschikbaar
+
+Unavailable session
+Sessie niet beschikbaar
+
+Unlock Passwords to update linked entries.
+Ontgrendel Passwords om gekoppelde vermeldingen bij te werken.
+
+Unlock Passwords to review linked entries before resuming access.
+Ontgrendel Passwords en controleer de gekoppelde vermeldingen voordat je de toegang hervat.
+
+Unlock the screen to use the vault.
+Ontgrendel het scherm om de kluis te gebruiken.
+
+Until revoked
+Tot intrekking
+
+Update the host helper
+Hulpprogramma op host bijwerken
+
+Updated from Passwords
+Bijgewerkt vanuit Passwords
+
+Updating the vault…
+Kluis bijwerken…
+
+Waiting for approval in Passwords…
+Wachten op goedkeuring in Passwords…
+
+Who can use these entries?
+Wie mag deze vermeldingen gebruiken?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+Je kunt de privékluis van deze app beheren. Alleen jij kunt vermeldingen uit Passwords toevoegen. De app kan ze niet lezen of met Rex delen.
+
+{} selected of {}
+{} van {} geselecteerd
+
+{} · Changes pending
+{} · Openstaande wijzigingen
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+Een vermelding of de toegangsrechten ervoor zijn gewijzigd. Sla een privékopie van je wijzigingen op of sluit dit venster en kies opnieuw “Bewerken”.
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Een vermelding of de toegangsrechten ervoor zijn gewijzigd. Sluit het venster en kies opnieuw “Bewerken” om de nieuwste versie te zien.
+
+Check the name, the value and when sharing ends.
+Controleer de naam, de waarde en het einde van de toegang.
+
+Couldn’t open or save the vault.
+De kluis kon niet worden geopend of opgeslagen.
+
+Couldn’t verify the encrypted vault.
+De versleutelde kluis kon niet worden geverifieerd.
+
+Each new entry needs a value. These copies start with no access grants.
+Elke nieuwe vermelding heeft een waarde nodig. De kopieën hebben eerst geen toegangsrechten.
+
+Edit this entry in Passwords.
+Bewerk deze vermelding in Passwords.
+
+Link to Vault
+Aan kluis koppelen
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} koppelen aan de geheimenkluis van Rex? Rex bewaart versleutelde kopieën en volgt wijzigingen. Je kiest in Rex welke hosts ze mogen gebruiken.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} koppelen aan de geheimenkluis van de OTalk-app ‘{}’? De privékluis bewaart versleutelde kopieën en volgt wijzigingen.
+
+Linked password
+Gekoppeld wachtwoord
+
+Removed host {}
+Verwijderde host {}
+
+That entry is already in the vault.
+Deze vermelding staat al in de kluis.
+
+The host or session changed. Choose it again.
+De host of sessie is gewijzigd. Kies de bestemming opnieuw.
+
+The selection changed. Review it and try again.
+De selectie is gewijzigd. Controleer die en probeer het opnieuw.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+De deelperiode is vóór je goedkeuring verstreken. Kies “Controleren” om een nieuwe eindtijd in te stellen.
+
+The selection is too large for the vault.
+De selectie is te groot voor de kluis.
+
+The vault refused this request.
+De kluis heeft dit verzoek geweigerd.
+
+Unlock the login keyring to open the vault.
+Ontgrendel de aanmeldsleutelbos om de kluis te openen.
+
+Wait for the current vault change to finish.
+Wacht tot de huidige wijziging in de kluis klaar is.
+
+“{}” in “{}”
+‘{}’ in ‘{}’
+
+Add Another
+Nog een toevoegen
+
+Custom…
+Aangepast…
+
+Minutes
+Minuten
+
+Hours
+Uren
+
+Days
+Dagen
+
+Enter a number from 1 to {}.
+Voer een getal van 1 tot en met {} in.
+
+Entry {} of {}.
+Vermelding {} van {}.
+
+Remove Entry
+Vermelding verwijderen
+
+{n} entries
+one: {n} vermelding
+other: {n} vermeldingen
+
+{n} grants
+one: {n} toegangsrecht
+other: {n} toegangsrechten
+
+{n} selected fields
+one: {n} geselecteerd veld
+other: {n} geselecteerde velden
+
+Edit {n} Custom Entries…
+one: {n} eigen vermelding bewerken…
+other: {n} eigen vermeldingen bewerken…
+
+Pause Access…
+Toegang pauzeren…
+
+Resume Access…
+Toegang hervatten…
+
+Pause pending
+Pauzeren in afwachting
+
+Access paused
+Toegang gepauzeerd
+
+Access resumed
+Toegang hervat
+
+Pause Access?
+Toegang pauzeren?
+
+Resume Access?
+Toegang hervatten?
+
+Pause Access
+Toegang pauzeren
+
+Resume Access
+Toegang hervatten
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+Deze hosts verliezen toegang bij de volgende synchronisatie. Je rechten blijven in de kluis staan.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Programma’s in deze sessies kunnen vermeldingen met actieve toegangsrechten weer lezen. Dit geldt ook voor rechten voor alle hosts. Ontgrendel Passwords voor gekoppelde vermeldingen.
+
+Pause and Remove
+Pauzeren en verwijderen
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Toegang tot de kluis voor “{}” ({}) pauzeren? Rex kan nu niet synchroniseren. De oorspronkelijke host kan de kopieën gebruiken tot ze verlopen of de host weer synchroniseert.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Toegang tot de kluis voor “{}” ({}) in dit profiel pauzeren en het adres uit alle Rex-clients op deze computer verwijderen? Rex wacht op bevestiging van de host. Programma’s blijven draaien.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex heeft het adres behouden. Controleer de oorspronkelijke host in Hostsynchronisatie. Verwijder de host zodra u “Toegang gepauzeerd” ziet.
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+“{}” ({}) van dit bureaublad verwijderen? Kopieën uit de kluis kunnen offline bruikbaar blijven. Als u eerst wilt stoppen met delen, pauzeer dan de toegang in het oorspronkelijke OTalk-profiel en wacht in Hostsynchronisatie op “Toegang gepauzeerd”.
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+Controleer het SSH-account en het opgeslagen adres. Maak opnieuw verbinding met de oorspronkelijke server om te synchroniseren.
+
+Check the host helper and use the OTalk profile that first synced this host.
+Controleer het hulpprogramma op de host en gebruik het OTalk-profiel dat deze host als eerste heeft gesynchroniseerd.
+
+{n} hosts
+one: {n} host
+other: {n} hosts
+
+The vault closed and cleared this draft.
+De kluis is gesloten en heeft dit concept gewist.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Met ‘Altijd toestaan’ sla je deze vraag over voor de velden die je in deze app kiest. Je kunt de toestemming intrekken via ‘Toegang controleren’.
+
+Link the Passwords fields I select
+De velden uit Passwords koppelen die ik kies
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+Passwords vraagt het opnieuw wanneer je weer velden koppelt. Bestaande koppelingen en toegang voor hosts blijven ongewijzigd.
+
+Couldn’t remember this choice. No fields were linked.
+Je keuze kon niet worden opgeslagen. Er zijn geen velden gekoppeld.
+
+Link Selected
+Selectie koppelen
+
+Linking selected fields…
+Geselecteerde velden koppelen…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Je hebt koppelingen uit Passwords toegestaan. Je kunt dit wijzigen via ‘Toegang controleren’.
+
+Paused after restore
+Gepauzeerd na herstel
+
+The host had a different copy. Review the grants before you resume access.
+De host had een andere kopie. Controleer de machtigingen voordat je de toegang hervat.
+
+Rex paused access after a restore. Open Host Sync to review it.
+Rex heeft de toegang na herstel gepauzeerd. Open ‘Hostsynchronisatie’ om de toegang te controleren.
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+Dit verwijdert de geselecteerde vermeldingen uit de kluis van deze app. De oorspronkelijke items blijven in Passwords.
 
 This account has an unanswered reset request. Confirm before discarding it.
 Voor dit account staat nog een verzoek om vernieuwing open. Bevestig dat je het wilt verwijderen.
@@ -48996,6 +55438,37 @@ Deze kluis is niet meer beschikbaar. Controleer de lijst met kluizen en probeer 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords kon deze wijzigingen niet synchroniseren omdat twee onderdelen dezelfde ID hebben.
 
+Private Preview
+Privévoorbeeld
+
+Copy fields from {n} records into a private preview of “{}”?
+one: Velden uit {n} record kopiëren naar een privévoorbeeld van ‘{}’?
+other: Velden uit {n} records kopiëren naar een privévoorbeeld van ‘{}’?
+
+Draft {}
+Concept {}
+
+OTalk links only
+alleen koppelingen
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Alleen dit concept wordt uitgevoerd. Het afgeschermde venster houdt de kopie in het geheugen tot je het sluit. Het gebruikt lokale ID’s en voorbeeldtekst. Het verstuurt niets en slaat geen wijzigingen op.
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+Deze toewijzing toepassen op ‘{}’? Dit verandert welke records de app gebruikt. Controleer de toegangsrechten apart.
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+In brede, lage vensters blijven ‘Vorige’ en ‘Volgende’ boven de lijst staan. Billing groepeert de urenregistraties per startweek, met 100 per pagina. Wis de conceptfactuur of maak die definitief om van week te wisselen.
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+De kalender markeert de dagen van opgeslagen excursies. Voer een locatie in om de bijbehorende datums te zien. Druk in ‘Datum’ op Alt+Down, kies een dag met de pijltjestoetsen en druk op Enter. Met Escape annuleer je de keuze.
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+Pas de soort, het aantal of de notitie direct aan. Als de opgeslagen waarneming intussen is gewijzigd, bewaart Fieldbook je concept en schakelt het ‘Wijzigingen opslaan’ en ‘Verwijderen’ uit.
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Druk op Ctrl+N voor een nieuwe waarneming. Druk op Enter in een veld of op Ctrl+S als het formulier zichtbaar is om op te slaan.
+
 No SSH key available
 Geen SSH-sleutel beschikbaar
 
@@ -49008,6 +55481,81 @@ Start of ontgrendel je SSH-agent en controleer of deze een sleutel voor {} heeft
 Lets apps ask Olo Passwords for logins and SSH keys.
 Laat apps inloggegevens en SSH-sleutels opvragen bij Olo Passwords.
 
+Allow “{}” ({}) to forward your SSH agent to {}?
+Mag ‘{}’ ({}) uw SSH-agent doorsturen naar {}?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Alle programma’s in dat account op de andere computer kunnen uw openbare sleutels met hun namen opvragen en om een handtekening vragen. Uw privésleutels blijven hier.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+‘Eenmalig toestaan’ geldt voor deze verbinding. ‘Altijd toestaan’ geldt ook voor toekomstige verbindingen van deze app met dit account. U kunt de toestemming intrekken via ‘Toegang controleren’.
+
+SSH agent for {}
+SSH-agent voor {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Open Olo Passwords en kies het voor SSH en Git in Voorkeuren ▸ Beveiliging ▸ Wachtwoordbeheer.
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+Hiermee opent u ‘SSH-agent doorsturen’ in het Rex-profiel van deze app. Voor het doorsturen moet u in Passwords apart toestemming geven voor deze app en het account op de andere computer.
+
+SSH Agent Forwarding…
+SSH-agent doorsturen…
+
+SSH Agent Forwarding
+SSH-agent doorsturen
+
+Verified SSH account
+Geverifieerd SSH-account
+
+Choose a saved SSH host.
+Kies een opgeslagen SSH-host.
+
+Connect to this host to verify the SSH account.
+Maak verbinding met deze host om het SSH-account te verifiëren.
+
+Rex is verifying the SSH account…
+Rex verifieert het SSH-account…
+
+Turn on “{}” in Host Permissions.
+Schakel ‘{}’ in bij ‘Hostrechten’.
+
+SSH agent forwarding is unavailable in this window.
+U kunt de SSH-agent in dit venster niet doorsturen.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Doorsturen staat uit. Vraag Passwords om deze app toe te staan uw SSH-agent voor dit account te gebruiken.
+
+Waiting for your choice in Passwords…
+Wachten op uw keuze in Passwords…
+
+Allowed for this connection only.
+Alleen toegestaan voor deze verbinding.
+
+Allowed for this account, including when this app reconnects.
+Toegestaan voor dit account, ook als deze app opnieuw verbinding maakt.
+
+The SSH agent is available on this host.
+De SSH-agent is beschikbaar op deze host.
+
+The SSH agent is not available on this host right now.
+De SSH-agent is momenteel niet beschikbaar op deze host.
+
+Stopping SSH agent forwarding…
+Doorsturen van de SSH-agent stoppen…
+
+Request Access…
+Toegang aanvragen…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo stopt met het doorsturen van de SSH-agent naar dit account. De terminal blijft open.
+
+First row
+Eerste rij
+
+Last row
+Laatste rij
+
 Olo couldn’t confirm whether {} received your typing.
 Olo kon niet bevestigen of {} heeft ontvangen wat je hebt getypt.
 
@@ -49019,3 +55567,255 @@ Token Manager op deze host is nieuwer. Werk Olo op deze computer bij.
 
 This version of Olo can’t manage Token Manager on this host.
 Deze versie van Olo kan Token Manager op deze host niet beheren.
+
+Renaming on this drive could replace another file.
+Een naamswijziging op dit station kan een ander bestand overschrijven.
+
+Writing {}
+Schrijven naar {}
+
+Couldn’t remove the file. {}
+Het bestand kon niet worden verwijderd. {}
+
+Kache’s settings in {} changed. Check them again.
+De instellingen van Kache in {} zijn gewijzigd. Controleer ze opnieuw.
+
+Couldn’t restart {}. {}
+{} kon niet opnieuw worden gestart. {}
+
+Couldn’t start {}. {}
+{} kon niet worden gestart. {}
+
+{} failed to start. Run “{}” to see why.
+{} kon niet worden gestart. Voer ‘{}’ uit om te zien waarom.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+De pakketbron van RPM Fusion is zonder netwerkverbinding niet bereikbaar.
+
+Markdown document
+Markdown-document
+
+OpenDocument presentation
+OpenDocument-presentatie
+
+{} source
+{}-broncode
+
+{} (start shown)
+{} (alleen het begin)
+
+PowerPoint presentation
+PowerPoint-presentatie
+
+OpenDocument spreadsheet
+OpenDocument-spreadsheet
+
+Excel spreadsheet
+Excel-spreadsheet
+
+{n} slides
+one: {n} dia
+other: {n} dia’s
+
+{n} sheets
+one: {n} werkblad
+other: {n} werkbladen
+
+{n} glyphs
+one: {n} glief
+other: {n} gliefen
+
+{} audio
+{}-audio
+
+MPEG-4 file
+MPEG-4-bestand
+
+Matroska file
+Matroska-bestand
+
+{} video, {} × {}
+{}-video, {} × {}
+
+Archive (no preview for this format)
+Archief (geen voorvertoning voor dit type)
+
+{}, protected by a password
+{}, beveiligd met een wachtwoord
+
+{} unpacked
+{} uitgepakt
+
+{} archive
+{}-archief
+
+Disc image
+Schijfkopie
+
+Compressed file
+Gecomprimeerd bestand
+
+mastered to {} cd/m²
+gemasterd op {} cd/m²
+
+Album cover
+Albumhoes
+
+This archive can’t be read ({}).
+Dit archief kan niet worden gelezen ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab vult de naam aan. Kies met ↑↓.
+
+Enter a host name after “rex://”.
+Voer na ‘rex://’ een hostnaam in.
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker kon niet vaststellen of ‘{}’ nog hetzelfde item is.
+
+A different item now has the name “{}”.
+Een ander item heet nu ‘{}’.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo kan de instellingen van de gereserveerde kern voor systeemdiensten niet controleren. Ze blijven ongewijzigd.
+
+The processor list for system services is out of date.
+De lijst met processors voor systeemdiensten is verouderd.
+
+Pause requested
+Pauze aangevraagd
+
+Resume requested
+Hervatting aangevraagd
+
+Revocation requested
+Intrekking aangevraagd
+
+Sharing requested
+Delen aangevraagd
+
+Session end
+Einde sessie
+
+Until this session ends
+Tot het einde van deze sessie
+
+No later than {}
+Uiterlijk {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager kon de instellingen van deze verbinding niet lezen.
+
+These settings changed elsewhere. Choose Revert to load them.
+Deze instellingen zijn elders gewijzigd. Kies ‘Terugdraaien’ om de nieuwe instellingen te laden.
+
+Olo can’t save this change without losing an IPv4 address label.
+Olo kan deze wijziging niet opslaan zonder het label van een IPv4-adres te verliezen.
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo kan het IP-adres of de router niet wijzigen zonder andere opgeslagen adressen te verliezen.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Met ‘{}’ behoud je de huidige versie en blijft je verzoek open. Kies ‘{}’ en daarna ‘{}’ als je geen antwoorden meer wilt ontvangen.
+
+To request a change to this layer, choose “{}”, then “{}”.
+Wil je deze laag laten aanpassen, kies dan ‘{}’ en daarna ‘{}’.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+‘{}’ heeft geen geluid opgenomen. Controleer of dit de juiste microfoon is en of die aanstaat.
+
+The recording is silent. Check that the microphone is on.
+De opname bevat geen geluid. Controleer of de microfoon aanstaat.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo hoorde geluid, maar kon het volume van je stem niet meten. Probeer een paar seconden te praten.
+
+Olo couldn’t try this setting. {}
+Olo kon deze instelling niet uitproberen. {}
+
+Tuned for calls
+Afgestemd op gesprekken
+
+Tuned for recording
+Afgestemd op opnamen
+
+Rename Anyway
+Toch hernoemen
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+‘{}’ hernoemen naar ‘{}’? Als een ander bestand die naam eerder krijgt, kan Tracker dat bestand vervangen.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+‘{}’ hernoemen naar ‘{}’? Tracker kan niet vaststellen of dit het item is dat u hebt hernoemd.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+‘{}’ hernoemen naar ‘{}’? Tracker kan niet vaststellen of dit het item is dat u hebt hernoemd. Als een ander bestand die naam eerder krijgt, kan Tracker dat bestand vervangen.
+
+The item or its folder changed. Try renaming it again.
+Het item of de bijbehorende map is gewijzigd. Probeer het item opnieuw te hernoemen.
+
+Your swipe was too short. Try again.
+U veegde te kort. Probeer het opnieuw.
+
+Center your finger on the sensor.
+Leg uw vinger midden op de sensor.
+
+Lift your finger and try again.
+Til uw vinger op en probeer het opnieuw.
+
+That finger is already enrolled.
+Deze vinger is al geregistreerd.
+
+The sensor has no room for more fingerprints.
+De sensor heeft geen ruimte meer voor vingerafdrukken.
+
+The fingerprint sensor was disconnected.
+De verbinding met de vingerafdruksensor is verbroken.
+
+Choose from Passwords…
+Kies uit Passwords…
+
+Passwords couldn’t provide this login.
+Passwords kon deze inloggegevens niet leveren.
+
+Choose a Login
+Inloggegevens kiezen
+
+Choose a saved login for “{}” ({}).
+Kies opgeslagen inloggegevens voor ‘{}’ ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Mag ‘{}’ ({}) inloggen met ‘{}’ uit ‘{}’?
+
+Enter a server, port, database and username.
+Voer de server, de poort, de database en de gebruikersnaam in.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Databases maakt met een vertrouwd TLS-certificaat verbinding voor alleen-lezen toegang. Voer een wachtwoord in of kies opgeslagen inloggegevens. Passwords controleert de toegang telkens als u verbinding maakt.
+
+Saved logins
+Opgeslagen inloggegevens
+
+Review Saved Logins…
+Opgeslagen inloggegevens controleren…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords kon de inlogrechten van deze app niet weergeven.
+
+Passwords couldn’t revoke this permission.
+Passwords kon deze toestemming niet intrekken.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords vraagt u opnieuw om toestemming voordat deze app de inloggegevens gebruikt. De inloggegevens blijven in Passwords staan.
+
+This app has no saved login permissions.
+Deze app heeft geen toestemming om opgeslagen inloggegevens te gebruiken.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords bevat meerdere wachtwoorden voor dit archief. Typ het wachtwoord dat u wilt gebruiken.
+
+Swipe your finger across the sensor.
+Veeg met uw vinger over de sensor.
+
+Swipe the same finger again.
+Veeg nogmaals met dezelfde vinger.

@@ -548,11 +548,10 @@ pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
     let edge_under = |row: usize| lines[row + 1..].iter().position(|l| !l.trim().is_empty() && drawn_only(l)).map_or(row, |at| row + 1 + at);
     match agent {
         Agent::Claude => claude_field_row(&lines).map(|row| (edge_over(row), edge_under(row))),
-        Agent::Codex => codex_ruled_field(&lines).or_else(|| {
-            // (Its field unruled, before 0.174: from its prompt down to its status line.)
-            let (row, end) = codex_unruled_field(&lines)?;
-            Some((edge_over(row), end.unwrap_or(lines.len()) - 1))
-        }),
+        Agent::Codex => match codex_field(&lines)? {
+            CodexField::Ruled { top, bottom } => Some((top, bottom)),
+            CodexField::Unruled { row, end, after_rules } => Some((if after_rules { row } else { edge_over(row) }, end.unwrap_or(lines.len()) - 1)),
+        },
         Agent::Antigravity => agy_input_box(&lines).map(|(top, bottom, _)| (top, bottom)),
     }
 }
@@ -1172,7 +1171,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         // sent the draft. A code review, 2026-11-27.)
         let rows = foreground_rows(agent, screen);
         let chooser = rows.iter().rev().filter(|l| !l.trim().is_empty()).take(8).any(|l| agy_chooser_foot(l));
-        if chooser || parse_folder_trust_rows(&rows).is_some() || parse_tool_approval_rows(agent, &rows).is_some() || approval_fragment_in(agent, &rows) {
+        if chooser || folder_trust_choices(&rows, true).is_some() || parse_tool_approval_rows(agent, &rows).is_some() || approval_fragment_in(agent, &rows) {
             return State::Blocked;
         }
         // Its work is read round its input field alone (`agy_input_box`):
@@ -1207,7 +1206,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         let start = chooser_rows.len().saturating_sub(n);
         chooser_rows[start..].join("\n").to_ascii_lowercase()
     };
-    if parse_folder_trust(screen).is_some() || parse_approval(agent, screen).is_some() {
+    if folder_trust_choices(&lines, true).is_some() || parse_approval(agent, screen).is_some() {
         return State::Blocked;
     }
     // (Codex's menu over a slow response: a chooser, whatever is at work under it.)
@@ -1395,6 +1394,17 @@ fn boxed_choice(row: &str) -> bool {
     said.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A multiline draft can quote a prompt at the text column. Only the
+/// first prompt owns the field when both rules enclose the quotation.
+fn claude_quoting_field(lines: &[&str], mark: usize) -> Option<usize> {
+    if !lines[mark].starts_with("  ") {
+        return None;
+    }
+    let (top, bottom) = ruled_input_box_spans(lines).into_iter().last()?;
+    let field = top + 1;
+    (field < mark && mark < bottom && lines[field].starts_with('❯')).then_some(field)
+}
+
 /// Claude Code's own input field on `lines`: the row of its "❯", or of its older boxed
 /// field's "│ >". The field is the last "❯" line under a rule whose rows run down to the
 /// field's lower rule, with nothing under that rule but its footer: no other rule, no
@@ -1407,13 +1417,16 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
         let t = l.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     };
-    if let Some(boxed) = lines.iter().rposition(|l| {
+    let boxed = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with("│ >") || t.starts_with("│ ❯")
-    }) {
-        return Some(boxed);
-    }
-    let mark = lines.iter().rposition(|l| l.trim_start().starts_with('❯'))?;
+    });
+    let mark = boxed.or_else(|| lines.iter().rposition(|l| l.trim_start().starts_with('❯')))?;
+    let mark = match claude_quoting_field(lines, mark) {
+        Some(field) => field,
+        None if boxed.is_some() => return Some(mark),
+        None => mark,
+    };
     let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
     let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
     let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
@@ -1476,6 +1489,9 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     if agent == Agent::Codex
         && let Some((top, bottom)) = codex_ruled_field(&lines)
     {
+        if codex_later_mark(&lines, bottom) {
+            return codex_field(&lines).is_some();
+        }
         let field = lines[top + 1].trim_start().trim_start_matches(['›', '»']).trim_start();
         return !numbered(field) && codex_ready_under(&lines, bottom);
     }
@@ -1997,17 +2013,66 @@ fn codex_field_len(rows: &[&str]) -> Option<usize> {
     end
 }
 
-/// The prompt and the first row after the draft, if the footer is visible.
-/// Codex indents continuation rows. A quoted prompt on one of them belongs
-/// to the draft. The entire pane can have a left margin too.
-fn codex_unruled_field(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    let row = prompt_line_indices(Agent::Codex, lines).into_iter().rev().min_by_key(|&i| lines[i].len() - lines[i].trim_start().len())?;
+fn codex_later_mark(lines: &[&str], bottom: usize) -> bool {
+    lines[bottom + 1..].iter().any(|line| line.trim_start().starts_with(['›', '»']))
+}
+
+/// Codex has drawn another prompt or choice below the last framed field.
+/// If the active field cannot be read, the frame belongs to the history
+/// and must not be used as a fallback for sending a message.
+pub fn codex_prompt_below_frame(screen: &str) -> bool {
+    let lines: Vec<_> = screen.lines().collect();
+    codex_ruled_field(&lines).is_some_and(|(_, bottom)| codex_later_mark(&lines, bottom))
+}
+
+enum CodexField {
+    Ruled { top: usize, bottom: usize },
+    Unruled { row: usize, end: Option<usize>, after_rules: bool },
+}
+
+/// A previous answer can quote a whole ruled prompt. If another prompt
+/// follows its lower rule, only a field with its own footer can take over.
+fn codex_field(lines: &[&str]) -> Option<CodexField> {
+    let start = if let Some((top, bottom)) = codex_ruled_field(lines) {
+        if !codex_later_mark(lines, bottom) {
+            return Some(CodexField::Ruled { top, bottom });
+        }
+        bottom + 1
+    } else {
+        0
+    };
+    // Codex indents continuation rows. A quoted prompt on one of them
+    // belongs to the draft. The whole pane can have a left margin too.
+    let rows = &lines[start..];
+    let row = start + prompt_line_indices(Agent::Codex, rows).into_iter().rev().min_by_key(|&i| rows[i].len() - rows[i].trim_start().len())?;
     let end = codex_field_len(&lines[row + 1..]).map(|n| row + 1 + n);
-    Some((row, end))
+    if start > 0 {
+        // A redraw or a chooser below the old field can leave an incomplete
+        // prompt. Never use the old hint as proof the new field is empty.
+        let footer = end?;
+        let status = without_codex_warning(lines[footer].trim());
+        let hint = "← for agents · ? for shortcuts";
+        if status != hint && !status.contains("% left") && codex_footer_parts(status, true).is_none() {
+            return None;
+        }
+        let margin = lines[row].len() - lines[row].trim_start().len();
+        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin)
+            || lines[footer + 1..].iter().any(|line| {
+                let text = without_codex_warning(line.trim());
+                !text.is_empty() && text != hint && text != "? for shortcuts"
+            })
+        {
+            return None;
+        }
+    }
+    Some(CodexField::Unruled { row, end, after_rules: start > 0 })
 }
 
 fn codex_input(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    codex_ruled_field(lines).map(|(top, bottom)| (top + 1, Some(bottom))).or_else(|| codex_unruled_field(lines))
+    match codex_field(lines)? {
+        CodexField::Ruled { top, bottom } => Some((top + 1, Some(bottom))),
+        CodexField::Unruled { row, end, .. } => Some((row, end)),
+    }
 }
 
 /// `agent`'s own field at its prompt ([`at_prompt`]) with nothing of
@@ -2374,7 +2439,11 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         return None;
     }
     let lines = foreground_rows(agent, screen);
-    if let Some((trust, menu)) = folder_trust_choices(&lines) {
+    if let Some(reading) = folder_trust_choices(&lines, true) {
+        let (trust, menu) = match reading {
+            TrustReading::ExtraMark(at) => return Some(Countdown::DrawingChoice(at)),
+            TrustReading::Prompt(trust, menu) => (trust, menu),
+        };
         if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
@@ -2385,7 +2454,7 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         }
         return Some(Countdown::Ready(ask));
     }
-    let asked = parse_tool_approval_rows(agent, &lines)?;
+    let asked = tool_choices(agent, &lines, true)?;
     if asked.drawing_choice {
         return Some(Countdown::DrawingChoice(asked.selected_index?));
     }
@@ -2721,16 +2790,19 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
     if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
+    feedback_draft_rows(&screen.lines().collect::<Vec<_>>())
+}
+
+fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
     // Start at the field. A long unsent message can put the keys far
     // above the footer. An example in the answer can have its own border.
-    let lines: Vec<&str> = screen.lines().collect();
     // The keys can arrive before Claude draws the lower rule. Require
     // a field marker even then so a quoted example box cannot claim it.
     let mark = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
     })?;
-    feedback_keys_above(&lines, mark)
+    feedback_keys_above(lines, mark).or_else(|| feedback_keys_above(lines, claude_quoting_field(lines, mark)?))
 }
 
 /// Claude Code can briefly show only the keys while it redraws the
@@ -3425,7 +3497,10 @@ pub fn parse_folder_trust_for(agent: Agent, screen: &str) -> Option<FolderTrustP
 }
 
 fn parse_folder_trust_rows(lines: &[&str]) -> Option<FolderTrustPrompt> {
-    folder_trust_choices(lines).map(|(trust, _)| trust)
+    match folder_trust_choices(lines, false)? {
+        TrustReading::Prompt(trust, _) => Some(trust),
+        TrustReading::ExtraMark(_) => None,
+    }
 }
 
 // A bare "3." under "2. No" is a choice waiting for its label. Numbers
@@ -3453,7 +3528,31 @@ struct TrustMenu {
     inserted: Vec<(usize, String)>,
 }
 
-fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)> {
+/// Join only rows aligned with the text of this answer. A footer can
+/// have the same indent. Leave it and the next number for the caller.
+fn trust_answer(line: &str, label: &str, following: &[&str]) -> (String, usize) {
+    let column = line.trim_end().chars().count() - label.chars().count();
+    let mut answer = label.to_owned();
+    let mut used = 0;
+    for continuation in following {
+        if continuation.trim().is_empty() || indent_of(continuation) != column || trust_footer(continuation) {
+            break;
+        }
+        answer.push(' ');
+        answer.push_str(continuation.trim());
+        used += 1;
+    }
+    (answer, used)
+}
+
+enum TrustReading {
+    Prompt(FolderTrustPrompt, TrustMenu),
+    // Movement away from a known answer can pause a countdown. It
+    // cannot supply a trust target or authorize any navigation.
+    ExtraMark(usize),
+}
+
+fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading> {
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3500,7 +3599,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     // lines apart and total chooser height <= 8 lines) so echoed historical
     // choices in scrollback are NEVER mixed with the live dialog (Astra #8).
     let last_choice_idx = all_choices.last()?.0;
-    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) {
+    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) || feedback_draft_rows(&lines[last_choice_idx + 1..]).is_some() {
         return None;
     }
     let mut choices: Vec<(usize, bool, String)> = Vec::new();
@@ -3529,6 +3628,11 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     let dialog_add_dir_header = dialog_lower.contains("adding a new directory") && (dialog_lower.contains("yes, add") || dialog_lower.contains("is this a directory you created or one you trust"));
     let dialog_codex_access = dialog_lower.contains("folder access") && dialog_lower.contains("trust this folder");
     let dialog_codex_trust = (dialog_lower.contains("do you trust the contents of this directory") && dialog_lower.contains("yes, continue")) || dialog_codex_access;
+    // A later Codex prompt owns Return, even when the transcript still
+    // shows the folder and both answers from a trust dialog.
+    if dialog_codex_trust && codex_dialog_ended(&lines[last_choice_idx + 1..]) {
+        return None;
+    }
     let asked = dialog_add_dir_header
         || dialog_codex_trust
         || dialog_lower.contains("is this a project you created or one you trust")
@@ -3548,7 +3652,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     // Require strictly ONE marked choice inside this bottom dialog (zero marks
     // or ambiguous multiple marks cannot safely identify cursor position).
     let marked_count = choices.iter().filter(|(_, m, _)| *m).count();
-    if marked_count != 1 {
+    if marked_count > 1 || (marked_count == 0 && !(countdown && asked)) {
         return None;
     }
     // Bind `folder` strictly to this bottom dialog's own header (never reusing
@@ -3642,13 +3746,23 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     };
     let has_yes_add = choices.iter().any(|(_, _, c)| normalize_choice_text(c).starts_with("yes, add"));
     let is_add_dir = dialog_add_dir_header || has_yes_add;
-    let selected_index = choices.iter().position(|(_, m, _)| *m)?;
+    let selected_index = choices.iter().position(|(_, m, _)| *m);
     let question = match &folder {
         Some(folder) if is_add_dir => format!("Add and trust {folder}?"),
         Some(folder) => format!("Trust {folder}?"),
         None => "Trust this folder?".to_owned(),
     };
     let mut menu = TrustMenu::default();
+    // Give extra answers separate slots after the known ones. An
+    // inserted second row must never compare equal to a known Yes
+    // that was second before insertion.
+    let mut extra_mark = None;
+    let mut observe = |line: &str, slot| {
+        if countdown && line.trim_start().starts_with(marks) && extra_mark.replace(slot).is_some() {
+            return None;
+        }
+        Some(())
+    };
     for (slot, pair) in choices.windows(2).enumerate() {
         let (left, right) = (pair[0].0, pair[1].0);
         if left + 1 == right || next_choice_label(lines[left], lines[right]).is_none() {
@@ -3671,25 +3785,48 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
             if next_choice_label(line, lines[right]).is_none() {
                 continue;
             }
+            observe(line, choices.len() + menu.inserted.len())?;
             if label.is_empty() {
                 menu.drawing = true;
                 break;
             }
-            let column = line.trim_end().chars().count() - label.chars().count();
-            let mut answer = label.to_owned();
-            for continuation in &lines[i + 1..right] {
-                if continuation.trim().is_empty() || indent_of(continuation) != column || trust_footer(continuation) {
-                    break;
-                }
-                answer.push(' ');
-                answer.push_str(continuation.trim());
-            }
+            let (answer, _) = trust_answer(line, label, &lines[i + 1..right]);
             menu.inserted.push((slot, answer));
             last = line;
         }
     }
-    let choices = choices.into_iter().map(|(_, _, label)| label).collect();
-    let mut trust = FolderTrustPrompt {
+    let mut choices: Vec<_> = choices.into_iter().map(|(_, _, label)| label).collect();
+    // A new answer can have wording outside the known trust phrases.
+    // Keep it for comparing the list without treating it as a trust choice.
+    let mut last = lines[last_choice_idx];
+    let mut i = last_choice_idx + 1;
+    while let Some(&line) = lines.get(i) {
+        i += 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(label) = next_choice_label(last, line) else { break };
+        observe(line, choices.len() + menu.inserted.len())?;
+        if label.is_empty() {
+            menu.drawing = true;
+            break;
+        }
+        // Only the countdown compares wrapped extra answers. Other
+        // readers keep the same selectable labels and indices.
+        if countdown {
+            let (answer, used) = trust_answer(line, label, &lines[i..]);
+            choices.push(answer);
+            i += used;
+        } else {
+            choices.push(label.to_owned());
+        }
+        last = line;
+    }
+    if let Some(at) = extra_mark {
+        return selected_index.is_none().then_some(TrustReading::ExtraMark(at));
+    }
+    let selected_index = selected_index?;
+    let trust = FolderTrustPrompt {
         folder,
         is_add_dir,
         selected_index,
@@ -3702,21 +3839,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
         repository,
         repository_said,
     };
-    // A new answer can have wording outside the known trust phrases.
-    // Keep it for comparing the list without treating it as a trust choice.
-    let mut last = lines[last_choice_idx];
-    for line in lines[last_choice_idx + 1..].iter().filter(|line| !line.trim().is_empty()) {
-        match next_choice_label(last, line) {
-            Some("") => {
-                menu.drawing = true;
-                break;
-            }
-            Some(label) => trust.choices.push(label.to_owned()),
-            None => break,
-        }
-        last = line;
-    }
-    Some((trust, menu))
+    Some(TrustReading::Prompt(trust, menu))
 }
 
 /// Parses a structured tool-approval prompt across Claude Code, Codex, and Antigravity (`agy`).
@@ -3731,6 +3854,10 @@ pub fn parse_approval(agent: Agent, screen: &str) -> Option<ApprovalPrompt> {
 }
 
 fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalPrompt> {
+    tool_choices(agent, lines, false)
+}
+
+fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<ApprovalPrompt> {
     // (Its countdown, where its CLI shows one, is read and set aside
     // first: it is no part of the box, its command, its last answer or
     // its key, which would otherwise change with every second of it.)
@@ -3807,6 +3934,12 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         None
     })?;
 
+    // Claude can show an entire menu pasted into a multiline draft.
+    // Its marker looks just like a real choice.
+    if agent == Agent::Claude && line_in_spans(q_idx, &ruled_input_box_spans(lines)) {
+        return None;
+    }
+
     // The question found is the last one on the screen. Where an earlier
     // one stands above it with a marked answer between them, the last is
     // one an answer quotes (a transcript of a chooser, in a command an
@@ -3879,9 +4012,15 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // (a code review's 29: "constrain footer candidates to the actual
     // menu").
     let last_answer = answers.last().map_or(0, |a| a.0);
-    // A command can itself print a prompt. Keep all the command text
-    // and the checks for nested choices above the last answer.
-    if agent == Agent::Codex && codex_dialog_ended(&rest[last_answer + 1..]) {
+    // A command can quote a prompt above the answers. Check only below
+    // them. For Antigravity, require a complete chat box holding a draft.
+    let below = &rest[last_answer + 1..];
+    let in_history = match agent {
+        Agent::Codex => codex_dialog_ended(below),
+        Agent::Claude => claude_field_row(below).is_some_and(|i| !boxed_choice(below[i])) || feedback_draft_rows(below).is_some(),
+        Agent::Antigravity => agy_input_box(below).is_some_and(|(top, bottom, chat)| chat && !agy_chat_text(&below[top + 1..bottom]).is_some_and(|text| text.is_empty() || agy_mode_hint(text))),
+    };
+    if in_history {
         return None;
     }
     // (No further in than the answers' own column: a row of a last answer's
@@ -3905,20 +4044,38 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // choices, its "No" never seen, and `olo agent approve --no` found
     // no "No" to choose: a minder's report, 2026-11-27.) The last
     // answer's goes on as a wrapped label does, to a blank line or a
-    // rule (three lines at most where no foot was found). One pass over the rows (each answer once:
-    // every line under an answer used to look ahead for the next).
+    // rule. Without a footer, read past three lines only while every
+    // continuation lines up with the label.
+    let mut drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
+    let mut disputed = None;
     let is_rule_or_chrome =
         |t: &str| t.starts_with('─') || t.starts_with('╌') || t.starts_with('═') || t.starts_with('━') || t.starts_with('❯') || t.starts_with('›') || t.starts_with("> ") || t.starts_with("? for ");
     let mut choices: Vec<ApprovalChoice> = Vec::with_capacity(answers.len());
     for (index, a) in answers.iter().enumerate() {
         let mut label = a.3.clone();
-        let under = region[a.0 + 1..answers.get(index + 1).map_or(region.len(), |next| next.0)].iter().map(|l| l.trim());
+        let following = answers.get(index + 1);
+        let rows = &region[a.0 + 1..following.map_or(region.len(), |next| next.0)];
+        let under = rows.iter().map(|l| l.trim());
         let mut add = |t: &str| {
             label.push(' ');
             label.push_str(t);
         };
-        if index + 1 < answers.len() {
-            under.filter(|t| !t.is_empty()).for_each(&mut add);
+        if let Some(next) = following {
+            for &line in rows {
+                // A number in a gap belongs to the menu only if both
+                // neighbors put it in the same column and order.
+                if starts_another_choice(region[a.0], line) && next_choice_label(line, region[next.0]).is_some() {
+                    drawing_choice = true;
+                    // A timer needs to see the mark even while Yes is
+                    // incomplete. Other readers keep the original label.
+                    if countdown {
+                        continue;
+                    }
+                }
+                if !line.trim().is_empty() {
+                    add(line.trim());
+                }
+            }
         } else if foot.is_some() {
             // (To the foot, where one was found: a last answer wrapped
             // over more lines than three lost its end, and "Yes, but ask
@@ -3927,7 +4084,25 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         } else {
             under.take_while(|t| !t.is_empty() && !is_rule_or_chrome(t)).take(3).for_each(&mut add);
         }
-        choices.push(ApprovalChoice { index, number: Some(a.2), kind: classify_choice_kind(&label), label, selected: a.1 });
+        let mut kind = classify_choice_kind(&label);
+        if following.is_none() && foot.is_none() && rows.len() > 3 {
+            let column = region[a.0].trim_end().chars().count() - a.3.chars().count();
+            let prefix = label.len();
+            for line in rows.iter().take_while(|l| !l.trim().is_empty() && !is_rule_or_chrome(l.trim()) && indent_of(l) == column).skip(3) {
+                label.push(' ');
+                label.push_str(line.trim());
+            }
+            // Only a whole one-time phrase can complete an unknown
+            // answer. A stray “cancel” or “this session” cannot.
+            if label.len() != prefix {
+                match classify_choice_kind(&label) {
+                    ChoiceKind::Once if kind == ChoiceKind::Other => kind = ChoiceKind::Once,
+                    full if kind != ChoiceKind::Other && kind != full => disputed = Some((kind, full)),
+                    _ => {}
+                }
+            }
+        }
+        choices.push(ApprovalChoice { index, number: Some(a.2), kind, label, selected: a.1 });
     }
     if choices.len() < 2 {
         return None;
@@ -3940,6 +4115,16 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     let has_no = choices.iter().any(|c| matches!(c.kind, ChoiceKind::No | ChoiceKind::NoAlways));
     if !has_yes || !has_no {
         return None;
+    }
+    // Keep a changed menu visible to the watchers even if it reverts.
+    // Withhold every grant so a different Yes cannot become the default.
+    // A refusal stays available unless its own meaning is in doubt.
+    if let Some((prefix, full)) = disputed {
+        for choice in &mut choices {
+            if !matches!(choice.kind, ChoiceKind::No | ChoiceKind::NoAlways) || choice.kind == prefix || choice.kind == full {
+                choice.kind = ChoiceKind::Other;
+            }
+        }
     }
     // The answer the mark stands on (one, by the above).
     let selected_index = choices.iter().position(|c| c.selected)?;
@@ -4231,7 +4416,6 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // before the command. A complete Bash(...) call needs no heading.
     let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
     let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
-    let drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
     Some(ApprovalPrompt {
         key: h.finish(),
         key_was,
@@ -6069,6 +6253,29 @@ mod tests {
         ));
         let ap = parse_approval(Agent::Antigravity, &narrow).expect("a box of two");
         assert_eq!((ap.choices[1].label.as_str(), ap.choices[1].kind), ("Yes, but ask again next time", ChoiceKind::Once));
+
+        // The same answers can appear before the footer is drawn.
+        let (pair, _) = narrow.split_once("  ↑/↓ Navigate").unwrap();
+        let wrapped = "Yes, but\n     ask\n     again\n     next\n     time";
+        assert_eq!(classify(Agent::Antigravity, pair), State::Blocked);
+        let ask = approvable_for(Agent::Antigravity, pair).expect("the whole one-time answer");
+        assert_eq!(ask.down, 1);
+        assert_eq!(Some(ask), approvable_for(Agent::Antigravity, &pair.replace(wrapped, "Yes, but ask again next time")));
+        for other in [
+            "Yes,\n     run\n     this\n     command\n     for this session",
+            "Instructions\n     about\n     how\n     to\n     allow all",
+            "Yes, but\n     ask\n     again\n     next\n\n     time",
+            "Yes, but\n     ask\n     again\n     next\ntime",
+        ] {
+            assert!(approvable_for(Agent::Antigravity, &pair.replace(wrapped, other)).is_none(), "{other}");
+        }
+
+        // A disputed label cannot make a second Once unique for a
+        // service or leave a session grant as the countdown's fallback.
+        let menu = "Run this command?\n> 1. Yes\n  2. Yes, allow for this session\n  3. No\n  4. Yes,\n     run\n     this\n     command\n     and remember";
+        let ap = parse_approval(Agent::Antigravity, menu).expect("observe the changed menu");
+        assert_eq!(ap.choices.iter().map(|c| c.kind).collect::<Vec<_>>(), [ChoiceKind::Other, ChoiceKind::Other, ChoiceKind::No, ChoiceKind::Other]);
+        assert!(approvable_for(Agent::Antigravity, menu).is_none());
     }
 
     /// What a choice does is read from the CLI's own words, never from
@@ -6755,6 +6962,71 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_on_an_extra_trust_answer_is_never_permission() {
+        let head = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n";
+        for list in [
+            "   1. Yes, I trust this folder\n ❯ 2. Ask me later\n   3. No, exit\n",
+            "   1. No, exit\n ❯ 2. Ask me later\n   3. Yes, I trust this folder\n",
+            "   1. Yes, I trust this folder\n   2. No, exit\n ❯ 3. Ask me later\n",
+        ] {
+            let marked = format!("{head}{list}");
+            assert_eq!(classify(Agent::Claude, &marked), State::Blocked);
+            assert!(matches!(countdown_reading(Agent::Claude, &marked), Some(Countdown::DrawingChoice(_))));
+            assert!(approvable_for(Agent::Claude, &marked).is_none());
+            assert!(parse_folder_trust(&marked).is_none());
+            for blank in [list.replace('❯', " "), list.replace(" ❯", "    ❯"), list.replace(" ❯", " Enter to confirm · Esc to cancel\n ❯")] {
+                assert!(countdown_reading(Agent::Claude, &format!("{head}{blank}")).is_none());
+            }
+        }
+        let plan = " Would you like to proceed?\n   1. Yes, and auto-accept edits\n ❯ 2. Ask me later\n   3. No, keep planning\n";
+        assert!(countdown_reading(Agent::Claude, plan).is_none());
+    }
+
+    #[test]
+    fn a_wrapped_last_answer_does_not_hide_another_choice() {
+        let pair = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        let read = |tail: &str| approvable_for(Agent::Claude, &format!("{pair}{tail}")).expect("the same marked Yes");
+        let wrapped = "   3. Ask me\n      later\n";
+        let first = read(wrapped);
+        assert_eq!(first, read("   3. Ask me later\n"));
+        let changed = read("   3. Ask me\n      tomorrow\n");
+        assert_eq!((first.request_key, first.down, first.selected), (changed.request_key, 0, 0));
+        assert_ne!(first.choices_key, changed.choices_key);
+        assert_ne!(first.key, changed.key);
+        assert!(matches!(countdown_reading(Agent::Claude, &format!("{pair}{wrapped}   4.\n")), Some(Countdown::DrawingChoice(0))));
+        assert_ne!(first.choices_key, read(&format!("{wrapped}   4. No, cancel\n")).choices_key);
+        assert_eq!(first, read(&format!("{wrapped}      Enter to confirm · Esc to cancel\n   4.\n")));
+    }
+
+    #[test]
+    fn auto_approve_waits_for_a_middle_tool_choice_and_tracks_a_long_last_answer() {
+        let pair = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let read = |text: &str| approvable_for(Agent::Claude, text).expect("a complete marked pair");
+        for foot in ["", " Esc to cancel\n"] {
+            let partial = format!("{pair}   3.\n   4. No, cancel\n{foot}");
+            assert!(matches!(countdown_reading(Agent::Claude, &partial), Some(Countdown::DrawingChoice(0))));
+            assert_eq!(read(&partial.replace("3.", "3. Ask later")).down, 0);
+            for other in ["      3.", "   9."] {
+                assert_eq!(read(&partial.replace("   3.", other)).down, 0);
+            }
+        }
+        let after_yes = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2.\n   3. No\n";
+        assert!(matches!(countdown_reading(Agent::Claude, after_yes), Some(Countdown::DrawingChoice(0))));
+        assert!(parse_approval(Agent::Claude, after_yes).is_none(), "the unfinished choice must not become a new approval");
+        let long = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell\n      the agent\n      what to\n      do instead\n";
+        let first = read(&format!("{long}      next time\n"));
+        let changed = read(&format!("{long}      this time\n"));
+        assert_eq!((first.request_key, first.selected, first.down), (changed.request_key, 0, 0));
+        assert_ne!(first.choices_key, changed.choices_key);
+        assert_ne!(first.key, changed.key);
+        assert_eq!(first, read(&format!("{long}      next time\nUnrelated status\n")));
+        assert_eq!(first, read(&format!("{long}      next time\n\n      Other text\n")));
+        assert_eq!(first, read("● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell the agent what to do instead next time\n"));
+        let prose = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. Instructions\n      about\n      how\n      to\n      cancel\n";
+        assert!(approvable_for(Agent::Claude, prose).is_none());
+    }
+
+    #[test]
     fn auto_approve_waits_for_the_last_numbered_choice() {
         let tool = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
         let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
@@ -7076,8 +7348,17 @@ mod tests {
         );
         assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}")).is_some() && !feedback_draft_in_front(Agent::Claude, &format!("● Bash(ls)\n{asked}")));
         let under_the_box = format!("● Bash(ls)\n{asked}{boxed}");
-        assert!(parse_approval(Agent::Claude, &under_the_box).is_some(), "the case is one where the question is still read");
+        assert!(parse_approval(Agent::Claude, &under_the_box).is_none(), "the old question was offered through the feedback draft");
+        assert!(!field_empty(Agent::Claude, &under_the_box), "a message could reach the feedback keys");
         assert!(feedback_draft_in_front(Agent::Claude, &under_the_box) && approvable_for(Agent::Claude, &under_the_box).is_none());
+        // Claude can paint the feedback keys and cursor before the lower border.
+        let partial = under_the_box.strip_suffix(format!("{rule}\n  ? for shortcuts\n").as_str()).unwrap();
+        assert!(feedback_draft_in_front(Agent::Claude, partial));
+        assert!(parse_approval(Agent::Claude, partial).is_none());
+        let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        assert!(parse_folder_trust_for(Agent::Claude, trust).is_some());
+        let trust = format!("{trust}  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ ");
+        assert!(parse_folder_trust_for(Agent::Claude, &trust).is_none());
         // (A question asked under the box's keys is the one in front: answered as ever.)
         let over_the_question = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{asked}");
         assert!(!feedback_draft_in_front(Agent::Claude, &over_the_question) && approvable_for(Agent::Claude, &over_the_question).is_some());
@@ -7087,6 +7368,21 @@ mod tests {
         let typed = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ a first line\n  a second\n  a third\n{rule}\n  ? for shortcuts\n");
         assert!(feedback_draft(Agent::Claude, &typed).is_some());
         assert!(feedback_draft(Agent::Claude, &typed.replace("a first line", "1. Review my notes")).is_some());
+        // A quoted prompt is part of the message. Only the offer above
+        // the field can own the keyboard.
+        let quoted = typed.replace("a second", "❯ No, exit");
+        assert_eq!(feedback_draft(Agent::Claude, &quoted), feedback_draft(Agent::Claude, &boxed));
+        assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}{quoted}")).is_none());
+        let ordinary = quoted.replace("1 to review · 2 to send · 0 to dismiss", "0 warnings");
+        assert!(feedback_draft(Agent::Claude, &ordinary).is_none());
+        // A quoted mark cannot give an earlier menu the keyboard back.
+        let behind = format!("● Bash(ls)\n{asked}{ordinary}");
+        assert!(parse_approval(Agent::Claude, &behind).is_none());
+        assert!(approvable_for(Agent::Claude, &behind).is_none());
+        assert_eq!(field_text(Agent::Claude, &behind).as_deref(), Some("a first line\n❯ No, exit\na third"));
+        assert!(approvable_for(Agent::Claude, &format!("{ordinary}{asked}")).is_some());
+        assert!(feedback_draft(Agent::Claude, &format!("{quoted}{ordinary}")).is_none());
+        assert!(feedback_draft(Agent::Claude, &quoted.replace("❯ a first line", "An example")).is_none());
         let tall = typed.replace("  a third\n", &"  more text\n".repeat(50));
         assert!(!at_prompt(Agent::Claude, &tall));
         let wrapped = boxed.replace(" · 2 to send", " ·\n  2 to send");
@@ -7765,6 +8061,33 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
     }
 
     #[test]
+    fn a_codex_draft_below_a_quoted_field_owns_the_prompt() {
+        let agent = Agent::Codex;
+        let hint = "Ask Codex to do anything";
+        let frame = |old: &str| format!("────────────\n› {old}\n────────────\n");
+        let footer = "  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts";
+        for (old, current, empty) in [(hint, "Keep my changes", false), ("Old text", hint, true)] {
+            let screen = format!("{}› {current}\n{footer}", frame(old));
+            assert_eq!(field_span(agent, &screen), Some((3, 3)));
+            assert_eq!(field_text(agent, &screen).as_deref(), Some(current));
+            assert_eq!(field_empty(agent, &screen), empty);
+        }
+        let draft = format!("{}   » Keep my changes\n     › {hint}\n{footer}", frame(hint));
+        assert_eq!(field_span(agent, &draft), Some((3, 4)));
+        assert_eq!(field_text(agent, &draft), Some(format!("Keep my changes\n› {hint}")));
+        assert!(!field_empty(agent, &draft));
+        for tail in
+            ["› Partly drawn", "› 1. Yes\n  2. No\n  Press enter to confirm or esc to cancel", "› \n  ? for shortcuts", "› \n  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts\n  More text"]
+        {
+            let screen = format!("{}{tail}", frame(hint));
+            assert!(!at_prompt(agent, &screen), "{screen}");
+            assert!(!field_empty(agent, &screen));
+            assert_eq!(field_text(agent, &screen), None);
+            assert_eq!(field_span(agent, &screen), None);
+        }
+    }
+
+    #[test]
     fn a_quoted_codex_hint_belongs_to_the_draft() {
         let agent = Agent::Codex;
         let hint = "Ask Codex to do anything";
@@ -7866,15 +8189,18 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         let lock = include_str!("../tests/fixtures/codex-0.174.0-open-elsewhere.txt");
         let review = include_str!("../tests/fixtures/codex-0.174.0-hooks-review.txt");
         let page = include_str!("../tests/fixtures/codex-0.174.0-hooks-review-page.txt");
+        let access = include_str!("../tests/fixtures/codex-0.174.0-folder-access.txt").trim_end();
         let command = "  Would you like to run the following command?\n\n  $ make pears\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
         let work = "◦ Working (42s • esc to interrupt)";
         let field = "──────────────────\n› Ask Codex to do anything\n──────────────────\n  GPT-5.5 default · ~/orchard";
         let mut mistaken = Vec::new();
-        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command)] {
+        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command), ("folder", access)] {
             for (place, below, state) in [("work", work, State::Working), ("field", field, State::Idle), ("unruled", "› ", State::Idle)] {
                 let screen = format!("• The manual shows this example.\n{quote}\n{below}");
                 if codex_open_elsewhere(&screen).is_some()
                     || codex_hooks_review(&screen).is_some()
+                    || parse_folder_trust_for(Agent::Codex, &screen).is_some()
+                    || approvable_for(Agent::Codex, &screen).is_some()
                     || parse_approval(Agent::Codex, &screen).is_some()
                     || has_approval_fragment(Agent::Codex, &screen)
                     || parse_question(Agent::Codex, &screen).is_some()
@@ -7886,8 +8212,34 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             }
         }
         assert!(mistaken.is_empty(), "quoted Codex dialogs read as live: {mistaken:?}");
+        let draft = format!("{access}\n› Keep my edits\n  GPT-5.5 default · ~/orchard");
+        assert_eq!(field_text(Agent::Codex, &draft).as_deref(), Some("Keep my edits"));
+        assert!(!field_empty(Agent::Codex, &draft));
+        assert!(approvable_for(Agent::Codex, &draft).is_none());
+        let current = format!("{field}\n{access}");
+        assert_eq!(approvable_for(Agent::Codex, &current).map(|ask| ask.down), Some(0));
         let live = format!("{work}\n{command}");
         assert_eq!(parse_approval(Agent::Codex, &live).unwrap().command.as_deref(), Some("make pears"));
+    }
+
+    #[test]
+    fn a_complete_draft_below_a_tool_menu_owns_return() {
+        let claude = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel";
+        // A multiline draft can contain a complete copy of a question.
+        let pasted = format!("{AGY_RULE}\n❯ Explain this menu\n{claude}\n{AGY_RULE}\n  ? for shortcuts");
+        assert!(parse_approval(Agent::Claude, &pasted).is_none());
+        assert!(approvable_for(Agent::Claude, &pasted).is_none());
+        let agy = agy_asking();
+        for (agent, menu, mark) in [(Agent::Claude, claude, '❯'), (Agent::Antigravity, agy.trim_end(), '>')] {
+            let field = format!("{AGY_RULE}\n{mark} Keep my edits\n{AGY_RULE}\n  ? for shortcuts");
+            let draft = format!("{menu}\n{field}");
+            assert!(field_span(agent, &draft).is_some());
+            assert!(!field_empty(agent, &draft));
+            assert!(parse_approval(agent, &draft).is_none(), "{draft}");
+            assert!(approvable_for(agent, &draft).is_none(), "{draft}");
+            let current = format!("{field}\n{menu}");
+            assert_eq!(approvable_for(agent, &current).map(|ask| ask.down), Some(0), "{current}");
+        }
     }
 
     /// Antigravity at its prompt under its notice of auto mode ("esc to dismiss") asks

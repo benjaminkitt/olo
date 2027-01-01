@@ -1050,9 +1050,25 @@ pub const AGENTS_THERE: &str = r#"echo agents
 for a in claude codex; do if [ -d "$HOME/.$a" ]; then echo "has $a"; fi; done
 if [ -d "$HOME/.gemini" ]; then echo "has agy"; fi
 d="$HOME/.agents/skills/olo-rex-bridge"
-if [ ! -f "$d/SKILL.md" ]; then echo "shared missing"
+source_dir="$HOME/.claude/skills/olo-rex-bridge"
+# Match rex-link's context::change_shared. A link to Claude's own
+# directory already exposes its copy and needs no separate install.
+managed_copy() {
+  if [ ! "$d" -ef "$source_dir" ]; then
+    for dir in "$HOME/.agents" "$HOME/.agents/skills" "$d"; do
+      [ ! -L "$dir" ] && { [ ! -e "$dir" ] || [ -d "$dir" ]; } || return 1
+    done
+  fi
+  for file in "$d/.olo-skill" "$d/SKILL.md"; do
+    [ ! -L "$file" ] || return 1
+    [ -e "$file" ] || continue
+    [ -f "$file" ] && [ "$(stat -c %h -- "$file" 2>/dev/null)" = 1 ] || return 1
+  done
+}
+if ! managed_copy; then echo "shared theirs"
+elif [ ! -f "$d/SKILL.md" ]; then echo "shared missing"
 elif [ ! -f "$d/.olo-skill" ]; then echo "shared theirs"
-elif cmp -s "$d/SKILL.md" "$HOME/.claude/skills/olo-rex-bridge/SKILL.md"; then echo "shared same"
+elif cmp -s "$d/SKILL.md" "$source_dir/SKILL.md"; then echo "shared same"
 else echo "shared differs"; fi
 if [ -e "$HOME/.config/olo/agent-context.off" ]; then echo "context off"; fi
 h=$(ls -t "$HOME"/.local/share/olo/rex-link/olo-rex-link-*-"$(uname -m)" 2>/dev/null | head -n 1)
@@ -1811,11 +1827,35 @@ mod present_tests {
         };
         helper("claude: there (/h/.claude/CLAUDE.md)\ncodex: there (/h/.codex/AGENTS.md)\nagy: not on this machine (/h/.gemini/config/rules/olo-rex.md)");
         assert_eq!(asked(true), Some([Current, Behind, NotThere]), "no copy where Codex reads skills");
+        // The helper leaves linked folders alone. Reinstalling cannot
+        // fill an unrelated one. A link to Claude's own copy works.
+        let agents = home.join(".agents");
+        std::fs::create_dir(home.join("personal")).unwrap();
+        symlink("personal", &agents).unwrap();
+        assert_eq!(asked(true), Some([Current, Theirs, NotThere]));
+        std::fs::remove_file(&agents).unwrap();
+        std::fs::create_dir(&agents).unwrap();
+        write(".claude/skills/olo-rex-bridge/.olo-skill", "installed");
+        symlink("../.claude/skills", agents.join("skills")).unwrap();
+        assert_eq!(asked(true), Some([Current, Current, NotThere]));
+        std::fs::remove_file(agents.join("skills")).unwrap();
         // Its copy there, Olo's and the same: up to date; one that
         // differs, or with an older note, is behind.
         write(".agents/skills/olo-rex-bridge/SKILL.md", "the skill\n");
         write(".agents/skills/olo-rex-bridge/.olo-skill", "");
         assert_eq!(asked(true), Some([Current, Current, NotThere]));
+        // Even matching text cannot make a personal file replaceable.
+        for name in ["SKILL.md", ".olo-skill"] {
+            let file = agents.join("skills/olo-rex-bridge").join(name);
+            let other = home.join("personal").join(name);
+            std::fs::hard_link(&file, &other).unwrap();
+            assert_eq!(asked(true), Some([Current, Theirs, NotThere]));
+            std::fs::remove_file(&file).unwrap();
+            symlink(&other, &file).unwrap();
+            assert_eq!(asked(true), Some([Current, Theirs, NotThere]));
+            std::fs::remove_file(&file).unwrap();
+            std::fs::rename(other, file).unwrap();
+        }
         write(".agents/skills/olo-rex-bridge/SKILL.md", "an older skill\n");
         assert_eq!(asked(true), Some([Current, Behind, NotThere]));
         write(".agents/skills/olo-rex-bridge/SKILL.md", "the skill\n");

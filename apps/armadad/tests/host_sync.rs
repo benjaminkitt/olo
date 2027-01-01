@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityState, ActivityTarget};
+use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityState, ActivityTarget, ActivityWording};
 use olo_armada_proto::{
     AuthLevel, CallerContext, DaemonStatus, PieceSyncState, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush, UserIdentity, WIRE_LEVEL,
     presence::{PRESENT_HEADER, Presenting},
@@ -623,8 +623,8 @@ fn an_official_daemon_replaces_a_forks_screens_of_its_tag_and_version_and_checks
         let mut updates = 0;
         loop {
             match host.next_push(&mut pushes) {
-                ServerPush::ScreenInventoryUpdated(view) if view.complete => {
-                    assert!(view.revision.is_some(), "case {case}: unnumbered screen refresh");
+                ServerPush::ScreenInventoryUpdated(view) => {
+                    assert!(view.complete && view.revision.is_some() && view.screens.is_empty(), "case {case}: expected a complete, numbered, empty screen list, got {view:?}");
                     updates += 1;
                 }
                 ServerPush::ProvidersUpdated(_) if fails.is_none() => break,
@@ -645,8 +645,15 @@ fn an_official_daemon_replaces_a_forks_screens_of_its_tag_and_version_and_checks
                 let PieceSyncState::Failed { reason } = &hp.screens.sync else { panic!("case {case}: an install that left {why:?} was taken for done: {:?}", hp.screens) };
                 assert!(reason.contains(why), "case {case}: {reason}");
                 if !hp.screens.installed {
-                    assert!(notices[0].line.contains("Set Up Agent Screens"), "{}", notices[0].line);
-                    assert!(!notices[0].line.contains("Press Update"));
+                    // The tab checks whether this host has an installer before offering setup.
+                    let notice = notices[0];
+                    assert!(
+                        matches!(notice.wording.as_deref(), Some(ActivityWording::HostFailed { reason, .. })
+                        if reason == olo_armada_proto::release::SCREENS_MISSING),
+                        "case {case}: {notice:?}"
+                    );
+                    assert!(notice.line.contains("Agent Screens tab"), "{}", notice.line);
+                    assert!(!notice.line.contains("Set Up Agent Screens") && !notice.line.contains("Press Update"), "{}", notice.line);
                 }
                 assert_eq!(notices[0].kind, ActivityKind::WantsYou, "case {case}: {notices:?}");
                 assert!(notices[0].line.contains("failed") && notices[0].line.contains(why), "case {case}: {}", notices[0].line);
@@ -1216,7 +1223,7 @@ fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
     std::fs::write(&flag, "").unwrap();
     let Some(ResponseData::ScreenInventory(inventory)) = host.ask(Request::ScreenInventory).unwrap().data else { panic!("expected a screen inventory") };
     assert!(!inventory.complete);
-    let failed = inventory.revision.expect("the failed listing has a read number");
+    let failed_read = inventory.revision.expect("the failed screen read needs a number");
     let deadline = Instant::now() + Duration::from_secs(4);
     while std::fs::read_to_string(host.home.join("failed-list")).unwrap_or_default().lines().count() < 2 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -1231,10 +1238,11 @@ fn issue209_failed_handoff_resumes_screen_retries_and_confirmed_update() {
         match pushes.read_line(&mut line) {
             Ok(0) => break,
             Ok(_) => {
+                // A partial inventory can still list qa from the last good read.
                 if let ServerPush::ScreenInventoryUpdated(view) = serde_json::from_str(&line).unwrap()
                     && view.complete
-                    && view.revision.is_some_and(|revision| revision > failed)
-                    && view.screens.iter().any(|s| s.screen_id == "qa" && s.running)
+                    && view.revision.is_some_and(|read| read > failed_read)
+                    && matches!(view.screens.as_slice(), [screen] if screen.screen_id == "qa" && screen.running)
                 {
                     recovered = true;
                     break;

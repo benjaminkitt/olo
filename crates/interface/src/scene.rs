@@ -505,7 +505,8 @@ impl Scene {
     /// of its things), a new order only when there's none. And it goes
     /// *with* what it's over, in its order, where that's drawn after it
     /// anyway: things of a kind are drawn as they were painted, and
-    /// sprites texture by texture, then as painted.
+    /// sprites texture by texture, then as painted. Paths are copied
+    /// from an intermediate texture. Only disjoint paths share an order.
     ///
     /// A list drawn row by row (an icon, a name, an arrow; an icon, a
     /// name, an arrow) is three orders so, whatever its length: with a
@@ -517,8 +518,10 @@ impl Scene {
         // placement. Keep their order, including the order of textures.
         let over = if distant { self.orders.len().checked_sub(1) } else { self.orders.iter().rposition(|order| order.reach.intersects(&bounds)).max(self.last_distant_order.map(|n| n as usize)) };
         let from = match over {
-            // (With it: of its kind, and drawn after all of it.)
-            Some(over) if self.orders[over].kind == kind && textures.0 >= self.orders[over].last_texture => over,
+            // The renderer copies a same-order path batch once per path's
+            // bounds. Keep overlapping paths at distinct orders so that
+            // their shared pixels are copied from the texture only once.
+            Some(over) if kind != Kind::Path && self.orders[over].kind == kind && textures.0 >= self.orders[over].last_texture => over,
             Some(over) => over + 1,
             None => 0,
         };
@@ -537,10 +540,9 @@ impl Scene {
         order as DrawOrder
     }
 
-    /// What's painted until [`Self::pop_layer`] shares one order, above
-    /// what `bounds` overlaps (a line of text's glyphs). (Nothing to a
-    /// recording: what it paints of one kind in a row shares an order
-    /// anyway.)
+    /// Disjoint geometry painted until [`Self::pop_layer`] shares one
+    /// order above what `bounds` overlaps. A recording picks its own
+    /// order for each primitive.
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         if self.recording {
             return;

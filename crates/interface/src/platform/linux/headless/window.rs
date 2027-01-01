@@ -38,7 +38,7 @@ struct State {
     size: Size<Pixels>,
     scale: f32,
     title: String,
-    suspended: bool,
+    configured: crate::WindowState,
     callbacks: Callbacks,
     /// Where its external pictures show, as it was last told
     /// (`place_externals`).
@@ -80,13 +80,31 @@ pub(crate) enum SightNote {
 }
 
 impl HeadlessWindow {
+    /// The view can save its state as soon as it is built. Until the
+    /// next process makes a surface, it has no size from the compositor
+    /// so the looper skips layout and drawing.
+    pub(crate) fn waiting_for_reconnect(size: Size<Pixels>) -> crate::stage::Opened {
+        crate::stage::Opened {
+            pace: Default::default(),
+            size,
+            scale: 1.0,
+            atlas: Arc::new(HeadlessAtlas::default()),
+            text_rendering: Default::default(),
+            surface_id: None,
+            display: None,
+            refresh_mhz: 0,
+            pointer: Default::default(),
+            awaits_size: true,
+        }
+    }
+
     pub(crate) fn new(params: WindowParams) -> HeadlessWindow {
         let (offscreen, scale) = match params.kind {
             crate::WindowKind::Offscreen { scale_hundredths } => (true, scale_hundredths as f32 / 100.0),
             _ => (false, 1.0),
         };
         HeadlessWindow {
-            state: Rc::new(RefCell::new(State { size: params.bounds.size, scale, title: String::new(), suspended: false, callbacks: Callbacks::default(), externals: Vec::new() })),
+            state: Rc::new(RefCell::new(State { size: params.bounds.size, scale, title: String::new(), configured: Default::default(), callbacks: Callbacks::default(), externals: Vec::new() })),
             atlas: Arc::new(HeadlessAtlas::default()),
             offscreen,
             renderer: None,
@@ -134,7 +152,7 @@ impl rwh::HasDisplayHandle for HeadlessWindow {
 
 impl PlatformWindow for HeadlessWindow {
     fn is_maximized(&self) -> bool {
-        false
+        self.state.borrow().configured.maximized
     }
 
     fn content_size(&self) -> Size<Pixels> {
@@ -179,7 +197,7 @@ impl PlatformWindow for HeadlessWindow {
     fn toggle_fullscreen(&self) {}
 
     fn is_fullscreen(&self) -> bool {
-        false
+        self.state.borrow().configured.fullscreen
     }
 
     fn on_request_frame(&self, _: Box<dyn FnMut(RequestFrameOptions) -> bool>) {}
@@ -209,7 +227,19 @@ impl PlatformWindow for HeadlessWindow {
     fn on_appearance_changed(&self, _: Box<dyn FnMut()>) {}
 
     fn is_suspended(&self) -> bool {
-        self.state.borrow().suspended
+        self.state.borrow().configured.hidden
+    }
+
+    fn tiling(&self) -> crate::Tiling {
+        self.state.borrow().configured.tiling
+    }
+
+    fn is_resizing(&self) -> bool {
+        self.state.borrow().configured.resizing
+    }
+
+    fn captures_keyboard(&self) -> bool {
+        self.state.borrow().configured.captures_keyboard
     }
 
     fn draw(&self, scene: &Scene) -> bool {
@@ -288,7 +318,14 @@ impl PlatformWindow for HeadlessWindow {
     }
 
     fn headless_suspended(&self, suspended: bool) {
-        self.state.borrow_mut().suspended = suspended;
+        self.state.borrow_mut().configured.hidden = suspended;
+    }
+
+    fn headless_configure(&self, size: Size<Pixels>, configured: crate::WindowState) -> Option<f32> {
+        let mut state = self.state.borrow_mut();
+        state.size = size;
+        state.configured = configured;
+        Some(state.scale)
     }
 
     #[cfg(test)]

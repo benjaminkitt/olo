@@ -48,6 +48,7 @@ fn checks_keep_the_full_names_and_separate_the_current_column_from_cell_values()
             expect screen.names("ColumnHeader") == ["Step 1", "Step 2", "Step 3"]
             expect screen.names("CheckBox") == ["Thud, Step 1", "Thud, Step 2", "Thud, Step 3", "Knock, Step 1", "Knock, Step 2", "Knock, Step 3"]
             expect screen.has("Rhythm")
+            expect screen.enabled("pattern/cell/knock/3")
             expect screen.checked("Step 2")
             expect !screen.checked("Step 3")
             expect screen.checked("Knock, Step 3")
@@ -127,6 +128,7 @@ fn read_only_matrices_keep_values_and_cannot_invoke_change() {
         r#"
         expect screen.has("Recording in progress")
         expect screen.count("Beat, One") == 4
+        expect !screen.enabled("Beat, One")
         expect screen.checked("Beat, One")
     "#,
     );

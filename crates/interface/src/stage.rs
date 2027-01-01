@@ -138,6 +138,8 @@ pub(crate) enum WheelKind {
     /// Something that takes the wheel itself (its looper hears it), or
     /// that nothing under it is to get the wheel through.
     Taker,
+    /// A listener that needs the original turn, before easing.
+    Direct,
 }
 
 /// Where the pointer's moves mean something with no button held, in
@@ -237,8 +239,8 @@ pub(crate) enum WindowEvent {
     /// right Ctrl (app_server's ⌘) was held as it was made, which by the
     /// time the looper takes it may no longer be so
     /// (`right_control_held`).
-    /// A Wayland key also carries its position and Alt composition choice.
-    Input(PlatformInput, u64, bool, Option<crate::platform::PhysicalKey>),
+    /// A Wayland event can carry a physical key or the pressure of a pen.
+    Input(PlatformInput, u64, bool, Option<crate::platform::InputDetail>),
     Ime(ImeInput),
     /// An offscreen window drew a frame, read back, or couldn't
     /// (`crate::WindowKind::Offscreen`).
@@ -286,6 +288,9 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// The sides of it that are against a tile's.
     pub tiling: crate::Tiling,
+    /// A drag or a glide is still changing the size. Restore releases
+    /// the tiled sides before the window reaches its floating size.
+    pub resizing: bool,
     /// Out of sight: minimized, on a workspace its display doesn't show,
     /// or a scratchpad window put away (xdg_toplevel's `suspended`). Not
     /// a way of holding its size.
@@ -413,7 +418,7 @@ enum Wheel {
 
 #[derive(Default)]
 struct Showing {
-    row_wheel: bool,
+    takes_turns: bool,
     carry: Option<(u64, f32)>,
     commit: Option<Commit>,
     scrollers: FxHashMap<u64, Scroller>,
@@ -607,11 +612,11 @@ impl Stage {
             let weak = weak.clone();
             move |options| weak.upgrade().is_some_and(|stage| stage.frame(options))
         }));
-        window.on_input_with_keycode(Box::new({
+        window.on_device_input(Box::new({
             let weak = weak.clone();
-            move |input, keycode| {
+            move |input, detail| {
                 if let Some(stage) = weak.upgrade() {
-                    stage.input(input, keycode)
+                    stage.input(input, detail)
                 }
             }
         }));
@@ -819,7 +824,7 @@ impl Stage {
         matters
     }
 
-    fn input(&self, input: PlatformInput, keycode: Option<crate::platform::PhysicalKey>) {
+    fn input(&self, input: PlatformInput, detail: Option<crate::platform::InputDetail>) {
         let id = self.id;
         // (This thread heard the keys: as they are now is as they were
         // when this was made.)
@@ -827,7 +832,8 @@ impl Stage {
         // keyboard focus. Use the compositor's matching press in that
         // case. A repeat still follows the current modifier state.
         let command = crate::platform::right_control_now()
-            || (keycode.is_some_and(|key| key.terminal_command.is_some()) && matches!(&input, PlatformInput::KeyDown(event) if !event.is_held && event.keystroke.modifiers.control));
+            || (matches!(detail, Some(crate::platform::InputDetail::Key(key)) if key.terminal_command.is_some())
+                && matches!(&input, PlatformInput::KeyDown(event) if !event.is_held && event.keystroke.modifiers.control));
         match input {
             PlatformInput::MouseMove(ref event) => {
                 // A move with no button held where none matters: kept
@@ -836,6 +842,13 @@ impl Stage {
                     *self.inside.borrow_mut() = None;
                 } else if !self.motion_matters(event.position, event.modifiers.control || event.modifiers.platform) {
                     self.pointer.set(event.position, self.sent.get());
+                    return;
+                }
+                // Paint needs the pressure and position of every point,
+                // including bends made while the looper drew a frame.
+                if matches!(detail, Some(crate::platform::InputDetail::Pen(_))) {
+                    self.pointer.set(event.position, self.sent.get() + 1);
+                    self.send_input(input, command, detail);
                     return;
                 }
                 // (Motion gathers on its way: the last of it has the
@@ -874,11 +887,11 @@ impl Stage {
                     self.send_input(PlatformInput::ScrollWheel(event), command, None);
                 }
             }
-            other => self.send_input(other, command, keycode),
+            other => self.send_input(other, command, detail),
         }
     }
 
-    fn send_input(&self, input: PlatformInput, command: bool, keycode: Option<crate::platform::PhysicalKey>) {
+    fn send_input(&self, input: PlatformInput, command: bool, detail: Option<crate::platform::InputDetail>) {
         use crate::FileDropEvent;
         self.break_motion();
         let number = self.input_sent();
@@ -899,11 +912,11 @@ impl Stage {
         if action || matches!(input, PlatformInput::ScrollWheel(_) | PlatformInput::Pinch(_)) {
             self.pace.targeted.store(number, Ordering::Release);
         }
-        self.link.send(WindowEvent::Input(input, number, command, keycode));
+        self.link.send(WindowEvent::Input(input, number, command, detail));
     }
 
-    /// Offer a full turn to the row scroller under the pointer. Other
-    /// targets wait for the platform's ordinary input and eased steps.
+    /// Offer a full turn to a row scroller or direct listener under the
+    /// pointer. Other targets wait for ordinary input and eased steps.
     fn scroll(&self, event: &ScrollWheelEvent, pass: WheelPass) -> Wheel {
         let mut showing = self.showing.borrow_mut();
         let showing = &mut *showing;
@@ -935,6 +948,12 @@ impl Stage {
                     continue;
                 }
                 let WheelKind::Scroller(index) = region.kind else {
+                    if region.kind == WheelKind::Direct && pass != WheelPass::Input {
+                        if pass != WheelPass::Probe {
+                            self.send_input(PlatformInput::ScrollWheel(event.clone()), crate::platform::right_control_now(), None);
+                        }
+                        return Wheel::Here;
+                    }
                     whose = Wheel::Taker;
                     break;
                 };
@@ -1011,25 +1030,33 @@ impl Stage {
         self.scrolled.borrow_mut().get_or_insert_with(Latest::new).put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
     }
 
-    /// Tells the looper how app_server holds the window, if that
-    /// changed. (Before a new size: what's laid out for it knows.)
+    fn changed_state(&self) -> Option<WindowState> {
+        // While the window is borrowed, pick up the change next time.
+        let window = self.window.try_borrow().ok()?;
+        let window = window.as_ref()?;
+        let state = WindowState {
+            maximized: window.is_maximized(),
+            fullscreen: window.is_fullscreen(),
+            tiling: window.tiling(),
+            resizing: window.is_resizing(),
+            hidden: window.is_suspended(),
+            captures_keyboard: window.captures_keyboard(),
+        };
+        (self.state.replace(state) != state).then_some(state)
+    }
+
     pub(crate) fn tell_state(&self) {
-        // (Not while something has the window: told with what comes
-        // next.)
-        let Ok(window) = self.window.try_borrow() else { return };
-        let Some(window) = window.as_ref() else { return };
-        let state =
-            WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling(), hidden: window.is_suspended(), captures_keyboard: window.captures_keyboard() };
-        if self.state.replace(state) != state {
+        if let Some(state) = self.changed_state() {
             self.link.send(WindowEvent::State(state));
         }
     }
 
-    fn resized(&self, size: Size<Pixels>, scale: f32) {
-        self.tell_state();
+    pub(crate) fn resized(&self, size: Size<Pixels>, scale: f32) {
         {
             let mut showing = self.showing.borrow_mut();
             if showing.size == size && showing.scale == scale {
+                drop(showing);
+                self.tell_state();
                 return;
             }
             showing.size = size;
@@ -1037,7 +1064,16 @@ impl Stage {
             showing.resized_at.get_or_insert_with(Instant::now);
         }
         self.break_motion();
-        self.link.send(WindowEvent::Resized { size, scale });
+        // Deliver one configure in one turn. A view must never see the
+        // end of a resize while it still has an intermediate size.
+        let state = self.changed_state();
+        let id = self.id;
+        self.link.looper.post(move |looper| {
+            if let Some(state) = state {
+                crate::window::deliver(looper, id, WindowEvent::State(state));
+            }
+            crate::window::deliver(looper, id, WindowEvent::Resized { size, scale });
+        });
     }
 
     /// The looper's new commit: what it shows from now on.
@@ -1054,7 +1090,7 @@ impl Stage {
             // commit (where it is is the display thread's), told its
             // ends, and put where the looper moved it if it did.
             let mut told = false;
-            let mut row_wheel = false;
+            let mut takes_turns = commit.wheel.iter().any(|region| region.kind == WheelKind::Direct);
             let carry = showing.carry.take();
             let mut scrolling = 0;
             for index in 1..commit.layers.len() {
@@ -1075,7 +1111,7 @@ impl Stage {
                     continue;
                 }
                 scrolling += 1;
-                row_wheel |= layer.rows.is_some();
+                takes_turns |= layer.rows.is_some();
                 if carry.is_some_and(|(id, _)| id == layer.id)
                     && !layer.set
                     && let Some(previous) = showing.commit.as_ref().filter(|old| old.scale == commit.scale)
@@ -1110,12 +1146,12 @@ impl Stage {
                 scroller.offset = point(scroller.offset.x.clamp(-layer.max.width, px(0.)), scroller.offset.y.clamp(-layer.max.height, px(0.)));
                 told |= scroller.offset != before;
             }
-            if showing.row_wheel != row_wheel {
-                showing.row_wheel = row_wheel;
+            if showing.takes_turns != takes_turns {
+                showing.takes_turns = takes_turns;
                 showing.carry = None;
                 self.with_window(|window| {
                     let weak = Rc::downgrade(self);
-                    window.on_wheel_turn(if row_wheel { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
+                    window.on_wheel_turn(if takes_turns { Some(Box::new(move |event, pass| weak.upgrade().is_some_and(|s| s.scroll(event, pass) == Wheel::Here))) } else { None });
                 });
             }
             if showing.scrollers.len() > scrolling {

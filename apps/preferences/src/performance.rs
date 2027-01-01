@@ -26,7 +26,7 @@
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,7 +42,7 @@ use olo_kit::{
 use olo_protocol::performance::{PerformanceSettings, Thresholds};
 use olo_sync::Mutex;
 use olo_system::{
-    cores::{Cores, Kind},
+    cores::{self, Cores, Kind, SystemConf},
     kernel_tuning::{self as tuning, Setting},
     scheduler::{self, Choice},
 };
@@ -64,10 +64,11 @@ struct Scheduler {
     applying: Option<Choice>,
     /// How the last change went, until the next.
     said: Option<Result<String, String>>,
-    /// The kept core's processors (None: too few to keep one), and those
-    /// the system's services are kept off (Olo Doctor's drop-in).
+    /// The online processors and the core reserved for the window server.
+    online: Option<Arc<[usize]>>,
     kept: Option<Vec<usize>>,
-    system_kept: Option<Vec<usize>>,
+    /// The system service settings. No action until the first read.
+    services: Option<Arc<SystemConf>>,
     /// The cores programs may use, without the kept core and with it.
     /// None until read.
     cores: Option<Arc<[Cores; 2]>>,
@@ -493,7 +494,9 @@ impl State {
             s.state = Some(Some(scheduler::State { chosen: Choice::Lavd, installed: true, loaded: Some("lavd_1.1.4_x86_64_unknown_linux_gnu".into()) }));
             // (The ThinkPad's, its services not yet kept off: the longest
             // the box gets.)
+            s.online = Some((0..16).collect());
             s.kept = Some(vec![2]);
+            s.services = Some(Arc::new(SystemConf::Missing));
             s.cores = Some(Arc::new([thinkpads_cores(&[]), thinkpads_cores(&[2])]));
         } else {
             let (out, proxy) = (Arc::downgrade(&scheduler), olo_kit::proxy());
@@ -501,21 +504,27 @@ impl State {
                 .name("scheduler".into())
                 .spawn(move || {
                     let places = scheduler::Places::here();
-                    let mut seen = None;
                     // Ends once the panel (the only strong reference) has closed.
                     while let Some(shared) = out.upgrade() {
                         // The cores, first of all (the Supervisor tab is
                         // drawn with them), and again when one of them goes
                         // offline or comes back.
-                        if look_at_cores(&shared, &mut seen, olo_system::cores::online()) {
+                        if look_at_cores(&shared, cores::online()) {
                             proxy.send(Msg::Redraw);
                         }
                         let now = scheduler::look(&places);
-                        let system_kept = olo_system::cores::system_kept();
+                        let previous = shared.lock().unwrap().services.clone();
+                        let services = cores::system_conf_state(Path::new(cores::SYSTEM_CONF));
                         {
                             let mut s = shared.lock().unwrap();
-                            if s.state.as_ref() != Some(&now) || s.system_kept != system_kept {
-                                (s.state, s.system_kept) = (Some(now), system_kept);
+                            // Doctor may have completed a newer read during this one.
+                            let changed = !s.keeping && s.services == previous && s.services.as_deref() != Some(&services);
+                            if changed {
+                                s.services = Some(Arc::new(services));
+                                s.keep_said = None;
+                            }
+                            if changed || s.state.as_ref() != Some(&now) {
+                                s.state = Some(now);
                                 proxy.send(Msg::Redraw);
                             }
                         }
@@ -529,19 +538,16 @@ impl State {
     }
 }
 
-/// The cores as they are now for `shared`, where those `online` aren't the
-/// ones last `seen` (None: never looked). Whether they were read. (None
-/// online, where the kernel doesn't say, is an answer too: the panel has
-/// no core limit to show then, and shows the rest.)
-fn look_at_cores(shared: &Mutex<Scheduler>, seen: &mut Option<Vec<usize>>, online: Vec<usize>) -> bool {
-    if seen.as_ref() == Some(&online) {
+/// Refresh the cores when the set of online processors changes. The
+/// first read counts even when the kernel supplies an empty list.
+fn look_at_cores(shared: &Mutex<Scheduler>, online: Vec<usize>) -> bool {
+    if shared.lock().unwrap().online.as_deref() == Some(online.as_slice()) {
         return false;
     }
-    *seen = Some(online);
-    let kept = olo_system::cores::kept();
+    let kept = cores::kept();
     let cores = [Cores::now(&[]), Cores::now(kept.as_deref().unwrap_or_default())];
     let mut s = shared.lock().unwrap();
-    (s.kept, s.cores) = (kept, Some(Arc::new(cores)));
+    (s.online, s.kept, s.cores) = (Some(online.into()), kept, Some(Arc::new(cores)));
     true
 }
 
@@ -1104,7 +1110,7 @@ fn scheduler_tab(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
 fn set_system_kept(shared: Arc<Mutex<Scheduler>>, proxy: olo_kit::Proxy, on: bool) {
     {
         let mut s = shared.lock().unwrap();
-        if s.keeping {
+        if s.keeping || !matches!(s.services.as_deref(), Some(SystemConf::Missing | SystemConf::Managed { .. })) {
             return;
         }
         s.keeping = true;
@@ -1115,9 +1121,9 @@ fn set_system_kept(shared: Arc<Mutex<Scheduler>>, proxy: olo_kit::Proxy, on: boo
         .name("kept-core-apply".into())
         .spawn(move || {
             let said = crate::ask_doctor(&["--keep-core", if on { "on" } else { "off" }]);
-            let system_kept = olo_system::cores::system_kept();
+            let services = cores::system_conf_state(Path::new(cores::SYSTEM_CONF));
             let mut s = shared.lock().unwrap();
-            (s.keeping, s.keep_said, s.system_kept) = (false, Some(said), system_kept);
+            (s.keeping, s.keep_said, s.services) = (false, Some(said), Some(Arc::new(services)));
             drop(s);
             proxy.send(Msg::Redraw);
         })
@@ -1147,12 +1153,16 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
         } else {
             ui.note("Your programs can use every core.");
         }
-        let system_off = sch.system_kept.as_ref() == Some(&kept);
-        let (text, button) = match (on, sch.system_kept.is_some()) {
-            (true, _) if system_off => ("The system’s services are kept off it too.", None),
+        let Some(services) = sch.services.as_deref() else { return };
+        let (text, button) = match (on, services) {
+            (_, SystemConf::Custom | SystemConf::Unavailable) => ("Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.", None),
+            _ if sch.online.as_deref().is_some_and(|online| services.outdated(&kept, online)) => {
+                ("The processor list for system services is out of date.", Some((if on { "Update" } else { "Let Them Back" }, on)))
+            }
+            (true, SystemConf::Managed { kept: reserved, .. }) if reserved == &kept => ("The system’s services are kept off it too.", None),
             (true, _) => ("The system’s services (updates, indexing) can still run there.", Some(("Keep Them Off", true))),
-            (false, true) => ("The system’s services are still kept off one core.", Some(("Let Them Back", false))),
-            (false, false) => ("", None),
+            (false, SystemConf::Managed { .. }) => ("The system’s services are still kept off one core.", Some(("Let Them Back", false))),
+            (false, SystemConf::Missing) => ("", None),
         };
         if !text.is_empty() {
             let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(StringView::new(text).dim(true).size(style::DETAIL_SIZE).wrap(true)));
@@ -1161,6 +1171,9 @@ fn kept_core_box(ui: &mut Ui, shared: &Arc<Mutex<Scheduler>>) {
                 row = row.child(Button::new(label).enabled(!sch.keeping).on_click(move |_, _| set_system_kept(shared.clone(), proxy.clone(), want)));
             }
             ui.indented(|ui| ui.add(row));
+        }
+        if matches!(services, SystemConf::Custom | SystemConf::Unavailable) {
+            return;
         }
         match (&sch.keeping, &sch.keep_said) {
             (true, _) => ui.note("Setting it: an administrator’s password is asked…"),
@@ -1572,17 +1585,18 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
                     sch.kept = Some(vec![3, 7]);
                 }
                 if !keep_core {
-                    sch.system_kept = Some(vec![2]);
+                    let online = (0..16).collect::<Vec<_>>();
+                    sch.services = Some(Arc::new(SystemConf::Managed { content: cores::system_conf(&online, &[2]), kept: vec![2], online }));
                 }
                 drop(sch);
                 show_tab(st, "Scheduler");
                 view
             };
-            let nodes = lint.tree_after(&options, open, |_, _| {});
+            let nodes = lint.tree_after(&options, open.clone(), |_, _| {});
             let names: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
             assert!(names.contains(&expected), "{names:?}");
             let action = if keep_core { "Vom Kern fernhalten" } else { "Kern wieder freigeben" };
-            assert!(names.contains(&action), "{names:?}");
+            assert!(nodes.iter().any(|n| n.enabled && n.name.as_deref() == Some(action)), "{names:?}");
             let kept = match (keep_core, two_threads) {
                 (true, false) => "Ein Kern ist reserviert. In der Aktivitätsanzeige heißt er CPU 3.",
                 (true, true) => "Ein Kern ist reserviert. In der Aktivitätsanzeige heißt er CPUs 4 und 8.",
@@ -1591,6 +1605,30 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
             assert!(names.contains(&kept), "{names:?}");
             if !keep_core {
                 assert!(names.contains(&"Systemdienste dürfen einen Kern noch nicht verwenden."), "{names:?}");
+            }
+            if two_threads {
+                // The earlier list allowed CPUs 0 through 2. Both 3 and 7 are
+                // excluded, even though the earlier file only named 3.
+                let online = (0..4).collect::<Vec<_>>();
+                let old = SystemConf::Managed { content: cores::system_conf(&online, &[3]), kept: vec![3], online };
+                let protected = if keep_core { SystemConf::Custom } else { SystemConf::Unavailable };
+                for (service, note, button) in [
+                    (protected, "Olo kann die Einstellungen der Systemdienste für den reservierten Kern nicht prüfen. Sie bleiben unverändert.", None),
+                    (old, "Die Prozessorliste für Systemdienste ist veraltet.", Some(if keep_core { "Aktualisieren" } else { "Kern wieder freigeben" })),
+                ] {
+                    let nodes = lint.tree_after(&options, open.clone(), move |v, cx| {
+                        state_of(v).unwrap().scheduler.lock().unwrap().services = Some(Arc::new(service));
+                        cx.notify();
+                    });
+                    let names: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
+                    assert_eq!(names.iter().filter(|&&n| n == note).count(), 1, "{names:?}");
+                    for action in ["Vom Kern fernhalten", "Kern wieder freigeben", "Aktualisieren"] {
+                        let shown = nodes.iter().find(|n| n.name.as_deref() == Some(action));
+                        assert_eq!(shown.map(|n| n.enabled), (button == Some(action)).then_some(true), "{names:?}");
+                    }
+                    let check = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some("Einen Kern für den Fensterserver freihalten")).unwrap();
+                    assert!(check.enabled && check.checked == Some(keep_core));
+                }
             }
         }
     });
@@ -1728,10 +1766,9 @@ fn a_name_with_a_comma_stays_one_name_through_the_field() {
 #[test]
 fn a_computer_whose_cores_arent_known_is_not_read_for_ever() {
     let shared = Mutex::new(Scheduler::default());
-    let mut seen = None;
-    assert!(look_at_cores(&shared, &mut seen, Vec::new()));
+    assert!(look_at_cores(&shared, Vec::new()));
     assert!(shared.lock().unwrap().cores.is_some());
-    assert!(!look_at_cores(&shared, &mut seen, Vec::new()), "read once");
+    assert!(!look_at_cores(&shared, Vec::new()), "read once");
 }
 
 /// The last core of all stays, whichever way its slider is taken to the

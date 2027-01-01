@@ -49,6 +49,7 @@ md4 = "0.10"
 sha2 = "0.11"
 
 [dev-dependencies]
+olo-rdp-client = { path = "../rdp-client" }
 tempfile = "3"
 # A device, through IronRDP's own client: NLA as a real client does it.
 ironrdp-connector = "=0.14.0"

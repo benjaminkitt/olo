@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "Se un calcolo non riesce, DeskCalc spiega l’errore nella tua lingua. L’espressione resta sullo schermo per consentirti di modificarla.",
+  "spec.calculator.modes": "Fai clic con il tasto destro o premi Shift+F10 per scegliere un tastierino o aprire “Modifica app”. DeskCalc ricorda il tastierino scelto.",
+  "degrees.label": "Gradi",
+  "display.name": "Schermo",
+  "entry.name": "Espressione",
+  "keypad-basic.label": "Tastierino di base",
+  "keypad-compact.label": "Senza tastierino",
+  "keypad-scientific.label": "Tastierino scientifico",
+  "keys.name": "Tastierino",
+  "options.label": "DeskCalc",
+  "radians.label": "Radianti"
+}

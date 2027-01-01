@@ -60,6 +60,23 @@ impl Checker<'_> {
             };
             match (el.args[i].name.as_ref(), &v.k) {
                 ("icon", _) => self.icon_name(&v),
+                ("provider", K::Text(provider)) if el.control == Control::DocumentModel && library::document_kind(provider).is_none() => {
+                    self.say(v.at, "Choose draw, recorder, tables, compare, databases, fontbook or paint for `DocumentModel`.");
+                }
+                ("resolution", K::Text(size)) if matches!(el.control, Control::RemoteDisplay | Control::DisplayModel) && !library::REMOTE_RESOLUTIONS.contains(&size.as_ref()) => {
+                    self.say(v.at, "Choose 1280x800, 1600x900 or 1920x1080 for `RemoteDisplay`.");
+                }
+                ("position", K::Text(edge)) if el.control == Control::VaultLink && !matches!(edge.as_ref(), "bottom" | "top") => {
+                    self.say(v.at, "Choose `bottom` or `top` for `VaultLink`.");
+                }
+                ("mode", K::Text(mode))
+                    if matches!(
+                        el.control,
+                        Control::VectorCanvas | Control::WaveEditor | Control::SheetEditor | Control::ComparisonView | Control::DatabaseBrowser | Control::FontBrowser | Control::PaintCanvas
+                    ) && !library::workspace_mode(&el.name, mode) =>
+                {
+                    self.say(v.at, format!("Choose a mode for `{}`. {}", el.name, el.doc));
+                }
                 ("label", K::Text(label)) if el.control == Control::Labeled && label.trim().is_empty() => {
                     self.say(v.at, "Give `Labeled` a visible label.");
                 }
@@ -78,6 +95,21 @@ impl Checker<'_> {
             out.push((i as u16, v));
         }
         let given = |name: &str| out.iter().any(|(i, _)| &*el.args[*i as usize].name == name);
+        if el.control == Control::DocumentModel {
+            // Named arguments can put the mode before its provider.
+            let literal = |name: &str| {
+                out.iter().find_map(|(i, v)| match &v.k {
+                    K::Text(text) if el.args[*i as usize].name.as_ref() == name => Some((v.at, text.as_ref())),
+                    _ => None,
+                })
+            };
+            if let (Some((_, provider)), Some((at, mode))) = (literal("provider"), literal("mode"))
+                && library::document_kind(provider).is_some()
+                && let Err(reason) = library::check_document_mode(provider, mode)
+            {
+                self.say(at, reason);
+            }
+        }
         let missing: Vec<&str> = needed.iter().copied().filter(|m| !given(m)).collect();
         if !missing.is_empty() {
             self.say(n.at, format!("`{}` also needs `{}`.", &**n, missing.join("`, `")));

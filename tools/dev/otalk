@@ -380,14 +380,16 @@ class Session:
 
         window, nodes = self.wait(after)
         self.capture("applied", window, nodes)
-        # Undo and redo the text entered after the preview, including the
-        # separating space, before asking the client to undo the code.
-        for command, text in (("undo", phrase[:-2]), ("redo", phrase)):
+        # The field keeps the space and the digit in separate undo steps.
+        # Check both before asking the client to undo the code change.
+        for command, text in (("undo", phrase[:-1]), ("undo", phrase[:-2]),
+                              ("redo", phrase[:-1]), ("redo", phrase)):
             result = self.menu(invoke_in={"surface": window["surface"], "command": command})
             if not result["ok"]:
                 raise RuntimeError(f"The Note editor refused {command}. {result}")
             window, nodes = self.wait(lambda n: after(n, text))
-            self.capture(f"text-{command}", window, nodes)
+            if text != phrase[:-1]:
+                self.capture(f"text-{command}", window, nodes)
         undone = client("undo", base=applied["revision"])
         window, nodes = self.wait(lambda n: focused(n, phrase) and totals(n) == days)
         self.capture("undone", window, nodes)
@@ -534,6 +536,9 @@ class Session:
                 for tree in trees:
                     nodes = [n for n in tree["nodes"] if not n.get("offscreen")]
                     last = nodes
+                    # Palette can draw its focused field before app_server gives the layer the keyboard.
+                    if not tree.get("active"):
+                        continue
                     if not any(n["role"] == "TextInput" and n.get("name") == "Search" and (n.get("value") or "") == query for n in nodes):
                         continue
                     current = (pid, tree["surface"])

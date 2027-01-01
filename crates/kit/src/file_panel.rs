@@ -523,11 +523,22 @@ type OnDone = Box<dyn FnOnce(Answer) + Send>;
 /// once (Cancelled if the window is closed), on the panel's looper, and
 /// the window closes.
 pub fn show(title: impl Into<SharedString>, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    show_in(panel_options(title, &panel), panel, on_done)
+}
+
+/// Open a panel on its own looper over the requesting window, even
+/// if the user has switched windows. Closing the parent cancels the panel.
+pub fn show_over(parent: crate::WindowId, title: impl Into<SharedString>, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    let options = panel_options(title, &panel).closes_with_parent();
+    crate::open_window_over(parent, options, build_panel(panel, on_done))
+}
+
+fn panel_options(title: impl Into<SharedString>, panel: &FilePanel) -> WindowOptions {
     let mut options = window_options(title);
     if let Some(size) = panel.size {
         options.size = size;
     }
-    show_in(options, panel, on_done)
+    options
 }
 
 /// A panel's window, titled `title`, for [`show_in`] (to open it over
@@ -540,12 +551,16 @@ pub fn window_options(title: impl Into<SharedString>) -> WindowOptions {
 /// A window that can't be opened answers Cancelled, as one closed before
 /// an answer does.
 pub fn show_in(options: WindowOptions, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    crate::open_window(options, build_panel(panel, on_done))
+}
+
+fn build_panel(panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> impl FnOnce(&mut Cx<PanelView>) -> PanelView + Send + 'static {
     let mut unanswered = Unanswered { on_done: Some(Box::new(on_done)), cancelled: Some(cancelled(&panel)) };
-    crate::open_window(options, move |cx| {
+    move |cx| {
         cx.activate_window();
         let on_done = unanswered.on_done.take().expect("a panel's view is built once");
         PanelView::new(panel, on_done, cx)
-    })
+    }
 }
 
 /// A panel's answer while its window is being opened: Cancelled, if it
@@ -598,16 +613,23 @@ enum KindLabel {
 impl KindLabel {
     const ALL: [Self; 3] = [Self::Launcher, Self::BrokenLauncher, Self::Downloading];
 
-    fn read(path: &Path) -> Option<Self> {
-        let name = path.file_name()?.as_encoded_bytes();
+    /// Whether OTalk can change this label. A copied launcher may have
+    /// any name, and the parser omits it while OTalk is off.
+    fn read(path: &Path) -> (Option<Self>, bool) {
+        let name = path.file_name().unwrap_or_default().as_encoded_bytes();
         if name.ends_with(files::DOWNLOADING.as_bytes()) {
-            return Some(Self::Downloading);
+            return (Some(Self::Downloading), false);
         }
         if !name.ends_with(b".desktop") {
-            return None;
+            return (None, false);
         }
-        let entry = olo_xdg::launcher::read(path)?;
-        Some(if olo_xdg::launcher::missing_program(&entry).is_some() { Self::BrokenLauncher } else { Self::Launcher })
+        let apps = olo_xdg::experimental::generation();
+        let Some(entry) = olo_xdg::launcher::read(path) else {
+            let hidden = !olo_xdg::experimental::otalk_enabled() || apps != olo_xdg::experimental::generation();
+            return (None, hidden);
+        };
+        let label = if olo_xdg::launcher::missing_program(&entry).is_some() { Self::BrokenLauncher } else { Self::Launcher };
+        (Some(label), entry.is_otalk())
     }
 
     fn name(self) -> &'static str {
@@ -629,6 +651,7 @@ pub struct Item {
     modified: Option<SystemTime>,
     kind: Kind,
     label: Option<KindLabel>,
+    otalk: bool,
     /// Which filters it matches, a bit each (worked out with the listing,
     /// off the looper, so choosing another filter is instant).
     fits: u64,
@@ -739,7 +762,8 @@ impl MadeFolder {
     fn rename(&self, dir: &Path, to: &OsStr) -> std::io::Result<()> {
         let is_at = |name| if self.look(dir, name) == Some(true) { Ok(()) } else { Err(std::io::ErrorKind::NotFound.into()) };
         is_at(&self.raw)?;
-        rename_new(&dir.join(&self.raw), &dir.join(to))?;
+        let (from, target) = (dir.join(&self.raw), dir.join(to));
+        rename_new(&from, &target).map_err(|e| olo_files::file::rename_error(&from, &target, e))?;
         #[cfg(test)]
         tests::meanwhile(dir, "renamed");
         // (Whatever else has the name now keeps it: whose that is can't be told.)
@@ -844,6 +868,8 @@ pub struct PanelView {
     /// Those shown (they match), sorted.
     items: Rc<Vec<Item>>,
     language: &'static str,
+    /// The setting used by visible launcher labels, if any depend on it.
+    otalk: Option<bool>,
     error: Option<String>,
     loading: bool,
     visit: u64,
@@ -1015,6 +1041,7 @@ impl PanelView {
             all: Vec::new(),
             items: Rc::default(),
             language: crate::words::current().code,
+            otalk: None,
             error: None,
             loading: false,
             visit: 0,
@@ -1231,6 +1258,20 @@ impl PanelView {
     fn refilter(&mut self, cx: &mut Cx<Self>) {
         let sort = self.list.state().sort;
         let mut items: Vec<Item> = self.all.iter().filter(|i| self.matches(i)).cloned().collect();
+        // Keep recognized labels in the listing. Mask only the displayed
+        // copies, so enabling again needs no I/O for a known launcher.
+        let enabled = olo_xdg::experimental::otalk_enabled();
+        self.otalk = None;
+        for item in items.iter_mut().filter(|it| it.otalk) {
+            self.otalk = Some(enabled);
+            if !enabled {
+                item.label = None;
+            } else if item.label.is_none() && !self.listing && !self.relist {
+                // The worker read this file with OTalk off. A listing
+                // already on its way gets the same check when it arrives.
+                self.list_again(cx);
+            }
+        }
         // Folders first, then by the column chosen (by name until one
         // is): Name, Kind, Size, Modified.
         let (col, asc) = sort.unwrap_or((0, true));
@@ -1272,6 +1313,7 @@ impl PanelView {
     fn clear_rows(&mut self) {
         self.all.clear();
         self.items = Rc::default();
+        self.otalk = None;
         self.clear_row_selection();
     }
 
@@ -1598,7 +1640,7 @@ impl PanelView {
                     folder.rename(&dir, OsStr::new(&typed)).err().map(|e| match e.kind() {
                         std::io::ErrorKind::AlreadyExists => (olo_kit_base::tr!("There’s already an item named “{}” in this folder.", typed), true),
                         std::io::ErrorKind::NotFound => (crate::words::tr("It isn’t there any more.").to_owned(), false),
-                        _ => (e.to_string(), true),
+                        _ => (crate::words::of_said(&e.to_string()), true),
                     })
                 };
                 #[cfg(test)]
@@ -2176,7 +2218,13 @@ impl PanelView {
         }
         match self.panel.mode {
             Mode::Save => self.save(cx),
-            Mode::Folder if self.loading => self.pressed = true,
+            Mode::Folder if self.loading => {
+                self.pressed = true;
+                // A refused rename can leave us at the same path after its listing was set aside.
+                if !self.listing {
+                    self.list_again(cx);
+                }
+            }
             Mode::Folder if self.error.is_some() => {}
             Mode::Folder => self.finish(PanelResult::Chosen(chosen), cx),
             Mode::Open => {
@@ -2261,7 +2309,15 @@ impl View for PanelView {
                     return;
                 }
                 self.listing = false;
-                let select = self.panel.mode == Mode::Folder && self.loading && std::mem::take(&mut self.pressed);
+                // A read at the old path may fail or miss the selected child after a rename.
+                // Keep Select and its row until FolderNamed tells us which path to list.
+                if self.panel.mode == Mode::Folder && self.pressed && self.renaming.iter().any(|r| dir.starts_with(&r.from)) {
+                    self.loading = true;
+                    self.relist = false;
+                    return;
+                }
+                // A rename in this visit can still need Select after a valid listing.
+                let select = self.panel.mode == Mode::Folder && self.loading && !self.waits_for_name(&dir) && std::mem::take(&mut self.pressed);
                 self.loading = false;
                 match listed {
                     Ok(items) => {
@@ -2482,9 +2538,10 @@ impl View for PanelView {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let language = crate::words::current().code;
-        if self.language != language {
+        let launchers = self.otalk.is_some_and(|shown| shown != olo_xdg::experimental::otalk_enabled());
+        if self.language != language || launchers {
             self.language = language;
-            if matches!(self.list.state().sort, Some((1, _))) {
+            if launchers || matches!(self.list.state().sort, Some((1, _))) {
                 self.refilter(cx);
             }
         }
@@ -2541,6 +2598,9 @@ impl View for PanelView {
             let row = self.items.iter().position(|it| it.is_dir && it.raw_name == n.folder.raw)?;
             let cell = self.list.cell_bounds(&columns, row, 0);
             let left = px(m::CELL_INSET + 16.0 + m::CELL_INSET - 4.0);
+            // Use equal whole-pixel insets so the editor shares the row’s text baseline.
+            let scale = cx.scale_factor();
+            let inset = px(style::line_pixels(scale) / scale);
             let frame = canvas(|g, b| {
                 let p = theme::palette();
                 style::fill_rect(g, b, style::c(p.document_background));
@@ -2551,9 +2611,9 @@ impl View for PanelView {
             let field = div()
                 .absolute()
                 .left(left)
-                .top(px(1.0))
+                .top(inset)
+                .bottom(inset)
                 .w(cell.size.width - left - px(1.0))
-                .h(cell.size.height - px(2.0))
                 .child(frame)
                 .child(div().absolute().left(px(4.0)).right(px(1.0)).top_0().bottom_0().child(&n.field));
             Some((row, field))
@@ -2879,11 +2939,13 @@ fn read(dir: &Path, filters: &[Filter]) -> Result<Vec<Item>, String> {
             }
         }
         let name = files::display_basename(&raw_name);
+        let (label, otalk) = if meta.is_file() { KindLabel::read(&path) } else { (None, false) };
         items.push(Item {
             difference: Default::default(),
             fits,
             kind: files::kind_for(&path, is_dir, meta.permissions().mode()),
-            label: if meta.is_file() { KindLabel::read(&path) } else { None },
+            label,
+            otalk,
             raw_name,
             name,
             is_dir,

@@ -350,7 +350,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.set_safe_color(o);
         }
         ACTIVE.store(true, Ordering::Relaxed);
-        self.rescue = Some(Rescue::new(real, workspace, before));
+        // A trial resolution cannot be the fallback if the driver
+        // refuses a change after Rescue or a reload.
+        let mut rescue = Rescue::new(real, workspace, before);
+        self.settings_writer.rescue_modes(&mut rescue.modes);
+        self.rescue = Some(rescue);
         self.keyboard_capture_soon();
         // (Now that Rescue is on: its keys are Olo's own, not the person's commands.)
         self.bind_shortcuts();
@@ -679,7 +683,7 @@ mod tests {
             rig.state.lock_screen();
             rig.state.rescue_chord();
             rig.state.backend_data.allow_resolution_change = true;
-            let panel = &rig.panels[0];
+            let panel = rig.panels[0].clone();
             let safe = panel.current_mode().unwrap();
             let saved = smithay::output::Mode { size: (1744, 972).into(), refresh: 60_000 };
             let trial = smithay::output::Mode { size: (1280, 800).into(), refresh: 60_000 };
@@ -688,11 +692,42 @@ mod tests {
             panel.add_mode(trial);
             let question = |revert| Some(ModePreview { id: [11; 16], revert });
             rig.state.configure_output("DSI-1", config(saved)).unwrap();
-            rig.state.configure_output_request("DSI-1", config(trial), question(false)).unwrap();
+            let (prefs, _peer) = crate::ipc::Conn::test_pair();
+            let attachment = rig.state.output_infos().into_iter().find(|o| o.name == "DSI-1").unwrap().attachment.unwrap();
+            let edit = |mode, revert, refresh_only| olo_protocol::OutputEdit::Configure { config: config(mode), preview: question(revert), refresh_only, source: None };
+            rig.state.edit_output("DSI-1", attachment, edit(trial, false, false), &prefs).unwrap();
+            // The refresh menu uses the resolution shown in Rescue, not
+            // the safe mode on screen.
+            let faster = smithay::output::Mode { refresh: 120_000, ..trial };
+            panel.add_mode(faster);
+            let rate = |mode| edit(mode, false, true);
+            rig.state.edit_output("DSI-1", attachment, rate(faster), &prefs).unwrap();
+            assert!(rig.state.edit_output("DSI-1", attachment, rate(safe), &prefs).is_err());
             assert_eq!(panel.current_mode(), Some(safe));
-            assert_eq!(rig.state.output_infos().into_iter().find(|o| o.name == "DSI-1").unwrap().current_mode, config(trial).mode);
-            rig.state.configure_output_request("DSI-1", config(safe), question(true)).unwrap();
+            assert_eq!(rig.state.output_infos().into_iter().find(|o| o.name == "DSI-1").unwrap().current_mode, config(faster).mode);
+            crate::test_panels::settled();
+            assert_eq!(crate::desktop::load_settings().display.config(&display_key(&panel), "DSI-1").unwrap().mode, config(saved).mode);
+            rig.state.edit_output("DSI-1", attachment, edit(safe, true, false), &prefs).unwrap();
             assert_eq!(panel.current_mode(), Some(safe));
+
+            // A dock can report its monitor's name after the choice. Until
+            // then the new size is on the connector, away from the old profile.
+            let monitor = rig.attach_as("DP-1", 1920, 1200, ("Studio", "Panel", "17"));
+            for mode in [saved, trial, faster] {
+                monitor.add_mode(mode);
+            }
+            rig.state.configure_output("DP-1", config(saved)).unwrap();
+            crate::desktop::guess_monitor(&monitor);
+            let dock = rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap().attachment.unwrap();
+            rig.state.edit_output("DP-1", dock, edit(trial, false, false), &prefs).unwrap();
+            let shown = rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap();
+            assert_eq!(shown.current_mode, config(trial).mode);
+            assert!(rig.state.edit_output("DP-1", dock, rate(saved), &prefs).is_err());
+            rig.state.edit_output("DP-1", dock, rate(faster), &prefs).unwrap();
+            assert_eq!(rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap().current_mode, config(faster).mode);
+            rig.state.ipc_closed(&prefs);
+            assert_eq!(rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap().current_mode, config(saved).mode);
+            rig.detach("DP-1");
             rig.state.leave_rescue();
             assert_eq!(panel.current_mode(), Some(saved));
         });

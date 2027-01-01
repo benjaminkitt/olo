@@ -1,0 +1,12 @@
+{
+  "drawing.name": "圖稿",
+  "snap.label": "貼齊格線",
+  "tool.name": "繪圖工具",
+  "tool.options.0": "選取",
+  "tool.options.1": "矩形",
+  "tool.options.2": "橢圓",
+  "tool.options.3": "菱形",
+  "tool.options.4": "直線",
+  "tool.options.5": "箭頭",
+  "tool.options.6": "文字"
+}

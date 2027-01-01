@@ -839,7 +839,8 @@ impl Palette {
         }
         let front = self.front.as_ref().map(|f| f.id);
         self.stop_asking();
-        sources::perform(item.action, front, version, cx.close_window_seen());
+        let activation = item.action.activation(cx);
+        sources::perform(item.action, front, version, cx.close_window_seen(), activation);
     }
 
     /// The model learns that result `index` was chosen: the choice noted,

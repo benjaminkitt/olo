@@ -1,0 +1,8 @@
+{
+  "editor.name": "Recording",
+  "scale.name": "Waveform scale",
+  "scale.options.0": "Full scale",
+  "scale.options.1": "Fit peaks",
+  "scale.options.2": "Quiet detail",
+  "scale-label.content": "Waveform"
+}

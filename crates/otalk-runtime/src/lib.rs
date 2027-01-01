@@ -35,7 +35,7 @@ mod view;
 mod vm;
 mod window;
 
-pub use checks::{InputAction, InputFocus};
+pub use checks::{InputAction, InputDraft, InputFocus};
 pub use host::{Cause, DesktopRequest, Edit, Effect, Files, Host, Query, Thing};
 pub use runtime::{Runtime, WindowContext, WindowDisplay, WindowFrame, WindowMigration};
 pub use tasks::{TaskTiming, TaskTimings};

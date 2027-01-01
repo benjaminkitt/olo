@@ -43,8 +43,18 @@ pub struct StringView {
 
 impl StringView {
     pub fn new(text: impl Into<SharedString>) -> StringView {
+        Self::from_text(crate::words::of(text))
+    }
+
+    /// Show private text without sending it to the translation audit,
+    /// agent tree, tips or text cache. Translate static labels separately.
+    pub fn private_lines(text: impl Into<SharedString>, lines: usize) -> StringView {
+        Self::from_text(text.into()).lines(lines).secret()
+    }
+
+    fn from_text(text: SharedString) -> StringView {
         StringView {
-            text: crate::words::of(text),
+            text,
             dim: false,
             bold: false,
             mono: false,

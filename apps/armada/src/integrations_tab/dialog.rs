@@ -979,7 +979,7 @@ mod tests {
             cx.invalidate();
         });
         olo_kit::lint::settle(&window);
-        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        window.update(|_, cx| drop(cx.headless_key("escape")));
         assert_eq!(done.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
     }
 
@@ -1193,7 +1193,7 @@ mod tests {
                 projects: vec!["t".into(), "billing".into()],
                 origin: Origin::Imported { source: source.clone() },
                 revision: if i == 0 { "before" } else { "after" }.into(),
-                copies: vec![CopyAt { folder: "state/skills/objects/before".into(), harnesses: harnesses.clone(), conflict: false }],
+                copies: vec![CopyAt { folder: "state/skills/objects/before".into(), folder_bytes: None, harnesses: harnesses.clone(), conflict: false }],
                 files: vec!["SKILL.md".into()],
             };
             Ok(ResponseData::ManagedSkills(Skills { skills: vec![row], agents: vec![], preview: Some("Check ripeness".into()) }))

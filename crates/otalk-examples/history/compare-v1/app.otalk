@@ -1,0 +1,28 @@
+app Compare {
+    title "Compare (otalk)"
+    icon "query"
+    width 960
+    height 616
+
+    keep mode = "files" "What to compare"
+
+    view for lines compare.mode, compare.selection {
+        let modes = ["files", "folders", "images"]
+        let index = modes.index_of(mode) ?? 0
+        Panel(density: .compact) {
+            comparisonOptions(modes, index)
+            ComparisonView(modes[index], id: "comparison", name: "Comparison", value: modes[index],
+                change: next => mode = next)
+        }
+    }
+}
+
+// @id comparison-options
+view comparisonOptions(modes: List<Text>, index: Int) for line compare.mode {
+    Toolbar {
+        Choices(["Files", "Folders", "Images"], index, id: "mode", name: "Compare",
+            presentation: if window.narrow { .menu } else { .auto },
+            change: i => mode = modes[i])
+    }
+}
+// @end

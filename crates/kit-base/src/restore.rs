@@ -153,12 +153,80 @@ pub fn take() -> Option<String> {
 /// there is nothing to carry. Either way it is told it was restarted
 /// ([`RESTARTED_ENV`]).
 pub fn hand_over(cmd: &mut Command, state: Option<&str>) {
-    cmd.env(RESTARTED_ENV, "1");
-    let Some(state) = state.filter(|s| !s.is_empty()) else { return };
-    let file = olo_xdg::runtime_dir().join(format!("olo-restore-{}.json", std::process::id()));
-    if std::fs::write(&file, state).is_ok() {
-        cmd.env(ENV, &file);
+    if let Ok(Some(file)) = try_hand_over(cmd, state) {
+        file.leave_for_child();
     }
+}
+
+/// A snapshot held until exec. If the move, spawn or exec fails, dropping
+/// this guard removes only the file written for this attempt.
+pub struct RestoreFile {
+    location: Option<MarkerLocation>,
+    file: std::fs::File,
+}
+
+impl RestoreFile {
+    fn owns(&self, location: &MarkerLocation) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        self.file.metadata().is_ok_and(|file| location.stat().is_some_and(|st| (st.st_dev, st.st_ino) == (file.dev() as libc::dev_t, file.ino() as libc::ino_t)))
+    }
+
+    /// A separate process started and will claim the file.
+    pub fn leave_for_child(mut self) {
+        self.location = None;
+    }
+}
+
+impl Drop for RestoreFile {
+    fn drop(&mut self) {
+        if let Some(location) = &self.location
+            && self.owns(location)
+        {
+            location.unlink();
+        }
+    }
+}
+
+/// Prepare a restart that can be cancelled. Keep the guard through exec,
+/// or call [`RestoreFile::leave_for_child`] once a copy starts. An empty
+/// snapshot needs no file.
+pub fn try_hand_over(cmd: &mut Command, state: Option<&str>) -> io::Result<Option<RestoreFile>> {
+    use crate::files::entry::{Entry, Held, Refused, System};
+
+    cmd.env(RESTARTED_ENV, "1");
+    let Some(state) = state.filter(|s| !s.is_empty()) else { return Ok(None) };
+    cmd.env_remove(ENV);
+    let dir = olo_xdg::runtime_dir();
+    let name = format!("olo-restore-{}.json", std::process::id());
+    let path = dir.join(&name);
+    let location = MarkerLocation::open_in(&path, true)?;
+    let entry = Entry::leaf(&dir, OsStr::new(&name))?;
+    // A reused PID can have a previous snapshot. Never write through a
+    // link or open a pipe. Keep the old file until the new one is whole.
+    // SAFETY: geteuid takes no arguments.
+    let owner = unsafe { libc::geteuid() };
+    let previous = match entry.look()? {
+        Held::Nothing => None,
+        Held::File(id) if location.stat().is_some_and(|st| st.st_nlink == 1 && st.st_uid == owner) => Some(id),
+        _ => return Err(io::ErrorKind::AlreadyExists.into()),
+    };
+    let mut draft = entry.draft(0o600)?;
+    draft.write(state.as_bytes())?;
+    draft.seal(Some(0o600))?;
+    let file = RestoreFile { location: Some(location), file: draft.file().try_clone()? };
+    let put = match previous {
+        Some(id) => entry.replace_private(draft, &id),
+        None => entry.put_new(draft, &System),
+    };
+    put.map_err(|e| match e {
+        Refused::Failed { error, .. } => error,
+        _ => io::Error::other("the restart file changed"),
+    })?;
+    if !file.owns(&MarkerLocation::open_in(&path, true)?) {
+        return Err(io::Error::other("the restart file moved"));
+    }
+    cmd.env(ENV, path);
+    Ok(Some(file))
 }
 
 /// Where SIGURG lands, for [`exec_on_upgrade`].
@@ -215,6 +283,10 @@ struct MarkerLocation {
 
 impl MarkerLocation {
     fn open(path: &Path) -> io::Result<Self> {
+        Self::open_in(path, false)
+    }
+
+    fn open_in(path: &Path, allow_sticky: bool) -> io::Result<Self> {
         use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 
         let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -223,9 +295,12 @@ impl MarkerLocation {
         #[cfg(target_os = "linux")]
         let flags = flags | libc::O_PATH;
         let dir = std::fs::File::options().read(true).custom_flags(flags).open(parent)?;
+        // Only a private snapshot may use runtime_dir()'s shared
+        // temporary folder fallback. Waiting markers need an owned folder.
+        let meta = dir.metadata()?;
         // SAFETY: geteuid takes no arguments.
-        if dir.metadata()?.uid() != unsafe { libc::geteuid() } {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "another account owns the upgrade marker folder"));
+        if meta.uid() != unsafe { libc::geteuid() } && !(allow_sticky && meta.mode() & 0o1000 != 0) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "another account owns the upgrade folder"));
         }
         Ok(Self { dir, name })
     }
@@ -886,6 +961,60 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_cancelled_handoff_only_removes_the_snapshot_it_wrote() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt as _, symlink},
+        };
+
+        let test = "restore::tests::a_cancelled_handoff_only_removes_the_snapshot_it_wrote";
+        let child = crate::test_invocation::Invocation { marker: "OLO_KIT_TEST_HANDOVER", test, args: &["--exact", test, "--nocapture"] };
+        if !child.is_child() {
+            let dir = crate::test_dir::new("handover-");
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            child.prepare(cmd.env_clear()).env("XDG_RUNTIME_DIR", dir.path());
+            let mut helper = cmd.spawn().unwrap();
+            let status = crate::test_child::wait_until(&mut helper, Instant::now() + Duration::from_secs(10));
+            if status.is_none() {
+                let _ = helper.kill();
+                helper.wait().unwrap();
+            }
+            assert!(status.is_some_and(|s| s.success()), "handover test failed or timed out");
+            return;
+        }
+        let root = olo_xdg::runtime_dir();
+        let file = root.join(format!("olo-restore-{}.json", std::process::id()));
+        let other = root.join("other");
+        fs::write(&other, "keep").unwrap();
+        let mut cmd = Command::new("true");
+        for hard in [false, true] {
+            if hard {
+                fs::hard_link(&other, &file).unwrap();
+            } else {
+                symlink(&other, &file).unwrap();
+            }
+            cmd.env(ENV, &other);
+            assert!(try_hand_over(&mut cmd, Some("draft")).is_err());
+            assert!(!cmd.get_envs().any(|(k, v)| k == ENV && v.is_some()));
+            assert_eq!(fs::read(&other).unwrap(), b"keep");
+            fs::remove_file(&file).unwrap();
+        }
+        let saved = try_hand_over(&mut cmd, Some("draft")).unwrap().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"draft");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::rename(&file, root.join("moved")).unwrap();
+        fs::write(&file, "replacement").unwrap();
+        drop(saved);
+        assert_eq!(fs::read(&file).unwrap(), b"replacement");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+        let retry = try_hand_over(&mut cmd, Some("newer draft")).unwrap().unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        drop(retry);
+        assert!(!file.exists());
     }
 
     #[test]

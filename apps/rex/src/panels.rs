@@ -487,6 +487,11 @@ pub enum AskpassReply {
 }
 
 pub struct OloAskpass {
+    shared: Arc<Questions>,
+    attempt: Option<Arc<crate::ui::sign_in::Attempt>>,
+}
+
+struct Questions {
     /// One question at a time: whoever asks holds this until answered.
     turn: Mutex<()>,
     pending: Mutex<Option<(AskpassRequest, Option<AskpassReply>)>>,
@@ -508,24 +513,30 @@ impl OloAskpass {
     /// `on_request`: a question waits to be shown. `on_change`: which
     /// hosts wait for the key agent changed.
     pub fn new(on_request: impl Fn() + Send + Sync + 'static, on_change: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { turn: Mutex::new(()), pending: Mutex::new(None), cv: Condvar::new(), on_request: Arc::new(on_request), agent_waits: Mutex::new(Vec::new()), on_change: Arc::new(on_change) })
+        let shared =
+            Questions { turn: Mutex::new(()), pending: Mutex::new(None), cv: Condvar::new(), on_request: Arc::new(on_request), agent_waits: Mutex::new(Vec::new()), on_change: Arc::new(on_change) };
+        Arc::new(Self { shared: Arc::new(shared), attempt: None })
+    }
+
+    pub(crate) fn during(&self, login: &crate::ui::sign_in::SigningIn) -> Arc<dyn SshAskpass> {
+        Arc::new(Self { shared: self.shared.clone(), attempt: Some(login.0.clone()) })
     }
 
     /// Whether the connection to `host` (a name or an address, as its
     /// endpoint has it) is waiting for the key agent to sign.
     pub fn waits_for_agent(&self, endpoint: &str) -> bool {
-        self.agent_waits.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|host| endpoint.contains(host.as_str()))
+        self.shared.agent_waits.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|host| endpoint.contains(host.as_str()))
     }
 
     pub fn current_request(&self) -> Option<AskpassRequest> {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(_, rep)| rep.is_none()).map(|(req, _)| req.clone())
+        self.shared.pending.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(_, rep)| rep.is_none()).map(|(req, _)| req.clone())
     }
 
     pub fn answer(&self, reply: AskpassReply) {
-        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.shared.pending.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, slot)) = g.as_mut() {
             *slot = Some(reply);
-            self.cv.notify_all();
+            self.shared.cv.notify_all();
         }
     }
 
@@ -536,23 +547,23 @@ impl OloAskpass {
     /// the two woke first, so "Trust" said of one host's key could
     /// trust the other's, which the person never saw.)
     fn ask(&self, req: AskpassRequest) -> AskpassReply {
-        let screen = crate::ui::sign_in::screen();
-        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let screen = self.attempt.as_ref().map(|a| a.screen).or_else(crate::ui::sign_in::screen);
+        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(stamp) = screen {
-            return crate::ui::sign_in::ask(stamp, req);
+            return crate::ui::sign_in::ask(stamp, req, self.attempt.as_deref());
         }
-        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.shared.pending.lock().unwrap_or_else(|e| e.into_inner());
         *g = Some((req, None));
         drop(g);
-        (self.on_request)();
-        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        (self.shared.on_request)();
+        let mut g = self.shared.pending.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some((_, Some(rep))) = g.as_ref() {
                 let out = rep.clone();
                 *g = None;
                 return out;
             }
-            g = self.cv.wait(g).unwrap_or_else(|e| e.into_inner());
+            g = self.shared.cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -560,7 +571,7 @@ impl OloAskpass {
 impl SshAskpass for OloAskpass {
     fn login_notice(&self, host: &str, message: &str) -> Option<Box<dyn Send>> {
         crate::alternate::profile()?;
-        crate::ui::sign_in::login_notice(host, message)
+        crate::ui::sign_in::login_notice(host, message, self.attempt.as_deref())
     }
 
     fn confirm_host_key(&self, host: &str, port: u16, fingerprint: &str, key_type: &str, changed: bool) -> bool {
@@ -577,15 +588,21 @@ impl SshAskpass for OloAskpass {
         }
     }
 
+    fn prompt_password(&self, peer: &olo_rex_client::ssh::Verified, prompt: &str) -> Option<Zeroizing<String>> {
+        let Some(attempt) = &self.attempt else { return self.prompt_secret("SSH Password", prompt, false) };
+        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
+        crate::ui::sign_in::password(attempt, peer, prompt)
+    }
+
     fn waiting_for_agent(&self, host: &str, waiting: bool) {
         {
-            let mut waits = self.agent_waits.lock().unwrap_or_else(|e| e.into_inner());
+            let mut waits = self.shared.agent_waits.lock().unwrap_or_else(|e| e.into_inner());
             waits.retain(|h| h != host);
             if waiting {
                 waits.push(host.to_owned());
             }
         }
-        (self.on_change)();
+        (self.shared.on_change)();
     }
 }
 

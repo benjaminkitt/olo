@@ -29,7 +29,7 @@ fn a_queued_alt_key_keeps_its_original_side_and_shortcut_modifier() {
             let id = cx.window_id();
             let mut queue = |physical: PhysicalKey| {
                 let input = PlatformInput::KeyDown(KeyDownEvent { keystroke: key.clone(), is_held: false });
-                cx.looper().defer(move |looper| crate::window::deliver(looper, id, WindowEvent::Input(input, 0, false, Some(physical))));
+                cx.looper().defer(move |looper| crate::window::deliver(looper, id, WindowEvent::Input(input, 0, false, Some(super::InputDetail::Key(physical)))));
             };
             queue(held.key(30, key.modifiers, AltKeys::default()));
             let right = AltKeys { left: false, right: true };

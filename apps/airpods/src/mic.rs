@@ -66,7 +66,11 @@ struct Ring {
     dry: u64,
 }
 
+/// The sequence of state changes belongs to one PipeWire source.
+pub type Source = Arc<std::sync::atomic::AtomicU64>;
+
 struct Mic {
+    source: Source,
     ring: Arc<Mutex<Ring>>,
     decoder: olo_eld::Decoder,
     /// The last frame's timestamp (a gap is frames lost on the air).
@@ -93,10 +97,7 @@ fn capture() -> &'static Mutex<Capture> {
 }
 
 /// A pair's channel opened: make its microphone's source.
-pub fn linked(addr: &str, name: &str) {
-    if mics().lock().unwrap().contains_key(addr) {
-        return;
-    }
+pub fn linked(addr: &str, name: &str, changes: &Source) {
     let Ok(decoder) = olo_eld::Decoder::new(&[0xF8, 0xE6, 0x30, 0x00]) else { return };
     let ring: Arc<Mutex<Ring>> = Default::default();
     let node: Arc<Mutex<Option<String>>> = Default::default();
@@ -104,19 +105,25 @@ pub fn linked(addr: &str, name: &str) {
     // (Listed by its model, so Chrome shows it apart from the pair's
     // call microphone: `olo_system::audio::listed_name`.)
     let (r, n, a, label) = (ring.clone(), node.clone(), addr.to_owned(), olo_system::audio::listed_name(&format!("{name} Microphone")));
+    let events = changes.clone();
     let spawned = std::thread::Builder::new().name("airpods-mic".into()).spawn(move || {
-        if let Err(e) = source(&a, &label, r, n, quit_rx) {
+        if let Err(e) = source(&a, &label, r, n, quit_rx, events) {
             tracing::warn!("airpods {a}: the microphone's source: {e}");
         }
     });
-    if spawned.is_ok() {
-        mics().lock().unwrap().insert(addr.to_owned(), Mic { ring, decoder, last_ts: None, quit, node });
+    if spawned.is_ok()
+        && let Some(old) = mics().lock().unwrap().insert(addr.to_owned(), Mic { source: changes.clone(), ring, decoder, last_ts: None, quit, node })
+    {
+        let _ = old.quit.send(());
     }
 }
 
 /// Their channel closed: the source goes.
-pub fn unlinked(addr: &str) {
-    if let Some(m) = mics().lock().unwrap().remove(addr) {
+pub fn unlinked(addr: &str, source: &Source) {
+    let mut all = mics().lock().unwrap();
+    if all.get(addr).is_some_and(|m| Arc::ptr_eq(&m.source, source))
+        && let Some(m) = all.remove(addr)
+    {
         let _ = m.quit.send(());
     }
 }
@@ -127,8 +134,11 @@ pub fn node(addr: &str) -> Option<String> {
 }
 
 /// The stream was started or stopped.
-pub fn switched(addr: &str, on: bool) {
+pub fn switched(addr: &str, on: bool, source: &Source) {
     let mut c = capture().lock().unwrap();
+    if mics().lock().unwrap().get(addr).is_some_and(|m| !Arc::ptr_eq(&m.source, source)) {
+        return;
+    }
     if on {
         c.file = std::env::var_os("OLO_AIRPODS_CAPTURE").and_then(|p| std::fs::File::create(p).ok());
         c.frames = 0;
@@ -137,7 +147,7 @@ pub fn switched(addr: &str, on: bool) {
         tracing::info!("airpods {addr}: microphone off ({} frames)", c.frames);
         c.file = None;
     }
-    if let Some(m) = mics().lock().unwrap().get_mut(addr) {
+    if let Some(m) = mics().lock().unwrap().get_mut(addr).filter(|m| Arc::ptr_eq(&m.source, source)) {
         let r = std::mem::take(&mut *m.ring.lock().unwrap());
         if !on {
             tracing::info!("airpods {addr}: microphone: {} frames, {} not read, {} lost on the air (filled in), ran dry {} times", r.frames, r.bad, r.lost, r.dry);
@@ -185,7 +195,7 @@ pub fn frames(addr: &str, frames: Vec<(u32, Vec<u8>)>) {
 }
 
 /// The source, on its own thread until told to quit: PipeWire's loop.
-fn source(addr: &str, label: &str, ring: Arc<Mutex<Ring>>, node: Arc<Mutex<Option<String>>>, quit: pw::channel::Receiver<()>) -> Result<(), String> {
+fn source(addr: &str, label: &str, ring: Arc<Mutex<Ring>>, node: Arc<Mutex<Option<String>>>, quit: pw::channel::Receiver<()>, changes: Source) -> Result<(), String> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
@@ -214,12 +224,12 @@ fn source(addr: &str, label: &str, ring: Arc<Mutex<Ring>>, node: Arc<Mutex<Optio
     // Recording or not, as the stream says (it streams while something
     // records from it): the AirPods' stream follows, stopping only once
     // recording has stayed stopped a moment.
-    let changes = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let a = addr.to_owned();
     let weak = mainloop.downgrade();
     let _listener = stream
         .add_local_listener_with_user_data(crate::resample::Resampler::new(RATE, OUT_RATE, TARGET))
         .state_changed({
+            let changes = changes.clone();
             let (a, node, name, ring) = (a.clone(), node.clone(), name.clone(), ring.clone());
             move |_, resampler, _, new| {
                 use std::sync::atomic::Ordering::Relaxed;
@@ -229,16 +239,14 @@ fn source(addr: &str, label: &str, ring: Arc<Mutex<Ring>>, node: Arc<Mutex<Optio
                         resampler.reset();
                         resampler.set_target(target());
                         ring.lock().unwrap().samples.clear();
-                        crate::service::microphone_wanted(&a, true);
+                        crate::service::microphone_wanted(&a, true, Some((&changes, n)));
                     }
                     pw::stream::StreamState::Paused => {
                         *node.lock().unwrap() = Some(name.clone());
                         let (a, changes) = (a.clone(), changes.clone());
                         std::thread::spawn(move || {
                             std::thread::sleep(LINGER);
-                            if changes.load(Relaxed) == n {
-                                let _ = crate::service::microphone_wanted(&a, false);
-                            }
+                            let _ = crate::service::microphone_wanted(&a, false, Some((&changes, n)));
                         });
                     }
                     pw::stream::StreamState::Error(e) => tracing::warn!("airpods: the microphone's source: {e}"),
@@ -297,7 +305,8 @@ fn source(addr: &str, label: &str, ring: Arc<Mutex<Ring>>, node: Arc<Mutex<Optio
     });
     tracing::info!("airpods {addr}: microphone source {name}");
     mainloop.run();
-    let _ = crate::service::microphone_wanted(addr, false);
+    let n = changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let _ = crate::service::microphone_wanted(addr, false, Some((&changes, n)));
     Ok(())
 }
 

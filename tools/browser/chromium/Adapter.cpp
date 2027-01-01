@@ -51,6 +51,12 @@ struct Attachment {
     std::vector<int> files;
 };
 
+bool ready(const OloLaunch& options, bool gpu)
+{
+    auto packet = Json { { "type", "ready" }, { "hub", getpid() }, { "gpu", gpu } }.dump();
+    return options.event(options.context, packet.data(), packet.size(), nullptr, 0) == 0;
+}
+
 class Chromium final : public CefApp, public CefBrowserProcessHandler {
 public:
     explicit Chromium(const OloLaunch& launch)
@@ -65,7 +71,7 @@ public:
         if (!process.empty())
             return;
         Passkeys::configure(line, options);
-        Gpu::configure(line, options);
+        Gpu::configure(line);
         line->AppendSwitch("olo-file-picker");
         if (options.private_session) {
             // Chrome blocks File System Access under the private runtime
@@ -136,8 +142,12 @@ private:
             return;
         try {
             browser.emplace(options);
-            auto ready = Json { { "type", "ready" }, { "hub", getpid() }, { "gpu", Gpu::enabled() } }.dump();
-            if (options.event(options.context, ready.data(), ready.size(), nullptr, 0)) {
+            // Verify the selected device, hardware GL and a shareable target
+            // before accepting commands. CEF must then paint each page into a texture.
+            if (Gpu::enabled())
+                browser->firstFrames = GpuFrames::create({ options.modifiers, options.modifier_count });
+            bool verified = bool(browser->firstFrames);
+            if (!ready(options, verified) || (options.modifier_count && !verified)) {
                 stop(2);
                 return;
             }
@@ -269,6 +279,10 @@ void emojiFallback(const std::filesystem::path& root)
 int run_engine(OloEngine* engine)
 {
     const auto& launch = engine->launch;
+    if (!Gpu::select(launch)) {
+        ready(launch, false);
+        return 1;
+    }
     if (!Policy::loadShield(launch.bin))
         return 1;
     auto root = std::filesystem::path(launch.bin).parent_path();

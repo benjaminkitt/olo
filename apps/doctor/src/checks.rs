@@ -191,9 +191,9 @@ pub struct Fix {
 }
 
 impl Fix {
-    /// Grants, wizards and network changes need their own button or explicit CLI name.
+    /// Changes that require an explicit choice stay out of the batch.
     pub fn batchable(&self) -> bool {
-        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_)))
+        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_) | Step::KeptCoreSettings { previous_layout: true, .. }))
     }
 }
 
@@ -1532,7 +1532,12 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let gc: serde_json::Value = read(&store.join("gc_stats.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let n = |k: &str| gc[k].as_u64().unwrap_or(0);
     let held = n("bytes_held");
-    let limit = kache_limit(roots, &store);
+    let text = olo_system::kache::read_settings(&roots.temp.config.join("kache/config.toml")).ok();
+    let settings = text.as_ref().and_then(|old| {
+        let doc = old.as_deref().unwrap_or_default().parse::<toml_edit::DocumentMut>().ok()?;
+        Some((old.as_deref(), doc))
+    });
+    let limit = kache_limit(settings.as_ref().map(|(_, doc)| doc), &store);
     // (A clean-up that looked at no entries, as the sweep of locks after a
     // restart, says nothing of what's held.)
     let looked = n("entries_evicted") + n("entries_unreclaimable") + n("entries_pinned") + held > 0;
@@ -1542,7 +1547,7 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
         let n = gc["entries_unreclaimable"].as_u64().unwrap_or(0);
         let detail = r.describe("kache:over-limit", Phrase(
             en!("Builds' target folders still share {} with kache's store ({} entries), more than its {} limit: no clean-up can take them while those folders are there. They go as the folders do: have kache clean idle target folders sooner ({}), or remove old projects' target folders."),
-            vec![Gigabytes(held), Entries(n), Gigabytes(limit), Menu(&["Kache", "Settings", "Idle target folders"])],
+            vec![Gigabytes(held), Entries(n), Gigabytes(limit), Menu(&["Kache", "Settings", "Store", "Clean when idle"])],
         ));
         r.findings.push(Finding { id: "kache:over-limit".into(), severity: Severity::Advice, title: en!("The build cache can't keep under its limit").into(), detail, fix: open() });
     } else {
@@ -1550,7 +1555,7 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
         let detail = r.describe(title, Phrase(en!("kache's daemon is running, and its store can keep under its {} limit."), vec![Gigabytes(limit)]));
         r.fine.push(Fine { title: title.into(), detail });
     }
-    kache_index_settings(roots, &store, r);
+    kache_index_settings(roots, &store, settings, r);
 }
 
 /// kache's SQLite index tuning:
@@ -1561,24 +1566,28 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
 ///   stops random 4 KB SQLite writes from fragmenting the database into
 ///   hundreds of thousands of extents, while keeping `store/` copy-on-write
 ///   so zero-copy reflinks keep working.
-fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
+fn kache_index_settings(roots: &Roots, store: &Path, settings: Option<(Option<&str>, toml_edit::DocumentMut)>, r: &mut Report) {
     let config_path = roots.temp.config.join("kache/config.toml");
     let has_service = roots.temp.config.join("systemd/user/kache.service").exists();
-    let text = read(&config_path).unwrap_or_default();
-    let mode = text.parse::<toml_edit::DocumentMut>().ok().and_then(|d| d.get("cache")?.get("index_mode")?.as_str().map(|s| s.trim().to_ascii_lowercase()));
+    let mode = settings.as_ref().and_then(|(_, d)| d.get("cache")?.get("index_mode")?.as_str().map(|s| s.trim().to_ascii_lowercase()));
     if mode.as_deref() == Some("off") {
         r.fine.push(Fine {
             title: en!("kache skips syncing its index to disk").into(),
             detail: en!("cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.").into(),
         });
-    } else {
-        let mut doc = text.parse::<toml_edit::DocumentMut>().unwrap_or_default();
+    } else if let Some((original, mut doc)) = settings {
         if !doc.contains_key("cache") {
             doc["cache"] = toml_edit::table();
         }
-        if let Some(cache) = doc["cache"].as_table_mut() {
-            cache["index_mode"] = toml_edit::value("off");
-            let mut steps = vec![Step::WriteFile { path: config_path.clone(), content: doc.to_string(), mode: 0o644 }];
+        if let Some(cache) = doc["cache"].as_table_mut()
+            && cache.get("index_mode").is_none_or(|item| item.is_str())
+        {
+            let mut value = toml_edit::Value::from("off");
+            if let Some(previous) = cache.get("index_mode").and_then(|i| i.as_value()) {
+                *value.decor_mut() = previous.decor().clone();
+            }
+            cache["index_mode"] = toml_edit::Item::Value(value);
+            let mut steps = vec![Step::kache_settings(&config_path, original, Some(doc.to_string()))];
             if has_service {
                 steps.push(Step::UserUnit { name: "kache.service".into(), action: UnitAction::Restart });
             }
@@ -1644,11 +1653,9 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
 
 /// kache's store's limit: its settings' `local_max_size`, else as kache
 /// sets it, 5% of the store's disk rounded to a GiB, from 5 to 100 GiB.
-fn kache_limit(roots: &Roots, store: &Path) -> u64 {
+fn kache_limit(settings: Option<&toml_edit::DocumentMut>, store: &Path) -> u64 {
     const GIB: u64 = 1 << 30;
-    let set = read(&roots.temp.config.join("kache/config.toml"))
-        .and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
-        .and_then(|d| d.get("cache")?.get("local_max_size").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_integer().map(|i| i.to_string()))));
+    let set = settings.and_then(|d| d.get("cache")?.get("local_max_size").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_integer().map(|i| i.to_string()))));
     if let Some(bytes) = set.as_deref().and_then(size_of) {
         return bytes;
     }
@@ -4114,7 +4121,12 @@ fn kept_core(roots: &Roots, r: &mut Report) {
         [rest @ .., last] if !rest.is_empty() => Phrase(en!("CPUs {} and {}"), vec![Data(rest.join(", ")), Data(last.clone())]),
         _ => Phrase(en!("CPU {}"), vec![Data(numbers.concat())]),
     };
-    let steps = crate::kept_core::steps(keep, &kept, &online, &roots.fs);
+    let service = olo_system::cores::system_conf_state(&crate::kept_core::conf_path(&roots.fs));
+    let outdated = service.outdated(&kept, &online);
+    let Ok(steps) = crate::kept_core::plan(keep, &kept, &online, service) else {
+        r.findings.push(Finding { id: "kept-core".into(), severity: Severity::Advice, title: en!("Kept Core").into(), detail: crate::kept_core::protected().into(), fix: None });
+        return;
+    };
     if steps.is_empty() {
         if keep {
             r.fine.push(Fine {
@@ -4125,7 +4137,16 @@ fn kept_core(roots: &Roots, r: &mut Report) {
         }
         return;
     }
-    let finding = if keep {
+    let finding = if outdated {
+        let label = if keep { en!("Update") } else { en!("Let Them Back") };
+        Finding {
+            id: "kept-core".into(),
+            severity: Severity::Advice,
+            title: en!("Kept Core").into(),
+            detail: en!("The processor list for system services is out of date.").into(),
+            fix: Some(Fix { label: label.into(), root: true, steps }),
+        }
+    } else if keep {
         let detail = r.describe("kept-core", Phrase(en!("One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved."), vec![shown_as, Menu(&["Preferences", "Performance", "Scheduler"]), Data((online.len() - kept.len()).to_string())]));
         Finding {
             id: "kept-core".into(),
@@ -7253,6 +7274,79 @@ mod tests {
         (fs, roots)
     }
 
+    #[test]
+    fn fixing_other_problems_leaves_an_older_or_manual_kept_core_mask_alone() {
+        use olo_system::cores;
+        let (fs, mut roots) = machine("kept-services");
+        roots.temp.config = fs.join("config");
+        let cpus = fs.join(cores::CPU_DIR.trim_start_matches('/'));
+        std::fs::create_dir_all(&cpus).unwrap();
+        std::fs::write(cpus.join("online"), "0-11").unwrap();
+        let mut report = Report::default();
+        kept_core(&roots, &mut report);
+        assert_eq!(report.fixable().count(), 1, "a new drop-in is eligible");
+
+        let older = cores::system_conf(&(0..10).collect::<Vec<_>>(), &[9]);
+        crate::kept_core::apply(&fs, None, Some(&older)).unwrap();
+        let file = crate::kept_core::conf_path(&fs);
+        let other = fs.join("other");
+        let scan = || {
+            let mut report = Report::default();
+            kept_core(&roots, &mut report);
+            report.findings.push(Finding {
+                id: "unrelated".into(),
+                severity: Severity::Problem,
+                title: "Other".into(),
+                detail: String::new(),
+                fix: Some(Fix { label: "Fix".into(), root: false, steps: vec![Step::WriteFile { path: other.clone(), content: "done".into(), mode: 0o600 }] }),
+            });
+            report
+        };
+        // CPU 11 is kept now. A longer online list and an earlier
+        // two-CPU reservation both already excluded it. Keeping CPU 2
+        // alone on this same machine would still allow CPU 11.
+        for (count, reserved, label) in [(13, vec![11], "Update"), (12, vec![10, 11], "Update"), (12, vec![2], "Keep Them Off")] {
+            std::fs::write(&file, cores::system_conf(&(0..count).collect::<Vec<_>>(), &reserved)).unwrap();
+            let report = scan();
+            let finding = report.find("kept-core").unwrap();
+            assert_eq!(finding.fix.as_ref().unwrap().label, label);
+            if label == "Update" {
+                assert_eq!(finding.title, "Kept Core");
+            }
+        }
+        // A smaller old list did not include CPU 11 at all.
+        std::fs::write(&file, &older).unwrap();
+        for keep in [true, false] {
+            let config = roots.temp.config.join("olo");
+            std::fs::create_dir_all(&config).unwrap();
+            let settings = olo_protocol::Settings { keep_core: keep, ..Default::default() };
+            std::fs::write(config.join("app_server.json"), serde_json::to_vec(&settings).unwrap()).unwrap();
+            let report = scan();
+            let finding = report.find("kept-core").unwrap();
+            assert_eq!(finding.detail, "The processor list for system services is out of date.");
+            assert_eq!(finding.fix.as_ref().unwrap().label, if keep { "Update" } else { "Let Them Back" });
+            for finding in report.fixable() {
+                assert_eq!(finding.id, "unrelated");
+                let fix = finding.fix.as_ref().unwrap();
+                assert_eq!(crate::helper::run_steps(&fix.steps), [Ok(())]);
+            }
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "done");
+            std::fs::remove_file(&other).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+        }
+        // Off with a matching file still offers the ordinary batch repair.
+        let current = cores::system_conf(&cores::online_in(&cpus), &cores::kept_in(&cpus).unwrap());
+        std::fs::write(&file, current).unwrap();
+        assert_eq!(scan().fixable().count(), 2);
+        let custom = format!("{older}DefaultEnvironment=LLAMA_ARG_THREADS=7\n");
+        std::fs::write(&file, &custom).unwrap();
+        let report = scan();
+        let advice = report.find("kept-core").unwrap();
+        assert!(advice.fix.is_none());
+        assert_eq!(advice.detail, crate::kept_core::protected());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), custom);
+    }
+
     /// The desktop first on the GPU: offered where an Intel driver is
     /// there and the owner hasn't chosen for this account, never in a
     /// batch; then said to be for the next login; then fine where the
@@ -8639,7 +8733,7 @@ mod tests {
             start_up_chime(&roots, &mut r);
             kache(&roots, &processes(&fs), &mut r);
             let ja = crate::app::shown(&r, "ja");
-            for (id, path) in [("start-up-chime", &["Preferences", "Sound"][..]), ("kache:over-limit", &["Kache", "Settings", "Idle target folders"][..])] {
+            for (id, path) in [("start-up-chime", &["Preferences", "Sound"][..]), ("kache:over-limit", &["Kache", "Settings", "Store", "Clean when idle"][..])] {
                 assert!(r.find(id).unwrap().detail.contains(&path.join(" ▸ ")), "{id}");
                 assert!(ja.contains(&words::menu_path(path)), "{id} in {ja}");
             }
@@ -8778,7 +8872,7 @@ mod tests {
         // Index tuning suggestions: index_mode = "off" suggested until set.
         let im = r.find("kache:index-mode").expect("index_mode suggested");
         assert_eq!((im.severity, im.fix.as_ref().unwrap().label.as_str(), im.fix.as_ref().unwrap().root), (Severity::Suggestion, "Skip Index Sync", false));
-        assert!(matches!(im.fix.as_ref().unwrap().steps.as_slice(), [Step::WriteFile { .. }, Step::UserUnit { name, action: UnitAction::Restart }] if name == "kache.service"));
+        assert!(matches!(im.fix.as_ref().unwrap().steps.as_slice(), [Step::KacheSettings { .. }, Step::UserUnit { name, action: UnitAction::Restart }] if name == "kache.service"));
         // Running the config write step alone sets index_mode = "off" while keeping local_max_size.
         let write_step = &im.fix.as_ref().unwrap().steps[0];
         crate::helper::run_steps(std::slice::from_ref(write_step))[0].as_ref().unwrap();
@@ -8800,6 +8894,56 @@ mod tests {
             assert!(r.find("kache:index-nocow").is_none());
             assert!(r.fine.iter().any(|f| f.title == "kache's index avoids Btrfs fragmentation"));
         }
+    }
+
+    #[test]
+    fn a_kache_repair_and_its_undo_leave_later_settings_alone() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (fs, mut roots) = machine("kache-edits");
+        roots.temp.cache = fs.join("home/me/.cache/olo");
+        roots.temp.config = fs.join("home/me/.config");
+        let file = roots.temp.config.join("kache/config.toml");
+        for folder in [file.parent().unwrap().to_owned(), fs.join("home/me/.cache/kache"), fs.join("proc/960")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(fs.join("proc/960/cmdline"), b"kache-engine\0daemon\0run\0").unwrap();
+        let offer = || scan(&roots).find("kache:index-mode").and_then(|f| f.fix.as_ref()).map(|f| f.steps.clone());
+        let first = offer().unwrap();
+        for broken in [b"[cache]\nsize =".as_slice(), b"\xff", b"[cache.index_mode]\nkey = 1"] {
+            std::fs::write(&file, broken).unwrap();
+            assert!(offer().is_none());
+            assert!(crate::helper::run_steps(&first)[0].is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), broken);
+        }
+        std::fs::remove_file(&file).unwrap();
+        symlink("somewhere-else", &file).unwrap();
+        assert!(offer().is_none());
+        assert!(crate::helper::run_steps(&first)[0].is_err());
+        assert!(file.is_symlink());
+        std::fs::remove_file(&file).unwrap();
+        let created = crate::helper::run_steps_keeping(&first, &mut |_| {});
+        assert!(created.results[0].is_ok() && file.is_file());
+        assert!(crate::helper::run_steps(&created.undo)[0].is_ok() && !file.exists());
+
+        let initial = "# Mine\n[cache]\nindex_mode = 'auto' # Keep this\nlocal_max_size = '1GiB'\n";
+        let edited = initial.replace("1GiB", "3GiB");
+        std::fs::write(&file, initial).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let stale = offer().unwrap();
+        std::fs::write(&file, &edited).unwrap();
+        assert!(crate::helper::run_steps(&stale)[0].is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        let applied = crate::helper::run_steps_keeping(&offer().unwrap(), &mut |_| {});
+        assert!(applied.results[0].is_ok());
+        let updated = std::fs::read_to_string(&file).unwrap();
+        assert!(updated.contains("\"off\" # Keep this") && updated.contains("3GiB"));
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::write(&file, initial).unwrap();
+        assert!(crate::helper::run_steps(&applied.undo)[0].is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), initial);
+        std::fs::write(&file, updated).unwrap();
+        assert!(crate::helper::run_steps(&applied.undo)[0].is_ok());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
     }
 
     #[test]

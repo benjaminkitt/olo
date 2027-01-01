@@ -92,7 +92,8 @@ pub(crate) fn natural_swiping() -> bool {
     NATURAL_SWIPING.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-pub(crate) const WHEEL_NOTCH: f32 = 48.;
+/// Distance in points for one wheel notch at the default speed.
+pub const WHEEL_NOTCH: f32 = 48.;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum WheelPass {
@@ -343,6 +344,12 @@ pub(crate) struct AltKeys {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(crate) enum InputDetail {
+    Key(PhysicalKey),
+    Pen(Option<f32>),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct PhysicalKey {
     pub code: u32,
     pub alt_as_text: bool,
@@ -428,6 +435,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         false
     }
     fn set_title(&mut self, title: &str);
+    /// A server-drawn border while this toplevel is active.
+    fn set_active_border(&self, _color: Option<[u8; 3]>) {}
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
     fn set_keep_awake(&self, _on: bool) {}
@@ -520,8 +529,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         crate::TextRendering::default()
     }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput)>);
-    /// Supply the hardware key number when the display identifies the key.
-    fn on_input_with_keycode(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<PhysicalKey>)>) {
+    /// Deliver a physical key or pen sample with the event it belongs to.
+    fn on_device_input(&self, mut callback: Box<dyn FnMut(PlatformInput, Option<InputDetail>)>) {
         self.on_input(Box::new(move |input| callback(input, None)));
     }
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
@@ -572,6 +581,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn tiling(&self) -> Tiling {
         Tiling::default()
     }
+    /// The compositor is dragging the window's edges or moving it
+    /// between two sizes.
+    fn is_resizing(&self) -> bool {
+        false
+    }
     /// Olo: whether the compositor has the window out of sight
     /// (xdg_toplevel's `suspended`): minimized, on a workspace its display
     /// doesn't show, or a scratchpad window put away.
@@ -615,6 +629,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// what a view does then: a camera's preview stopped). Its stage is
     /// told after (`Stage::tell_state`), the window no longer borrowed.
     fn headless_suspended(&self, _suspended: bool) {}
+    /// Apply a headless configure. Its stage reports the size and state
+    /// together once the window is no longer borrowed.
+    fn headless_configure(&self, _size: Size<Pixels>, _state: crate::WindowState) -> Option<f32> {
+        None
+    }
 
     /// Olo: the wheel's notches still easing in aren't dropped though
     /// the step just handed out drew nothing in its frame: what took it
@@ -1321,6 +1340,10 @@ pub(crate) struct WindowParams {
     /// over its window (2026-11-26).
     pub opener: Option<WindowId>,
 
+    /// The opener is an explicit parent on another looper. Its looper
+    /// does not own or close this window.
+    pub independent: bool,
+
     /// Arrival number of the output this lock surface covers.
     pub session_lock_output: Option<u64>,
 
@@ -1404,8 +1427,11 @@ pub struct LayerShellOptions {
     pub keyboard: LayerKeyboard,
     /// What it is ("deskbar", "notifications"), for the compositor.
     pub namespace: String,
-    /// The output to sit on, by name; None lets the compositor choose.
+    /// The output to sit on, by name. With neither field set, the compositor chooses.
     pub output: Option<String>,
+    /// Require this connection's arrival number from [`crate::display_arrivals`].
+    /// A monitor that comes back under the same name has a different number.
+    pub output_arrival: Option<u64>,
 }
 
 /// Olo: what happens to the session lock (`lock_session`).

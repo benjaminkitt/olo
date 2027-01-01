@@ -316,6 +316,7 @@ fn check(package: &Package, cancel: &StopFlag) -> Result<Checked> {
     ensure!(checks.passed(), "Add an executable example to checks.otalk.");
     let preview = otalk_check::preview_with(program.clone(), &fixture, &[], &dependencies, cancel.clone())?;
     ensure!(!preview.view.nodes.is_empty(), "Give the app a visible first screen.");
+    otalk_kit::Desktop::validate_model_preview(&program, &preview.view)?;
     running(cancel)?;
     Ok(Checked { program, fixture, access, checks, preview })
 }
@@ -347,12 +348,14 @@ fn build_preview(stage: &Stage, owner: Option<&Profile>, cancel: StopFlag) -> Re
     // The preview uses the checked package and its synthetic fixture.
     let program = checked.program.clone();
     let fixture = checked.fixture.clone();
+    let effective = package.effective(&[])?;
+    let catalog = otalk_kit::PreviewCatalog::base(&package, &effective, &program)?;
     let clock = fixture.clock;
     let size = (fixture.width as f32, fixture.height as f32);
     let key = format!("olo.otalk.preview.{}", stage.id);
     let desktop = otalk_kit::Desktop::cancellable(&key, &stage.name, move |stop| Ok(preview_runtime(program.clone(), &fixture, stop)?.0))
-        .assets(package.effective(&[])?.assets)
-        .preview()
+        .assets(effective.assets)
+        .preview_catalog(catalog)
         .clock(clock)
         .size(size.0, size.1);
     let verdict = (|| {
@@ -548,6 +551,7 @@ pub fn review_with_cancel(profile: &Profile, id: &str, cancel: StopFlag) -> Resu
 }
 
 fn checked_review(profile: &Profile, package: &Package, sha256: String, checked: Checked, cancel: &AtomicBool) -> Result<Review> {
+    profile.registry().check_source_name(&package.manifest.id, &checked.program.name)?;
     let (plan, digest) = plan(profile, &sha256, package, &checked.program)?;
     let summary = summary(package, &checked, &plan)?;
     verify_current(profile, package, &checked.program, &sha256, &digest, cancel)?;
@@ -634,6 +638,43 @@ mod tests {
     }
 
     #[test]
+    fn a_new_app_checks_opening_parts_and_the_mode_after_a_saved_click() -> Result<()> {
+        let (_home, _owner, stage, editor) = setup()?;
+        let source = stage.root.join("source");
+        fs::write(
+            source.join("app.otalk"),
+            r#"app Booklets {
+            state display = "specimen"
+            view for line countUp {
+                Panel {
+                    Toolbar { Button("Families", id:"choose", press:()=>display="families") }
+                    DocumentModel(mode:display, provider:"fontbook", id:"book", grow:1, change:next=>display=next) {
+                        FontProof()
+                    }
+                }
+            }
+        }"#,
+        )?;
+        fs::write(
+            source.join("checks.otalk"),
+            r#"check countUp "Display the font" {
+            click("choose")
+            expect screen.has("book")
+        }"#,
+        )?;
+        assert!(preview(&editor, &stage.id).unwrap_err().to_string().contains("specimen"));
+        update(&stage, "app.otalk", "mode:display", "mode:\"families\"")?;
+        assert!(submit(&editor, &stage.id).unwrap_err().to_string().contains("specimen"));
+        update(&stage, "app.otalk", "families", "glyphs")?;
+        update(&stage, "app.otalk", "FontProof()", "BitmapSurface()")?;
+        assert!(submit(&editor, &stage.id).is_err());
+        assert!(!stage.submission().exists());
+        update(&stage, "app.otalk", "BitmapSurface()", "FontProof()")?;
+        assert_eq!(submit(&editor, &stage.id)?["submitted"], true);
+        Ok(())
+    }
+
+    #[test]
     fn the_preview_uses_only_the_checked_example_and_records_its_effects() -> Result<()> {
         let (_home, owner, stage, editor) = setup()?;
         let stop = StopFlag::default();
@@ -710,6 +751,24 @@ mod tests {
             profile::replace(&stage.submission(), b"same package")?;
             changed(what)?;
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_taken_after_new_app_review_keeps_the_submission_for_repair() -> Result<()> {
+        let (_home, owner, stage, editor) = setup()?;
+        let id = &stage.id;
+        let submitted = submit(&editor, id)?;
+        let approved = review(&owner, id)?.unwrap();
+        let mut other = Package::open(stage.root.join("source"))?;
+        other.manifest.id = "earlier".into();
+        let registry = owner.registry();
+        let original = registry.activate(&registry.propose(other)?, "owner", |e| Ok(Proof::new(&e.compile(&[])?)))?;
+        assert!(review(&owner, id).unwrap_err().to_string().contains("earlier"));
+        assert!(install(&owner, id, &approved.digest).is_err());
+        assert_eq!(registry.list()?, [original]);
+        assert_eq!(submission(&stage)?.as_deref(), submitted["sha256"].as_str());
+        assert_eq!(load(&owner, id)?, stage);
         Ok(())
     }
 

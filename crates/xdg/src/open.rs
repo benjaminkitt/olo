@@ -346,6 +346,11 @@ fn ours_ranked(mime: &str) -> Vec<(u8, &'static str)> {
     let in_chain = |kinds: &[&str]| kinds.iter().any(|k| names(k, mime) || broader.iter().any(|t| names(k, t)));
     let mut out: Vec<(u8, &'static str)> = Vec::new();
     for app in OPENS {
+        // Viewer plays individual sounds. Its audio wildcard must leave
+        // multitrack projects to a launcher that declares the project type.
+        if app.bin == "olo-viewer" && mime == mime::RECORDER_PROJECT {
+            continue;
+        }
         if app.opens.iter().any(|k| names(k, mime)) {
             out.push((0, app.bin));
         } else if app.narrower.iter().any(|k| broader.iter().any(|t| t == k)) {
@@ -1954,9 +1959,14 @@ pub struct LaunchToken {
 }
 
 pub fn open_activated(target: &Target, activate: Activation) -> io::Result<()> {
+    open_activated_in(target, activate, None)
+}
+
+/// A short-lived launcher can wait for its scope requests after opening all targets.
+pub fn open_activated_in(target: &Target, activate: Activation, scopes: Option<&mut crate::scope::Pending>) -> io::Result<()> {
     match resolve_open_plan(target)? {
         OpenPlan::Direct(argv) => spawn(&argv),
-        OpenPlan::DesktopEntry { argv, entry } => spawn_entry(&argv, &entry, activate, false),
+        OpenPlan::DesktopEntry { argv, entry } => spawn_entry_in(&argv, &entry, activate, false, scopes),
     }
 }
 
@@ -1999,43 +2009,44 @@ pub fn open_with_activated(handler: &Handler, paths: &[PathBuf], activate: Activ
 
 /// Run `argv` in its own session and reap it when it exits.
 pub fn spawn(argv: &[OsString]) -> io::Result<()> {
-    spawn_pid(argv, None, false).map(drop)
+    crate::reap_child(spawn_child(argv, None, false)?);
+    Ok(())
 }
 
 /// Run `argv` for desktop entry `app_id`, detached, in a scope of its own
 /// (`scope`; not Olo's own programs).
 pub fn spawn_app(argv: &[OsString], app_id: &str) -> io::Result<()> {
-    spawn_scoped(argv, app_id, None, false, experimental::is_otalk_id(app_id))
+    spawn_scoped(argv, app_id, None, false, experimental::is_otalk_id(app_id), None)
 }
 
 /// Launch the expanded desktop command directly. A terminal entry
 /// starts a shell or a command in Terminal with no launch token.
 pub fn spawn_entry(argv: &[OsString], entry: &DesktopEntry, activate: Activation, new_instance: bool) -> io::Result<()> {
+    spawn_entry_in(argv, entry, activate, new_instance, None)
+}
+
+fn spawn_entry_in(argv: &[OsString], entry: &DesktopEntry, activate: Activation, new_instance: bool, scopes: Option<&mut crate::scope::Pending>) -> io::Result<()> {
     let otalk = entry.is_otalk();
     experimental::check_enabled(otalk)?;
     if entry.terminal {
         return spawn(argv);
     }
-    spawn_scoped(argv, &entry.id, activate(entry), new_instance, otalk)
+    spawn_scoped(argv, &entry.id, activate(entry), new_instance, otalk, scopes)
 }
 
-fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, new_instance: bool, otalk: bool) -> io::Result<()> {
+fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, new_instance: bool, otalk: bool, scopes: Option<&mut crate::scope::Pending>) -> io::Result<()> {
     // Asking for an activation token can take long enough for a setting to change.
     experimental::check_enabled(otalk)?;
-    let pid = spawn_pid(argv, launch, new_instance)?;
-    if argv.first().is_some_and(|p| !crate::scope::ours(p)) {
-        crate::scope::place(pid, app_id);
-    }
-    Ok(())
-}
-
-/// `spawn`, giving the process's id.
-fn spawn_pid(argv: &[OsString], launch: Option<LaunchToken>, new_instance: bool) -> io::Result<u32> {
     let child = spawn_child(argv, launch.as_ref(), new_instance)?;
     if let Some(launch) = launch {
         (launch.started)(child.id());
     }
-    Ok(crate::reap_child(child))
+    if !app_id.is_empty() && argv.first().is_some_and(|p| !crate::scope::ours(p)) {
+        crate::scope::place_child(child, app_id, scopes);
+    } else {
+        crate::reap_child(child);
+    }
+    Ok(())
 }
 
 fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, new_instance: bool) -> io::Result<std::process::Child> {
@@ -2058,6 +2069,41 @@ mod tests {
 
     const FIXTURE_KIND: &str = "application/x-olo-default-app-fixture";
     const OTHER_CHOICE: &[u8] = b"[Default Applications]\nimage/png=other.desktop;\n";
+
+    #[test]
+    fn a_recording_project_opens_in_its_registered_editor_while_wav_still_uses_viewer() {
+        crate::in_environment(
+            &["sound project"],
+            |_, root| {
+                let mut env = crate::private_env(root);
+                env.push(("PATH", root.join("bin").into()));
+                env.push(("XDG_DATA_DIRS", root.join("other").into()));
+                env.push(("XDG_CONFIG_DIRS", root.join("etc").into()));
+                env
+            },
+            |_, root| {
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                fs::create_dir_all(root.join("bin")).unwrap();
+                symlink(std::env::current_exe().unwrap(), root.join("bin/olo-viewer")).unwrap();
+                fs::write(
+                    apps.join("olo.otalk.recorder.desktop"),
+                    "[Desktop Entry]\nType=Application\nName=Sound Recorder\nExec=otalk open recorder %F\nMimeType=audio/x-olo-recorder;audio/x-wav;\nX-Olo-Otalk=olo.otalk.recorder\n",
+                )
+                .unwrap();
+                let file = root.join("Harbor trip.olorec");
+                fs::write(&file, b"OLREC1\r\n").unwrap();
+                let project = Target::Path(file.clone());
+                experimental::set_otalk_enabled(true);
+                let OpenPlan::DesktopEntry { argv, entry } = resolve_open_plan(&project).unwrap() else { panic!("Viewer claimed a recording project") };
+                assert_eq!(entry.name, "Sound Recorder");
+                assert_eq!(argv.last(), Some(&file.into_os_string()));
+                assert!(matches!(handler("audio/x-wav"), Some(Handler::Ours("olo-viewer"))));
+                experimental::set_otalk_enabled(false);
+                assert!(resolve_open_plan(&project).is_err());
+            },
+        );
+    }
 
     #[test]
     fn looking_up_a_choice_skips_a_fifo_list() {

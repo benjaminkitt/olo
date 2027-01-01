@@ -470,24 +470,34 @@ def digest(path: Path, algorithm: str) -> str:
     return h.hexdigest()
 
 
+def quic_bootcmd(quic_port: int) -> list[list[str]]:
+    """Cloud-init runs this inside the guest before the first SSH login.
+    A kept image can contain several older binds. PAM may take the first."""
+    update = r"""import re, sys
+from pathlib import Path
+
+path = Path(sys.argv[2])
+try:
+    old = path.read_bytes()
+except FileNotFoundError:
+    old = b""
+bind = re.compile(rb"^[ \t]*(?:export[ \t]+)?OLO_ARMADA_QUIC_BIND[ \t]*=")
+current = b"OLO_ARMADA_QUIC_BIND=0.0.0.0:%d\n" % int(sys.argv[1])
+new = current + b"".join(line for line in old.splitlines(keepends=True) if not bind.match(line))
+if new != old:
+    path.write_bytes(new)
+"""
+    return [["/usr/bin/python3", "-c", update, str(quic_port), "/etc/environment"]]
+
+
 def seed(vm: Path, name: str, quic_port: int, runner_id: str) -> Path:
     pub = key().with_suffix(".pub").read_text().strip()
-    user_data = f"""#cloud-config
-hostname: {name}
-users:
-  - name: sam
-    groups: [wheel, sudo]
-    sudo: "ALL=(ALL) NOPASSWD:ALL"
-    shell: /bin/bash
-    lock_passwd: true
-    ssh_authorized_keys: ["{pub}"]
-write_files:
-  - path: /etc/environment
-    append: true
-    content: |
-      OLO_ARMADA_QUIC_BIND=0.0.0.0:{quic_port}
-"""
-    (vm / "user-data").write_text(user_data)
+    config = {
+        "hostname": name,
+        "users": [{"name": "sam", "groups": ["wheel", "sudo"], "sudo": "ALL=(ALL) NOPASSWD:ALL", "shell": "/bin/bash", "lock_passwd": True, "ssh_authorized_keys": [pub]}],
+        "bootcmd": quic_bootcmd(quic_port),
+    }
+    (vm / "user-data").write_text("#cloud-config\n" + json.dumps(config, indent=1) + "\n")
     (vm / "meta-data").write_text(f"instance-id: {name}-{int(time.time())}\nlocal-hostname: {name}\n")
     iso = vm / "seed.iso"
     run("podman", "run", "--rm", "--platform", PLATFORM, "--pull=never", "-v", f"{vm}:/seed:z", runner_id, "genisoimage", "-quiet", "-output", "/seed/seed.iso", "-volid", "cidata", "-joliet", "-rock", "/seed/user-data", "/seed/meta-data")
@@ -601,6 +611,8 @@ def claim_machine(a, vm: Path, which: str) -> None:
 
 
 def up(a) -> None:
+    if not 1 <= a.quic_port <= 65535:
+        sys.exit("armada-vm: --quic-port must be between 1 and 65535")
     vm = vm_dir(a.name)
     if base_of(a.image) is None:
         sys.exit(f"armada-vm: --image is {', '.join(sorted(IMAGES))}, or a prepared image (armada-vm images), not {a.image!r}")
@@ -734,6 +746,26 @@ def virtual_size(qcow2: Path) -> int:
     return struct.unpack(">Q", head[24:32])[0]
 
 
+def direct_seed(a, vm: Path, client: Path) -> None:
+    host_public = (vm / "host_ed25519.pub").read_text().strip()
+    (vm / "known_hosts").write_text(f"[127.0.0.1]:{a.ssh_port} {' '.join(host_public.split()[:2])}\n")
+    config = {
+        "hostname": a.name,
+        "users": [{"name": "sam", "uid": os.getuid(), "groups": ["wheel", "sudo"], "sudo": "ALL=(ALL) NOPASSWD:ALL", "shell": "/bin/bash", "lock_passwd": True, "ssh_authorized_keys": [client.with_suffix(".pub").read_text().strip()]}],
+        "ssh_keys": {"ed25519_private": (vm / "host_ed25519").read_text(), "ed25519_public": host_public},
+        "bootcmd": quic_bootcmd(a.quic_port),
+    }
+    if a.packages:
+        config["packages"] = a.packages
+    if a.share:
+        # (Each at its own path in the guest; one that can't be mounted doesn't stop the boot.)
+        config["mounts"] = [[f"s{i}", path, "9p", f"trans=virtio,version=9p2000.L,msize=524288,{'ro' if ro else 'rw'},nofail", "0", "0"] for i, (path, ro) in enumerate(a.share)]
+    (vm / "seed").mkdir()
+    # (JSON, which YAML reads as it is: nothing given can end a value and start another.)
+    (vm / "seed" / "user-data").write_text("#cloud-config\n" + json.dumps(config, indent=1) + "\n")
+    (vm / "seed" / "meta-data").write_text(f"instance-id: {a.name}-{int(time.time())}\nlocal-hostname: {a.name}\n")
+
+
 def up_direct(a, vm: Path) -> None:
     monitor = qemu()
     with provisioning():
@@ -747,23 +779,7 @@ def up_direct(a, vm: Path) -> None:
     overlay(vm / "disk.qcow2", base, size)
     # (The guest's host key, made here: put in its seed and known before the first connection.)
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"armada-vm {a.name}", "-f", str(vm / "host_ed25519"))
-    host_public = (vm / "host_ed25519.pub").read_text().strip()
-    (vm / "known_hosts").write_text(f"[127.0.0.1]:{a.ssh_port} {' '.join(host_public.split()[:2])}\n")
-    config = {
-        "hostname": a.name,
-        "users": [{"name": "sam", "uid": os.getuid(), "groups": ["wheel", "sudo"], "sudo": "ALL=(ALL) NOPASSWD:ALL", "shell": "/bin/bash", "lock_passwd": True, "ssh_authorized_keys": [client.with_suffix(".pub").read_text().strip()]}],
-        "ssh_keys": {"ed25519_private": (vm / "host_ed25519").read_text(), "ed25519_public": host_public},
-        "write_files": [{"path": "/etc/environment", "append": True, "content": f"OLO_ARMADA_QUIC_BIND=0.0.0.0:{a.quic_port}\n"}],
-    }
-    if a.packages:
-        config["packages"] = a.packages
-    if a.share:
-        # (Each at its own path in the guest; one that can't be mounted doesn't stop the boot.)
-        config["mounts"] = [[f"s{i}", path, "9p", f"trans=virtio,version=9p2000.L,msize=524288,{'ro' if ro else 'rw'},nofail", "0", "0"] for i, (path, ro) in enumerate(a.share)]
-    (vm / "seed").mkdir()
-    # (JSON, which YAML reads as it is: nothing given can end a value and start another.)
-    (vm / "seed" / "user-data").write_text("#cloud-config\n" + json.dumps(config, indent=1) + "\n")
-    (vm / "seed" / "meta-data").write_text(f"instance-id: {a.name}-{int(time.time())}\nlocal-hostname: {a.name}\n")
+    direct_seed(a, vm, client)
     shares = []
     for i, (path, ro) in enumerate(a.share):
         shares += ["-virtfs", f"local,path={path},mount_tag=s{i},security_model=none,multidevs=remap{',readonly=on' if ro else ''}"]

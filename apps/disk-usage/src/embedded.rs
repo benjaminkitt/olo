@@ -48,9 +48,10 @@ pub(super) fn meter(g: &mut Painter, row: Bounds<Pixels>, name: &str, (total, fr
 
 pub(super) struct Host {
     pub(super) panel: Option<WindowHandle<PanelView>>,
+    pub(super) composition: Option<Arc<olo_kit::parts::Part>>,
     pub(super) collector: bool,
     room: Option<Size<Pixels>>,
-    last: &'static str,
+    pub(super) last: &'static str,
     map: Option<MapLayout>,
 }
 
@@ -62,7 +63,7 @@ struct MapLayout {
 
 impl Default for Host {
     fn default() -> Self {
-        Self { panel: None, collector: true, room: None, last: "", map: None }
+        Self { panel: None, collector: true, room: None, last: "", map: None, composition: None }
     }
 }
 
@@ -863,5 +864,80 @@ mod tests {
         assert_ne!(restored.epoch, confirmation);
         assert!(restored.collected.is_empty());
         assert_eq!(restored.folder, ROOT);
+    }
+
+    #[test]
+    fn reordered_displays_keep_the_current_folder_and_use_the_new_ring_positions() {
+        use olo_kit::{
+            MouseButton, WindowOptions,
+            lint::{self, DRAWN_GUARD, drawn},
+            open_window,
+            parts::Part,
+        };
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("DiskUsage", 960., 580.), |_| {
+            let view = measured();
+            view.scan.as_ref().unwrap().progress.done.store(true, Ordering::Relaxed);
+            view
+        });
+        lint::until_drawn(&window, "the size list and rings", |v, cx| v.room(cx).0 > 900.);
+        let nodes = || drawn(&window, |cx| agent::tree(cx).nodes);
+        let node = |role: &str, name: &str| nodes().into_iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap();
+        let use_parts = |parts: Option<Part>| {
+            drawn(&window, move |cx| {
+                cx.update_main_view(|v: &mut UsagePane, cx| {
+                    v.set_composition(parts.map(Arc::new), cx);
+                })
+            })
+        };
+        let group = |kind: &str, children: Vec<Part>| Part { kind: kind.into(), children, ..Default::default() };
+        assert!(node("Button", "Island").x < node("ColumnHeader", "Name").x);
+        let mut list = group("UsageList", vec![]);
+        list.props.insert("files".into(), false.into());
+        let mut rings = group("UsageRings", vec![]);
+        rings.props.insert("depth".into(), 1.into());
+        use_parts(Some(group("UsageModel", vec![group("UsageSplit", vec![list.clone(), rings])])));
+        let island = node("Button", "Island");
+        assert!(node("ColumnHeader", "Name").x < island.x);
+        assert!(!nodes().iter().any(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("Files")));
+        let pos = point(px(island.x + island.width * 0.5), px(island.y + island.height * 0.5));
+        for pressed in [true, false] {
+            drawn(&window, move |cx| cx.headless_button(pos, MouseButton::Left, pressed)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        lint::until_drawn(&window, "the chosen folder", |v, _| v.otalk_save()["folder"] == "/sample/Island");
+        use_parts(Some(group("UsageModel", vec![group("UsageStatus", vec![])])));
+        assert!(!nodes().iter().any(|n| n.role == "Row" || n.name.as_deref() == Some("Ferry")));
+        use_parts(Some(group("UsageModel", vec![list])));
+        assert!(nodes().iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("Ferry"))));
+        assert!(!nodes().iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Ferry")));
+        use_parts(None);
+        assert!(node("Button", "Ferry").width > 0.);
+        window.close();
+    }
+
+    #[test]
+    fn omitting_the_status_part_keeps_a_running_scan_cancellable() {
+        use olo_kit::{
+            MouseButton, WindowOptions,
+            lint::{self, DRAWN_GUARD, drawn},
+            open_window,
+            parts::Part,
+        };
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("DiskUsage", 400., 230.), |cx| {
+            let mut view = measured();
+            let path = Part { kind: "UsagePath".into(), ..Default::default() };
+            let model = Part { kind: "UsageModel".into(), children: vec![path], ..Default::default() };
+            view.set_composition(Some(Arc::new(model)), cx);
+            view
+        });
+        let nodes = drawn(&window, |cx| agent::tree(cx).nodes);
+        let stop = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Stop")).unwrap();
+        let pos = point(px(stop.x + stop.width * 0.5), px(stop.y + stop.height * 0.5));
+        for pressed in [true, false] {
+            drawn(&window, move |cx| cx.headless_button(pos, MouseButton::Left, pressed)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        lint::until_drawn(&window, "Stop to reach the scan", |v, _| v.scan.as_ref().unwrap().progress.cancel.load(Ordering::Relaxed));
+        window.close();
     }
 }

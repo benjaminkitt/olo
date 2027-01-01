@@ -40,8 +40,8 @@ fn server_confirmations_explain_the_consequences_in_german() {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     for (fixture, action, warning) in [
-        ("confirm-stop", Action::Stop(Service::Shared), "Alle Sitzungen auf dem gemeinsamen Server und alle darin laufenden Programme enden."),
-        ("login", Action::Stop(Service::Login), "Bis zum Neustart des Anmeldeservers kann sich niemand anmelden."),
+        ("confirm-stop", Action::Stop(Service::Shared), "enden alle Sitzungen auf dem gemeinsamen Server und alle darin laufenden Programme"),
+        ("login", Action::Stop(Service::Login), "kann sich niemand darüber anmelden. Offene Sitzungen laufen weiter."),
         ("login", Action::Remove("alice".into()), "alice kann sich nicht mehr über den Anmeldeserver anmelden."),
         ("confirm-writeback", Action::Tune(vec![Tune::Writeback]), "Bei einem Stromausfall können die Schreibvorgänge der letzten Minute verloren gehen."),
         ("confirm-channel", Action::ChangeChannel(Channel::Stable), "Sie wechseln zu einer älteren Version."),
@@ -73,6 +73,17 @@ fn server_confirmations_explain_the_consequences_in_german() {
             _ => {}
         }
     }
+
+    let failure = read(crate::server::demo("failed-limits").unwrap());
+    assert!(failure.contains("„Brush-Shell“ konnte auf build nicht angewendet werden"), "{failure}");
+    assert!(failure.contains("Brush konnte nicht von GitHub heruntergeladen werden. Es wurde nichts installiert."), "{failure}");
+
+    // Dutch puts the account first in the failure alert.
+    words::set("nl");
+    let mut failed = crate::server::demo("members").unwrap();
+    failed.stage = crate::server::action_failure(&failed.name, &Action::Join("BuildBot".into()), String::new(), String::new());
+    let text = read(failed);
+    assert!(text.contains("BuildBot toevoegen aan de groep rex") && text.contains("build mislukt"), "{text}");
 }
 
 #[test]
@@ -178,6 +189,18 @@ fn host_tools_never_accept_a_host_or_command_from_the_page() {
 
 #[test]
 fn permission_tools_have_fixed_targets_and_never_choose_another_host() {
+    use crate::ui::TerminalSheet;
+    let forwarding = "host-ssh-forwarding";
+    assert!(matches!(TerminalSheet::named(forwarding), Some(TerminalSheet::Host("host-ssh-forwarding", _))));
+    assert!(TerminalSheet::named("host-ssh-forwarding:other").is_none());
+    assert!(Facts(vec!["local"]).admits(forwarding));
+    assert!(Facts(vec!["missing"]).admits(forwarding));
+    assert!(!Facts(vec!["remote", "ready", "blocked"]).admits(forwarding));
+    assert!(Facts(vec!["remote", "ready"]).admits("host-account"));
+    assert!(Facts(vec!["remote", "offline"]).admits("host-account"));
+    assert!(!Facts(vec!["local", "ready"]).admits("host-account"));
+    assert!(!Facts(vec!["remote", "blocked"]).admits("host-account"));
+    assert!(named("host-account:other").is_none());
     assert!(Facts(vec!["local", "offline"]).admits("host-grants"));
     assert!(Facts(vec!["remote", "saved", "offline"]).admits("host-grants"));
     assert!(!Facts(vec!["remote", "ready"]).admits("host-grants"));
@@ -215,6 +238,7 @@ fn the_host_summary_omits_identity_and_rechecks_a_lost_connection() {
     state.hosts.insert("private".into(), host);
     let facts = Facts::from_state(&state, "private", false);
     assert_eq!(facts.event(), "hosts:remote ready server ssh manage restart");
+    assert!(facts.admits("host-ssh-forwarding"));
     assert!(facts.admits("host-details"));
     assert!(facts.admits("host-access"));
     assert!(!facts.admits("host-tailnet"));
@@ -225,6 +249,7 @@ fn the_host_summary_omits_identity_and_rechecks_a_lost_connection() {
     host.control = None;
     host.conn_state = HostConnState::Disconnected;
     let offline = Facts::from_state(&state, "private", false);
+    assert!(offline.admits("host-ssh-forwarding"));
     assert!(offline.admits("host-connect"));
     assert!(!offline.admits("host-restart"));
     assert!(!offline.admits("host-forward"));

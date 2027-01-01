@@ -434,25 +434,25 @@ impl Stage {
 
 /// What came out, put in place: one thing as it is beside the archive,
 /// several in a folder named for it (a name taken gets a number).
-pub(crate) fn settle(stage: &Stage, into: &Path, base: &str) -> Result<Vec<PathBuf>> {
+pub(crate) fn settle(stage: &Stage, into: &Path, base: &str, ctl: &Control) -> Result<Vec<PathBuf>> {
     let top = stage.top()?;
     match top.as_slice() {
         [] => Ok(Vec::new()),
-        [one] => put(stage, into, &[(one.clone(), one.file_name().unwrap_or_default().to_owned())]),
+        [one] => put(stage, into, &[(one.clone(), one.file_name().unwrap_or_default().to_owned())], ctl),
         // (Together, in the folder they were written in: one move puts them all in place.)
-        _ => put(stage, into, &[(stage.out.clone(), OsString::from(base))]),
+        _ => put(stage, into, &[(stage.out.clone(), OsString::from(base))], ctl),
     }
 }
 
 /// What came out, each thing at the top put in `into` as it is (a name
 /// taken gets a number).
-pub(crate) fn settle_each(stage: &Stage, into: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn settle_each(stage: &Stage, into: &Path, ctl: &Control) -> Result<Vec<PathBuf>> {
     let named = |p: PathBuf| {
         let name = p.file_name().unwrap_or_default().to_owned();
         (p, name)
     };
     let things: Vec<(PathBuf, OsString)> = stage.top()?.into_iter().map(named).collect();
-    put(stage, into, &things)
+    put(stage, into, &things, ctl)
 }
 
 /// Each of `things` (where it is in the stage, and the name it wants)
@@ -465,7 +465,7 @@ pub(crate) fn settle_each(stage: &Stage, into: &Path) -> Result<Vec<PathBuf>> {
 /// since, and that can't be told from what was put there. (One thing
 /// can still land in the folder held open after `into` stopped naming
 /// it, between its check and its move. The check after it refuses.)
-fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)]) -> Result<Vec<PathBuf>> {
+fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)], ctl: &Control) -> Result<Vec<PathBuf>> {
     let held = crate::descriptor_path(&stage.into);
     let mut made = Vec::new();
     let mut placed = Vec::new();
@@ -480,7 +480,11 @@ fn put(stage: &Stage, into: &Path, things: &[(PathBuf, OsString)]) -> Result<Vec
                 let m = from.symlink_metadata()?;
                 placed.push((m.dev(), m.ino()));
             }
-            made.push(into.join(place(from, &held.join(name))?.file_name().unwrap_or_default()));
+            let output = ctl.hold_output(|| File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(from));
+            let destination = place(from, &held.join(name))?;
+            let path = into.join(destination.file_name().unwrap_or_default());
+            ctl.published(&path, &destination, output);
+            made.push(path);
         }
         Ok(())
     })();
@@ -694,11 +698,14 @@ mod tests {
                 .map(|w| {
                     let into = &into;
                     s.spawn(move || {
+                        let stop = AtomicBool::new(false);
+                        let mut progress = |_: &crate::Progress| {};
+                        let ctl = Control::new(&stop, &mut progress);
                         (0..each)
                             .flat_map(|i| {
                                 let stage = Stage::new(into).unwrap();
                                 fs::write(stage.path().join("report.txt"), format!("{w}:{i}")).unwrap();
-                                if i % 2 == 0 { settle(&stage, into, "archive").unwrap() } else { settle_each(&stage, into).unwrap() }
+                                if i % 2 == 0 { settle(&stage, into, "archive", &ctl).unwrap() } else { settle_each(&stage, into, &ctl).unwrap() }
                             })
                             .collect::<Vec<_>>()
                     })

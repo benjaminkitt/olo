@@ -61,21 +61,18 @@ pub(crate) enum DisplayEvent {
     SessionEnd(crate::SessionEndEvent),
 }
 
-/// Who hears what happens to the program as a whole (`set_events`), and
-/// what of the session's end came before anyone did, kept for the first
-/// who does. Before, an `ending` that came as a program started (its
-/// turn come while it connected) was dropped, and the person waited out
-/// the program's whole wait for an answer it never gave.
+/// A session can end or app_server can restart before the app starts
+/// listening. Keep those events in order for the first listener.
 pub(crate) struct Events<T> {
     to: Option<T>,
-    held: Vec<crate::SessionEndEvent>,
+    held: Vec<DisplayEvent>,
 }
 
 impl<T> Events<T> {
     fn tell(&mut self, event: DisplayEvent, send: impl Fn(&T, DisplayEvent)) {
         match (&self.to, event) {
             (Some(to), event) => send(to, event),
-            (None, DisplayEvent::SessionEnd(event)) => self.held.push(event),
+            (None, event @ (DisplayEvent::SessionEnd(_) | DisplayEvent::CompositorLost)) => self.held.push(event),
             // (Nobody yet: what the program reads as it starts covers the
             // rest.)
             (None, _) => {}
@@ -86,7 +83,7 @@ impl<T> Events<T> {
         self.to = to;
         if let Some(to) = &self.to {
             for event in self.held.drain(..) {
-                send(to, DisplayEvent::SessionEnd(event));
+                send(to, event);
             }
         }
     }
@@ -163,6 +160,10 @@ pub(crate) struct Follows {
     closing: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the parent window has closed")]
+pub(crate) struct ParentClosed;
+
 impl OnDisplay {
     pub(crate) fn open_window(&mut self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
         let fullscreen = params.fullscreen;
@@ -174,7 +175,13 @@ impl OnDisplay {
             Some(c) => c.parent_for(&params),
             None => params.opener.filter(|opener| !params.no_parent && self.stages.get(opener).is_some_and(|stage| !stage.is_closed())),
         });
-        let owner = params.opener.filter(|_| !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
+        // The owner may have closed while the dialog's looper started.
+        // A dependent dialog must not outlive it, even for its first frame.
+        if params.independent && follows == Some(None) {
+            return Err(ParentClosed.into());
+        }
+        let owner =
+            params.opener.filter(|_| !params.independent && !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
         let looper = link.looper.clone();
         let window = self.client.open_window(id, params)?;
         // (Asked for with its first commit: app_server gives it the
@@ -336,6 +343,8 @@ thread_local! {
 /// The display thread, as other threads know it.
 pub(crate) struct Display {
     commands: calloop::channel::Sender<Command>,
+    ending: Mutex<Option<Ending>>,
+    lost: AtomicBool,
     /// The program's text system (fonts, shaping, glyphs): one, shared by
     /// every window's looper.
     pub(crate) text_system: Arc<TextSystem>,
@@ -349,10 +358,16 @@ pub(crate) struct Display {
 }
 
 static DISPLAY: OnceLock<Display> = OnceLock::new();
-/// The display thread has ended, its windows and connection gone.
-static ENDED: AtomicBool = AtomicBool::new(false);
-/// Who waits for that (`wait_until_ended`), woken as it ends.
-static WAITING: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+
+/// Quit waits for two different events. The compositor deadline only
+/// applies until dispatch ends. Native cleanup must finish before exit.
+struct Ending {
+    interrupt: Box<dyn FnOnce() + Send>,
+    stopped: mpsc::Receiver<()>,
+    released: mpsc::Receiver<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 /// The titles of windows the headless display refuses, one window each
 /// ([`refuse_headless_window`]).
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -417,7 +432,9 @@ pub(crate) fn display() -> &'static Display {
 impl Display {
     fn start() -> Display {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let (left, stopped) = mpsc::channel();
+        let (done, released) = mpsc::channel();
+        let thread = std::thread::Builder::new()
             .name("display".into())
             .spawn(move || {
                 // Frames are drawn here: on a fast core at a high clock,
@@ -453,7 +470,11 @@ impl Display {
                             display().tell(DisplayEvent::DisplaysChanged);
                         });
                     }));
-                    common.callbacks.compositor_lost = Some(Box::new(|| display().tell(DisplayEvent::CompositorLost)));
+                    common.callbacks.compositor_lost = Some(Box::new(|| {
+                        let display = display();
+                        display.lost.store(true, Ordering::Release);
+                        display.tell(DisplayEvent::CompositorLost);
+                    }));
                     common.callbacks.clipboard_changed = Some(Box::new(|| {
                         // (Looked at once this turn is over: what told us may be in the middle of it.)
                         display().post(|on| {
@@ -477,10 +498,22 @@ impl Display {
                 // (The displays there are as it starts, with it: whoever asks
                 // first, a screen saver covering each, gets them all.)
                 let displays: Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)> = client.displays().iter().map(|d| (d.name(), d.bounds(), d.arrival())).collect();
-                let _ = ready_tx.send((commands, text_system, headless, displays, early));
+                let signal = client.with_common(|common| common.signal.clone());
+                #[cfg(target_os = "linux")]
+                let disconnect = client.wayland().map(WaylandClient::disconnect_on_timeout);
+                let interrupt: Box<dyn FnOnce() + Send> = Box::new(move || {
+                    signal.stop();
+                    signal.wakeup();
+                    #[cfg(target_os = "linux")]
+                    if let Some(disconnect) = disconnect {
+                        disconnect();
+                    }
+                });
+                let _ = ready_tx.send((commands, text_system, headless, displays, early, interrupt));
                 let client = Rc::new(client);
                 ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new(), follows: HashMap::new(), owned_by: HashMap::new() }));
                 client.run();
+                let _ = left.send(());
                 // What's left goes with the thread (windows first, then
                 // the connection).
                 ON_DISPLAY.with(|d| {
@@ -488,36 +521,50 @@ impl Display {
                         on.stages.clear();
                     }
                 });
+                #[cfg(target_os = "linux")]
+                let gpu = client.wayland().and_then(WaylandClient::take_display_gpu);
                 drop(client);
-                ENDED.store(true, Ordering::Release);
-                if let Some(waiting) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    waiting.unpark();
+                #[cfg(target_os = "linux")]
+                if let Some(gpu) = gpu {
+                    gpu.release_on_display();
                 }
+                let _ = done.send(());
             })
             .expect("no thread for the display");
-        let (commands, text_system, headless, displays, held) = ready_rx.recv().expect("the display thread ended as it began");
-        let events = Mutex::new(Events { to: None, held });
-        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
+        let (commands, text_system, headless, displays, held, interrupt) = ready_rx.recv().expect("the display thread ended as it began");
+        let events = Mutex::new(Events { to: None, held: held.into_iter().map(DisplayEvent::SessionEnd).collect() });
+        let ending = Mutex::new(Some(Ending { interrupt, stopped, released, thread }));
+        Display { commands, ending, lost: AtomicBool::new(false), text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
     }
 
-    /// Waits for the display thread to end (asked to stop), `most` at
-    /// most: a program that's quitting never hangs on it. (None: however
-    /// long it takes, asleep meanwhile: a program running on for what it
-    /// copied.)
+    /// Leave the compositor connection open while this app still owns the
+    /// clipboard. Otherwise an unresponsive compositor has `most` to reply.
     pub(crate) fn wait_until_ended(&self, most: Option<std::time::Duration>) {
-        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
-        let until = most.map(|most| std::time::Instant::now() + most);
-        while !ENDED.load(Ordering::Acquire) {
-            match until {
-                None => std::thread::park(),
-                Some(until) => {
-                    let now = std::time::Instant::now();
-                    if now >= until {
-                        break;
-                    }
-                    std::thread::park_timeout(until - now);
-                }
+        let Some(Ending { interrupt, stopped, released, thread }) = self.ending.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let stuck = match most {
+            Some(wait) => matches!(stopped.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Timeout)),
+            None => {
+                let _ = stopped.recv();
+                false
             }
+        };
+        if stuck {
+            interrupt();
+        } else {
+            drop(interrupt);
+        }
+        // The Vulkan loader can unload libraries as it destroys the
+        // instance. Running libc exit handlers in parallel can jump into
+        // a library that was just unmapped. A hung driver leaves only
+        // the kernel to finish after the kit has saved the app's state.
+        const DRIVER_GUARD: std::time::Duration = std::time::Duration::from_secs(10);
+        if matches!(released.recv_timeout(DRIVER_GUARD), Err(mpsc::RecvTimeoutError::Timeout)) {
+            log::error!("the display did not finish shutting down in 10 seconds");
+            // SAFETY: _exit takes no pointers and runs no exit callbacks.
+            unsafe { libc::_exit(libc::EXIT_FAILURE) };
+        }
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
         }
     }
 
@@ -567,8 +614,7 @@ impl Display {
         WindowId(self.next_window.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Who hears what happens to the program as a whole: told at once
-    /// what of the session's end came before.
+    /// Tell the listener if the session or compositor ended during startup.
     pub(crate) fn set_events(&self, to: Option<Messenger<DisplayEvent>>) {
         self.events.lock().unwrap_or_else(|e| e.into_inner()).set(to, |to, event| {
             to.send(event);
@@ -613,7 +659,25 @@ impl Display {
     /// looper commits. Waits for the display thread (a few milliseconds:
     /// the GPU's side of a window is made here).
     pub(crate) fn open_window(&self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
-        self.ask(move |on| on.open_window(id, params, link)).unwrap_or_else(|| Err(anyhow::anyhow!("the display thread has ended")))
+        #[cfg(target_os = "linux")]
+        let independent = (!params.closes_with_parent
+            && (params.opener.is_none() || params.independent)
+            && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::LayerShell))
+        .then_some(params.bounds.size);
+        if let Some(answer) = self.ask(move |on| on.open_window(id, params, link)) {
+            return answer;
+        }
+        // A disconnect can interrupt startup after the app has handed
+        // its drafts to the window builders. Let those views answer the
+        // next save request even though there is no surface to draw on.
+        #[cfg(target_os = "linux")]
+        if let Some(size) = independent
+            && self.lost.load(Ordering::Acquire)
+            && crate::app::reconnects()
+        {
+            return Ok(crate::HeadlessWindow::waiting_for_reconnect(size));
+        }
+        anyhow::bail!("the display thread has ended")
     }
 
     /// Sends a command whose caller needs to know if the display has gone.
@@ -629,18 +693,26 @@ mod tests {
     use super::*;
     use crate::{SessionEnd, SessionEndEvent};
 
-    /// Log Out's question, come before the program listened, reaches it
-    /// once it does, with the cancel after it, in order.
+    /// A cancelled logout and a subsequent restart during startup must
+    /// reach the app in order once it starts listening.
     #[test]
     fn the_session_ending_before_the_program_listens_is_kept_for_it() {
         let mut events: Events<RefCell<Vec<DisplayEvent>>> = Events { to: None, held: Vec::new() };
         let send = |to: &RefCell<Vec<DisplayEvent>>, event| to.borrow_mut().push(event);
         events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), send);
         events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 }), send);
+        events.tell(DisplayEvent::CompositorLost, send);
         events.set(Some(RefCell::new(Vec::new())), send);
         let told = events.to.as_ref().unwrap().borrow();
         assert!(
-            matches!(told.as_slice(), [DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 })]),
+            matches!(
+                told.as_slice(),
+                [
+                    DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }),
+                    DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 }),
+                    DisplayEvent::CompositorLost
+                ]
+            ),
             "the program heard {told:?}"
         );
     }

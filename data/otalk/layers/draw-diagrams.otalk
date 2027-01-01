@@ -1,0 +1,56 @@
+// @layer {"id":"draw-diagrams","name":"Diagram palette","app":"draw","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
+// @add use-diagrams
+keep diagramPalette = false "Put connectors, labels and diagram shapes first"
+// @after diagram-chosen
+diagramPalette = true
+// @after curve-chosen
+diagramPalette = false
+// @after drawing-view-actions
+Button("Diagram palette", id: "diagram-palette", selected: diagramPalette, press: () => diagramPalette = !diagramPalette) for line draw.diagrams
+// @extend inspector-side
+fn inspectorOnRight() -> Bool for lines draw.layout, draw.diagrams {
+    diagramPalette || base()
+}
+// @extend palette-tools
+fn paletteTools() -> List<Text> for lines draw.tools, draw.layout, draw.diagrams {
+    if diagramPalette { ["select", "elbow", "arrow", "text", "rectangle", "diamond", "ellipse", "library", "pan"] }
+    else { base() }
+}
+// @replace drawing-properties
+view drawingProperties() for lines draw.layout, draw.canvas, draw.diagrams {
+    VectorGeometry()
+    if diagramPalette { VectorType() }
+    VectorColors()
+    if !diagramPalette {
+        VectorEffects(id: "effects")
+        VectorType()
+    }
+}
+// @spec
+- Diagram tools moves the inspector to the right and puts type above colors. Curve tools restores the full palette and effects. {draw.diagrams}
+// @checks
+check draw.diagrams "Simplify the palette and inspector without replacing the drawing." {
+    resize(1100, 720)
+    expect screen.has("diagram-palette")
+    expect screen.has("glyph-pen")
+    expect screen.has("effects")
+    click("diagram-tools")
+    expect screen.text("drawing") == "elbow:grid-smart"
+    expect screen.has("glyph-elbow")
+    expect !screen.has("glyph-pen")
+    expect !screen.has("effects")
+    restart()
+    expect !screen.has("glyph-pen")
+    resize(346, 220)
+    expect screen.count("page") == 1
+    click("diagram-palette")
+    resize(1100, 720)
+    expect screen.has("glyph-pen")
+    expect screen.has("effects")
+    click("diagram-tools")
+    expect !screen.has("glyph-pen")
+    click("curve-tools")
+    expect screen.has("glyph-pen")
+    expect screen.text("drawing") == "pen"
+    expect screen.count("drawing") == 1
+}

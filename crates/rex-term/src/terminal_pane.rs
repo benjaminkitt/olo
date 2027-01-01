@@ -908,8 +908,7 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
         }
         // Copy Mode keeps a steady yellow block even when the application
         // hides its own cursor. Both blocks repaint the letter underneath.
-        let draw_block = |g: &mut Painter, bounds: Bounds<Pixels>, col: u16, at: usize| {
-            let cache = visual.rows.borrow();
+        let draw_block = |g: &mut Painter, bounds: Bounds<Pixels>, col: u16, at: usize, outline: Option<Hsla>| {
             let id = frame.order.get(at).copied();
             let predicted = ahead.as_ref().filter(|(r, ..)| *r == at);
             let composing = copy_mode.is_none() && preedit.is_some_and(|text| !text.is_empty());
@@ -920,6 +919,9 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             } else {
                 id.and_then(|id| frame.rows.get(&id)?.row.cells.get(usize::from(col))).map(|cell| cell.wide).unwrap_or_default()
             };
+            if let Some(color) = outline {
+                return block::outline(g, block::cell_bounds(bounds, wide), color, line_px, look);
+            }
             let block = if copy_mode.is_some() {
                 let colors = olo_kit::theme::palette();
                 let fill = colors.hue(olo_theme::Hue::Yellow);
@@ -930,6 +932,7 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             };
             let rect = block.fill.bounds;
             g.paint_quad(block.fill);
+            let cache = visual.rows.borrow();
             if !composing
                 && let Some(id) = id
                 && let Some(row) = predicted.map(|(_, row, _)| row).or_else(|| cache.by_id.get(&id))
@@ -943,10 +946,10 @@ fn paint_terminal(g: &mut Painter, rect: Bounds<Pixels>, args: PanePaintArgs<'_>
             let x = origin.0 + cm.col as f32 * cw;
             let y = origin.1 + cm.row as f32 * ch;
             let bounds = Bounds::new(point(px(x), px(y)), size(px(cw), px(ch)));
-            g.with_display_p3(false, |g| draw_block(g, bounds, cm.col, cm.row as usize));
+            g.with_display_p3(false, |g| draw_block(g, bounds, cm.col, cm.row as usize, None));
         } else {
-            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look, |g, bounds, col, row| {
-                draw_block(g, bounds, col, usize::from(row));
+            paint_cursor(g, &caret, caret_origin, (cw, ch), preedit_advance, cursor_color, line_px, focused && window_active, look, |g, bounds, col, row, outline| {
+                draw_block(g, bounds, col, usize::from(row), outline);
             });
             if !caret.password_input
                 && let Some((col, row)) = caret.viewport_pos
@@ -987,7 +990,7 @@ fn paint_cursor(
     line_px: f32,
     focused: bool,
     look: CursorLook,
-    draw_block: impl FnOnce(&mut Painter, Bounds<Pixels>, u16, u16),
+    draw_block: impl FnOnce(&mut Painter, Bounds<Pixels>, u16, u16, Option<Hsla>),
 ) {
     if !cursor.visible {
         return;
@@ -999,29 +1002,16 @@ fn paint_cursor(
     let y = origin.1 + row as f32 * ch;
     let w = if cursor.wide_tail { cw * 2.0 } else { cw };
 
-    // In a pane without the keyboard: an outline, as Terminal's, so the
-    // pane shows where its cursor is and that it lives. (It was hidden:
-    // a shell waiting at its prompt looked hung.)
-    if !focused {
-        let t = line_px.max(0.5);
-        g.paint_quad(
-            olo_kit::outline(Bounds::new(point(px(x + t / 2.0), px(y + t / 2.0)), size(px(w - t), px(ch - t))), cursor_color, olo_kit::BorderStyle::Solid)
-                .border_widths(px(2.0 * t))
-                .corner_radii(look.radius(w, ch)),
-        );
-        return;
-    }
-
     let shape = cursor.style;
-
     let r = Bounds::new(point(px(x), px(y)), size(px(w), px(ch)));
-    if shape == VtCursorStyle::BlockHollow {
-        let t = line_px.max(0.5);
-        g.paint_quad(
-            olo_kit::outline(Bounds::new(point(px(x + t * 0.5), px(y + t * 0.5)), size(px(w - t), px(ch - t))), cursor_color.opacity(0.65), olo_kit::BorderStyle::Solid)
-                .border_widths(px((2.0 * t).max(1.0)))
-                .corner_radii(look.radius(w, ch)),
-        );
+    let cell = Bounds::new(r.origin, size(px(cw), px(ch)));
+    if !focused || shape == VtCursorStyle::BlockHollow {
+        let color = if focused { cursor_color.opacity(0.65) } else { cursor_color };
+        if cursor.password_input {
+            block::outline(g, r, color, line_px, look);
+        } else {
+            draw_block(g, cell, col, row, Some(color));
+        }
         return;
     }
 
@@ -1040,7 +1030,7 @@ fn paint_cursor(
             if cursor.password_input {
                 g.with_display_p3(false, |g| g.paint_quad(block(style::c([235, 168, 52, 210]))));
             } else {
-                draw_block(g, Bounds::new(r.origin, size(px(cw), px(ch))), col, row);
+                draw_block(g, cell, col, row, None);
             }
         }
     }
@@ -1140,16 +1130,18 @@ fn build_cached_row(
         let x = col as f32 * cw;
         let w = cw * span as f32;
 
-        if cell.style.underline != UnderlineStyle::None {
+        // The block recolors visible strokes. A program can hide its
+        // lettering and still give the underline a color of its own.
+        if cell.style.underline != UnderlineStyle::None && cell.style.underline_color.unwrap_or(fg) != bg {
             let color = cell.style.underline_color.map(hsla).unwrap_or(st.fg);
             underline(&mut shapes, cell.style.underline, m, x, w, color);
         }
 
-        if cell.style.strikethrough {
+        if cell.style.strikethrough && !st.concealed {
             let sy = m.baseline - m.row * 0.24;
             shapes.push(Shape::Rect(x, sy, w, line_px, st.fg));
         }
-        if cell.style.overline {
+        if cell.style.overline && !st.concealed {
             shapes.push(Shape::Rect(x, line_px, w, line_px, st.fg));
         }
 
@@ -1158,7 +1150,7 @@ fn build_cached_row(
         }
 
         // (Drawn on the cell grid, so lines join; what isn't drawn is the font's.)
-        if cell.grapheme.is_empty() && is_box_char(primary_char) && draw_box(&mut shapes, (x, 0.0, cw, ch), primary_char, st.fg, m.scale) {
+        if cell.grapheme.is_empty() && is_box_char(primary_char) && (st.concealed || draw_box(&mut shapes, (x, 0.0, cw, ch), primary_char, st.fg, m.scale)) {
             continue;
         }
 
@@ -1417,8 +1409,10 @@ impl Shape {
     }
 
     fn paint(&self, g: &mut Painter, (ox, oy): (f32, f32), ink: Option<Hsla>) {
+        // Shaded blocks use the same ink at different opacities.
+        let color = |base: &Hsla| ink.map_or(*base, |tint| tint.opacity(base.a));
         match self {
-            Shape::Rect(x, y, w, h, c) => g.paint_quad(olo_kit::fill(Bounds::new(point(px(ox + x), px(oy + y)), size(px(*w), px(*h))), ink.unwrap_or(*c))),
+            Shape::Rect(x, y, w, h, c) => g.paint_quad(olo_kit::fill(Bounds::new(point(px(ox + x), px(oy + y)), size(px(*w), px(*h))), color(c))),
             Shape::Line(pts, width, c) => {
                 let mut b = PathBuilder::stroke(px(*width));
                 for (k, &(x, y)) in pts.iter().enumerate() {
@@ -1426,7 +1420,7 @@ impl Shape {
                     if k == 0 { b.move_to(pt) } else { b.line_to(pt) }
                 }
                 if let Ok(path) = b.build() {
-                    g.paint_path(path, ink.unwrap_or(*c));
+                    g.paint_path(path, color(c));
                 }
             }
             Shape::Poly(pts, c) => {
@@ -1437,7 +1431,7 @@ impl Shape {
                 }
                 b.close();
                 if let Ok(path) = b.build() {
-                    g.paint_path(path, ink.unwrap_or(*c));
+                    g.paint_path(path, color(c));
                 }
             }
         }

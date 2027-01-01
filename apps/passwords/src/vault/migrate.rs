@@ -83,7 +83,9 @@ pub(super) fn save(file: &Path, bytes: &[u8]) -> io::Result<()> {
 
 pub(super) fn save_noting_rename(file: &Path, bytes: &[u8], renamed: impl FnOnce()) -> io::Result<()> {
     let directory = File::open(parent(file)?)?;
-    stage(file, bytes)?.persist(file).map_err(|e| e.error)?;
+    let tmp = stage(file, bytes)?;
+    checkpoint!(BeforePublish, file);
+    tmp.persist(file).map_err(|e| e.error)?;
     renamed();
     checkpoint!(Published, file);
     directory.sync_all()

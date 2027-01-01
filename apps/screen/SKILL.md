@@ -181,6 +181,11 @@ Passwords, unlocked and read-only; nothing else of theirs is reachable
 from a screen, and what's shared can't be changed from one. If a login
 you need isn't there, ask the person to share it with your screen.
 
+**Choose from Passwords…** in a desktop sign-in form is unavailable
+on Agent Screens, even for a shared item. Check the layout with a
+preview and example data. Leave sign-in and consent to the person
+on their desktop.
+
 A screen is a session of its own in other ways too: its own session bus,
 so the person's keyring isn't there (`secret-tool` and libsecret find
 nothing), notifications from programs on it show on the screen (its

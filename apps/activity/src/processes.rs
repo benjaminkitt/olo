@@ -80,10 +80,6 @@ pub fn state_name(state: char) -> &'static str {
     }
 }
 
-fn kernel(p: &Proc) -> bool {
-    p.pid == 2 || p.ppid == 2
-}
-
 const KEYS: &[&str] = &["user", "state", "kind", "pid"];
 
 fn facets(app: &Activity) -> Rc<Vec<Facet>> {
@@ -101,7 +97,7 @@ fn facets(app: &Activity) -> Rc<Vec<Facet>> {
         let n = app.processes.iter().filter(|p| state_name(p.state) == s).count();
         state = state.value(s.to_lowercase(), tr(s), Some(n));
     }
-    let k = app.processes.iter().filter(|p| kernel(p)).count();
+    let k = app.processes.iter().filter(|p| p.is_kernel_thread()).count();
     let kind = Facet::new("kind", tr("Kind")).any(tr("All Kinds")).value("program", tr("Programs"), Some(app.processes.len() - k)).value("kernel", tr("Kernel Threads"), Some(k));
     Rc::new(vec![user, state, kind, Facet::new("pid", tr("Process")).typed_only()])
 }
@@ -111,7 +107,7 @@ fn matches(q: &Query, p: &Proc) -> bool {
         None => n.in_text(&p.name) || n.in_text(&p.command) || n.is(&p.pid.to_string()),
         Some("user") => n.is(&p.user),
         Some("state") => n.is(state_name(p.state)),
-        Some("kind") => n.is(if kernel(p) { "kernel" } else { "program" }),
+        Some("kind") => n.is(if p.is_kernel_thread() { "kernel" } else { "program" }),
         Some("pid") => n.is(&p.pid.to_string()) || n.is(&p.ppid.to_string()),
         _ => false,
     })
@@ -199,10 +195,16 @@ impl Activity {
         self.reveal_selected = true;
     }
 
+    // A status strip can outlive its list. Keep the selection for when
+    // the list returns, but offer no process actions while it is hidden.
+    fn shows_process_list(&self) -> bool {
+        self.layout().is_none_or(|layout| layout.find("ProcessList").is_some())
+    }
+
     /// Use the filtered tree behind the visible selection. A command can
     /// arrive after a sample or a search change and before the next draw.
     pub fn chosen(&self) -> Vec<Id> {
-        if self.selected.is_empty() {
+        if self.selected.is_empty() || !self.shows_process_list() {
             return Vec::new();
         }
         let pending;
@@ -364,7 +366,7 @@ impl Background {
 }
 
 fn can_be_background(p: &Proc, uid: u32) -> bool {
-    p.uid == uid && !kernel(p) && p.program.can_be_listed()
+    p.uid == uid && !p.is_kernel_thread() && p.program.can_be_listed()
 }
 
 /// Names to be put on the Background list, or taken off it. A menu's item
@@ -599,10 +601,14 @@ fn sync_selection(state: &mut olo_kit::list::ListState, selected: &mut Vec<Id>, 
 /// A cell's text, and for a tree's first column how deep it is and
 /// whether it has a triangle (open or not).
 fn cell_text(app: &Activity, r: RowRef, column: usize) -> (String, Option<(u16, Option<bool>)>) {
-    let Some(pr) = app.processes.get(r.index) else { return (String::new(), None) };
+    let Some(pr) = app.processes.get(r.index) else {
+        return (String::new(), None);
+    };
     let unknown = || "—".to_owned();
     let text = match column {
-        0 if app.settings.tree => return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.id()))))),
+        0 if app.settings.tree => {
+            return (pr.name.clone(), Some((r.depth, r.children.then(|| !app.collapsed.contains(&pr.id())))));
+        }
         0 => pr.name.clone(),
         1 => pr.pid.to_string(),
         2 => pr.user.clone(),
@@ -692,7 +698,9 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
     let (cell_rows, key_rows, columns_n) = (rows.clone(), rows.clone(), columns.len());
     let (names, select_rows, press_rows, open_rows, menu_rows) = (rows.clone(), rows.clone(), rows.clone(), rows.clone(), rows.clone());
     let list = ColumnListView::new(cx, "activity-processes", &app.list, columns, rows.refs.len(), move |app: &Activity, cell, g| {
-        let Some(&r) = cell_rows.refs.get(cell.row) else { return };
+        let Some(&r) = cell_rows.refs.get(cell.row) else {
+            return;
+        };
         let (text, tree) = cell_text(app, r, cell.column);
         if let Some((depth, open)) = tree {
             let x = triangle_left(cell.bounds.left(), depth);
@@ -753,7 +761,9 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
         }
     }))
     .on_context(cx.listener(move |a: &mut Activity, &(row, at): &(usize, Point<Pixels>), cx| {
-        let Some(&id) = menu_rows.ids.get(row) else { return };
+        let Some(&id) = menu_rows.ids.get(row) else {
+            return;
+        };
         // On a chosen row: for every one chosen; else that row, chosen.
         if !a.selected.contains(&id) {
             a.selected = vec![id];
@@ -771,9 +781,18 @@ fn list(app: &mut Activity, rows: Rc<Rows>, cx: &mut Cx<Activity>) -> Element {
 }
 
 pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
-    // The search, its filters and Tree, over the list.
+    let tree = app.browser.as_ref().and_then(|b| b.tree.clone());
+    let layout = tree.as_deref();
+    let parts = |group: &str, defaults: &'static [&'static str]| -> Vec<&str> {
+        match layout {
+            Some(root) => root.find(group).into_iter().flat_map(|p| p.children.iter().map(|c| c.kind.as_str())).collect(),
+            None => defaults.to_vec(),
+        }
+    };
+    let order = parts("ProcessTools", &["ProcessSearch", "ProcessFilters", "ProcessTree"]);
+    let buttons = parts("ProcessActions", &["InspectProcess", "QuitProcess", "ForceQuitProcess"]);
     let facets = facets_now(app, cx);
-    let tree_w = 64.0;
+    let tree_w = if order.contains(&"ProcessTree") { 64.0 } else { 0. };
     let bar_w = FilterBar::width(&app.settings.search, &facets) + m::SPACING + 40.0;
     let one_row = width - bar_w - tree_w - 2.0 * m::SPACING >= 220.0;
     // In a short tile leave room for the rows. The search field offers
@@ -793,17 +812,23 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
             a.store();
             cx.invalidate();
         })));
-    let search = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(&app.search));
-    let controls = if one_row {
-        search.child(filters.max_width(bar_w)).child(tree)
-    } else if short {
-        search.child(tree)
-    } else {
-        // Under the search, its first menu's text over the list's first
-        // column's (inside the list's two lines of frame), as Logs has it.
-        let indent = olo_kit::search::list_indent(cx);
-        div().flex().flex_col().gap(px(m::SPACING)).child(search.child(tree)).child(div().pl(px(indent)).child(filters.max_width(width - indent)))
-    };
+    let mut filters = Some(filters);
+    let mut tree = Some(tree);
+    let mut row = div().flex().flex_row().items_center().gap(px(m::SPACING));
+    let mut below = None;
+    for part in order {
+        match part {
+            "ProcessSearch" => row = row.child(div().flex_1().min_w_0().child(&app.search)),
+            "ProcessTree" => row = row.children(tree.take()),
+            "ProcessFilters" if one_row => row = row.children(filters.take().map(|f| f.max_width(bar_w))),
+            "ProcessFilters" if !short || layout.is_some_and(|p| p.find("ProcessSearch").is_none()) => {
+                let indent = olo_kit::search::list_indent(cx);
+                below = filters.take().map(|f| div().pl(px(indent)).child(f.max_width((width - indent).max(1.))));
+            }
+            _ => {}
+        }
+    }
+    let controls = div().flex().flex_col().gap(px(m::SPACING)).child(row).children(below);
 
     // Drop filtered selections before building the actions below the list.
     let rows = rows_now(app, cx);
@@ -819,29 +844,123 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
     .into();
     // The buttons act on every process chosen (Inspect on the first).
     let bw = 96.0;
-    let actions = [("Inspect", "inspect"), ("Quit", "quit"), ("Force Quit…", "force-quit")];
-    let buttons_w = actions.iter().map(|(label, _)| button_width(label, false).max(bw)).sum::<f32>() + 2.0 * m::SPACING;
+    let actions = buttons
+        .iter()
+        .filter_map(|&kind| {
+            Some(match kind {
+                "InspectProcess" => ("Inspect", "inspect"),
+                "QuitProcess" => ("Quit", "quit"),
+                "ForceQuitProcess" => ("Force Quit…", "force-quit"),
+                _ => return None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let buttons_w = actions.iter().map(|(label, _)| button_width(label, false).max(bw)).sum::<f32>() + actions.len().saturating_sub(1) as f32 * m::SPACING;
     let summary_w = f32::from(style::text_width(summary.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
     let beside = summary_w + m::SPACING + buttons_w <= width;
-    let summary = StringView::new(summary);
-    let mut foot =
-        if beside { div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).child(summary) } else { div().flex().flex_col().gap(px(m::TIGHT)).child(summary.wrap(true)) };
-    if beside || !short {
+    let summary = StringView::new(summary).wrap(!beside).into_element();
+    let show_buttons = beside || !short || layout.is_some_and(|t| t.find("ProcessStatus").is_none());
+    let mut actions = if show_buttons && !actions.is_empty() {
         let sel = app.chosen();
         let ids = ids_text(&sel);
-        let buttons = actions.map(|(label, cmd)| {
+        let buttons = actions.into_iter().map(|(label, cmd)| {
             let command = format!("{cmd}:{ids}");
             Button::new(label).min_width(bw).enabled(!sel.is_empty() && app.route.allows(&command)).on_click(cx.listener(move |a: &mut Activity, _: &ClickEvent, cx| a.run(&command, cx)))
         });
-        foot = foot.child(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons));
+        Some(div().flex().flex_row().flex_wrap().justify_end().gap(px(m::SPACING)).children(buttons))
+    } else {
+        None
+    };
+    let mut list = Some(rows);
+    let mut controls = Some(controls);
+    let mut summary = Some(summary);
+    let parts: Vec<_> = layout.into_iter().flat_map(|t| &t.children).filter(|p| p.kind != "MonitorNavigation").collect();
+    let order = if layout.is_some() { parts.iter().map(|p| p.kind.as_str()).collect::<Vec<_>>() } else { vec!["ProcessTools", "ProcessList", "ProcessStatus", "ProcessActions"] };
+    let mut content = div().size_full().flex().flex_col().gap(px(m::SPACING));
+    let mut i = 0;
+    let mut group = 0;
+    while i < order.len() {
+        let kind = order[i];
+        match kind {
+            "ProcessTools" => content = content.children(controls.take()),
+            "ProcessList" => {
+                if app.shows_process_list()
+                    && let Some(rows) = list.take()
+                {
+                    content = content.child(div().flex_1().min_h_0().child(self::list(app, rows, cx)));
+                }
+            }
+            "ProcessStatus" if beside && order.get(i + 1) == Some(&"ProcessActions") => {
+                content = content.child(div().flex().flex_row().items_center().justify_between().gap(px(m::SPACING)).flex_shrink_0().children(summary.take()).children(actions.take()));
+            }
+            "ProcessStatus" => content = content.children(summary.take()),
+            "ProcessActions" => content = content.children(actions.take()),
+            _ => {
+                let first = i;
+                while i < order.len() && crate::monitor::group(order[i]) != Some(crate::Section::Processes) {
+                    i += 1
+                }
+                if let Some(browser) = app.browser.as_mut() {
+                    if browser.card_scrolls.len() == group {
+                        browser.card_scrolls.push(olo_kit::ScrollHandle::new());
+                    }
+                    let scroll = browser.card_scrolls[group].clone();
+                    content = content.children(crate::sections::alongside_processes(app, &parts[first..i], width, &scroll, cx));
+                    group += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
     }
-    let list = list(app, rows, cx);
-    div().size_full().flex().flex_col().gap(px(m::SPACING)).child(controls).child(div().flex_1().min_h_0().child(list)).child(foot.flex_shrink_0()).into_any_element()
+    content.into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_only_monitor_cannot_act_on_a_selection_from_its_hidden_list() {
+        use olo_kit::{WindowHandle, WindowOptions, lint, parts::Part};
+        use std::sync::Arc;
+
+        let _lint = lint::Lint::new();
+        let part = |kind: &str| Part { kind: kind.into(), key: kind.into(), ..Default::default() };
+        let layout = |list: Option<Part>| {
+            let children = list.into_iter().chain([part("ProcessStatus")]).collect();
+            let tree = Part { children, ..part("MonitorModel") };
+            crate::monitor::validate_monitor(&tree).unwrap();
+            Arc::new(tree)
+        };
+        let full = layout(Some(part("ProcessList")));
+        let open = || {
+            let window = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), Activity::example);
+            window.update(|app, cx| app.run("select:101", cx));
+            window
+        };
+        let show = |window: &WindowHandle<Activity>, tree| {
+            window.update(move |app, cx| app.set_composition(Some(tree), cx));
+            lint::drawn(window, |cx| {
+                let selected = cx.agent_nodes().iter().any(|n| n.role == "Row" && n.selected == Some(true));
+                let inspect = cx.update_main_view(|app: &mut Activity, _| app.otalk_menus().iter().any(|menu| menu.find_action("inspect-process").is_some_and(|a| a.enabled))).unwrap();
+                (selected, inspect)
+            })
+        };
+        let (first, second) = (open(), open());
+        assert_eq!(show(&first, full.clone()), (true, true));
+        assert_eq!(show(&second, full.clone()), (true, true));
+        assert_eq!(show(&first, layout(None)), (false, false));
+        for flag in ["hidden", "away"] {
+            let mut list = part("ProcessList");
+            list.props.insert(flag.into(), true.into());
+            assert_eq!(show(&first, layout(Some(list))), (false, false));
+        }
+        assert_eq!(show(&second, full.clone()), (true, true));
+        assert_eq!(show(&first, full), (true, true));
+        first.close();
+        second.close();
+    }
 
     #[test]
     fn a_reused_pid_cannot_inherit_the_selection() {

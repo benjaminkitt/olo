@@ -60,12 +60,18 @@ fn only_a_single_automatic_matrix_and_toolbar_set_the_height() {
 
 #[test]
 fn the_capture_form_opens_with_space_for_one_message() {
+    let previous = std::fs::read_to_string("../otalk-examples/history/screenshot-v2/app.otalk").unwrap();
+    let (old_width, inline) = initial(&previous);
+    assert!((800.0..=820.0).contains(&old_width), "{old_width}");
+    assert!((320.0..=330.0).contains(&inline), "{inline}");
+
     let source = std::fs::read_to_string("../../data/otalk/apps/screenshot/app.otalk").unwrap();
     let program = otalk_lang::compile(otalk_lang::Inputs { app: &source, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
     assert!(!program.about.width_given && !program.about.height_given);
     let (width, height) = opening_size(&program);
-    assert!((800.0..=820.0).contains(&width), "{width}");
-    assert!((320.0..=330.0).contains(&height), "{height}");
+    // The current app places status below both panes. Keep the space
+    // for a wrapped filename warning even with that extra row.
+    assert_eq!((width, height), (old_width, inline + m::LABEL_ROW + m::WINDOW_INSET));
     let shorter = source.replace("Shorten the name. The limit is 255 bytes including the extension.", "Shorten the name.");
     let compact = initial(&shorter);
     assert!(compact.0 < width);

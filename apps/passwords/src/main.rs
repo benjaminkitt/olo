@@ -17,6 +17,8 @@ mod access_test;
 mod agent;
 mod allow;
 mod allowed;
+mod app_login;
+mod app_ssh;
 mod cli;
 mod cli_write;
 #[cfg(test)]
@@ -36,6 +38,7 @@ mod questions;
 mod receiver;
 mod recovery;
 mod reload;
+mod rex;
 #[cfg(test)]
 mod secret_test;
 mod sshkey;
@@ -757,6 +760,8 @@ pub struct Passwords {
     pub lock: Lock,
     questions: Questions,
     clients: Clients,
+    app_login: app_login::Service,
+    app_ssh: app_ssh::Service,
     screen_locked: bool,
     private_screen: bool,
     receiver: receiver::Receiver,
@@ -1521,6 +1526,7 @@ impl Passwords {
         self.retire_questions();
         self.history.clear();
         self.allowed.clear();
+        self.app_login.grants.clear();
         self.index.clear();
         self.end_review();
         self.close_editor();
@@ -1722,7 +1728,10 @@ impl Passwords {
         }
         let waits = !matches!(
             incoming.request,
-            Request::BackgroundSecrets { .. }
+            Request::AppSsh { .. }
+                | Request::AppLogin { .. }
+                | Request::Vault { .. }
+                | Request::BackgroundSecrets { .. }
                 | Request::BackgroundReference { .. }
                 | Request::OtpScan { .. }
                 | Request::Logins { .. }
@@ -1761,6 +1770,9 @@ impl Passwords {
         let automatic = decision == Some(true);
         // The items the request may concern, by their websites.
         let fits: Box<dyn Fn(&onepassword::Website) -> bool> = match &incoming.request {
+            // Only the checked socket paths can deliver these.
+            Request::AppSsh { .. } | Request::AppLogin { .. } => return incoming.reply(Response::Declined),
+            Request::Vault { .. } => return self.vault_request(incoming),
             Request::Unlock => return incoming.reply(Response::Unlocked),
             // An Olo program's own secrets: the items with that title.
             Request::KeepSecret { title, .. } | Request::Secrets { title } | Request::BackgroundSecrets { title } => {
@@ -1844,9 +1856,8 @@ impl Passwords {
                 let Some(session) = cli::session_of(incoming.pid) else {
                     return incoming.reply(Response::Error { message: "op went away".into() });
                 };
-                // A change: asked about on its own (each, or Allow Until
-                // Locked), never taken from a session allowed to read; not
-                // on an agent's screen, whose store is a copy.
+                // A write approval covers changes only. Agent screens
+                // have a read-only copy.
                 if query.writes() {
                     if on_screen() {
                         return incoming.reply(Response::Error { message: "op can’t change Passwords on an agent screen: its items are a copy of the person’s.".into() });
@@ -2141,10 +2152,10 @@ impl Passwords {
     /// at a time). The question is the change ("Allow op to add “GitHub”
     /// to Personal?"); under it what else changes, who asked and where
     /// (the command's name, not its line: its assignments are the values
-    /// being set, a password among them), and what Allow This Terminal
+    /// being set, a password among them), and what a session approval
     /// covers. A deletion is asked on its own each time, its default
     /// Deny (Return and Escape both), Delete the button that does it, and
-    /// never covered by Allow This Terminal. (Opus's and Astra's looks,
+    /// never covered by a session approval. (Opus's and Astra's looks,
     /// 2026-11-24: the default deleted; the question named the command.)
     fn ask_write(&mut self, session: cli::Session) {
         if self.writing_shown.contains_key(&session) {
@@ -2183,9 +2194,12 @@ impl Passwords {
                 app().answer_write(question, session, if choice == Some(0) { WriteAnswer::Once } else { WriteAnswer::Deny })
             })
         } else {
+            let button = if session.tty == 0 { "Allow This Session" } else { "Allow This Terminal" };
             message.push_str("\n\n");
-            message.push_str(olo_kit::words::tr("Allow This Terminal lets it add and change items without asking until Passwords locks."));
-            open_app_alert("Passwords", "warning", &message, &["Deny", "Allow This Terminal", "Allow Once"], move |choice| {
+            message.push_str(&olo_kit::tr!("{} lets commands add, edit, move and restore items without asking again.", olo_kit::words::tr(button)));
+            message.push(' ');
+            message.push_str(olo_kit::words::tr("Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours."));
+            open_app_alert("Passwords", "warning", &message, &["Deny", button, "Allow Once"], move |choice| {
                 app().answer_write(
                     question,
                     session,
@@ -2265,10 +2279,9 @@ impl Passwords {
         Some(olo_kit::tr!("op on {}", String::from_utf8_lossy(host)))
     }
 
-    /// The person's answer to a change `op` asked for: Deny (everything
-    /// the session has waiting), Allow This Terminal (all of it but
-    /// deletions, and what it asks after, until Passwords locks), Allow
-    /// Once (this one; the next asked about in turn).
+    /// Deny rejects the session's queued changes. Allow Once covers the
+    /// first change. A session approval covers all changes except
+    /// Archive and Delete, which each need a separate answer.
     fn answer_write(&mut self, question: Question, session: cli::Session, answer: WriteAnswer) {
         if self.writing_shown.get(&session) != Some(&question) || !self.questions.finish(question) {
             return;
@@ -2295,7 +2308,6 @@ impl Passwords {
                 self.ask_write(session);
             }
             WriteAnswer::Once => {
-                self.grants.allow(session);
                 if let Some((_, incoming)) = theirs.next() {
                     self.store.send(Job::Cli { incoming: Box::new(incoming) });
                 }
@@ -2422,13 +2434,36 @@ impl Passwords {
 
     fn retire_questions(&mut self) {
         self.clients.cancel();
+        self.retire_app_ssh();
+        self.retire_app_logins();
         self.grants.clear();
         self.close_questions();
+    }
+
+    /// Ask local commands again when the enabled services change. An
+    /// answer to an old prompt can still arrive from a button or sensor.
+    /// Hosts and Olo apps have separate SSH approvals.
+    fn retire_local_commands(&mut self) {
+        self.grants.clear_local();
+        self.asking.retain(|session, _| !session.is_local());
+        for (_, asked) in self.allow_shown.extract_if(|session, _| session.is_local()) {
+            asked.window.close();
+        }
+        for (_, question) in self.writing_shown.extract_if(|session, _| session.is_local()) {
+            self.questions.close(question);
+        }
+        for queue in [&mut self.cli_waiting, &mut self.cli_writing] {
+            for (_, incoming) in queue.extract_if(.., |(session, _)| session.is_local()) {
+                incoming.reply(Response::Error { message: "Passwords: not allowed".into() });
+            }
+        }
     }
 
     /// Retire the questions before closing their windows. A callback
     /// may already be queued on another looper.
     fn close_questions(&mut self) {
+        self.cancel_app_ssh_question();
+        self.cancel_login_question();
         self.logout.questions_closed();
         self.questions.retire();
         self.discarding = None;
@@ -2481,6 +2516,7 @@ impl Passwords {
         self.items.clear();
         self.index.clear();
         self.allowed.clear();
+        self.app_login.grants.clear();
         self.vaults.clear();
         self.vault_accounts.clear();
         self.missing.clear();
@@ -3753,6 +3789,8 @@ impl Passwords {
             Reply::OtpFound { incoming, uri, logins } => self.ask_otp(incoming, uri, logins),
             Reply::Index(index) => self.index = index,
             Reply::Allowed(list) => self.allowed = list,
+            Reply::AppLogins(list) => self.app_login.grants = list,
+            Reply::ChooseLogin(offer) => self.choose_app_login(offer),
             Reply::WeakSshKeyUsed { title, algorithm } => {
                 if self.warned_weak_ssh_keys.insert(title.clone()) {
                     let note = legacy_key_note(&title, &algorithm);
@@ -4527,19 +4565,30 @@ impl Passwords {
                 if !security.auto_sync {
                     self.sync_due = None;
                 }
-                let changed_agent = self.agent && self.security.ssh_agent != security.ssh_agent;
-                if self.security.manager != security.manager || self.security.unlock_with_screen != security.unlock_with_screen {
+                let changed_agent = self.security.ssh_agent != security.ssh_agent;
+                let changed_manager = self.security.manager != security.manager;
+                if changed_manager || self.security.unlock_with_screen != security.unlock_with_screen {
                     self.receiver.settings_changed();
                     self.retire_questions();
                     if matches!(self.opening, Some(OpenSource::Screen | OpenSource::Deskbar)) {
                         self.close_store(true);
+                    }
+                } else if self.security.op_cli != security.op_cli || changed_agent {
+                    self.retire_local_commands();
+                    if changed_agent {
+                        self.retire_app_ssh();
                     }
                 }
                 if self.security.lock_minutes != security.lock_minutes {
                     self.receiver.cancel_idle();
                 }
                 self.security = *security;
-                if changed_agent && self.main.is_none() {
+                // Rex can see Preferences before we do. Wake it to check
+                // again now that this service applies the new policy.
+                if (changed_manager || changed_agent) && !on_screen() {
+                    olo_kit::store::save_bytes(olo_keychain::app_ssh::policy_path(), Vec::new());
+                }
+                if self.agent && changed_agent && self.main.is_none() {
                     if !self.security.ssh_agent {
                         return self.quit();
                     }
@@ -4568,6 +4617,14 @@ impl Passwords {
         let msg = match msg.downcast::<ScreenLocked>() {
             Ok(_) if self.private_screen => return,
             Ok(status) => return self.screen_changed(status.0),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<app_login::Event>() {
+            Ok(event) => return self.app_login_event(*event),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<app_ssh::Event>() {
+            Ok(event) => return self.app_ssh_event(*event),
             Err(m) => m,
         };
         let msg = match msg.downcast::<Incoming>() {
@@ -4924,8 +4981,10 @@ fn main() {
         }
         // Logins for Chrome's pages, the palette's search and op.
         let clients = Clients::default();
+        let app_login = app_login::Service::default();
+        let app_ssh = app_ssh::Service::default();
         let mut served = Vec::new();
-        match olo_keychain::serve(clients.deliver(proxy.clone())) {
+        match olo_keychain::serve(app_login.deliver(proxy.clone(), app_ssh.deliver(proxy.clone(), clients.deliver(proxy.clone())))) {
             Ok(()) => served.extend(Served::now(olo_keychain::socket_path())),
             Err(e) => tracing::warn!("keychain: {e}"),
         }
@@ -5050,6 +5109,8 @@ fn main() {
             asking: HashMap::new(),
             questions: Questions::default(),
             clients,
+            app_login,
+            app_ssh,
             screen_locked: false,
             private_screen: false,
             receiver: receiver::Receiver::default(),
@@ -5223,8 +5284,8 @@ mod tests {
             let request = if ssh { Request::SshSign { key: String::new(), data: String::new(), flags: 0 } } else { Request::Cli { query: CliQuery::Signin } };
             let (incoming, reply) = Incoming::local(request, "Sample".into(), std::process::id() as i32).unwrap();
             reply.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
-            // Supply the session and skip the sensor search. Deny every request.
-            let (window, command) = {
+            // Supply the session and skip the sensor search.
+            let (window, command, question, saved) = {
                 let mut a = app();
                 let question = a.questions.begin();
                 a.asking.insert(session, question);
@@ -5234,9 +5295,8 @@ mod tests {
                 a.security.op_cli = !ssh || both;
                 a.security.ssh_agent = ssh || both;
                 a.approval(Approval { question, session, ways: Default::default() });
-                a.security = saved;
                 let prompt = &a.allow_shown[&session];
-                (prompt.window.clone(), prompt.command.clone())
+                (prompt.window.clone(), prompt.command.clone(), question, saved)
             };
             test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
             let labels = test_app::nodes(&window, |n| n.role == "Label");
@@ -5250,8 +5310,58 @@ mod tests {
                 assert!(text.contains(&format!("This approval also covers other commands in {scope}.")), "{text}");
             }
             assert!(text.contains("10 minutes") && text.contains("12 hours"));
-            window.messenger().send(olo_kit::widgets::alert::AlertMessage::Choose(0));
+            if !both {
+                // Turn on the other service while this question is open.
+                // Another local session has already approved the old scope.
+                let mut a = app();
+                let granted = Session { sid: i32::MAX, tty: 0 };
+                let host = Session::of_host("sam@build.example");
+                let own = Session::of_olo();
+                a.grants.allow(host);
+                a.grants.allow(own);
+                a.grants.allow(granted);
+                let writing = if ssh {
+                    None
+                } else {
+                    a.grants.allow_writes(granted);
+                    let query = CliQuery::Unarchive { vault: None, item: "Sample".into() };
+                    let (incoming, reply) = Incoming::local(Request::Cli { query }, "Sample".into(), std::process::id() as i32).unwrap();
+                    reply.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+                    a.cli_writing.push((session, incoming));
+                    a.ask_write(session);
+                    let write = a.writing_shown[&session];
+                    drop(a);
+                    let button = if tty == 0 { "Allow This Session" } else { "Allow This Terminal" };
+                    let nodes = test_app::everywhere(|n| n.role == "Button" || n.role == "Label");
+                    assert!(nodes.iter().any(test_app::named("Button", button)), "missing {button}");
+                    let text = nodes.into_iter().flat_map(|n| n.name.into_iter().chain(n.value)).collect::<Vec<_>>().join(" ");
+                    let expiry = "Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.";
+                    assert!(text.contains(&format!("{button} lets commands add, edit, move and restore items without asking again. {expiry}")), "{text}");
+                    a = app();
+                    Some((write, reply))
+                };
+                let mut changed = a.security.clone();
+                changed.op_cli = true;
+                changed.ssh_agent = true;
+                a.message(Box::new(changed));
+                assert!(!a.grants.check(granted));
+                assert!(a.grants.check(host) && a.grants.check(own));
+                a.grants.allow(granted);
+                assert!(!a.grants.check_writes(granted));
+                assert!(!a.allow_shown.contains_key(&session));
+                a.answer_cli(session, question, true, None);
+                if let Some((write, reply)) = writing {
+                    assert!(!a.writing_shown.contains_key(&session));
+                    a.answer_write(write, session, super::WriteAnswer::Terminal);
+                    assert!(!a.grants.check_writes(session));
+                    assert!(matches!(read_reply(&reply), Some(Response::Error { .. })));
+                }
+                assert!(!a.grants.check(session), "a late answer granted the new scope");
+            } else {
+                window.messenger().send(olo_kit::widgets::alert::AlertMessage::Choose(0));
+            }
             assert!(matches!(read_reply(&reply), Some(Response::Error { .. })));
+            app().security = saved;
         };
         for tty in [0, 7] {
             for both in [false, true] {
@@ -5259,6 +5369,53 @@ mod tests {
                 check(tty, true, both);
             }
         }
+        check_write_approvals(&mut app());
+    }
+
+    /// Check exactly which requests reach the store. Keep all jobs in
+    /// memory and all callers connected until their answers arrive.
+    fn check_write_approvals(a: &mut super::Passwords) {
+        use super::{Incoming, Job, Passwords, Request, WriteAnswer, cli};
+        use olo_keychain::CliQuery;
+
+        let (tx, jobs) = std::sync::mpsc::channel();
+        let worker = a.store.hold(tx);
+        let pid = std::process::id() as i32;
+        let session = cli::session_of(pid).unwrap();
+        let mut callers = Vec::new();
+        let mut ask = |a: &mut Passwords, query| {
+            let (incoming, socket) = Incoming::local(Request::Cli { query }, "Sample".into(), pid).unwrap();
+            callers.push(socket);
+            let caller = incoming.caller();
+            a.checked_request(incoming, Some(false));
+            caller
+        };
+        let answer = |a: &mut Passwords, choice| {
+            let question = a.writing_shown[&session];
+            a.answer_write(question, session, choice);
+            assert!(!a.grants.check(session), "a change allowed reading and SSH signing");
+        };
+        let sent = |caller: &std::sync::Weak<_>| {
+            let Ok((_, Job::Cli { incoming })) = jobs.try_recv() else { panic!("missing approved change") };
+            assert!(incoming.caller().ptr_eq(caller));
+            assert!(jobs.try_recv().is_err(), "another change went through without approval");
+        };
+        let edit = || CliQuery::Edit { vault: None, item: "Sample".into(), change: Default::default(), dry_run: false, include_archive: false };
+        let remove = |archive| CliQuery::Delete { vault: None, item: "Sample".into(), archive, include_archive: false };
+        let first = ask(a, edit());
+        let second = ask(a, edit());
+        let archive = ask(a, remove(true));
+        answer(a, WriteAnswer::Once);
+        sent(&first);
+        answer(a, WriteAnswer::Terminal);
+        sent(&second);
+        sent(&ask(a, edit()));
+        let delete = ask(a, remove(false));
+        for caller in [archive, delete] {
+            answer(a, WriteAnswer::Once);
+            sent(&caller);
+        }
+        a.store.hold(worker);
     }
 
     #[test]

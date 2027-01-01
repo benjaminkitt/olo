@@ -108,6 +108,13 @@ impl Workspace {
         Self { session, layout, companion }
     }
 
+    pub(crate) fn idle_picker<V: View>(&self, cx: &Cx<V>) -> bool {
+        // A pane owns the connection from Start or Attach, before Rex
+        // reports its target. Keep an edited prompt even when hidden.
+        let session = self.session.read(cx);
+        session.pane.is_none() && !session.editing && !session.placing && !session.opening && session.prompt.read(cx).text() == session.request.prompt.as_str()
+    }
+
     pub fn companion_visible<V: View>(&self, cx: &Cx<V>) -> bool {
         f32::from(cx.viewport_size().width) >= BOTH || self.layout.detail.get()
     }
@@ -171,7 +178,8 @@ impl Workspace {
             }),
         )
         .ml(px((GUTTER - olo_kit::widgets::side_pane::GRIP) * 0.5));
-        let column = |width| div().flex().flex_col().min_h_0().min_w_0().w(px(width)).overflow_hidden();
+        // The terminal and its companion lay out their rows independently.
+        let column = |width| olo_kit::canvas(olo_kit::review::own_grid).paint_key(0).flex().flex_col().min_h_0().min_w_0().w(px(width)).overflow_hidden();
         row.flex_row().gap(px(GUTTER)).child(column(left).child(&self.session)).child(column(right).child(companion)).child(divider)
     }
 }
@@ -462,6 +470,9 @@ impl Session {
         let entire = Harness::ALL.iter().map(|h| button_width(h.name(), false)).sum::<f32>() + 4. * m::TIGHT;
         for group in Harness::ALL.chunks(if width >= entire { 5 } else { 3 }) {
             let mut buttons = row();
+            if group.len() == Harness::ALL.len() && width - entire < m::SPACING {
+                buttons = buttons.justify_between();
+            }
             for h in group.iter().copied() {
                 let installed = self.choices.available[h as usize];
                 let mut button = Button::new(h.name()).enabled(free && installed).on_click(cx.listener(move |v: &mut Self, _, cx| v.attach(Choice::Start(h, v.launch.clone()), cx)));
@@ -558,8 +569,7 @@ impl View for Session {
         let width = self.layout.widths(window).0;
         let compact = f32::from(cx.viewport_size().height) < 435.;
         let choosing = self.pane.is_none() && !self.editing;
-        let gap = if choosing && !compact { m::SPACING } else { m::TIGHT };
-        let mut body = div().size_full().flex().flex_col().gap(px(gap));
+        let mut body = div().size_full().flex().flex_col().gap(px(m::TIGHT));
         let free = !self.placing && !self.opening;
         let name = if self.editing { "Prompt" } else { self.harness.map_or("Choose an Agent", Harness::name) };
         let mut head = row().child(div().flex_1().min_w_0().child(StringView::new(name).height(BAR).bold(true).cut(true)));

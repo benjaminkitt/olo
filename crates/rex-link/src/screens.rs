@@ -37,6 +37,9 @@
 //!     OWNER/NAME on GitHub; without `--repo`, from the repository that
 //!     published the Olo installed for this account, else the one that
 //!     published the screens' Olo here, else the official one
+//!     Rex sets OLO_REX_SCREEN_INSTALL=1 for its Host page. If Olo
+//!     Desktop supplies the tools, the helper leaves them in use and
+//!     reports desktop_managed with status 5.
 //! olo-rex-link screen status
 //!     what is here, as JSON: {"installed": VERSION|null, "prefix",
 //!     "bytes" (Olo, Chrome and the font together), "chrome":
@@ -218,7 +221,11 @@ pub(crate) fn managed_prefix() -> PathBuf {
 
 /// Never count, scan or remove the rest of the account's .local folder.
 pub(crate) fn desktop_prefix(path: &Path) -> bool {
-    let local = home().join(".local");
+    desktop_folder(&home(), path)
+}
+
+fn desktop_folder(home: &Path, path: &Path) -> bool {
+    let local = home.join(".local");
     path == local || matches!((local.metadata(), path.metadata()), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
 }
 
@@ -236,10 +243,12 @@ pub(crate) fn desktop_candidate(managed: &Path) -> Option<PathBuf> {
     (home.is_absolute() && managed == olo_screen_runtime::managed_prefix(&home)).then(|| home.join(".local"))
 }
 
+fn desktop_tools(home: &Path, managed: &Path) -> Option<PathBuf> {
+    olo_screen_runtime::desktop(home, managed).filter(|local| program_contains_markers(&local.join("bin/olo-screen"), &[b"OLO_SCREENS_STATE"], "screens-state", None).unwrap_or(false))
+}
+
 pub(crate) fn runtime_prefix(managed: &Path) -> PathBuf {
-    olo_screen_runtime::desktop(&home(), managed)
-        .filter(|local| program_contains_markers(&local.join("bin/olo-screen"), &[b"OLO_SCREENS_STATE"], "screens-state", None).unwrap_or(false))
-        .unwrap_or_else(|| managed.to_owned())
+    desktop_tools(&home(), managed).unwrap_or_else(|| managed.to_owned())
 }
 
 pub fn prefix() -> PathBuf {
@@ -3596,10 +3605,16 @@ fn option(args: &[String], flag: &str) -> Option<String> {
 /// Why an install leaves Olo as it is for its screens.
 #[derive(Debug)]
 enum Held {
+    /// The Host page offered an install before the desktop supplied the tools.
+    Desktop,
     /// These run on it.
     Screens(Vec<String>),
     /// They couldn't be checked, and why: some may run.
     Unchecked(String),
+}
+
+fn desktop_refusal() -> serde_json::Value {
+    json!({ "desktop_managed": true, "error": "This host uses the Agent Screens tools from Olo Desktop." })
 }
 
 /// Olo put under `prefix` by `put`, unless it is here already or screens
@@ -3610,6 +3625,7 @@ enum Held {
 /// meanwhile had its programs replaced under it.
 fn install_olo(
     prefix: &Path,
+    rex_home: Option<&Path>,
     wanted: Option<&olo_release::Release>,
     running: impl Fn() -> Result<Vec<String>, String>,
     put: impl FnOnce(&mut dyn FnMut() -> Result<(), Held>) -> Result<(Vec<String>, String), olo_release::NotInstalled<Held>>,
@@ -3634,15 +3650,24 @@ fn install_olo(
     // (Asked whatever is installed: a session outlasts a version file that
     // went, and `olo-screen` itself. Screens that couldn't be checked may
     // run, so Olo is left as it is for them too.)
-    let mut look = || match running() {
-        Ok(screens) if screens.is_empty() => Ok(()),
-        Ok(screens) => Err(Held::Screens(screens)),
-        Err(why) => Err(Held::Unchecked(why)),
+    let mut look = || {
+        let screens = running();
+        // The desktop can take over while Rex downloads a release.
+        // Check after the inventory, before placement creates the bundle.
+        if rex_home.is_some_and(|root| desktop_folder(root, prefix) || desktop_tools(root, prefix).is_some()) {
+            return Err(Held::Desktop);
+        }
+        match screens {
+            Ok(screens) if screens.is_empty() => Ok(()),
+            Ok(screens) => Err(Held::Screens(screens)),
+            Err(why) => Err(Held::Unchecked(why)),
+        }
     };
     // (What is installed is read as the answer is made: another install
     // may have put another Olo here while this one fetched, and the screens
     // that hold this one run on that.)
     let left = |held: Held| match held {
+        Held::Desktop => Ok(desktop_refusal()),
         Held::Screens(running) => Ok(
             json!({ "installed": read_installed_version(prefix), "changed": 0, "held": running, "how": "screens run on the Olo that is here, and each would reload a moment after it changed: `olo screen install` again once they are stopped, or `olo screen install --under-screens`" }),
         ),
@@ -3683,6 +3708,13 @@ fn releases_repo(given: Option<String>, prefix: &Path) -> Option<String> {
 
 fn install(args: &[String]) -> ! {
     let prefix = install_target();
+    // Explicit installs from the command line and Armada can still put
+    // a separate bundle on a host that already has Olo Desktop.
+    let rex_home = std::env::var_os("OLO_REX_SCREEN_INSTALL").is_some_and(|v| v == "1").then(home);
+    if rex_home.as_deref().is_some_and(|root| desktop_tools(root, &prefix).is_some()) {
+        say(desktop_refusal());
+        std::process::exit(5);
+    }
     if !olo_rex_link::screen_wire::has_screen_installer(olo_release::arch()) && option(args, "--from").is_none() {
         fail(format_args!("Olo's releases are for x86_64; this host is {}", olo_release::arch()));
     }
@@ -3709,6 +3741,7 @@ fn install(args: &[String]) -> ! {
     // --under-screens permits that. Chrome and the font can go ahead.
     let result = install_olo(
         &prefix,
+        rex_home.as_deref(),
         wanted.as_ref(),
         || if args.iter().any(|a| a == "--under-screens") { Ok(Vec::new()) } else { running_screens() },
         |before_placing| olo_release::install_repo_checking(&prefix, repo.as_deref(), &ask, &AtomicBool::new(false), &mut |doing, done, all| told.tell(doing, done, all), before_placing),
@@ -3717,6 +3750,10 @@ fn install(args: &[String]) -> ! {
         say(json!({ "error": e }));
         std::process::exit(1);
     });
+    if reply["desktop_managed"] == true {
+        say(reply);
+        std::process::exit(5);
+    }
     let held = reply.get("held").is_some();
     say(reply);
     // Chrome, by Olo's own launcher: Google's package, unpacked in the
@@ -5062,6 +5099,54 @@ wait
     }
 
     #[test]
+    fn screen_install_keeps_the_desktop_that_arrived_during_a_rex_download() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path();
+        let prefix = olo_screen_runtime::managed_prefix(home);
+        let local = home.join(".local");
+        let payload = home.join("unpacked");
+        fs::create_dir_all(payload.join("bin")).unwrap();
+        fs::write(payload.join("bin/olo-screen"), b"bundle").unwrap();
+        fs::write(payload.join("VERSION"), "9-test").unwrap();
+        let place = |before: &mut dyn FnMut() -> Result<(), Held>| -> Result<_, olo_release::NotInstalled<Held>> {
+            before().map_err(olo_release::NotInstalled::Refused)?;
+            let changed = olo_release::place_prefix(&payload, &prefix, &[], None, &mut |_, _| {})?;
+            Ok((changed, "9-test".to_owned()))
+        };
+
+        let reply = install_olo(
+            &prefix,
+            Some(home),
+            None,
+            || Ok(Vec::new()),
+            |before| {
+                fs::create_dir_all(local.join("share/olo")).unwrap();
+                fs::write(local.join("share/olo/version"), "9-test").unwrap();
+                fs::create_dir_all(local.join("bin")).unwrap();
+                for name in olo_screen_runtime::PROGRAMS {
+                    let path = local.join("bin").join(name);
+                    fs::write(&path, "OLO_TEST_SCREEN_CAPS=screens-state\n").unwrap();
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                place(before)
+            },
+        )
+        .unwrap();
+        assert_eq!(reply["desktop_managed"], true);
+        assert!(!prefix.exists(), "a partial bundle would hide the desktop");
+        let again = install_olo(&prefix, Some(home), None, || Ok(Vec::new()), |_| panic!("started another download")).unwrap();
+        assert_eq!(again["desktop_managed"], true);
+
+        // The same host can still accept an explicit separate bundle.
+        install_olo(&prefix, None, None, || Ok(Vec::new()), place).unwrap();
+        assert_eq!(fs::read(prefix.join("bin/olo-screen")).unwrap(), b"bundle");
+        assert_eq!(fs::read_to_string(local.join("bin/olo-screen")).unwrap(), "OLO_TEST_SCREEN_CAPS=screens-state\n");
+    }
+
+    #[test]
     fn screen_install_repairs_a_stale_or_missing_tag_once() {
         use olo_release::{Origin, Release, Source, place_prefix};
         use std::fs;
@@ -5096,11 +5181,11 @@ wait
         let record = share.join("release.json");
         // An interrupted install wrote the new version but left the previous tag.
         fs::write(&record, br#"{"tag":"v2026.12.10"}"#).unwrap();
-        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), put).unwrap();
+        let held = install_olo(&prefix, None, Some(&release), || Ok(vec!["work".into()]), put).unwrap();
         assert_eq!(held["held"], json!(["work"]), "{held}");
         assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
         // Screens that couldn't be checked may run: nothing is put under them.
-        let unchecked = || install_olo(&prefix, Some(&release), || Err("work.json is no screen's record".into()), |_| panic!("installed under screens that were not checked"));
+        let unchecked = || install_olo(&prefix, None, Some(&release), || Err("work.json is no screen's record".into()), |_| panic!("installed under screens that were not checked"));
         assert_eq!(unchecked().unwrap_err(), "Olo was left as it is. The screens that run here could not be checked: work.json is no screen's record");
         assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
         // A session outlasts the version file: with none, the screens are
@@ -5109,7 +5194,7 @@ wait
         let was = fs::read(&version).unwrap();
         fs::remove_file(&version).unwrap();
         assert!(unchecked().is_err());
-        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), |_| panic!("installed under a running screen")).unwrap();
+        let held = install_olo(&prefix, None, Some(&release), || Ok(vec!["work".into()]), |_| panic!("installed under a running screen")).unwrap();
         assert_eq!((&held["held"], &held["installed"]), (&json!(["work"]), &json!(null)), "{held}");
         fs::write(&version, was).unwrap();
         // A screen that starts while Olo is fetched is seen by the second
@@ -5120,6 +5205,7 @@ wait
             looks.set(0);
             install_olo(
                 &prefix,
+                None,
                 Some(&release),
                 || {
                     looks.set(looks.get() + 1);
@@ -5140,6 +5226,7 @@ wait
         looks.set(0);
         let held = install_olo(
             &prefix,
+            None,
             Some(&release),
             || {
                 looks.set(looks.get() + 1);
@@ -5156,11 +5243,11 @@ wait
         fs::write(&version, before).unwrap();
 
         let repair = || {
-            let first = install_olo(&prefix, Some(&release), || Ok(Vec::new()), put).unwrap();
+            let first = install_olo(&prefix, None, Some(&release), || Ok(Vec::new()), put).unwrap();
             assert!(first.get("was").is_none(), "{first}");
             assert_eq!(read_installed_meta(&prefix).0.as_ref(), Some(&release.version));
             assert_eq!(read_installed_tag(&prefix).as_ref(), Some(&release.tag));
-            let again = install_olo(&prefix, Some(&release), || Ok(Vec::new()), |_| panic!("installed twice")).unwrap();
+            let again = install_olo(&prefix, None, Some(&release), || Ok(Vec::new()), |_| panic!("installed twice")).unwrap();
             assert_eq!(again["was"], true);
         };
         repair();

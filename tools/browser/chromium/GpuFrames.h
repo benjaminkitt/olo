@@ -24,5 +24,5 @@ public:
     // belong to that slot. The CEF source belongs to this callback alone.
     virtual const Frame* draw(size_t slot, const CefAcceleratedPaintInfo&, const CefRect& bounds,
         const CefRect& dirty, const CefRect& popup, const unsigned char* popupPixels) = 0;
-    virtual bool read(const CefAcceleratedPaintInfo&, const CefRect& source, unsigned char* dst, int dstWidth) = 0;
+    virtual bool readPopup(const CefAcceleratedPaintInfo&, const CefRect& source, unsigned char* dst, int dstWidth) = 0;
 };

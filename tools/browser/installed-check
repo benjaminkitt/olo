@@ -3,18 +3,28 @@
 
 import argparse
 from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import re
 import runpy
+import signal
 
 HERE = Path(__file__).resolve().parent
 backend = runpy.run_path(HERE / "backend-check")
 desktop = backend["desktop"]
 Family = runpy.run_path(HERE / "fault-check")["Family"]
 
+# A resize can leave the old page visible. Give each scale a different
+# background so the check waits for a new frame from the selected engine.
+BACKGROUNDS = {1: (21, 43, 49), 1.25: (26, 49, 59), 1.5: (22, 59, 66), 1.75: (32, 57, 78), 2: (40, 63, 81)}
 PAGE = """<!doctype html><meta charset=utf-8><title>West ridge</title>
-<style>body { margin: 56px; background: #152b31; color: white; font: 19px sans-serif }</style>
+<style>body { margin: 56px; color: white; font: 19px sans-serif }
+""" + "\n".join(
+    f"@media (resolution: {scale}dppx) {{ body {{ background: rgb{rgb} }} }}"
+    for scale, rgb in BACKGROUNDS.items()
+) + """
+</style>
 <h1>West ridge</h1><p>Press N to turn the page.</p>
 <script>
 let count = 0
@@ -42,15 +52,76 @@ def installed_package(prefix):
     return (store / "Versions" / digest.strip()).resolve(strict=True)
 
 
-def exercise(desk, root, package, pictures, https, gpu, engine):
+def restart_chromium_gpu(desk, root_pid, package, family):
+    helper = (package / "lib/chromium/olo-cef").resolve(strict=True)
+    worker = backend["check_worker"](desk, root_pid, "chromium", package=package)
+
+    def compositor():
+        if family.process.poll() is not None:
+            raise RuntimeError("The private browser exited")
+        matches = []
+        for pid, row in desk.sample(worker)["tree"].items():
+            if pid == worker:
+                continue
+            proc = Path("/proc", str(pid))
+            try:
+                if (proc / "exe").resolve(strict=True) != helper:
+                    continue
+                # Chromium sets the process title, so the role can be
+                # part of argv[0] instead of a separate argument.
+                if re.findall(br"(?:^|[ \x00])--type=([^ \x00]+)", (proc / "cmdline").read_bytes()) == [b"gpu-process"]:
+                    matches.append((pid, row["born"]))
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        if len(matches) == 1:
+            return matches[0]
+
+    # The pidfd belongs to a descendant of the private Browser window.
+    # Check the role and birth time again with the descriptor pinned.
+    original = desktop["until"](compositor, 8)
+    family.record()
+    fd, _ = family.handles[original]
+    if compositor() != original or backend["check_worker"](desk, root_pid, "chromium", package=package) != worker:
+        raise RuntimeError("Chromium changed its GPU helper before the interruption")
+    signal.pidfd_send_signal(fd, signal.SIGKILL)
+    print("Interrupted the installed Chromium GPU process", original[0], flush=True)
+
+    def replaced():
+        new = compositor()
+        if new and new != original:
+            return new
+
+    replacement = desktop["until"](replaced, 20)
+    family.record()
+    if replacement not in family.handles or backend["check_worker"](desk, root_pid, "chromium", package=package) != worker:
+        raise RuntimeError("Chromium did not recover the GPU under the original worker")
+    print("Chromium replaced the GPU process", replacement[0], "under the same worker", flush=True)
+
+
+def exercise(desk, root, package, pictures, https, gpu, engine, restart_gpu=False):
     home = Path(desk.ts["client_env"](desk.name)["HOME"])
     if not home.resolve().is_relative_to(desk.directory.resolve()):
         raise RuntimeError("The check needs a private desktop home")
     page = home / "Ridge notes.html"
     page.write_text(PAGE)
-    options = ["--engine", engine] if engine else []
-    engine = engine or desk.ipc("get_settings")["settings"]["browser"]["engine"]
-    desk.command("run", root / "bin/olo-browser", *options, page)
+    manifest = json.loads((package / "Browser.json").read_bytes())
+    ladybird_only = manifest["format"] == 1
+    if ladybird_only:
+        # Earlier releases have no --engine option. Newer Ladybird-only
+        # builds use the same format and read the desktop preference.
+        if engine == "chromium":
+            raise RuntimeError("This package only includes Ladybird")
+        settings = desk.ipc("get_settings")["settings"]
+        if settings["browser"].get("engine") == "chromium":
+            settings["browser"]["engine"] = "ladybird"
+            if desk.ipc("set_settings", settings=settings)["type"] != "ok":
+                raise RuntimeError("Could not select Ladybird on the test desktop")
+        engine = "ladybird"
+        options = []
+    else:
+        options = ["--engine", engine] if engine else []
+        engine = engine or desk.ipc("get_settings")["settings"]["browser"].get("engine", "ladybird")
+    process = desk.spawn_browser(*options, page, binary=root / "bin/olo-browser")
     window = desktop["until"](lambda: desk.mapped(desk.window()), 45)
     desk.wait_title("West ridge", 45)
     pid = window["pid"]
@@ -60,12 +131,16 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
     backend["check_worker"](desk, pid, engine, package=package)
     print("Browser loaded", package / backend["ENGINES"][engine][1], flush=True)
     with ExitStack() as stack:
-        family = Family(desk, pid, stack, engine=engine)
-        for scale in (1, 1.25, 1.5, 1.75, 2, 1):
-            desk.command("scale", scale)
+        family = Family(desk, pid, stack, process, engine=engine)
+        # Check the first page before a resize can wake a stalled renderer.
+        for step, scale in enumerate((1, 1.25, 1.5, 1.75, 2, 1)):
+            if step:
+                desk.command("scale", scale)
             desk.wait_appearance("light", scale)
-            desk.wait_page_colour((21, 43, 49), gpu=gpu)
+            desk.wait_page_colour(BACKGROUNDS[scale], gpu=gpu)
             print("West ridge visible at", scale, flush=True)
+        if restart_gpu:
+            restart_chromium_gpu(desk, pid, package, family)
         desk.key(49)
         desk.wait_title("North ridge")
         desk.wait_page_colour((37, 71, 96), gpu=gpu)
@@ -81,16 +156,29 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
         assert desk.ask(invoke="about-app")["ok"]
         desktop["until"](lambda: desk.control("Check Again") and any(
             n.get("name") == "The installed engine matches this Browser build." for n in desk.nodes()), 30)
-        if not any(n.get("name") == "Browser engine" and n.get("value") == engine for n in desk.nodes()):
-            raise RuntimeError(f"About did not identify {engine}")
-        rendering = "Compositor GPU" if gpu else "Software rendering"
-        if not any(n.get("name") == "Hardware acceleration" and n.get("value") == rendering for n in desk.nodes()):
-            raise RuntimeError(f"About did not identify the last page's rendering path as {rendering}")
+        nodes = desk.nodes()
+        # Older About panels identify Ladybird by its signed version.
+        # If either newer field appears, require both to match this run.
+        details = any(n.get("name") in ("Browser engine", "Hardware acceleration") for n in nodes)
+        if ladybird_only and not details:
+            if not any((n.get("name") or "").endswith("Ladybird " + manifest["engine"]) for n in nodes):
+                raise RuntimeError("About did not identify the installed Ladybird version")
+        else:
+            if not any(n.get("name") == "Browser engine" and n.get("value") == engine for n in nodes):
+                raise RuntimeError(f"About did not identify {engine}")
+            rendering = "Compositor GPU" if gpu else "Software rendering"
+            if not any(n.get("name") == "Hardware acceleration" and n.get("value") == rendering for n in nodes):
+                raise RuntimeError(f"About did not identify the last page's rendering path as {rendering}")
         desk.command("review")
         if pictures:
             desk.shot(pictures / "about.png")
         print("About verified the installed engine.")
         desk.button("Close")
+        # Dismissing About restores a hidden page. Check the first visible
+        # frame before closing the window can discard it.
+        if not https:
+            desk.wait_page_colour((37, 71, 96), gpu=gpu)
+            print("Browser restored the article after closing About.")
         family.close()
 
 
@@ -102,7 +190,11 @@ def main():
     parser.add_argument("--engine", choices=backend["ENGINES"], help="Select and verify the Browser engine")
     parser.add_argument("--https", action="store_true", help="Also open https://example.com/")
     parser.add_argument("--gpu", action="store_true", help="Use a real render node and require a visible DMA-BUF page")
+    parser.add_argument("--restart-chromium-gpu", action="store_true",
+                        help="Interrupt Chromium's GPU process before typing and require a new hardware frame")
     args = parser.parse_args()
+    if args.restart_chromium_gpu and (args.engine != "chromium" or not (args.gpu or os.environ.get("TSESSION_GPU") == "1")):
+        parser.error("--restart-chromium-gpu needs --engine chromium and a hardware desktop (--gpu)")
     if bool(args.current) == bool(args.prefix):
         parser.error("Give the Current link or --prefix")
     root = (args.current or args.prefix).resolve(strict=True)
@@ -118,7 +210,7 @@ def main():
         os.environ.pop("OLO_BROWSER_ENGINE_DEV_KEY", None)
     with desktop["private"]("2560x1600") as desk:
         try:
-            exercise(desk, root, package, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1", args.engine)
+            exercise(desk, root, package, args.pictures, args.https, os.environ.get("TSESSION_GPU") == "1", args.engine, args.restart_chromium_gpu)
         finally:
             log = desk.directory / "olo-browser.log"
             if log.is_file():

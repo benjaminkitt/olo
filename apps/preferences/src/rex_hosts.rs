@@ -141,7 +141,11 @@ pub(super) fn lit(light: olo_rex_manage::Light) -> olo_kit::widgets::Light {
 
 /// A page with no Olo Rex Client to say it: so, and the way to one.
 fn away(ui: &mut Ui, of: &'static str) {
-    let state = EmptyState::new("Olo Rex Client isn’t running").icon("rex").detail(of).action("Open Olo Rex Client", |_, _| rex_live::open_the_app());
+    let state = if rex_live::otalk() {
+        EmptyState::new("Olo Rex Client (otalk)").icon("rex").detail(rex_live::REOPEN)
+    } else {
+        EmptyState::new("Olo Rex Client isn’t running").icon("rex").detail(of).action("Open Olo Rex Client", |_, _| rex_live::open_the_app())
+    };
     // (From one place on every page, whatever the length of what it says:
     // its middle about a third of the way down the page. Centred in the
     // page, a detail of one line stood half a line under one of two, and
@@ -205,6 +209,7 @@ pub fn connection(ui: &mut Ui, st: &State) {
         // (A host just added, with no address yet: the app has nothing
         // to say of it.)
         (None, true) => (olo_kit::widgets::Light::Off, words::of_text("Not connected"), words::of_text("Olo Rex Client connects to a host once it has an address.")),
+        (None, false) if rex_live::otalk() => (olo_kit::widgets::Light::Off, words::of_text("Not connected"), words::of_text(rex_live::REOPEN)),
         (None, false) => (olo_kit::widgets::Light::Off, words::of_text("Olo Rex Client isn’t running"), words::of_text("It holds the connections to your hosts. Open it to connect to them.")),
     };
     let disconnects = row.as_ref().is_some_and(|h| h.disconnects);
@@ -213,7 +218,7 @@ pub fn connection(ui: &mut Ui, st: &State) {
     // is: one thing to do, named one way on the page.)
     let failed = row.as_ref().is_some_and(|h| !h.disconnects && h.trouble.is_some());
     let wide = ["Connect", "Disconnect", "Try Again"].iter().map(|label| olo_kit::widgets::button_width(label, false)).fold(0.0_f32, f32::max);
-    let button = if there {
+    let button = if there || rex_live::otalk() {
         let host = key.clone();
         let label = if disconnects {
             "Disconnect"
@@ -258,9 +263,15 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         rex_live::show_host(None, None);
     }
     let own = div().w_full().flex().flex_col().gap(px(m::STACK)).children(settings).into_any_element();
-    let lead = Lead { page: own, section: st.detail.unwrap_or_default(), width: ui.width() - 2. * m::WINDOW_INSET };
-    let said = if far { rex_live::host(&key) } else { Of::Nothing };
-    let Of::Said(page) = said else {
+    let (epoch, said, feedback) = if far { rex_live::displayed_host(&key) } else { (0, Of::Nothing, None) };
+    let problem = match feedback {
+        Some(Said::Problem(title, _)) if title == "not understood" => Some(words::tr("Olo Rex Client and Preferences are of different releases. Quit both and open them again.").to_owned()),
+        Some(Said::Problem(title, Some(why))) => Some(format!("{} {why}", sentence(&title))),
+        Some(Said::Problem(title, None)) => Some(title),
+        _ => None,
+    };
+    let mut lead = Lead { page: own, section: st.detail.unwrap_or_default(), width: ui.width() - 2. * m::WINDOW_INSET, problem };
+    let Of::Said(mut page) = said else {
         st.live.rest(ui.cx);
         // The head from what the pane itself knows of the host: its name
         // and address as they are set, and how its connection stands as
@@ -277,6 +288,7 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
             (_, true, true) => (olo_kit::widgets::Light::Down, words::tr("Olo Rex Client and Preferences are of different releases: open both again").into()),
             (Some(h), ..) => (lit(h.light), h.state.clone()),
             (None, true, _) => (olo_kit::widgets::Light::Off, words::tr("Not connected").into()),
+            (None, false, _) if rex_live::otalk() => (olo_kit::widgets::Light::Off, words::tr("Not connected").into()),
             (None, false, _) => (olo_kit::widgets::Light::Off, words::tr("Olo Rex Client isn’t running").into()),
         };
         // Under the head, why there is no more to the page than its
@@ -290,6 +302,11 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         };
         return host_panel::render_plain_host(name, lamp, state, &address, why, lead);
     };
+
+    if lead.section == 5 {
+        let failure = rex_live::separate_screen_failure(page.bound_controls, &mut page.shown);
+        lead.problem = lead.problem.or(failure);
+    }
 
     // The host's screens for the Screens tab's list to draw from; the one
     // chosen kept by its name.
@@ -317,7 +334,27 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         (false, Some(_)) => st.live.rest(ui.cx),
         _ => {}
     }
-    let asked: Rc<dyn Fn(&HostDo, &mut olo_kit::WindowCx)> = Rc::new(ui.on_view(|v: &mut PanelView, what: &HostDo, cx| host_do(v, what, cx)));
+    let (shown, instance, operation) = (page.shown.key.clone(), page.shown.host_instance_id, page.shown.screen_operation);
+    let passwords = page.visible_tweaks().and_then(|record| record.passwords_target()).cloned();
+    let asked: Rc<dyn Fn(&HostDo, &mut olo_kit::WindowCx)> = Rc::new(ui.on_view(move |v: &mut PanelView, what: &HostDo, cx| {
+        if matches!(what, HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::OpenPasswords)) {
+            let Some(target) = &passwords else { return };
+            if !matches!(&v.state, panel::State::Rex(st) if key_of(&st.selected) == shown && st.detail == Some(olo_rex_panels::records::TWEAKS + 2)) {
+                return;
+            }
+            let (now, current, _) = rex_live::displayed_host(&shown);
+            if now == epoch && matches!(current, Of::Said(page) if page.shown.host_instance_id == instance && page.visible_tweaks().and_then(|record| record.passwords_target()) == Some(target)) {
+                let _ = olo_xdg::spawn_detached("olo-passwords");
+            }
+        } else if what.needs_target() {
+            if matches!(&v.state, panel::State::Rex(st) if key_of(&st.selected) == shown) {
+                rex_live::host_control(&shown, instance, epoch, operation, what);
+                cx.notify();
+            }
+        } else {
+            host_do(v, what, cx);
+        }
+    }));
     let chose = ui.on_view(|v: &mut PanelView, _: &(), cx| {
         if let panel::State::Rex(st) = &mut v.state {
             let row = st.live.host_screens.state().single();
@@ -430,17 +467,12 @@ fn host_do(v: &mut PanelView, what: &HostDo, cx: &mut olo_kit::Cx<PanelView>) {
         HostDo::Tab(i) => st.open(*i + 2),
         HostDo::Permissions => st.open(1),
         HostDo::Copy(text) => olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(text.clone())),
-        HostDo::Server => crate::rex_server::open(&key, false),
-        HostDo::UpdateServer => crate::rex_server::open(&key, true),
+        HostDo::Server => crate::rex_server::open(Some(cx.window_id()), &key, false),
+        HostDo::UpdateServer => crate::rex_server::open(Some(cx.window_id()), &key, true),
         // (Its account and its move to another host: windows of this
         // pane's own.)
-        HostDo::Account => crate::rex_windows::open_account(&key),
-        HostDo::Move => crate::rex_windows::open_move(Some(&key)),
-        // (Olo Passwords has the keys: opened from here, where the
-        // person is.)
-        HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::OpenPasswords) => {
-            let _ = olo_xdg::spawn_detached("olo-passwords");
-        }
+        HostDo::Account => crate::rex_windows::open_account(Some(cx.window_id()), &key),
+        HostDo::Move => crate::rex_windows::open_move(Some(cx.window_id()), Some(&key)),
         HostDo::StopKept(there, true) => {
             let name = match rex_live::host(&key) {
                 Of::Said(page) => page.shown.name.clone(),
@@ -461,7 +493,7 @@ fn host_do(v: &mut PanelView, what: &HostDo, cx: &mut olo_kit::Cx<PanelView>) {
                 BackupAct::OpenIntegrations => {
                     crate::prefs().handle_args(&["integrations".to_owned()]);
                 }
-                BackupAct::OpenRestore => crate::rex_windows::open_backup_restore(&key),
+                BackupAct::OpenRestore => crate::rex_windows::open_backup_restore(Some(cx.window_id()), &key),
                 BackupAct::ShowTarget => {
                     if let Of::Said(page) = rex_live::host(&key)
                         && let Some(olo_protocol::diskbackup::Target::GoogleDrive { folder, .. }) = page.backup_page.as_ref().and_then(|bp| bp.view.as_ref()).map(|v| &v.settings.target)

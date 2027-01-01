@@ -1,0 +1,8 @@
+{
+  "display.name": "표시",
+  "display.options.0": "값",
+  "display.options.1": "수식",
+  "hint.content.case.0": "셀을 선택하면 아래에 결과가 표시됩니다.",
+  "hint.content.case.1": "수식은 =SUM(A1:A4)처럼 = 기호로 시작하세요.",
+  "sheet.name": "스프레드시트"
+}

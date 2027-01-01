@@ -57,6 +57,56 @@ suite_failed "expected failure" "test output"
             self.assertEqual(result.stdout.splitlines(), [*map(str, folders), "built"])
             self.assertEqual((folders[0] / "suite" / log.name).read_text(), log.read_text())
 
+    def test_workspace_starts_empty_and_packages_the_elevation_files_it_used(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        build = script[script.index("release_rc=0"):script.index("    memory_stop", script.index("release_rc=0"))]
+        harness = r"""
+set -euo pipefail
+MACHINE=guest LOG=build.log OLO_RELEASE_REPO=local/olo PUBLISH_REPO=local/olo
+TAG=v2027.01.01 VERSION=2027.01.01-test
+browser_args=()
+in_image() { sh -c "$IN"; }
+""" + build + """
+    exit "$release_rc"
+fi
+"""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            work = Path(tmp)
+            env = private_env(work, "bash", "sh", "dirname", "mkdir", "cp", "mktemp", "realpath",
+                              "mv", "rm", "ls", "cat", "true", OLO_RELEASE_VERSION="test",
+                              OLO_BROWSER_CHROMIUM=work, OLO_BROWSER_CODECS=work, OLO_LADYBIRD_SRC=work,
+                              OLO_BROWSER_SIGNING_PUBLIC="0" * 64, OLO_BROWSER_SIGNATURE=work / "signature")
+            for name in ("signature", "Chromium.json", "Codecs.json"):
+                (work / name).touch()
+            (work / "target").mkdir()
+            tools = work / "tools/browser"
+            tools.mkdir(parents=True)
+            (tools / "release-engine").symlink_to(TOOLS / "browser/release-engine")
+            stage = tools / "stage-engine"
+            stage.write_text('#!/bin/bash\nmkdir "${!#}"\n')
+            stage.chmod(0o700)
+            jato = work / "jato"
+            jato.write_text("""#!/bin/bash
+set -eu
+if [ "$3" = --manifest-path ]; then
+    dest=${!#}/release
+    mkdir -p "$dest"
+    echo helper > "$dest/olo-armada-elevation"
+    echo plugin > "$dest/libolo_elevation_group.so"
+else
+    test -z "$(ls -A target)"
+    mkdir -p target/release
+    cat "$OLO_ARMADA_ELEVATION_PAYLOADS/"* > embedded
+    cp true target/release/olo-browser-package
+fi
+""")
+            jato.chmod(0o700)
+            run = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + (work / "build.log").read_text())
+            packaged = work / "target/elevation/release"
+            self.assertEqual((work / "embedded").read_bytes(),
+                             (packaged / "libolo_elevation_group.so").read_bytes() + (packaged / "olo-armada-elevation").read_bytes())
+
     def test_publication_uses_the_files_checked_in_this_run(self):
         script = (TOOLS / "publish-release.sh").read_text()
         pack = script[script.index('step "3.'):script.index('step "3b.')]
@@ -90,17 +140,36 @@ PUBLISH_REPO=local/olo
 TAG=v2026.12.16
 TITLE=Olo
 MACHINE=guest
-if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$WORK/target"; fi
+if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$IMAGE_DIR/target"; mkdir "$TARGET_AT"; fi
+case "$CASE" in
+    approved|rejected|stale|notes|local)
+        REVIEW=1
+        mkdir "$TARGET_AT/release"
+        echo verifier > "$TARGET_AT/release/olo-browser-package"
+        ;;
+esac
+# Act as the reviewer as soon as the publisher pauses.
+sleep() {
+    [ -x "$review/olo-browser-package" ] && [ "$(cat "$review/olo-browser-package")" = verifier ] || exit 4
+    [ -f "$review/ready" ] || exit 4
+    case "$CASE" in
+        rejected) touch "$review/failed" ;;
+        stale) sed '1s/^review\.[^ ]*/review.previous/' "$review/ready" > "$review/passed" ;;
+        *) mv "$review/ready" "$review/passed" ;;
+    esac
+}
 DRY=1
 OLO_NO_README_UPDATE=1
 """ + pack + r"""
 if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
+if [ "$CASE" = notes ]; then echo changed > "$NOTES"; fi
 """ + finish
-        for case in ("ok", "local", "version", "copy", "replaced", "checksum"):
+        for case in ("ok", "local", "version", "copy", "replaced", "checksum", "approved", "rejected", "stale", "notes"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
                 work = Path(tmp)
-                for folder in ("target", "guest", "image", "ready"):
+                for folder in ("target", "guest", "image", "ready", "tools"):
                     (work / folder).mkdir(parents=True)
+                (work / "tools/release-notes-check").symlink_to(TOOLS / "release-notes-check")
                 (work / "image/release-artifacts").symlink_to(TOOLS / "dev/release-artifacts")
                 (work / "notes").write_text("Olo VERSION.")
                 version = "other" if case == "version" else "2026.12.16-12345678"
@@ -116,10 +185,12 @@ if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
                         (dist / f"{name}.{algorithm}").write_text("".join(f"{digest}  {f}\n" for f in names))
                 if case == "checksum":
                     (dist / f"{archive}.sha512").write_text("invalid\n")
-                env = private_env(work, "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut", "sed", "cat", CASE=case)
+                env = private_env(work, "mkdir", "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut",
+                                  "sed", "cat", "mktemp", "chmod", "mv", "touch", "cmp", CASE=case)
                 result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10,
                                         capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0 if case in ("ok", "local") else 7, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0 if case in ("ok", "local", "approved") else 7,
+                                 result.stdout + result.stderr)
 
     def test_only_a_verified_release_can_prune_its_predecessors(self):
         script = (TOOLS / "publish-release.sh").read_text()
@@ -212,6 +283,51 @@ if [ "$2" = list ]; then printf '%s\\n' newest second third old; fi
                     if "--dry-run" in args:
                         self.assertIn(b"would delete 2, keep 2", result.stdout)
                     self.assertEqual(calls.read_text().splitlines()[1:], deleted)
+
+    def test_release_swap_stays_on_the_disposable_boot_disk(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        start = script.index('    lap "limits"')
+        setup = script[start:script.index('    # (The kept disk:', start)]
+        harness = """set -eu
+lap() { :; }
+say() { echo "$1"; }
+fail() { echo "$1" >&2; exit 1; }
+"""
+        # The guest only has the commands in the private test directory.
+        vm = r"""#!/bin/bash
+set -eu
+[[ "$1 $2" == "ssh release-test" ]] || exit 2
+findmnt() { echo "$VOLUME"; }
+mktemp() { command mktemp -d "$TMPDIR/boot.XXXXXXXX"; }
+btrfs() {
+    [[ "${!#}" == "$TMPDIR"/boot.*/swap && ! -e "${!#}" ]] || exit 3
+    echo reserved > "${!#}"
+}
+swapon() {
+    case "$1" in
+        --show*) echo "$ACTIVE" ;;
+        *) test -f "$1"; if [ "$ACTIVE" = yes ]; then ACTIVE=$1; fi ;;
+    esac
+}
+source /dev/stdin
+"""
+        boot = "/dev/vda3[/var] btrfs"
+        for memory, volume, active, success, files in (
+            (16384, boot, "yes", True, 1),
+            (32768, boot, "yes", True, 0),
+            (16384, "/dev/vdc btrfs", "yes", False, 0),
+            (16384, "s0 9p", "yes", False, 0),
+            (16384, boot, "/dev/zram0", False, 1),
+        ):
+            with self.subTest(memory=memory, volume=volume, active=active), tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+                work = Path(tmp)
+                env = private_env(work, "timeout", "mktemp", "grep", VM=work / "vm", LOG=work / "log",
+                                  MACHINE="release-test", memory=str(memory), VOLUME=volume, ACTIVE=active)
+                (work / "vm").write_text(vm)
+                (work / "vm").chmod(0o700)
+                result = subprocess.run(["/bin/bash", "-c", harness + setup], env=env, cwd=work, timeout=5, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assertEqual(len(list(work.glob("boot.*/swap"))), files)
 
     def test_release_guests_check_zstd_after_installing_their_dependencies(self):
         script = (TOOLS / "publish-release.sh").read_text()

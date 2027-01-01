@@ -45,11 +45,19 @@ enum Request {
     Shape { interface: String, shaping: Shaping },
     Profile { profile: String, ipv4: Addressing, device: Option<String> },
     CheckedProfile { profile: String, ipv4: Addressing, device: String, identity: network::observed::WiredProfile },
+    EditedProfile(network::observed::WiredEdit),
 }
 
 fn conf(c: &NetConf) -> Result<(), String> {
     c.check()?;
     let was = NetConf::read();
+    let alone = |c: &NetConf| if c.searches_alone() { c.dns.searches.clone() } else { Vec::new() };
+    let (old, new) = (alone(&was), alone(c));
+    let detail = |e| match e {
+        olo_system::Error::Failure(reason) if reason == network::ADDRESS_LABEL => reason,
+        _ => format!("the connections' search domains: {e}"),
+    };
+    let searches = (old != new).then(|| network::prepare_profile_searches(&old, &new)).transpose().map_err(detail)?;
     let path = netconf::path();
     match c.render() {
         Some(text) => {
@@ -63,10 +71,8 @@ fn conf(c: &NetConf) -> Result<(), String> {
             _ => {}
         },
     }
-    let alone = |c: &NetConf| if c.searches_alone() { c.dns.searches.clone() } else { Vec::new() };
-    let (old, new) = (alone(&was), alone(c));
-    if old != new {
-        network::set_profile_searches(&old, &new).map_err(|e| format!("the connections' search domains: {e}"))?;
+    if let Some(apply) = searches {
+        apply().map_err(detail)?;
     }
     network::reload().map_err(|e| format!("NetworkManager didn't read it again: {e}"))?;
     network::reapply_all().map_err(|e| format!("the links didn't take it: {e}"))
@@ -110,6 +116,10 @@ fn serve() -> i32 {
             Ok(Request::Conf(c)) => conf(&c),
             Ok(Request::Hosts { text, was }) => hosts(&text, &was),
             Ok(Request::Shape { interface, shaping }) => shape(&interface, &shaping),
+            Ok(Request::EditedProfile(edit)) => edit.apply().map_err(|e| match e {
+                olo_system::Error::Failure(reason) => reason,
+                _ => e.to_string(),
+            }),
             Ok(Request::CheckedProfile { profile, ipv4, device, identity }) => identity.apply(&device, &profile, &ipv4).map_err(|e| e.to_string()),
             Ok(Request::Profile { profile: p, ipv4, device }) => profile(&p, &ipv4, device.as_deref()),
         };

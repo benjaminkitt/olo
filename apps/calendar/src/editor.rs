@@ -202,8 +202,7 @@ pub struct Editor {
     clock: Option<String>,
     /// The start as last read, to move the end with it.
     start: DateTime,
-    /// The draft it was opened with: what isn't a field of the window
-    /// stays as it was.
+    /// A failed Save reports the first problem until the fields are valid.
     wrong: Option<String>,
     guests: Vec<Guest>,
     going: Option<Answer>,
@@ -241,11 +240,11 @@ impl Editor {
             let field = |cx: &mut Cx<Editor>, name: &'static str, text: String, hint: &'static str| text_field(cx, |f| f.name(name).hint(hint).with_text(text));
             let title = text_field(cx, |f| f.name("Title").with_text(d.title.clone()).may_shorten());
             let location = text_field(cx, |f| f.name("Where").with_text(d.location.clone()).may_shorten());
-            let start_day = field(cx, "Start Day", edit::date_text(d.start.date()), "");
-            let start_time = field(cx, "Start Time", words::time(d.start.time(), o.h24), "");
-            let end_day = field(cx, "End Day", edit::date_text(d.end.date()), "");
-            let end_time = field(cx, "End Time", words::time(d.end.time(), o.h24), "");
-            let until = field(cx, "Repeats Until", d.until.map(edit::date_text).unwrap_or_default(), "for good");
+            let start_day = field(cx, olo_kit::en!("Start Day"), edit::date_text(d.start.date()), "");
+            let start_time = field(cx, olo_kit::en!("Start Time"), words::time(d.start.time(), o.h24), "");
+            let end_day = field(cx, olo_kit::en!("End Day"), edit::date_text(d.end.date()), "");
+            let end_time = field(cx, olo_kit::en!("End Time"), words::time(d.end.time(), o.h24), "");
+            let until = field(cx, olo_kit::en!("Repeats Until"), d.until.map(edit::date_text).unwrap_or_default(), olo_kit::en!("Forever"));
             // (In a scroll view, as tall as their lines: scrolled by the
             // wheel and the bar, the caret kept in sight as it's typed.)
             let notes_scroll = ScrollHandle::new();
@@ -259,6 +258,13 @@ impl Editor {
                 });
             }
             if o.editable {
+                for field in [&end_day, &end_time, &until].into_iter().chain(invite.iter()) {
+                    cx.subscribe(field, |editor: &mut Editor, e: &TextFieldEvent, cx| {
+                        if matches!(e, TextFieldEvent::Changed) {
+                            editor.recheck(cx);
+                        }
+                    });
+                }
                 title.focus(cx);
             } else {
                 for field in [&title, &location, &start_day, &start_time, &end_day, &end_time, &until, &notes] {
@@ -367,8 +373,20 @@ impl Editor {
             },
         };
         match draft.wrong() {
-            Some(wrong) => Err(wrong.to_owned()),
+            Some(wrong) => Err(olo_kit::words::tr(wrong).to_owned()),
             None => Ok(draft),
+        }
+    }
+
+    // Keep a new draft quiet until Save. An existing warning has to
+    // follow corrections, including fields hidden by All day or Never.
+    fn recheck(&mut self, cx: &mut Cx<Self>) {
+        if self.wrong.is_some() {
+            let wrong = self.draft(cx).err();
+            if self.wrong != wrong {
+                self.wrong = wrong;
+                cx.invalidate();
+            }
         }
     }
 
@@ -417,24 +435,32 @@ impl View for Editor {
 
     fn message(&mut self, message: Edit, cx: &mut Cx<Self>) {
         match message {
-            Edit::AllDay(on) => self.all_day = on,
+            Edit::AllDay(on) => {
+                self.all_day = on;
+                self.recheck(cx);
+            }
             Edit::Calendar(i) => self.calendar = i,
-            Edit::Repeat(i) => self.repeat = i,
+            Edit::Repeat(i) => {
+                self.repeat = i;
+                self.recheck(cx);
+            }
             Edit::Reminder(i) => self.reminder = REMINDERS.get(i).and_then(|r| r.0),
             Edit::StartTyped => {
                 // The end keeps its distance from the start (once what's
                 // typed reads as a day and a time).
-                let (Ok(start), Ok(end)) = (self.read(&self.start_day, &self.start_time, false, cx), self.read(&self.end_day, &self.end_time, true, cx)) else { return };
-                if start == self.start {
-                    return;
+                if let (Ok(start), Ok(end)) = (self.read(&self.start_day, &self.start_time, false, cx), self.read(&self.end_day, &self.end_time, true, cx))
+                    && start != self.start
+                {
+                    let moved = start.since(self.start).unwrap_or_default();
+                    self.start = start;
+                    if let Ok(end) = end.checked_add(moved) {
+                        self.set(&self.end_day, edit::date_text(end.date()), cx);
+                        if !self.all_day {
+                            self.set(&self.end_time, words::time(end.time(), self.h24), cx);
+                        }
+                    }
                 }
-                let moved = start.since(self.start).unwrap_or_default();
-                self.start = start;
-                let Ok(end) = end.checked_add(moved) else { return };
-                self.set(&self.end_day, edit::date_text(end.date()), cx);
-                if !self.all_day {
-                    self.set(&self.end_time, words::time(end.time(), self.h24), cx);
-                }
+                self.recheck(cx);
                 return;
             }
             Edit::Going(answer) if self.invitation.is_some() => {
@@ -584,6 +610,102 @@ impl View for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correcting_an_overnight_event_updates_the_warning_before_save() {
+        use olo_kit::{app_kit::Looper, lint};
+
+        if !crate::tests::own_home() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let day = jiff::civil::date(2026, 12, 31);
+        let start = day.at(23, 30, 0, 0);
+        let opening = Opening {
+            target: Target::New,
+            draft: Draft { title: "Night shift".into(), ..Draft::new(start, false) },
+            calendars: vec![(Default::default(), "Family".into())],
+            calendar: 0,
+            today: day,
+            h24: true,
+            month_first: true,
+            clock: None,
+            guests: Vec::new(),
+            invitation: None,
+            editable: true,
+            deletion: None,
+            invite: Some(Vec::new()),
+        };
+        // The editor hands the draft to this receiver. No account is involved.
+        let app = Looper::spawn("saved draft", |_| {});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let window = Editor::open(
+            opening,
+            Messenger::new(app.clone(), move |_, message| {
+                if let Msg::Save(saving) = message {
+                    let _ = tx.send(saving.draft);
+                }
+            }),
+        );
+        let replace = |field: fn(&Editor) -> &Child<TextField>, text: &'static str| {
+            window.update(move |v, cx| field(v).update(cx, |f, cx| f.replace_all(text, cx)));
+        };
+        let has = |word: &str| {
+            lint::settle(&window);
+            lint::nodes(&window).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains(word)))
+        };
+        let save = || {
+            lint::settle(&window);
+            let button = lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Save"))).unwrap();
+            let at = point(px(button.x + button.width / 2.), px(button.y + button.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        };
+
+        let order = "It ends before it starts.";
+        replace(|v| &v.end_day, "2026-12-30");
+        assert!(!has(order));
+        save();
+        assert!(has(order));
+        replace(|v| &v.end_day, "2026-12-29");
+        assert!(has(order));
+        replace(|v| &v.end_day, "2027-01-01");
+        assert!(!has(order));
+        replace(|v| &v.end_time, "01:15");
+
+        replace(|v| &v.start_time, "invalid");
+        save();
+        assert!(has("isn’t a time I can read"));
+        replace(|v| &v.start_time, "23:30");
+        assert!(!has("isn’t a time I can read"));
+        let start_day = edit::date_text(day);
+        window.with(|cx| {
+            olo_kit::words::set("de");
+            cx.refresh();
+        });
+        replace(|v| &v.end_day, "2026-12-30");
+        save();
+        assert!(has("Der Termin endet, bevor er beginnt."));
+        replace(|v| &v.end_day, "2027-01-01");
+        assert!(!has("Der Termin endet, bevor er beginnt."));
+        window.messenger().send(Edit::Repeat(1));
+        lint::settle(&window);
+        let fields = lint::nodes(&window);
+        for (name, value) in [("Startdatum", start_day.as_str()), ("Startzeit", "23:30"), ("Enddatum", "2027-01-01"), ("Endzeit", "01:15"), ("Wiederholen bis", "")] {
+            assert!(fields.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)), "missing {name} with {value}");
+        }
+        let ink = lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(ink.iter().any(|(text, ..)| text == "Für immer"));
+        replace(|v| &v.until, "2026-12-30");
+        save();
+        assert!(has("Die Wiederholung endet vor Beginn des Termins."));
+        window.messenger().send(Edit::Repeat(0));
+        assert!(!has("Die Wiederholung endet vor Beginn des Termins."));
+        save();
+        let event = rx.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        app.quit();
+        assert_eq!(event.title, "Night shift");
+        assert_eq!((event.start, event.end), (start, day.tomorrow().unwrap().at(1, 15, 0, 0)));
+    }
 
     /// What's said beside a guest's name, and their answer in a word;
     /// the list shows up to five before it scrolls.

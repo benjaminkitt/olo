@@ -9,7 +9,7 @@
 //! here is which host the window is of, what is being done to it, and
 //! what the host said of the last thing that couldn't be done. Each
 //! thing is put there or taken off over SSH, off the connection's own
-//! path (`RexHub::change_host`), and the window shows what the host
+//! path (`RexHub::change_host_command`), and the window shows what the host
 //! says once it has. One host at a time (there is one Host window).
 
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 use olo_sync::Mutex;
 
 use crate::hub::{HostOp, HostThing, RexHub};
+use olo_rex_panels::host_panel::{HostDo, HostRequest};
 
 // (What the page is of and at: the record the page is drawn from, which
 // Preferences draws too.)
@@ -85,23 +86,65 @@ pub fn close() {
     *live() = None;
 }
 
-/// Installs, updates, or removes `thing` on the window's host: begun
-/// now, and the window told when the host has answered.
+/// A queued click must not follow a page switch or a replacement of
+/// the same saved host. The hub checks the same identity at dispatch.
+pub fn host_request(hub: &Arc<RexHub>, request: HostRequest) -> Result<(), String> {
+    host_request_if_current(hub, request).unwrap_or_else(|| Err(crate::asks::account_changed().0))
+}
+
+/// None means the target has gone. An older panel cannot safely retry
+/// that click. A refusal on the same target keeps the page available.
+pub(super) fn host_request_if_current(hub: &Arc<RexHub>, request: HostRequest) -> Option<Result<(), String>> {
+    let HostRequest { host_key, host_instance_id: instance, screen_operation, action } = request;
+    if instance == 0 || !live().as_ref().is_some_and(|s| s.key == host_key && s.host_instance_id == instance) {
+        return None;
+    }
+    {
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        let host = state.hosts.get(&host_key).filter(|h| !h.is_local && h.host_instance_id == instance)?;
+        if matches!(action, HostDo::Change(HostThing::Screens, _)) && state.desktop_manages_screens(host) {
+            return Some(Err(olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.").into()));
+        }
+    }
+    let taken = match action {
+        HostDo::Change(thing, op) => change_on(hub, &host_key, instance, thing, op),
+        HostDo::UpdateAll(things) => change_all(hub, &host_key, instance, &things, HostOp::Update),
+        HostDo::RemoveAll(things) => change_all(hub, &host_key, instance, &things, HostOp::Remove),
+        HostDo::ScreensDefault(on_host) => screens_default(hub, &host_key, instance, on_host),
+        HostDo::ScreensCancel => return (screen_operation != 0 && cancel_screens(hub, &host_key, instance, screen_operation)).then_some(Ok(())),
+        _ => false,
+    };
+    Some(taken.then_some(()).ok_or_else(|| crate::asks::account_changed().0))
+}
+
+/// Installs, updates, or removes `thing` on the window's host.
 pub fn change(hub: &Arc<RexHub>, thing: HostThing, op: HostOp) {
-    let key = {
+    if let Some(shown) = current() {
+        change_on(hub, &shown.key, shown.host_instance_id, thing, op);
+    }
+}
+
+fn change_on(hub: &Arc<RexHub>, key: &str, instance: u64, thing: HostThing, op: HostOp) -> bool {
+    let request = if thing == HostThing::Screens { crate::hub::next_screen_operation() } else { 0 };
+    {
         let mut live = live();
-        let Some(shown) = live.as_mut() else { return };
-        if shown.doing(thing).is_some() {
-            return;
+        let Some(shown) = live.as_mut().filter(|s| s.key == key && s.host_instance_id == instance && s.doing(thing).is_none()) else { return false };
+        if thing == HostThing::Screens {
+            shown.screen_operation = request;
         }
         shown.doing.push((thing, op));
         shown.failed.retain(|(t, ..)| *t != thing);
-        shown.key.clone()
-    };
+    }
     crate::ui::host_changed();
-    let of = key.clone();
-    hub.change_host(&key, thing, op, move |result| {
-        if let Some(shown) = live().as_mut().filter(|shown| shown.key == of) {
+    let of = key.to_owned();
+    let _ = hub.change_host_command(key, Some(instance), thing, op, request, move |result| {
+        if let Some(shown) = live().as_mut().filter(|s| s.key == of && s.host_instance_id == instance && s.doing(thing) == Some(op)) {
+            if thing == HostThing::Screens {
+                if shown.screen_operation != request {
+                    return;
+                }
+                shown.screen_operation = 0;
+            }
             shown.doing.retain(|(t, _)| *t != thing);
             if let Err(said) = result {
                 shown.failed.push((thing, op, said));
@@ -109,20 +152,21 @@ pub fn change(hub: &Arc<RexHub>, thing: HostThing, op: HostOp) {
         }
         crate::ui::host_changed();
     });
+    true
 }
 
 /// Asks the window's host again what it has.
 pub fn check(hub: &Arc<RexHub>) {
-    let key = {
+    let (key, instance) = {
         let mut live = live();
         let Some(shown) = live.as_mut().filter(|shown| !shown.checking) else { return };
         shown.checking = true;
-        shown.key.clone()
+        (shown.key.clone(), shown.host_instance_id)
     };
     crate::ui::host_changed();
     let of = key.clone();
-    hub.check_host(&key, move || {
-        if let Some(shown) = live().as_mut().filter(|shown| shown.key == of) {
+    hub.check_host_for(&key, Some(instance), move || {
+        if let Some(shown) = live().as_mut().filter(|shown| shown.key == of && shown.host_instance_id == instance) {
             shown.checking = false;
         }
         crate::ui::host_changed();
@@ -131,36 +175,36 @@ pub fn check(hub: &Arc<RexHub>) {
 
 /// Where an agent's screen opens on the window's host when the agent
 /// doesn't say: the host's own (`true`), or this computer's.
-pub fn screens_default(hub: &Arc<RexHub>, on_host: bool) {
-    let (key, instance) = {
+fn screens_default(hub: &Arc<RexHub>, key: &str, instance: u64, on_host: bool) -> bool {
+    {
         let mut live = live();
-        let Some(shown) = live.as_mut().filter(|shown| shown.screens_default.is_none()) else { return };
+        let Some(shown) = live.as_mut().filter(|s| s.key == key && s.host_instance_id == instance && s.screens_default.is_none()) else { return false };
         shown.screens_default = Some(on_host);
         shown.screens_default_failed = None;
-        (shown.key.clone(), shown.host_instance_id)
-    };
+    }
     crate::ui::host_changed();
-    let of = key.clone();
-    hub.screens_default(&key, on_host, move |result| {
+    let of = key.to_owned();
+    hub.screens_default(key, instance, on_host, move |result| {
         if let Some(shown) = live().as_mut().filter(|shown| shown.key == of && shown.host_instance_id == instance && shown.screens_default == Some(on_host)) {
             shown.screens_default = None;
             shown.screens_default_failed = result.err().map(|said| (on_host, said));
         }
         crate::ui::host_changed();
     });
+    true
 }
 
-/// Olo being put on the window's host for its screens, stopped where
-/// it is: what the window was waiting for is no longer being done.
-pub fn cancel_screens(hub: &Arc<RexHub>) {
-    let key = {
-        let mut live = live();
-        let Some(shown) = live.as_mut() else { return };
-        shown.doing.retain(|(t, _)| *t != HostThing::Screens);
-        shown.key.clone()
-    };
-    hub.cancel_screens(&key, crate::ui::host_changed);
+/// A stale Cancel must leave a replacement's progress intact.
+fn cancel_screens(hub: &Arc<RexHub>, key: &str, instance: u64, request: u64) -> bool {
+    if !live().as_ref().is_some_and(|s| s.key == key && s.host_instance_id == instance) || !hub.cancel_screens(key, instance, request, crate::ui::host_changed) {
+        return false;
+    }
+    if let Some(shown) = live().as_mut().filter(|s| s.key == key && s.host_instance_id == instance && s.screen_operation == request) {
+        shown.screen_operation = 0;
+        shown.doing.retain(|(thing, op)| *thing != HostThing::Screens || *op == HostOp::Remove);
+    }
     crate::ui::host_changed();
+    true
 }
 
 /// Stop one displayed screen through Rex's guarded Stop path, verifying that
@@ -222,23 +266,22 @@ pub fn ask_all(asking: bool) {
     crate::ui::host_changed();
 }
 
-/// Its question answered yes: each of `things` taken off the host.
-pub fn remove_all(hub: &Arc<RexHub>, things: &[HostThing]) {
-    if let Some(shown) = live().as_mut() {
+/// Update All and Remove All list only the integration components.
+/// Agent Screens has separate installation and cancellation controls.
+pub fn change_all(hub: &Arc<RexHub>, key: &str, instance: u64, things: &[HostThing], op: HostOp) -> bool {
+    if things.contains(&HostThing::Screens) {
+        return false;
+    }
+    if op == HostOp::Remove {
+        let mut live = live();
+        let Some(shown) = live.as_mut().filter(|s| s.key == key && s.host_instance_id == instance) else { return false };
         shown.asking_all = false;
     }
     for &thing in things {
-        change(hub, thing, HostOp::Remove);
+        change_on(hub, key, instance, thing, op);
     }
     crate::ui::host_changed();
-}
-
-/// Updates every outdated Olo component in `things` on the host at once.
-pub fn update_all(hub: &Arc<RexHub>, things: &[HostThing]) {
-    for &thing in things {
-        change(hub, thing, HostOp::Update);
-    }
-    crate::ui::host_changed();
+    true
 }
 
 #[cfg(test)]
@@ -259,7 +302,7 @@ mod tests {
         let _guard = TEST_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let hub = RexHub::test_offline(|_| {});
         open("off", "offline", 1);
-        screens_default(&hub, true);
+        assert!(screens_default(&hub, "off", 1, true));
         let shown = current().unwrap();
         close();
         assert_eq!(shown.failed(HostThing::Screens), None);

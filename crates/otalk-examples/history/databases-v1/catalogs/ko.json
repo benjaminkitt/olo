@@ -1,0 +1,8 @@
+{
+  "browser.name": "데이터베이스",
+  "previous.label": "이전 보기",
+  "view-mode.name": "보기",
+  "view-mode.options.0": "데이터",
+  "view-mode.options.1": "스키마",
+  "view-mode.options.2": "쿼리"
+}

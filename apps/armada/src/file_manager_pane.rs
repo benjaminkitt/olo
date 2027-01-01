@@ -294,7 +294,7 @@ impl ArmadaApp {
                 self.file_manager_job(win, kind, sources, dest, cx);
             }
             FolderAsk::Rename { win: Some(win), path, name } => self.file_manager_rename(win, path, name, cx),
-            FolderAsk::Made(name, paths) => self.file_manager_made(name, paths),
+            FolderAsk::Made(name, items) => self.file_manager_made(name, items.into_iter().map(|(path, _)| path).collect()),
             FolderAsk::UndoRedo(redo, _) => self.host_undo_redo(redo, cx),
             FolderAsk::QuickLook(source) => self.host_quick_look(source, cx),
             FolderAsk::Look(source, entry) => self.host_look_at(source, entry, cx),

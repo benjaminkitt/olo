@@ -1,0 +1,12 @@
+{
+  "compact-nav.label": "紧凑导航栏",
+  "count-selected.label": "显示选中项数",
+  "edit-inline.label": "在地址栏编辑位置",
+  "folder.name": "文件夹",
+  "keep-view.label": "保持此视图",
+  "layout-menu.label": "布局",
+  "show-inspection.label": "显示检查工具",
+  "show-space.label": "显示可用空间",
+  "spec.tracker.options": "选择“保持此视图”，下次打开时仍会使用当前视图。选择“紧凑导航栏”可隐藏“前进”按钮。这两项都在“布局”菜单中。",
+  "spec.tracker.status": "在“布局”中可选择显示选中项数和可用空间。平铺窗口较窄时，仍会显示项目数。"
+}

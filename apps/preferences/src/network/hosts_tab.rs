@@ -80,11 +80,15 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
         }
     }
     let rows = hosts.clone();
-    // (The first as wide as its title as shown: French's "Activé" was
-    // "A…" over its ticks. The names have the most room: the two that
-    // come with the system were cut, the comments beside them empty.)
-    let on = 30f32.max((f32::from(olo_kit::style::text_width(olo_kit::words::of_text("On"), olo_kit::style::PLAIN_SIZE, olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL))) + 16.0).ceil());
-    let columns = vec![Column::new("On", on), Column::new("Address", 140.0), Column::new("Names", 260.0), Column::new("Comment", 120.0)];
+    // Keep every heading visible in the current language. Comments give
+    // up spare space first so aliases still have room beside the address.
+    let column = |title: &'static str, width: f32, least: f32| {
+        let mut c = Column::new(title, least).no_sort().fits_title();
+        c.min_width = c.width;
+        c.width = c.width.max(width);
+        c
+    };
+    let columns = [column("On", 30.0, 30.0), column("Address", 112.0, 108.0), column("Names", 260.0, 124.0), column("Comment", 120.0, 72.0)];
     let list = ColumnListView::new(ui.cx, "hosts", &e.list, columns, rows.len(), move |_: &PanelView, cell, g| {
         let h = &rows[cell.row];
         // The machine's own, not to be edited: dim.
@@ -100,6 +104,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, extra: &Extra, busy: bool) {
             _ => {}
         }
     })
+    .fit_columns()
     .empty_text("No entries.")
     .on_select(ui.cx.listener(|_: &mut PanelView, _: &(), cx| cx.notify()));
     ui.add(div().flex_1().min_h(px(m::LIST_ROW * 6.0 + 2.0)).child(list));
@@ -205,5 +210,44 @@ fn applied_of(st: &State) -> Vec<Host> {
     match &st.link.shared.lock().unwrap().extra.hosts {
         Some(Ok((h, _))) => h.clone(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostsFile, state_of};
+    use crate::{Panel, PanelView};
+    use olo_kit::{WindowOptions, lint, words::tr};
+
+    #[test]
+    fn hosts_shows_the_translated_headings_and_the_comment_without_scrolling() {
+        crate::test_language::in_locale("fr", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let panel = Panel::Network;
+            let at = panel.sections().iter().position(|s| s.name == "Hosts").unwrap();
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+                let mut view = PanelView::at(panel, at, olo_protocol::Settings::default(), cx);
+                let text = "192.0.2.8 studio atelier # Office\n";
+                state_of(&mut view).unwrap().link.shared.lock().unwrap().extra.hosts = Some(Ok((HostsFile::parse(text).hosts(), text.into())));
+                view
+            });
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            let row = nodes.iter().find(|n| n.role == "Row").unwrap();
+            let lines = lint::drawn(&window, olo_kit::review::drawn_text);
+            for (title, value) in [("On", None), ("Address", Some("192.0.2.8")), ("Names", Some("studio atelier")), ("Comment", Some("Office"))] {
+                let name = tr(title);
+                let header = nodes.iter().find(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some(name)).unwrap();
+                for (text, band) in [(Some(name), header), (value, row)] {
+                    let Some(text) = text else { continue };
+                    let shown =
+                        lines.iter().any(|l| l.label == text && l.middle >= band.y && l.middle <= band.y + band.height && l.rect.left() >= header.x && l.rect.right() <= header.x + header.width);
+                    assert!(shown, "{text} is not fully visible under {name}");
+                }
+            }
+            window.close();
+        });
     }
 }

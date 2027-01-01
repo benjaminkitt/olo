@@ -1,0 +1,12 @@
+{
+  "compact-nav.label": "Navigateur compact",
+  "count-selected.label": "Compter les éléments sélectionnés",
+  "edit-inline.label": "Modifier l’emplacement dans la barre",
+  "folder.name": "Dossier",
+  "keep-view.label": "Conserver cette vue",
+  "layout-menu.label": "Présentation",
+  "show-inspection.label": "Afficher les outils d’inspection",
+  "show-space.label": "Afficher l’espace libre",
+  "spec.tracker.options": "« Conserver cette vue » rouvre la vue actuelle. « Navigateur compact » masque « Suivant ». Ces deux options se trouvent dans « Présentation ».",
+  "spec.tracker.status": "« Présentation » permet d’afficher le nombre d’éléments sélectionnés et l’espace libre. Dans une fenêtre étroite, le nombre d’éléments reste visible."
+}

@@ -509,6 +509,18 @@ pub(crate) fn is_dialog(t: &smithay::wayland::shell::xdg::ToplevelSurface) -> bo
         })
 }
 
+/// Dialog placement is independent of modality. A plain dialog whose
+/// app explicitly chose no parent can go behind the app's other windows.
+pub(crate) fn placed_as_dialog(w: &WindowElement) -> bool {
+    use smithay::wayland::{compositor, xdg_toplevel_tag::XdgToplevelTagSurfaceData};
+    let WindowSurface::Wayland(t) = w.0.underlying_surface();
+    t.parent().is_some()
+        || is_parentless_alert(w)
+        || compositor::with_states(t.wl_surface(), |s| {
+            s.data_map.get::<XdgToplevelTagSurfaceData>().is_some_and(|d| d.tag().is_some_and(|tags| tags.split_whitespace().any(|tag| tag == "independent-dialog")))
+        })
+}
+
 /// An alert that names no parent: a modal xdg-dialog of a fixed size
 /// (the kit's alerts, a toolkit's parentless message box).
 pub(crate) fn is_parentless_alert(w: &WindowElement) -> bool {

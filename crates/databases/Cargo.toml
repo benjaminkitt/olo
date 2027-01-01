@@ -1,0 +1,25 @@
+[package]
+name = "olo-databases"
+description = "SQLite browser and row editor for Olo kit windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4"
+csv = "1"
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
+olo-keychain.workspace = true
+olo-kit.workspace = true
+rusqlite = { version = "0.39", features = ["bundled", "hooks", "limits", "backup"] }
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "postgres", "runtime-tokio", "tls-rustls-ring-native-roots", "chrono", "json"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "net", "time"] }
+zeroize = "1"
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

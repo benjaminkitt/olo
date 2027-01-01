@@ -60,7 +60,7 @@ impl Entry {
             stopped: tab.error.as_ref().map(|error| match error {
                 crate::tabs::PageError::MemoryLimit => tr("Out of memory"),
                 crate::tabs::PageError::Stopped => tr("You stopped this page."),
-                crate::tabs::PageError::Failed(_) => tr("Page unavailable"),
+                crate::tabs::PageError::Gpu | crate::tabs::PageError::Failed(_) => tr("Page unavailable"),
             }),
         }
     }

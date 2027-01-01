@@ -86,6 +86,8 @@ pub struct RichView {
     blocks: Arc<Vec<Block>>,
     generation: u64,
     base: Option<PathBuf>,
+    #[cfg(test)]
+    pub(super) opened: Option<std::sync::mpsc::Sender<olo_xdg::open::Target>>,
     scroll: ScrollHandle,
     laid: Vec<Laid>,
     /// Quote bars, as they close.
@@ -581,7 +583,9 @@ impl RichView {
             let anchor = anchor.to_lowercase();
             return self.laid.iter().find(|l| l.slug.as_deref() == Some(anchor.as_str())).map(|l| l.top);
         }
-        let target = if url.contains("://") || url.starts_with("mailto:") {
+        // A file:/ link is absolute even without an authority.
+        let file = url.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("file:/"));
+        let target = if file || url.contains("://") || url.starts_with("mailto:") {
             olo_xdg::open::Target::parse(url)
         } else {
             let path = url.split('#').next().unwrap_or(url);
@@ -590,6 +594,11 @@ impl RichView {
                 _ => olo_xdg::open::Target::parse(path),
             }
         };
+        #[cfg(test)]
+        if let Some(opened) = &self.opened {
+            opened.send(target).unwrap();
+            return None;
+        }
         std::thread::spawn(move || {
             if let Err(e) = olo_xdg::open::open(&target) {
                 tracing::warn!("a document's link: {e}");

@@ -198,6 +198,73 @@ fn a_new_dock_cannot_inherit_the_old_one_by_name_or_index() {
 }
 
 #[test]
+fn a_replacement_dock_can_be_repaired_and_undone_separately() {
+    for (manual, old_first) in [(true, true), (false, true), (false, false)] {
+        let (_dir, site) = setup();
+        if manual {
+            site.values(WIFI, TARGET);
+        }
+        // Each dock answered an address check for the same Wi-Fi profile.
+        let conflict = || {
+            let mut p = site.problem();
+            std::mem::swap(&mut p.local, &mut p.peer);
+            p.address = Some("192.0.2.22".parse().unwrap());
+            p.conflict_mac = p.peer.as_ref().unwrap().current_mac.clone();
+            p
+        };
+        let first = site.repair(&conflict(), &|| false).unwrap();
+        site.detach(ETH);
+        site.detach("enp6s0");
+        site.plug(ETH, 3, false, OTHER, OTHER);
+        site.added(&first, 3).unwrap();
+        assert_eq!(site.read(ETH), [0, 0]);
+
+        // A new repair cannot take over a setting somebody changed
+        // on the same instance. Replug Wi-Fi to apply its original rule.
+        if !manual {
+            site.values(WIFI, [0, 2]);
+            assert_eq!(site.repair(&conflict(), &|| false), Err(MANUAL));
+            assert_eq!(site.read(WIFI), [0, 2]);
+            assert_eq!(site.read(ETH), [0, 0]);
+            site.detach(WIFI);
+            site.plug(WIFI, 14, true, RADIO, RANDOM);
+            site.added(&first, 14).unwrap();
+        }
+
+        let second = site.repair(&conflict(), &|| false).unwrap();
+        assert_eq!(site.read(ETH), TARGET);
+        site.plug("dock7", 17, false, WIRE, WIRE);
+        site.added(&second, 17).unwrap();
+        assert_eq!(site.read("dock7"), [0, 0]);
+        site.added(&first, 17).unwrap();
+        assert_eq!(site.read("dock7"), TARGET);
+
+        let (undo, next, restored, still_fixed) = if old_first { (&first, &second, "dock7", ETH) } else { (&second, &first, ETH, "dock7") };
+        site.reverse(undo, &|| false).unwrap();
+        assert_eq!(site.read(restored), [0, 0]);
+        assert_eq!(site.read(still_fixed), TARGET);
+        assert_eq!(site.read(WIFI), if old_first && !manual { [0, 0] } else { TARGET });
+
+        // Undo of the first repair can leave Wi-Fi answering for the
+        // second dock. A fresh conflict in that direction needs only Wi-Fi.
+        if old_first && !manual {
+            let wifi = site.fix();
+            assert_eq!(site.read(WIFI), TARGET);
+            site.values(WIFI, [2, 2]);
+            site.reverse(next, &|| false).unwrap();
+            assert_eq!(site.read(WIFI), [2, 2]);
+            site.reverse(&wifi, &|| false).unwrap();
+            assert_eq!(site.read(WIFI), [2, 0]);
+        } else {
+            site.reverse(next, &|| false).unwrap();
+            assert_eq!(site.read(WIFI), if manual { TARGET } else { [0, 0] });
+        }
+        assert_eq!(site.read(still_fixed), [0, 0]);
+        site.no_hooks();
+    }
+}
+
+#[test]
 fn on_boot_and_replug_rules_follow_hardware_and_keep_later_edits() {
     let (_dir, site) = setup();
     let receipt = site.fix();

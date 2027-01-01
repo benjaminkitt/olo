@@ -71,6 +71,33 @@ fn failure(out: Output) -> Result<String> {
 }
 
 #[test]
+fn closing_a_preview_keeps_its_files_until_the_screen_is_known_to_have_stopped() -> Result<()> {
+    let home = Home::new()?;
+    home.run_dir()?;
+    let name = "otalk-check";
+    let close = ["stop-preview", name];
+    let folder = home.0.path().join("p/.previews").join(name);
+    fs::create_dir_all(&folder)?;
+    let identity = folder.join("screen.json");
+    let snapshot = folder.join("before.json");
+    // The saved PID belongs to this test now, so the session is gone.
+    let launch = serde_json::to_vec(&json!({"pid":std::process::id(),"started":1,"token":null}))?;
+    fs::write(&identity, &launch)?;
+    fs::write(&snapshot, b"example")?;
+    let screens = olo_xdg::screens_runtime_dir(home.0.path());
+    fs::create_dir_all(&screens)?;
+    let descriptor = screens.join(format!("{name}.json"));
+    fs::write(&descriptor, b"broken")?;
+    failure(home.command(&close).output()?)?;
+    assert_eq!(fs::read(&identity)?, launch);
+    assert_eq!(fs::read(&snapshot)?, b"example");
+    fs::remove_file(descriptor)?;
+    assert_eq!(home.success(&close)?["stopped"], name);
+    assert!(!folder.exists());
+    Ok(())
+}
+
+#[test]
 fn corrupt_layer_allows_safe_start_and_offline_repair() -> Result<()> {
     let home = Home::new()?;
     home.success(&["init", "atlas"])?;

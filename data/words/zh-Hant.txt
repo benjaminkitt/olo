@@ -569,7 +569,7 @@ A little room
 少量留白
 
 A login server gives each person a Rex server of their own account. Setting it up needs root.
-登入伺服器為每個帳號提供專屬的 Rex 伺服器。設定時需要 root 權限。
+登入伺服器會為每位使用者提供獨立的 Rex 伺服器，以各自的帳號執行。設定時需要 root 權限。
 
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 注視紅外線攝影機即可代替輸入密碼，適用於 Terminal 的 sudo、管理員授權、Passwords 和螢幕解鎖。驗證只採用紅外線影像，螢幕上的照片無法通過。
@@ -1219,6 +1219,18 @@ Agent Screens:
 Agent Settings
 代理程式設定
 
+Another client is comparing agent settings. Close that comparison, then try again.
+另一個用戶端正在比較代理程式設定。請結束該次比較後再試一次。
+
+Close the agent settings comparison, then try again.
+請結束代理程式設定比較後再試一次。
+
+Compare settings on “{}”
+比較「{}」上的設定
+
+{}, {} new
+{}，新增 {}
+
 Agent Settings on “{}”
 「{}」上的代理程式設定
 
@@ -1307,7 +1319,7 @@ Remembered ({})
 已記住（{}）
 
 Changes
-更改
+變更
 
 Save Choices
 儲存選擇
@@ -1507,11 +1519,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 允許睡眠（保持喚醒至 {}）
 
+Allow This Session
+允許此工作階段
+
 Allow This Terminal
 允許此終端機
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-選擇「允許此終端機」後，在 Passwords 鎖定前，它可以不經詢問加入和更改項目。
 
 Allow it on the phone
 在手機上允許
@@ -2382,9 +2394,6 @@ Asked by “{}” from {}.
 
 Asked by “{}”.
 由「{}」要求。
-
-Asked now:
-目前要求值：
 
 Asking
 等待輸入
@@ -3659,10 +3668,10 @@ other: 已檢查 {n} 項設定
 other: 有 {n} 項設定與這部電腦不同
 
 {n} conflicts
-other: {n} 項衝突
+other: {n} 處衝突
 
 {n} remembered
-other: 已記住 {n} 項
+other: 已記住 {n} 項選擇
 
 Remember {n} choices
 other: 記住 {n} 項選擇
@@ -4517,7 +4526,7 @@ Connect as an account of your own, not as root: root is asked for only to set th
 請使用自己的帳號連線。Rex 只在設定伺服器時要求 root 權限。
 
 Connect as your own account, not as root.
-請使用自己的帳號連線，無須以 root 身分連線。
+請使用自己的帳號連線，請勿使用 root。
 
 Connect automatically when you put them in near this computer
 在此電腦附近戴上時自動連線
@@ -5377,6 +5386,9 @@ Czech
 DNS
 DNS
 
+DNS Servers by Connection
+各連線的 DNS 伺服器
+
 DNS servers:
 DNS 伺服器：
 
@@ -5918,10 +5930,10 @@ The host couldn’t start sign-in. Try again in a moment.
 主機無法開始登入。請稍後再試。
 
 This sets Rex up on Linux. That machine runs something else: see Rex's documentation for it.
-這裡可以為 Linux 設定 Rex。那台電腦執行的是其他系統。請參閱 Rex 文件。
+此設定方式僅適用於 Linux。該電腦使用其他系統，請參閱 Rex 文件。
 
 This sets Rex up on Linux. That machine runs {}: see Rex's documentation for it.
-這裡可以為 Linux 設定 Rex。那台電腦執行的是 {}。請參閱 Rex 文件中關於該系統的說明。
+此設定方式僅適用於 Linux。該電腦使用的是 {}，請參閱 Rex 文件中的相關說明。
 
 This sign-in is no longer available. Start a new sign-in.
 這次登入已失效。請重新登入。
@@ -7052,10 +7064,10 @@ Even With the Lid Closed
 合上蓋子時也啟用
 
 Even after {} logs out, which {} couldn’t allow alone here.
-{} 登出後，程式仍會繼續執行。光靠 {} 的權限無法啟用這項功能。
+{} 登出後程式仍會執行。{} 沒有權限自行啟用這項設定。
 
 Even after {} logs out. This machine has no polkit, so {} can’t allow it alone.
-{} 登出後，程式仍會繼續執行。這台電腦沒有 polkit，光靠 {} 的權限無法啟用這項功能。
+{} 登出後程式仍會執行。這台電腦沒有 polkit，因此 {} 無法自行啟用這項設定。
 
 Even out the tiles
 均分平鋪塊
@@ -7160,7 +7172,7 @@ Every regular account
 所有一般帳號
 
 Every session open on the shared server ends.
-共用伺服器上所有開啟的工作階段都會結束。
+共用伺服器上所有已開啟的工作階段都會結束。
 
 Every step ran, and it still needs: {}.
 所有步驟均已執行，但仍需要：{}。
@@ -9296,7 +9308,7 @@ Install Olo’s Skill for Agents
 安裝 Olo 代理程式技能
 
 Install Rex for your account
-為你的帳號安裝 Rex
+為您的帳號安裝 Rex
 
 Install Rex’s package
 安裝 Rex 套件
@@ -9686,10 +9698,10 @@ Replace All
 全部取代
 
 Change App
-修改 App
+變更應用程式
 
 Change Game
-修改遊戲
+變更遊戲
 
 Edit Source…
 編輯原始碼…
@@ -9701,7 +9713,7 @@ Manage Layers…
 管理圖層…
 
 Ask for a Change…
-要求更改…
+要求變更…
 
 Review Access…
 檢查存取權限…
@@ -9758,7 +9770,7 @@ Revoke Access
 撤銷存取權限
 
 Apply Mapping
-套用對應
+套用映射
 
 Couldn’t open the agent picker
 無法開啟代理程式選擇器
@@ -10088,7 +10100,7 @@ It replaces {}. Olo will download it (about {} MB), install it and reload in pl
 這將取代 {}。Olo 會下載該版本（約 {} MB）、安裝並就地重新啟動。您的設定會保留，但在那之後新增的功能會在下次升級前消失。
 
 It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-Rex 無法辨識這個 Linux 發行版。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需其他系統的手動設定方式，請參閱 Rex 文件。
+該電腦使用的是 Rex 無法辨識的 Linux 發行版。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 它執行這台電腦的 Rex 伺服器。開啟它即可讓您的其他裝置連線至這些工作階段。
@@ -10097,7 +10109,7 @@ It runs with no terminal: nothing reads what is typed.
 它在沒有終端機的情況下執行：輸入的內容無人讀取。
 
 It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-那台電腦執行的是 {}。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需其他系統的手動設定方式，請參閱 Rex 文件。
+該電腦使用的是 {}。Rex 支援在 Ubuntu 和 Fedora 上自動設定。如需在其他系統上手動設定，請參閱 Rex 文件。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 它傳送 {}。相機可讀取 MJPEG、YUYV 和 NV12。
@@ -10112,10 +10124,10 @@ It starts when {} starts.
 會在 {} 啟動時自動啟動。
 
 It starts with the machine, or when Rex first connects, and keeps running after {} logs out.
-電腦啟動時或 Rex 第一次連線時，伺服器會自動啟動，並在 {} 登出後繼續執行。
+伺服器會在開機時或 Rex 首次連線時啟動，{} 登出後仍會執行。
 
 It starts with the machine, or when Rex first connects.
-電腦啟動時或 Rex 第一次連線時，伺服器會自動啟動。
+伺服器會在開機時或 Rex 首次連線時啟動。
 
 It stopped before it was done.
 未完成就已停止。
@@ -10628,7 +10640,7 @@ That camera isn’t connected.
 那台相機沒有連接。
 
 That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-那台電腦沒有 curl 或 wget。請先安裝其中一個工具，以便下載 Rex 安裝程式。
+該電腦上沒有可用來下載 Rex 安裝程式的 curl 或 wget。請先安裝其中一個。
 
 That message is archived, or the host no longer has it.
 該訊息已封存，或主機上已沒有它。
@@ -10781,7 +10793,7 @@ Your account can’t read {}.
 你的帳號無法讀取 {}。
 
 Your own Rex server there, as your account. No root needed.
-專屬的 Rex 伺服器以你的帳號執行，無須 root 權限。
+您的專屬 Rex 伺服器會在該主機上以您的帳號執行，無需 root 權限。
 
 another app was in use
 當時正在使用其他 App
@@ -13385,7 +13397,7 @@ Name the SSH key field “private key”.
 請將 SSH 金鑰欄位命名為「private key」。
 
 Name the account to connect as: ssh://you@host
-請指定連線所用的帳號，例如 ssh://you@host。
+請在位址中指定連線用的帳號，例如 ssh://you@host
 
 Name, vault, username or address
 名稱、密碼庫、使用者名稱或位址
@@ -13870,6 +13882,9 @@ Lease expires:
 Internet access:
 網際網路存取：
 
+Last check passed
+上次檢查通過
+
 Default route:
 預設路由：
 
@@ -14069,7 +14084,7 @@ Close {}
 關閉{}
 
 Child tabs of {} ({})
-{}的子分頁（{}）
+{} 的子分頁（{}）
 
 Group {}
 分頁群組 {}
@@ -14795,7 +14810,7 @@ No: it did no better ({}), so the weights before stay
 否：效果未改善（{}），保留原權重
 
 Nobody can sign in through it until it is started again. Open sessions keep running.
-重新啟動伺服器前，任何人都無法透過它登入。已開啟的工作階段會繼續執行。
+重新啟動這部伺服器前，任何人都無法透過它登入。已開啟的工作階段會繼續執行。
 
 Nobody holds it.
 無人持有。
@@ -15419,7 +15434,7 @@ Now {}{}: the processors {} at up to {}%, {}.
 目前{0}{1}：處理器{2}，最高 {3}%，{4}。
 
 Now, and whenever the machine starts.
-立即啟動，並在每次電腦啟動時自動執行。
+立即啟動，並在每次開機時自動啟動。
 
 Now:
 目前：
@@ -15605,7 +15620,7 @@ Olo Rex Client Settings…
 Olo Rex Client 設定…
 
 Only a host reached over SSH (ssh://you@host) is set up from here.
-這裡只能設定可透過 SSH（ssh://you@host）連線的主機。
+這裡只能設定透過 SSH 連線的主機（ssh://you@host）。
 
 Only accounts in {} can sign in. Rex keeps any existing default account.
 只有 {} 中的帳號可以登入。Rex 會保留現有的預設帳號。
@@ -18859,6 +18874,12 @@ Reused Password
 Revert
 還原
 
+Restore the host list and permissions from when you opened this panel?
+要將主機列表和權限還原為打開此面板時的狀態嗎？
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex 會在所有設定檔中移除或替換已儲存的位址。保險庫副本可能仍可離線使用。如要先停止共享，請在原本的 OTalk 設定檔中暫停存取，等到「主機同步」顯示「已暫停存取」後再移除。
+
 Revert to Saved
 還原到已儲存版本
 
@@ -18947,7 +18968,7 @@ Rex server
 Rex 伺服器
 
 Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-安裝程式會將 Rex 套件庫加入系統的套件管理員並安裝 rex 套件。這樣 Rex 就能隨系統一起更新。
+Rex 安裝程式會將 Rex 軟體來源加入系統的套件管理程式，並安裝 rex 套件。之後，Rex 會隨系統一起更新。
 
 Rex’s own installer puts it in ~/.local/bin.
 Rex 安裝程式會將 Rex 安裝到 ~/.local/bin。
@@ -21175,6 +21196,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 停止監管器…
 
+Stop Minder
+停止監管器
+
+Stop Minder and Its Subagents
+停止監管器及其子代理
+
+Stop Minder & Its Subagents
+停止監管器及其子代理
+
+Rex interrupts each subagent before stopping the minder.
+Rex 會先中斷監管器管理的每個子代理，再停止監管器。
+
+Any subagents it minds continue under their parent tab.
+該監管器管理的子代理會繼續在各自的上層分頁下執行。
+
 Stop Process
 停止行程
 
@@ -22733,10 +22769,10 @@ The login server isn’t running.
 登入伺服器未執行。
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-登入伺服器需要 systemd，但那台電腦沒有執行 systemd。如需使用 OpenRC 的設定方式，請參閱 Rex 文件。
+登入伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
 
 The login server takes its place.
-登入伺服器將取代它。
+登入伺服器會取代它。
 
 The look of every icon, window and control, in every app, and a wallpaper to match.
 所有應用程式的圖示、視窗和控制項外觀，以及相配的桌布。
@@ -23096,7 +23132,7 @@ The shared server isn’t running.
 共用伺服器未執行。
 
 The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-共用伺服器需要 systemd，但那台電腦沒有執行 systemd。如需使用 OpenRC 的設定方式，請參閱 Rex 文件。
+共用伺服器需要 systemd，但該電腦未執行 systemd。請參閱 Rex 文件，瞭解如何使用 OpenRC 設定伺服器。
 
 The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
 Rex 會清除登入伺服器在 /run/rex 留下的檔案，然後改用共用伺服器。各帳號的專屬伺服器會繼續執行。
@@ -23501,7 +23537,7 @@ This display reports no modes.
 此顯示器未報告任何顯示模式。
 
 This ends every session on the shared server, and every program running in them.
-共用伺服器上的所有工作階段和其中執行的所有程式都會結束。
+這會結束共用伺服器上的所有工作階段，並終止其中執行的所有程式。
 
 This event
 此行程
@@ -30250,6 +30286,9 @@ sudo 已拒絕指令
 {} left Token Manager.
 {} 已離開 Token Manager。
 
+{} lets commands add, edit, move and restore items without asking again.
+選擇「{}」後，指令即可加入、編輯、移動和回復項目，無須再次確認。
+
 {} likely from {}
 預計從 {1} 開始{0}
 
@@ -31833,6 +31872,27 @@ Event
 
 New Event
 新增行程
+
+It ends before it starts.
+行程的結束時間早於開始時間。
+
+It stops repeating before it starts.
+重複的結束日期早於行程開始日期。
+
+Start Day
+開始日期
+
+Start Time
+開始時間
+
+End Day
+結束日期
+
+End Time
+結束時間
+
+Repeats Until
+重複截止日期
 
 Change
 更改
@@ -37471,6 +37531,18 @@ Browser 無法儲存你的選擇。請再試一次。
 Browser couldn’t verify {}. Reinstall Browser, then check again.
 Browser 無法驗證 {}。請重新安裝 Browser，然後再檢查一次。
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+此版本的 Ladybird 不支援 GPU。請更新 Olo 以使用 Browser。
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser 無法啟動 GPU 算繪。請檢查顯示卡驅動程式，然後重新載入網頁。
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser 無法使用 GPU 顯示此網頁。請重新載入網頁再試一次。
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser 無法使用 GPU 顯示影片。影片已回到原本的分頁。
+
 Browser couldn’t verify the site’s certificate.
 Browser 無法驗證網站憑證。
 
@@ -37767,9 +37839,6 @@ Free memory after 20 minutes in the background
 
 From your last session
 上次工作階段
-
-GPU unavailable. Using software rendering.
-無法使用 GPU，已改用軟體算繪。
 
 Generate Password
 產生密碼
@@ -40828,8 +40897,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 只會更改 index.db。儲存區繼續使用寫入時複製。
 
-This briefly restarts kache.
-這會短暫重新啟動 kache。
+Olo restarts kache if it’s running.
+如果 kache 正在執行，Olo 會將它重新啟動。
+
+Copy-on-write is off for index.db.
+index.db 的寫入時複製已關閉。
+
+Copy-on-write is on for index.db.
+index.db 的寫入時複製已開啟。
 
 Saved settings take effect when kache restarts.
 儲存的設定會在 kache 重新啟動後生效。
@@ -41277,6 +41352,42 @@ No Ethernet adapter
 
 Plug in a USB or Thunderbolt adapter to see its settings.
 插入 USB 或 Thunderbolt 轉接器即可查看設定。
+
+No IPv4 router
+無 IPv4 路由器
+
+No default IPv4 route
+無預設 IPv4 路由
+
+Repair Ethernet
+修復乙太網路
+
+Move services into the order you prefer. The check mark shows the one in use.
+可依偏好調整服務順序。目前使用的服務旁會顯示勾號。
+
+Ethernet has no default IPv4 route.
+乙太網路沒有預設 IPv4 路由。
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+乙太網路沒有預設 IPv4 路由。目前使用 Wi-Fi。
+
+Olo can retry automatically while this connection is active.
+只要此連線仍處於作用中，Olo 就能自動重試。
+
+Apply or revert your changes in {} first.
+請先在「{}」中套用或還原變更。
+
+Repair requested. The default IPv4 route is still missing.
+已要求修復。仍缺少預設 IPv4 路由。
+
+NetworkManager didn’t allow the repair.
+NetworkManager 未允許修復。
+
+Ethernet couldn’t be repaired.
+無法修復乙太網路。
+
+DHCP router:
+路由器（DHCP）：
 
 Starting a hotspot disconnects this adapter from Wi-Fi.
 啟動熱點會中斷此轉接器的 Wi-Fi 連線。
@@ -43768,6 +43879,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 原檔案已在「{}」中保留為「{}」。
 
+The existing picture will be lost.
+原有的圖片將會遺失。
+
 Replace “{}”?
 要取代「{}」嗎？
 
@@ -45403,8 +45517,8 @@ Remote {} → {}
 Remove Host…
 移除主機…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-要從已儲存的主機中移除「{}」（{}）嗎？這會中斷主機連線並撤銷對它的授權。主機上的程式會繼續執行。
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+要移除「{}」（{}）及其桌面權限嗎？Rex 會在所有設定檔中中斷與此位址的連線。程式會繼續執行，其他保險庫的副本可能仍可使用。
 
 Rename Pane…
 重新命名窗格…
@@ -47645,7 +47759,7 @@ The server took too long. Try refreshing.
 伺服器回應逾時。請嘗試重新整理。
 
 This connection ended. Open Host Tools again to check the current server.
-這個連線已結束。請重新開啟「Host Tools」檢查目前的伺服器。
+這個連線已結束。請重新開啟「主機工具」檢查目前的伺服器。
 
 {} to {}
 {} 到 {}
@@ -48236,7 +48350,7 @@ To restart:
 重新啟動指令：
 
 What went wrong:
-錯誤原因：
+錯誤詳情：
 
 Put Back…
 還原…
@@ -48293,13 +48407,13 @@ out of date
 已過時
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-更改 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請解鎖 Olo Passwords，或加入 {} 上的 root 帳號接受的金鑰。
+變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請解鎖 Olo Passwords，或在其中加入 {} 上的 root 帳號接受的金鑰。
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-更改 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請選擇 {} 上的 root 帳號接受的金鑰。若所有金鑰都無效，請將公開金鑰加入該電腦的 /root/.ssh/authorized_keys 檔案，然後再試一次。
+變更 {} 的設定需要 root 權限。{} 無法在該主機上免密碼使用 sudo。請選擇 {} 上的 root 帳號接受的金鑰。如果都不接受，請將您的公開金鑰加入該主機的 /root/.ssh/authorized_keys，再試一次。
 
 Start…
-開始…
+啟動…
 
 Stop…
 停止…
@@ -48350,10 +48464,10 @@ It can be put back with Put Back… in Tweaks: new accounts get the shell they w
 在「微調」中選擇「還原…」，即可恢復新帳號原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
 
 It starts now, and whenever the machine starts.
-伺服器現在就會啟動，日後每次開機也會啟動。
+伺服器會立即啟動，並在每次開機時自動啟動。
 
 It stays stopped, even when the machine restarts, until you start it here.
-伺服器會維持停止狀態，即使重新啟動電腦也一樣，直到你在這裡啟動它。
+除非您在這裡啟動伺服器，否則即使重新啟動電腦，伺服器也會維持停止狀態。
 
 New accounts get the shell they were given before, and each account Rex changed gets its own again.
 新帳號會恢復原先使用的 shell，Rex 修改過的每個帳號也會恢復各自原來的 shell。
@@ -48461,7 +48575,7 @@ The table shows what is configured for the next start; the running server still 
 表格顯示下次啟動時的設定。執行中的伺服器仍沿用原來的限制。
 
 Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-從下次登入開始，{} 就能使用共用伺服器。伺服器上的所有終端機都以 rex 帳號執行。
+{} 下次登入時即可使用共用伺服器。該伺服器上的所有終端機都以 rex 帳號執行。
 
 This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
 新限制會在 {} 上的共用 Rex 伺服器下次啟動時生效。重新啟動會結束所有使用者各分頁中的程式。準備好後，請自行從「伺服器」視窗重新啟動。如要恢復原來的限制，請在「微調」中選擇「還原…」。
@@ -48486,6 +48600,6324 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 將從「accounts」和「defaults」中移除「{}」。
+
+Computer:
+電腦：
+
+Host name or IP address
+主機名稱或 IP 位址
+
+Use the account and Remote Desktop password on the other computer.
+請使用另一台電腦上的帳號和遠端桌面密碼。
+
+Verify the certificate
+驗證憑證
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+登入前，請將此 SHA-256 指紋與遠端電腦上的指紋比對。
+
+Connect Once
+僅連線一次
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+請輸入電腦名稱或 IP 位址。連接埠號碼範圍為 1 到 65535。
+
+Enter a user name or a domain and user name separated by a backslash.
+請輸入使用者名稱。若要指定網域，請用反斜線分隔網域名稱和使用者名稱。
+
+Enter the Remote Desktop password.
+請輸入遠端桌面密碼。
+
+Sign-in failed. Check the user name, domain and password.
+登入失敗。請檢查使用者名稱、網域和密碼。
+
+The remote computer took too long to connect.
+連線到遠端電腦逾時。
+
+The remote computer closed the RDP connection.
+遠端電腦已關閉 RDP 連線。
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+遠端電腦的憑證已變更。請先核對憑證指紋，再試一次。
+
+Remote Desktop requires TLS and Network Level Authentication.
+遠端桌面需要 TLS 和網路層級驗證。
+
+Couldn’t connect to the remote computer.
+無法連線到遠端電腦。
+
+The remote computer’s certificate is invalid.
+遠端電腦的憑證無效。
+
+Check the computer name and port, then try again.
+請檢查電腦名稱和連接埠，然後再試一次。
+
+The remote computer denied access to this account.
+遠端電腦拒絕了此帳號的存取要求。
+
+Change your password on the remote computer before signing in.
+請先在遠端電腦上變更密碼，再登入。
+
+The remote computer has locked this account.
+遠端電腦已鎖定此帳號。
+
+The remote computer couldn’t verify this account.
+遠端電腦無法驗證此帳號。
+
+The connection failed during sign-in.
+登入時連線失敗。
+
+The remote computer took too long to sign you in.
+登入遠端電腦逾時。
+
+0 rows
+0 列
+
+1 face found
+找到 1 種字型樣式
+
+1 family
+1 個字型家族
+
+1 glyph
+1 個字形
+
+1 pixel differs
+有 1 個像素不同
+
+1920 × 1080 px
+1920 × 1080 像素
+
+512 × 512 px
+512 × 512 像素
+
+64 × 64 px
+64 × 64 像素
+
+640 × 400 px
+640 × 400 像素
+
+A or U+0041
+A 或 U+0041
+
+A quoted field has text after its closing quote.
+欄位的結尾引號後還有文字。
+
+A quoted field is missing its closing quote.
+欄位缺少結尾引號。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+每張工作表最多可容納 524,288 個欄位和 8 MiB 的 CSV 文字。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+每張工作表最多可容納 524,288 個欄位和 8 MiB 的 CSV 或 TSV 文字。
+
+Actual Pixels
+實際像素
+
+Add Layer
+新增圖層
+
+Add Row…
+新增資料列…
+
+Add a row to “{}”
+在「{}」新增資料列
+
+Aligning lines…
+正在對齊各行…
+
+All Fonts
+所有字型
+
+Another file has replaced this database. Open it again.
+其他檔案已取代這個資料庫。請重新開啟。
+
+Another program changed this file. Use Save As to keep both versions.
+其他程式已修改這個檔案。請使用「另存新檔」保留兩個版本。
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+應用程式將無法再使用這份副本。你可以從「字型簿」的「已移除」還原檔案。
+
+Arrow
+箭頭
+
+Ascender
+上伸部
+
+Average
+平均值
+
+Axis
+軸
+
+BLOB (hex)
+BLOB（十六進位）
+
+BLOB · {} bytes
+BLOB · {} 位元組
+
+Both files are empty.
+兩個檔案都是空的。
+
+Both files have the same bytes.
+兩個檔案的所有位元組都相同。
+
+Both folders are empty.
+兩個資料夾都是空的。
+
+Bring to Front
+置於頂層
+
+Browse
+瀏覽
+
+Cells
+儲存格
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+每個儲存格最多可容納 32 KiB 的文字，且不得包含空字元。
+
+Change {} of {}
+第 {} 處變更，共 {} 處
+
+Changed
+已變更
+
+Character width
+字元寬度
+
+Characters
+字元
+
+Check the files in this folder. A copy remains under “{}”.
+請檢查此檔案夾中的檔案。仍有一份名為「{}」的拷貝。
+
+Check the value in “{}”.
+請檢查「{}」中的值。
+
+Checking font…
+正在檢查字型…
+
+Checking {} items…
+正在檢查 {} 個項目…
+
+Choose Left
+選擇左側項目
+
+Choose Left…
+選擇左側項目…
+
+Choose Right
+選擇右側項目
+
+Choose Right…
+選擇右側項目…
+
+Choose a CSV file up to 8 MiB.
+請選擇不超過 8 MiB 的 CSV 檔案。
+
+Choose a TrueType or OpenType font for this account.
+請為這個帳號選擇 TrueType 或 OpenType 字型。
+
+Choose a WAV file with up to 256 MiB of audio.
+請選擇音訊資料不超過 256 MiB 的 WAV 檔案。
+
+Choose a database in the file panel.
+請在檔案選擇視窗中選取資料庫。
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+請選擇其他檔案來儲存 PNG。這個檔案存有繪圖的各個圖層。
+
+Choose a different name for the SVG to keep your editable drawing.
+請為 SVG 另取檔名，以保留可編輯的原圖。
+
+Choose a drawing saved by Draw (.olodraw).
+請選擇用 Draw 儲存的圖稿（.olodraw）。
+
+Choose a drawing tool
+選擇繪圖工具
+
+Choose a file name.
+請選擇檔名。
+
+Choose a file smaller than 48 MiB.
+請選擇小於 48 MiB 的檔案。
+
+Choose a folder for the new database.
+請選擇存放新資料庫的資料夾。
+
+Choose a folder. “{}” is not a folder or is a link.
+請選擇資料夾。「{}」不是資料夾或是連結。
+
+Choose a font for your account. Font Book can only change files in its own folders.
+請為你的帳號選擇字型。「字型簿」只能更改自己資料夾裡的檔案。
+
+Choose a font to preview without installing it.
+選擇要預覽的字型，無須安裝。
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+請選擇 PCM 或 32 位元浮點格式的單聲道或立體聲 WAV 檔案。
+
+Choose a name ending in “.{}”.
+請選擇以「.{}」結尾的名稱。
+
+Choose a name that no file uses yet.
+請選擇尚未使用的檔名。
+
+Choose a regular SQLite file.
+請選擇一般的 SQLite 檔案。
+
+Choose a regular file or a folder.
+請選擇一般檔案或資料夾。
+
+Choose a regular font file up to 64 MiB.
+請選擇不超過 64 MiB 的一般字型檔。
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+請選擇靜態 PNG 影像。Paint 無法編輯動態 PNG。
+
+Choose a value type.
+請選擇值的類型。
+
+Choose a visible layer with opacity above zero to paint.
+請選擇可見且不透明度大於零的圖層來繪製。
+
+Choose another name for the recording.
+請為錄音選擇其他名稱。
+
+Choose folders with at most 64 levels of subfolders.
+請選擇子資料夾不超過 64 層的資料夾。
+
+Choose one or two files or folders.
+請選擇一至兩個檔案或資料夾。
+
+Choose two files or two folders.
+請選擇兩個檔案或兩個資料夾。
+
+Choosing a file…
+正在選擇檔案…
+
+Clear Layer
+清空圖層
+
+Clear Selection
+清除選取範圍內的內容
+
+Clearing…
+正在清除…
+
+Click a character to copy it.
+按一下字元即可拷貝。
+
+Click a shape to label it or click the page to add text.
+按一下形狀可加入標籤，按一下頁面可加入文字。
+
+Click an object to select it or drag to move it.
+按一下物件即可選取，拖移即可移動。
+
+Collection
+字型集
+
+Column
+欄
+
+Columns:
+欄：
+
+Compare
+比較
+
+Compare Again
+重新比較
+
+Compare as Files
+以檔案方式比較
+
+Compare as Images
+以影像方式比較
+
+Compare the selected pair of files.
+比較所選的兩個檔案。
+
+Compare two files
+比較兩個檔案
+
+Compare two folders
+比較兩個資料夾
+
+Compare two images
+比較兩張影像
+
+Comparing bytes · {} MiB
+正在比較位元組 · {} MiB
+
+Comparing files…
+正在比較檔案…
+
+Comparing folders…
+正在比較資料夾…
+
+Comparing images…
+正在比較影像…
+
+Comparing line {}…
+正在比較第 {} 行…
+
+Comparing pixels · {}%
+正在比較像素 · {}%
+
+Comparing “{}” · {} MiB
+正在比較「{}」 · {} MiB
+
+Constraints
+條件約束
+
+Copied {} in Font Book
+已拷貝 {}
+
+Copy Row
+複製資料列
+
+Couldn’t compare these items
+無法比較這些項目
+
+Couldn’t export “{}”.
+無法匯出「{}」。
+
+Couldn’t make a preview of these images.
+無法產生這些影像的預覽。
+
+Couldn’t open the file panel.
+無法開啟檔案選擇視窗。
+
+Couldn’t open “{}”.
+無法開啟「{}」。
+
+Couldn’t open “{}”. {}
+無法開啟「{}」。{}
+
+Couldn’t read
+無法讀取
+
+Couldn’t read the left folder. {}
+無法讀取左側資料夾。{}
+
+Couldn’t read the right folder. {}
+無法讀取右側資料夾。{}
+
+Couldn’t read “{}” as an image. {}
+無法將「{}」當作影像讀取。{}
+
+Couldn’t read “{}”. {}
+無法讀取「{}」。{}
+
+Couldn’t save “{}”.
+無法儲存「{}」。
+
+Count
+計數
+
+Create Table
+建立資料表
+
+Create a table to start adding rows.
+請先建立資料表，再新增資料列。
+
+Creating database…
+正在建立資料庫…
+
+Cutting…
+正在剪下…
+
+Definition
+定義
+
+Delete Row…
+刪除資料列…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+要刪除第 {} 列（位於「{}」中）嗎？\n\n{}\n\n刪除後無法復原。
+
+Descender
+下伸部
+
+Deselect
+取消選取
+
+Designer
+設計師
+
+Diamond
+菱形
+
+Difference
+差異
+
+Differences Only
+只顯示差異
+
+Differences only
+只顯示差異
+
+Discard the SQL query?
+要捨棄 SQL 查詢嗎？
+
+Discard the unfinished edit and the SQL query?
+要捨棄尚未完成的編輯和 SQL 查詢嗎？
+
+Discard the unfinished edit?
+要捨棄尚未完成的編輯嗎？
+
+Drag a handle to resize. Double-click to edit a label.
+拖移控點可調整大小，按兩下可編輯標籤。
+
+Drag an end to change where the line meets a shape.
+拖移線段端點可更改與形狀的連接位置。
+
+Drag from one shape to another to connect them.
+從一個形狀拖移至另一個形狀即可連接兩者。
+
+Drag to draw a diamond. Press Escape to select it.
+拖移可畫出菱形。按 Esc 鍵即可選取。
+
+Drag to draw a rectangle. Hold Shift for a square.
+拖移可畫出矩形，按住 Shift 鍵可畫出正方形。
+
+Drag to draw an ellipse. Hold Shift for a circle.
+拖移可畫出橢圓，按住 Shift 鍵可畫出正圓。
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+拖移即可選取音訊。按住 Shift 並使用方向鍵可調整選取範圍。
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+圖稿
+
+Draw Line
+直線
+
+Draw can open drawings up to 1 MiB.
+Draw 可開啟不超過 1 MiB 的圖稿。
+
+Draw can’t open this version of the document or read all its shapes.
+Draw 不支援此文件版本，或無法讀取其中的部分形狀。
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw 無法寫入此檔案。請用「另存新檔」指定其他檔名。
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw 無法在此位置安全地儲存檔案。請選擇其他資料夾。
+
+Drawing tools
+繪圖工具
+
+Duplicate Layer
+複製圖層
+
+Edit Cell
+編輯儲存格
+
+Edit Label…
+編輯標籤…
+
+Edit Row…
+編輯資料列…
+
+Edit a row in “{}”
+編輯「{}」中的資料列
+
+Ellipse
+橢圓
+
+Enter a cell such as B4 or a range such as A1:C8.
+請輸入儲存格位址（如 B4）或範圍（如 A1:C8）。
+
+Enter a decimal number.
+請輸入小數。
+
+Enter a finite number.
+請輸入有限數值。
+
+Enter a label
+輸入標籤
+
+Enter a table name of up to 256 bytes.
+請輸入資料表名稱，最多 256 位元組。
+
+Enter a whole number.
+請輸入整數。
+
+Enter one short SELECT statement.
+請輸入一個簡短的 SELECT 陳述式。
+
+Enter two hexadecimal digits per byte.
+請為每個位元組輸入兩位十六進位數字。
+
+Exchange the left and right sides.
+對調左右兩側的內容。
+
+Export PNG
+匯出為 PNG
+
+Export PNG…
+匯出為 PNG…
+
+Export SVG
+匯出 SVG
+
+Export SVG…
+匯出 SVG…
+
+Exporting PNG…
+正在匯出 PNG…
+
+Exporting SVG…
+正在匯出 SVG…
+
+Face in collection
+字型集中的樣式
+
+Family
+字型家族
+
+Files match · {}
+檔案相同 · {}
+
+Fill
+填色
+
+Fill Down
+向下填滿
+
+Fill Right
+向右填滿
+
+Filled
+已填色
+
+Filling…
+正在填滿…
+
+Find a font
+尋找字型
+
+Find changed and missing files, including those in subfolders.
+找出變更或遺漏的檔案，包括子資料夾中的檔案。
+
+Find character
+尋找字元
+
+Finding fonts…
+正在尋找字型…
+
+First difference at byte {} (0x{})
+第一個不同的位元組位於 {}（0x{}）
+
+Fit
+符合視窗
+
+Fit to Window
+符合視窗大小
+
+Fixed Width
+等寬
+
+Fixed width
+等寬
+
+Folders match
+資料夾相同
+
+Follow changes line by line, or see where the bytes first differ.
+逐行查看變更，或找出第一個不同的位元組。
+
+Font Book
+字型簿
+
+Font Book can remove and restore fonts in its own folders.
+「字型簿」可以移除及還原自己資料夾裡的字型。
+
+Font Book couldn’t change this font.
+「字型簿」無法更改這個字型。
+
+Font Book couldn’t locate your account’s data folder.
+「字型簿」找不到你的帳號資料夾。
+
+Font Book couldn’t open a file panel.
+「字型簿」無法打開檔案選擇視窗。
+
+Font Book couldn’t open the confirmation window.
+「字型簿」無法打開確認視窗。
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+「字型簿」會將這個檔案拷貝到你帳號的字型資料夾。原始檔案會留在原處。
+
+Font Book will move this file back into your account’s fonts folder.
+「字型簿」會將這個檔案移回你帳號的字型資料夾。
+
+Font Info
+字型資訊
+
+Font weight
+字重
+
+Fonts
+字型
+
+Formula bar
+資料編輯列
+
+Full name
+完整名稱
+
+Generated
+產生的欄位
+
+Glyphs
+字形
+
+Go to Cell…
+移至儲存格…
+
+Go to cell
+移至儲存格
+
+Hexadecimal bytes
+十六進位位元組
+
+Hidden
+已隱藏
+
+Hold Shift for a horizontal or vertical line.
+按住 Shift 鍵可畫出水平線或垂直線。
+
+Images
+影像
+
+Insert Row
+插入資料列
+
+Insert a SUM formula for the selected range.
+插入 SUM 公式，計算所選範圍的總和。
+
+Install Font
+安裝字型
+
+Install Font…
+安裝字型…
+
+Install “{} {}” for your account?
+要為你的帳號安裝「{} {}」嗎？
+
+Integer
+整數
+
+Keep only the selected audio
+只保留選取的音訊
+
+Label
+標籤
+
+Label:
+標籤：
+
+Large values are read-only.
+大型值僅供讀取。
+
+Layer
+圖層
+
+Layer name
+圖層名稱
+
+Layer name:
+圖層名稱：
+
+Layer {}
+圖層 {}
+
+Layers
+圖層
+
+Leave blank for the column default
+留空可使用該欄的預設值
+
+Left image
+左側影像
+
+Left only
+僅左側有
+
+Left size
+左側大小
+
+Left…
+左側…
+
+Line Width
+線條粗細
+
+Loading font…
+正在載入字型…
+
+Manufacturer
+廠商
+
+Maximum
+最大值
+
+Minimum
+最小值
+
+Missing row ID.
+缺少資料列 ID。
+
+Mono
+單聲道
+
+My Fonts
+我的字型
+
+New Canvas
+新增畫布
+
+New Database
+新增資料庫
+
+New Database…
+新增資料庫…
+
+New Recording
+新增錄音
+
+New Table…
+新增資料表…
+
+New drawing
+新增圖稿
+
+New table
+新資料表
+
+Next Change
+下一處變更
+
+No differences.
+沒有差異。
+
+No matching fonts
+找不到符合的字型
+
+No removed fonts
+沒有已移除的字型
+
+No tables yet
+尚無資料表
+
+No values have changed.
+沒有任何值變更。
+
+Open Database
+開啟資料庫
+
+Open Database…
+開啟資料庫…
+
+Open Drawing
+開啟圖稿
+
+Open Font
+打開字型
+
+Open WAV File
+開啟 WAV 檔案
+
+Open a SQLite database to browse its tables and edit rows.
+開啟 SQLite 資料庫，即可瀏覽資料表及編輯資料列。
+
+Open a SQLite database to inspect its schema.
+開啟 SQLite 資料庫以查看結構描述。
+
+Open a SQLite database to inspect its tables, views and indexes.
+開啟 SQLite 資料庫以查看資料表、檢視表及索引。
+
+Open a SQLite database to run a read-only query.
+開啟 SQLite 資料庫以執行唯讀查詢。
+
+Open a drawing from the File menu.
+從「檔案」選單開啟圖稿。
+
+Opened file
+已打開的檔案
+
+Opening database…
+正在開啟資料庫…
+
+Opening drawing…
+正在開啟圖稿…
+
+Opening file panel…
+正在開啟檔案選擇視窗…
+
+Opening microphone…
+正在開啟麥克風…
+
+Opening the file panel…
+正在開啟檔案選擇視窗…
+
+Opening “{}”…
+正在開啟「{}」…
+
+Outline
+外框
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint 可開啟寬度和高度均不超過 4,096 像素的影像。所有圖層的像素資料總量不得超過 36 MiB。
+
+Paint couldn’t find the file.
+Paint 找不到這個檔案。
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint 無法完成檔案取代作業。請檢查同一資料夾中的「{}」。
+
+Paint couldn’t restore this painting.
+Paint 無法還原這幅圖。
+
+Paint couldn’t save the file here. Choose another folder.
+Paint 無法在這裡儲存檔案。請選擇其他資料夾。
+
+Painting
+繪圖
+
+Pasting…
+正在貼上…
+
+Path
+路徑
+
+Pixels match
+像素相同
+
+Play the selection or start at the cursor
+播放選取範圍或從游標位置開始播放
+
+Playback stopped because the output is unavailable.
+無法使用音訊輸出，已停止播放。
+
+PostScript name
+PostScript 名稱
+
+Press Enter to apply the label or Escape to cancel.
+按 Enter 鍵套用標籤，按 Esc 鍵取消。
+
+Previous Change
+上一處變更
+
+Primary key {}
+主索引鍵 {}
+
+Proportional
+變寬
+
+Query
+查詢
+
+Query results
+查詢結果
+
+Read-only query
+唯讀查詢
+
+Reading audio…
+正在讀取音訊…
+
+Reading database…
+正在讀取資料庫…
+
+Reading folder…
+正在讀取資料夾…
+
+Reading “{}”…
+正在讀取「{}」…
+
+Ready to record
+已準備好錄音
+
+Real
+實數
+
+Recalculate
+重新計算
+
+Recording stopped at 256 MiB. Save this take before starting another.
+錄音已達 256 MiB，已停止錄音。請先儲存這次的錄音，再開始下一次錄音。
+
+Recording stopped because the audio could not be written fast enough.
+音訊寫入速度不足，已停止錄音。
+
+Recording.wav
+錄音.wav
+
+Rectangle
+矩形
+
+Refresh the database to see the latest rows.
+請重新整理資料庫以查看最新的資料列。
+
+Refresh the row before editing.
+編輯前請先重新整理資料列。
+
+Remove Font
+移除字型
+
+Remove Font…
+移除字型…
+
+Remove Layer
+刪除圖層
+
+Remove “{} {}” from your account?
+要從你的帳號移除「{} {}」嗎？
+
+Removed
+已移除
+
+Removed fonts appear here.
+移除的字型會顯示在這裡。
+
+Rename Layer…
+重新命名圖層…
+
+Required
+必填
+
+Restore Font
+還原字型
+
+Restore Font…
+還原字型…
+
+Restore “{} {}” to your account?
+要為你的帳號還原「{} {}」嗎？
+
+Restoring recording…
+正在還原錄音…
+
+Return to the folder comparison.
+返回資料夾比較。
+
+Right image
+右側影像
+
+Right only
+僅右側有
+
+Right size
+右側大小
+
+Right…
+右側…
+
+Row {}
+第 {} 列
+
+Rows {} to {}
+第 {} 至 {} 列
+
+Run Query
+執行查詢
+
+Run a read-only SELECT or WITH statement.
+請執行唯讀的 SELECT 或 WITH 陳述式。
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+請執行一個 SELECT 或 WITH 陳述式。結果會在這裡分頁顯示，每頁 64 列。
+
+Running query…
+正在執行查詢…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL 定義
+
+SQL query
+SQL 查詢
+
+SQL view
+SQL 檢視表
+
+SQLite computes this value.
+這個值由 SQLite 計算。
+
+SQLite could not identify this row.
+SQLite 無法識別這個資料列。
+
+SQLite could not read the columns.
+SQLite 無法讀取欄位。
+
+Sample text
+範例文字
+
+Save Drawing
+儲存圖稿
+
+Save Recording As
+將錄音另存新檔
+
+Save Row
+儲存資料列
+
+Save the CSV file as UTF-8 text before opening it.
+請先將 CSV 檔案儲存為 UTF-8 文字，再開啟檔案。
+
+Saving changes…
+正在儲存變更…
+
+Saving drawing…
+正在儲存圖稿…
+
+Schema
+結構描述
+
+See both images at the same scale and mark pixels that differ.
+以相同比例查看兩張影像，並標示不同的像素。
+
+Select a range with an empty cell below it for the result.
+請選取下方有空白儲存格的範圍，以便顯示結果。
+
+Select fewer cells to copy.
+請減少要複製的儲存格數量。
+
+Separate columns with commas. The table gets an integer id automatically.
+請用半形逗號分隔各欄。系統會自動加入整數類型的「id」欄。
+
+Separate the columns with commas. Use one word for each column name.
+請用半形逗號分隔各欄。每個欄名只能使用一個詞。
+
+Sheet
+工作表
+
+Show Difference
+顯示差異
+
+Show Formulas
+顯示公式
+
+Show Waveform
+顯示波形
+
+Side by Side
+並排顯示
+
+Skipped link
+已略過連結
+
+Slate
+石板灰
+
+Sound Recorder
+錄音機
+
+Special file
+特殊檔案
+
+Specimen
+字型樣張
+
+Sphinx of black quartz, judge my vow.
+清晨的陽光穿過樹梢，照亮了湖面。
+
+Start recording from the default microphone
+使用預設麥克風開始錄音
+
+Start the query with SELECT or WITH.
+請以 SELECT 或 WITH 開始查詢。
+
+Stereo
+立體聲
+
+Styles
+樣式
+
+Sum
+加總
+
+Swap Sides
+左右對調
+
+Table name
+資料表名稱
+
+Table name:
+資料表名稱：
+
+Table or view
+資料表或檢視表
+
+Tables
+Tables
+
+Tables and views
+資料表和檢視表
+
+Tables can’t safely save here. Choose a different folder.
+Tables 無法在此處安全地儲存檔案。請選擇其他檔案夾。
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables 會將公式儲存在 CSV 檔案中。其他程式可能會計算這些公式。
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables 最多支援 65,536 列和 1,024 欄。
+
+Tables with triggers are read-only.
+含觸發程序的資料表為唯讀。
+
+That name is already in use. Choose a new file name.
+這個名稱已有人使用。請選擇其他檔名。
+
+The WAV file contains no audio.
+WAV 檔案中沒有音訊。
+
+The cell is outside the sheet.
+儲存格超出工作表範圍。
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+無法將所選內容複製到剪貼簿。儲存格內容已保留。
+
+The destination already has a file with that name. Font Book left both files in place.
+目的地已有同名檔案。「字型簿」將兩個檔案都留在原處。
+
+The destination changed. Choose the file again.
+目的地已變更。請重新選擇檔案。
+
+The destination no longer exists.
+目的地已不存在。
+
+The drawing contains a shape that can’t be saved.
+圖稿中有一個形狀無法儲存。
+
+The file changed during comparison.
+檔案在比較期間有變更。
+
+The file changed during the save. Check “{}” before saving again.
+儲存時檔案已變更。請先檢查「{}」，再重新儲存。
+
+The file changed during the save. Check “{}” before trying again.
+儲存時檔案有變更。請檢查「{}」後再試一次。
+
+The file changed on disk. Choose another name to keep both versions.
+磁碟上的檔案已變更。請另取檔名以保留兩個版本。
+
+The file changed on disk. Use Save As to choose where to save your changes.
+磁碟上的檔案已變更。請使用「另存新檔」選擇儲存變更的位置。
+
+The file changed while Draw was reading it. Open it again.
+Draw 讀取檔案時，檔案已變更。請重新開啟。
+
+The file changed while Paint was reading it. Open it again.
+Paint 讀取檔案時，檔案已遭修改。請重新開啟。
+
+The file changed while Tables was reading it. Open it again.
+Tables 讀取檔案時，檔案有變更。請重新開啟檔案。
+
+The file no longer exists.
+檔案已不存在。
+
+The font file changed. Refresh the list and try again.
+字型檔已更改。請重新整理列表後再試一次。
+
+The item disappeared during comparison.
+比較期間該項目已不存在。
+
+The microphone is off on a test desktop.
+測試桌面上的麥克風已關閉。
+
+The microphone stopped sending audio.
+麥克風已停止傳送音訊。
+
+The new table already includes an id column.
+新資料表已包含「id」欄。
+
+The query returned no rows.
+查詢未傳回任何資料列。
+
+The recording could not be restored.
+無法還原錄音。
+
+The recording ended before all the samples could be saved.
+尚未儲存所有取樣，錄音就已結束。
+
+The recording is too large to restore.
+錄音太大，無法還原。
+
+The row has changed. Refresh the table before editing it again.
+資料列已變更。請重新整理資料表後再編輯這一列。
+
+The schema has changed. Refresh the database before editing.
+結構描述已變更。請重新整理資料庫後再編輯。
+
+The table has changed since the window closed. Databases left it untouched.
+關閉視窗後，資料表已變更。應用程式未修改這個資料表。
+
+The table no longer exists.
+這個資料表已不存在。
+
+The two images need more than 16 megapixels when aligned.
+兩張影像對齊後需要超過 1,600 萬個像素。
+
+These folders are too large. Compare a pair of subfolders instead.
+這些資料夾太大。請改為比較兩個子資料夾。
+
+This WAV file contains invalid samples.
+這個 WAV 檔案包含無效的取樣。
+
+This affects all {} faces in the collection.
+這會影響字型集中的全部 {} 種樣式。
+
+This change would affect other rows. SQLite rolled it back.
+這項變更會影響其他資料列，SQLite 已將其復原。
+
+This database has too many tables or an unusually long table name.
+這個資料庫的資料表過多，或某個資料表的名稱過長。
+
+This database is read-only.
+這個資料庫為唯讀。
+
+This drawing exceeds the 1 MiB limit.
+此圖稿超過 1 MiB 的大小上限。
+
+This face has no matching character.
+這個樣式不含符合的字元。
+
+This file changed while it was opening. Choose it again.
+開啟檔案時，檔案已變更。請重新選擇。
+
+This file doesn’t contain a readable TrueType or OpenType font.
+這個檔案沒有可讀取的 TrueType 或 OpenType 字型。
+
+This file is incomplete or uses a format Paint can’t read.
+這個檔案不完整，或使用了 Paint 無法讀取的格式。
+
+This file is read-only. Use Save As to choose another file.
+這個檔案是唯讀的。請使用「另存新檔」選擇其他檔案。
+
+This file is read-only. Use Save As to save a copy.
+此檔案為唯讀。請使用「另存新檔」儲存副本。
+
+This file no longer exists.
+這個檔案已不存在。
+
+This page has 768 objects. Delete one to add another.
+此頁已有 768 個物件。請先刪除一個，再加入新物件。
+
+This table has more than 256 columns.
+這個資料表超過 256 欄。
+
+This table has no rows.
+這個資料表中沒有資料列。
+
+This table has too many definitions to show.
+這個資料表的定義太多，無法全部顯示。
+
+This table hides its row ID.
+這個資料表隱藏了資料列 ID。
+
+Try another name or collection.
+請嘗試其他名稱或字型集。
+
+Type changed
+類型不同
+
+Type to replace NULL
+輸入內容即可取代 NULL
+
+Units per em
+每個 em 的單位數
+
+Untitled.csv
+未命名.csv
+
+Updating fonts…
+正在更新字型…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+請使用 INTEGER、REAL、TEXT、BLOB 或 NUMERIC。
+
+Use at most 255 columns in addition to id.
+除了「id」以外，最多可使用 255 欄。
+
+Use at most 4 KiB per value and 8 KiB per row.
+每個值最多 4 KiB，每列最多 8 KiB。
+
+Use one read-only query without parameters.
+請使用一個不含參數的唯讀查詢。
+
+Use the .wav extension for a WAV file.
+WAV 檔案請使用 .wav 副檔名。
+
+Use the default microphone or open a WAV file.
+使用預設麥克風，或開啟 WAV 檔案。
+
+Value or formula
+值或公式
+
+Value type
+值的類型
+
+Views are read-only.
+檢視表為唯讀。
+
+Waiting for audio…
+正在等候音訊…
+
+Waveform
+波形
+
+White marks changed pixels.
+白色代表不同的像素。
+
+name TEXT, price REAL
+名稱 TEXT, 價格 REAL
+
+{} differ · {} skipped
+{} 項不同 · 已略過 {} 項
+
+{} faces found
+找到 {} 種字型樣式
+
+{} families
+{} 個字型家族
+
+{} glyphs
+{} 個字形
+
+{} of {} differ
+{} 項不同，共 {} 項
+
+{} pixels differ
+有 {} 個像素不同
+
+{} selected. Trim keeps the selection.
+已選取 {}。按一下「修剪」即可只保留選取範圍。
+
+{} skipped
+已略過 {} 項
+
+{} · Modified
+{} · 已修改
+
+{} · Sum {} · Count {}
+{} · 加總 {} · 計數 {}
+
+{} · Unsaved
+{} · 尚未儲存
+
+{}… · {} bytes
+{}… · {} 位元組
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+「{}」太大。請選擇小於 64 MiB 且低於 1,600 萬像素的影像。
+
+Paint Background
+背景
+
+Couldn’t open these items
+無法打開這些項目
+
+Choose up to 32 items with absolute paths.
+請選取最多 32 個使用絕對路徑的項目。
+
+Closing…
+正在關閉…
+
+This file isn’t a readable SQLite database.
+無法將此檔案讀取為 SQLite 資料庫。
+
+A pivot table groups by this column.
+有樞紐分析表依此欄分組。
+
+A pivot table uses all the data you would delete.
+有樞紐分析表使用了即將刪除的全部資料。
+
+A pivot table uses this measure.
+有樞紐分析表使用此欄的值。
+
+A workbook can contain up to 128 sheets.
+活頁簿最多可包含 128 張工作表。
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+輸出 AAC 需要 libfdk-aac。你可以改為輸出 WAV 檔。
+
+Above and Left of Selection
+選取範圍上方和左側
+
+Across
+欄位
+
+Activate
+啟用
+
+Activate for This Session…
+在此工作階段啟用…
+
+Activate “{} {}” for this session?
+要在此工作階段啟用「{} {}」嗎？
+
+Active Sheet
+使用中的工作表
+
+Active Sheet as CSV…
+將目前工作表匯出為 CSV…
+
+Active for this session
+僅在此工作階段啟用
+
+Add Audio Track
+加入音軌
+
+Add Audio Track…
+加入音軌…
+
+Add Chart
+加入圖表
+
+Add Column
+新增欄位
+
+Add Foreign Key
+新增外部索引鍵
+
+Add Marker
+加入標記
+
+Add Mask
+加入遮色片
+
+Add Page
+新增頁面
+
+Add Row
+新增資料列
+
+Add Shape
+新增形狀
+
+Add Sheet
+加入工作表
+
+Add Tag
+加入標籤
+
+Add Template
+新增範本
+
+Add Track
+加入音軌
+
+Add a page
+新增頁面
+
+Add marker
+加入標記
+
+Add to Collection
+加入選集
+
+Add to Favorites
+加入喜好項目
+
+Add track
+加入音軌
+
+Adding audio…
+正在加入音訊…
+
+Adjust Axis
+調整軸
+
+Adjustment
+調整
+
+Adjustments
+調整
+
+Airbrush
+噴槍
+
+Align
+對齊
+
+Alignment
+對齊方式
+
+All Files
+所有檔案
+
+All classes
+所有類別
+
+All collections
+所有選集
+
+All columns
+所有欄
+
+All languages
+所有語言
+
+All tags
+所有標籤
+
+All unsaved edits and conflict choices in this comparison will be lost.
+這次比較中未儲存的編輯和衝突解決方式都會遺失。
+
+All weights
+所有字重
+
+Allow One Edit?
+允許編輯一次嗎？
+
+Allow One Read?
+允許讀取一次嗎？
+
+Alternates
+替代字形
+
+Amount
+強度
+
+An agent wants to read this document. The reply can include its contents.
+代理程式想讀取此文件。回覆可能包含文件內容。
+
+An agent wants to run “{}” on this document. No file will be saved.
+代理程式想對此文件執行「{}」。不會儲存任何檔案。
+
+Another window is updating the font collections.
+另一個視窗正在更新字型選集。
+
+Apply Changes
+套用變更
+
+Apply EQ
+套用等化器
+
+Apply Filters
+套用篩選條件
+
+Apply Gain
+套用增益
+
+Apply Mask
+套用遮色片
+
+Apply Patch
+套用修補檔
+
+Apply Patch…
+套用修補檔…
+
+Apply Pattern
+套用模式
+
+Apply Routing
+套用聲道配置
+
+Apply gain
+套用增益
+
+Apply these changes?
+要套用這些變更嗎？
+
+Approval Flow
+簽核流程
+
+Approved?
+已核准？
+
+Arabic
+阿拉伯文
+
+Arrange
+排列
+
+Artboard
+工作區域
+
+Ascending
+遞增
+
+Assets
+資源
+
+Audio Project
+音訊專案
+
+Back Up Database
+備份資料庫
+
+Back Up Database…
+備份資料庫…
+
+Bar
+長條圖
+
+Base
+基準
+
+Bass
+低音
+
+Begin Transaction
+開始交易
+
+Bilinear
+雙線性
+
+Black point
+黑點
+
+Blend Mode
+混合模式
+
+Blink
+交替
+
+Block size
+區塊大小
+
+Blur
+模糊
+
+Borders
+框線
+
+Both
+兩者
+
+Both copies were kept. Check “{}”. {}
+已保留兩份副本。請檢查「{}」。{}
+
+Brush
+筆刷
+
+Bytes {} to {}
+位元組 {} 到 {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+CSV 只保留目前工作表的輸入內容，不含格式、圖表、規則及其他工作表。
+
+Canvas Size
+畫布大小
+
+Canvas Size…
+畫布大小…
+
+Cell
+儲存格
+
+Cell color
+儲存格顏色
+
+Cell size
+儲存格大小
+
+Cell value
+儲存格值
+
+Change Chart
+修改圖表
+
+Change Handles
+更改控制點
+
+Change Layer
+更改圖層
+
+Change Object
+更改物件
+
+Change Size
+更改大小
+
+Change Weight
+更改字重
+
+Change title
+更改標題
+
+Changed regions
+變更區域
+
+Channel routing
+聲道配置
+
+Channels
+聲道
+
+Chart
+圖表
+
+Chart Type
+圖表類型
+
+Chart {}
+圖表 {}
+
+Charts
+圖表
+
+Charts…
+圖表…
+
+Check Integrity
+檢查完整性
+
+Check the font, size and number format.
+請檢查字體、字級和數字格式。
+
+Check the list entries, limits or condition.
+請檢查清單項目、上下限或條件。
+
+Check the number or enter a color as #RRGGBB.
+請檢查數字或輸入 #RRGGBB 格式的顏色。
+
+Check these tables: {}
+請檢查這些表格：{}
+
+Checkbox
+核取方塊
+
+Checking database…
+正在檢查資料庫…
+
+Checking patch context…
+正在檢查修補檔上下文…
+
+Checking the destination…
+正在檢查目的地…
+
+Chinese
+中文
+
+Choose Common Ancestor
+選擇共同祖先
+
+Choose Common Ancestor…
+選擇共同祖先…
+
+Choose Folder…
+選擇檔案夾…
+
+Choose Git File…
+選擇 Git 檔案…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+請選擇 PNG、JPEG、WebP、TIFF、BMP 或 GIF 格式來輸出影像。
+
+Choose Recordings Folder
+選擇錄音檔案夾
+
+Choose UTF-8 text up to 8 MiB.
+請選擇不超過 8 MiB 的 UTF-8 文字。
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+請選擇 WAV、FLAC、MP3、AAC、M4A 或 Ogg。
+
+Choose a File in a Git Working Tree
+選擇 Git 工作樹中的檔案
+
+Choose a GIMP palette with up to 64 colors.
+請選擇最多含 64 種顏色的 GIMP 調色盤。
+
+Choose a PDF file.
+請選擇 PDF 檔案。
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+選擇 Tables 活頁簿以保留所有工作表、格式與圖表。
+
+Choose a UTF-8 patch.
+請選擇 UTF-8 修補檔。
+
+Choose a UTF-8 text file.
+請選擇 UTF-8 文字檔。
+
+Choose a Value
+選擇值
+
+Choose a Whisper Model
+選擇 Whisper 模型
+
+Choose a chart.
+請選擇圖表。
+
+Choose a column inside the selected range.
+請選擇選取範圍內的欄。
+
+Choose a column width from 16 to 2,048 points.
+請選擇16 至 2,048 點的欄寬。
+
+Choose a common ancestor first.
+請先選擇共同祖先。
+
+Choose a completion
+選擇補齊項目
+
+Choose a delimiter that gives at most 1,024 columns.
+請選擇能產生最多 1,024 欄的分隔符號。
+
+Choose a destination other than the opposite file.
+請選擇另一側檔案以外的目的地。
+
+Choose a destination within the sheet.
+請選擇工作表內的目標位置。
+
+Choose a different file for the image. This file holds your painting’s layers.
+請選擇其他檔案來儲存影像。此檔案包含畫作的圖層。
+
+Choose a different file to keep the original workbook.
+請選擇其他檔案以保留原活頁簿。
+
+Choose a different name to keep your editable drawing.
+請選擇其他名稱以保留可編輯的繪圖。
+
+Choose a file in a Git working tree.
+請選擇 Git 工作樹中的檔案。
+
+Choose a file in this working tree.
+請選擇這個工作樹中的檔案。
+
+Choose a file up to 24 MiB.
+請選擇不超過 24 MiB 的檔案。
+
+Choose a font size from 5 to 96.
+請選擇5 至 96 之間的字級。
+
+Choose a highlight color.
+請選擇醒目提示色彩。
+
+Choose a larger sheet or a smaller type size.
+請選用較大的紙張或較小的字級。
+
+Choose a local Whisper model
+選擇本機 Whisper 模型
+
+Choose a local Whisper model in GGML format.
+請選擇 GGML 格式的本機 Whisper 模型。
+
+Choose a margin from 0 to 144 points.
+請選擇0 至 144 點的邊界。
+
+Choose a mono or stereo recording.
+請選擇單聲道或立體聲錄音。
+
+Choose a name ending in “.gpl”.
+請選擇以「.gpl」結尾的名稱。
+
+Choose a named range.
+請選擇命名範圍。
+
+Choose a page range within this sheet.
+請選擇這張工作表內的頁碼範圍。
+
+Choose a pivot table to refresh.
+請選擇要重新整理的樞紐分析表。
+
+Choose a recordings folder
+請選擇錄音檔案夾
+
+Choose a row height from 12 to 1,024 points.
+請選擇12 至 1,024 點的列高。
+
+Choose a shape to add it to this page.
+選擇要加入本頁的形狀。
+
+Choose a smaller print area or fewer repeating headers.
+請選擇較小的列印範圍或減少重複標題。
+
+Choose a smaller range or a valid cell format.
+請選擇較小的範圍或有效的儲存格格式。
+
+Choose a source with a header, data rows and the selected columns.
+請選擇含有標題、資料列及所選欄的資料來源。
+
+Choose a supported specimen edit.
+請選擇支援的樣張編輯操作。
+
+Choose a unified patch for one file.
+請選擇單一檔案的統一格式修補檔。
+
+Choose a unique sheet name of up to 63 characters.
+請選擇不超過 63 個字元的唯一工作表名稱。
+
+Choose a valid operation and text range.
+請選擇有效的操作和文字範圍。
+
+Choose a valid saved comparison.
+請選擇有效的已儲存比較。
+
+Choose a visible pixel layer or mask.
+請選擇可見的像素圖層或遮色片。
+
+Choose a visible, unlocked layer to draw.
+請選擇可見且未鎖定的圖層來繪圖。
+
+Choose an audio file smaller than 256 MiB.
+請選擇小於 256 MiB 的音訊檔。
+
+Choose an audio file to add as a track.
+請選擇要加入為音軌的音訊檔。
+
+Choose at least one column to import.
+請選擇至少一欄以匯入。
+
+Choose at least two rows and a column to sort by.
+請選擇至少兩列及一個排序依據欄。
+
+Choose fewer files. Together they exceed 128 MiB.
+請減少檔案數量。檔案總大小超過 128 MiB。
+
+Choose fewer groups or column labels for this pivot table.
+請選擇較少的群組或樞紐分析表欄標籤。
+
+Choose one or two files, two folders or a pair and their common ancestor.
+請選擇一或兩個檔案、兩個資料夾，或兩個檔案及其共同祖先。
+
+Choose two separate folders.
+請選擇兩個獨立的資料夾。
+
+Choose up to 128 repeating rows.
+請選擇最多 128 個重複列。
+
+Choose up to 32 repeating columns.
+請選擇最多 32 個重複欄。
+
+Choose up to {} font files at a time.
+一次最多可選擇 {} 個字型檔案。
+
+Class
+類別
+
+Clear Clipping
+清除削波提示
+
+Clear Formatting
+清除格式
+
+Clear Guides
+清除參考線
+
+Clear Recent Files
+清除最近使用的檔案列表
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+按一下加入轉角，拖曳繪製曲線。按一下起點封閉路徑，按 Enter 保持開放並完成。
+
+Clip
+削波
+
+Clone stamp
+仿製印章
+
+Close Query Tab
+關閉查詢分頁
+
+Close a query tab before opening another.
+請先關閉一個查詢分頁，再開啟新的分頁。
+
+Close or Open Path
+封閉或開啟路徑
+
+Cloud
+雲端
+
+Collection or tag
+選集或標籤
+
+Collections
+選集
+
+Color wheel
+色環
+
+Colors per channel
+每個色版的顏色數
+
+Column Type
+欄類型
+
+Column type
+欄位類型
+
+Combine Paths
+合併路徑
+
+Combining paths…
+正在合併路徑…
+
+Comma
+逗號
+
+Commit all {} operations? You can’t undo them after they’re saved.
+要提交全部 {} 項操作嗎？儲存後將無法復原。
+
+Commit saves all operations together.
+提交時會一併儲存所有操作。
+
+Commit this transaction before adding more changes.
+請先提交此交易，再加入其他變更。
+
+Committing changes…
+正在提交變更…
+
+Commit…
+提交…
+
+Common ancestor
+共同祖先
+
+Compact Database
+壓縮資料庫
+
+Compact Database…
+壓縮資料庫…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+要壓縮此資料庫嗎？SQLite 將重建檔案，資料列 ID 可能會改變。
+
+Compare Git Revisions…
+比較 Git 版本…
+
+Compare Schemas
+比較結構描述
+
+Compare Schemas…
+比較結構描述…
+
+Comparing Git revisions…
+正在比較 Git 版本…
+
+Comparison tools
+比較工具
+
+Complete Word
+補齊單字
+
+Compressor
+壓縮器
+
+Condition
+條件
+
+Conditional Color
+條件式色彩
+
+Conflict {} of {} · {} unresolved
+衝突 {} / {} · {} 個未解決
+
+Connect to Server
+連接伺服器
+
+Connect to Server…
+連接伺服器…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+連線僅供讀取，且需要受信任的 TLS 憑證。密碼會保留在記憶體中，直到中斷連線。
+
+Connector
+連接線
+
+Contrast
+對比度
+
+Convert SVG masks, clips and filters to paths before importing.
+輸入前請將 SVG 遮色片、剪裁和濾鏡轉換為路徑。
+
+Convert to Path
+轉換為路徑
+
+Copied specimen
+已拷貝樣張
+
+Copy Change to Left
+將變更複製到左側
+
+Copy Change to Right
+將變更複製到右側
+
+Copy Left Image
+複製左側影像
+
+Copy Merged
+合併拷貝
+
+Copy Right Image
+複製右側影像
+
+Copy Specimen
+拷貝樣張
+
+Copy a WAV recording first.
+請先拷貝一段 WAV 錄音。
+
+Copy a bitmap image first.
+請先拷貝點陣圖。
+
+Copy drawing objects, an image or text to paste here.
+請先複製要貼上的繪圖物件、影像或文字。
+
+Copy from “{}” to “{}”
+從「{}」複製到「{}」
+
+Copy these changes before closing.
+請先複製這些變更，再關閉視窗。
+
+Copy to Left
+複製到左側
+
+Copy to Right
+複製到右側
+
+Copying image…
+正在複製影像…
+
+Copying objects…
+正在複製物件…
+
+Couldn’t discard the recovery copy.
+無法捨棄復原副本。
+
+Couldn’t open this file.
+無法打開此檔案。
+
+Couldn’t read Git revision “{}”. {}
+無法讀取 Git 版本「{}」。{}
+
+Couldn’t read the recovery folder.
+無法讀取復原資料夾。
+
+Couldn’t recover this document.
+無法復原此文件。
+
+Couldn’t restore this working copy.
+無法還原這份工作副本。
+
+Couldn’t save a recovery copy.
+無法儲存復原副本。
+
+Couldn’t update recent files.
+無法更新最近使用的檔案列表。
+
+Create Chart…
+建立圖表…
+
+Create Index
+建立索引
+
+Create Pivot Table
+建立樞紐分析表
+
+Create file
+建立檔案
+
+Create folder
+建立資料夾
+
+Crop to Selection
+裁切至選取範圍
+
+Currency
+貨幣
+
+Curves
+曲線
+
+Custom Size…
+自訂大小…
+
+Darken
+變暗
+
+Dashed
+虛線
+
+Database tools
+資料庫工具
+
+Database type:
+資料庫類型：
+
+Database:
+資料庫：
+
+Deactivate
+停用
+
+Deactivate Font…
+停用字型…
+
+Deactivate “{} {}”?
+要停用「{} {}」嗎？
+
+Default value
+預設值
+
+Define
+定義
+
+Define Name
+定義名稱
+
+Define Name…
+定義名稱…
+
+Delete Columns
+刪除欄
+
+Delete Layer
+刪除圖層
+
+Delete Node
+刪除節點
+
+Delete Page
+刪除頁面
+
+Delete Rows
+刪除列
+
+Delete Sheet
+刪除工作表
+
+Delete rows
+刪除資料列
+
+Delimited Text
+分隔文字
+
+Delimiter
+分隔符號
+
+Descending
+遞減
+
+Desktop · {}
+桌面 · {}
+
+Discard Changes…
+捨棄變更…
+
+Discard Copy
+捨棄副本
+
+Discard all pending changes and unsaved queries?
+要捨棄所有待處理的變更和未儲存的查詢嗎？
+
+Discard all pending changes?
+要捨棄所有待處理的變更嗎？
+
+Discard all unsaved queries?
+要捨棄所有未儲存的查詢嗎？
+
+Discard all {} pending operations?
+要捨棄全部 {} 項待處理操作嗎？
+
+Discard changes?
+要捨棄變更嗎？
+
+Discard the unsaved query in this tab?
+要捨棄此分頁中未儲存的查詢嗎？
+
+Discretionary ligatures
+選用連字
+
+Distraction-Free Mode
+專注模式
+
+Distribute
+平均分佈
+
+Distribute Horizontally
+水平分佈
+
+Distribute Vertically
+垂直分佈
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+拖曳節點或控制點。按兩下邊緣加入節點，按兩下節點更改控制點。
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+拖曳放置垂直參考線。按住 Shift 放置水平參考線，按住 Alt 移除參考線。
+
+Drag around objects or Shift-click to select several.
+拖曳框選或按住 Shift 點按以選取多個物件。
+
+Draw Path
+繪製路徑
+
+Draw Shape
+繪製形狀
+
+Draw can open files up to 32 MiB.
+Draw 可開啟最大 32 MiB 的檔案。
+
+Draw couldn’t copy the selected objects.
+Draw 無法複製所選物件。
+
+Drop Column
+刪除欄位
+
+Drop Index
+刪除索引
+
+Dropdown List
+下拉式清單
+
+Dropping a column deletes all its values.
+刪除欄位會一併刪除其中的所有值。
+
+Duplicate Sheet
+複製工作表
+
+Duplicates
+重複項目
+
+Edit Both Sides
+編輯兩側
+
+Edit Label
+編輯標籤
+
+Edit Mask
+編輯遮色片
+
+Edit Nodes
+編輯節點
+
+Edit Path
+編輯路徑
+
+Edit Range
+編輯範圍
+
+Edit Row
+編輯資料列
+
+Edit Schema…
+編輯結構描述…
+
+Edit Specimen
+編輯樣張
+
+Edit Text…
+編輯文字…
+
+Edit marker
+編輯標記
+
+Edit metadata
+編輯中繼資料
+
+Edit notes
+編輯備註
+
+Edit or rasterize the text before painting on this layer.
+在此圖層上繪圖前，請先編輯文字或將其點陣化。
+
+Edit “{}”
+編輯「{}」
+
+Effects
+效果
+
+Embed the linked images in the SVG before importing.
+輸入前請將連結影像嵌入 SVG。
+
+Encoding
+編碼
+
+English
+英文
+
+Enter a branch, tag or commit.
+請輸入分支、標籤或提交。
+
+Enter a column letter, such as B.
+請輸入欄字母，例如 B。
+
+Enter a page size from 48 to 16384 pt.
+請輸入 48 到 16384 點的頁面尺寸。
+
+Enter a server, port, database, username and password.
+請輸入伺服器、連接埠、資料庫、使用者名稱和密碼。
+
+Enter a six-digit hexadecimal color, such as #486481.
+請輸入六位十六進位色碼，例如 #486481。
+
+Enter a value or condition to filter by.
+請輸入篩選值或條件。
+
+Enter text to find.
+請輸入要尋找的文字。
+
+Enter text, a font and a size from 1 to 512 pixels.
+請輸入文字，選擇字型，並將字級設為 1 至 512 像素。
+
+Equalizer
+等化器
+
+Eraser
+橡皮擦
+
+Example
+範例
+
+Example data
+範例資料
+
+Example notebook
+範例筆記型電腦
+
+Example SSD
+範例固態硬碟
+
+Integrated graphics
+整合式顯示卡
+
+Excel Workbook…
+Excel 活頁簿…
+
+Exclude files and folders
+排除檔案和資料夾
+
+Exclude names
+排除名稱
+
+Export Audio
+輸出音訊
+
+Export Audio…
+輸出音訊…
+
+Export CSV
+匯出 CSV
+
+Export CSV…
+匯出 CSV…
+
+Export Image
+輸出影像
+
+Export Image…
+輸出影像…
+
+Export JSON
+匯出 JSON
+
+Export JSON…
+匯出 JSON…
+
+Export PDF
+輸出 PDF
+
+Export PDF…
+輸出 PDF…
+
+Export Patch
+匯出修補檔
+
+Export Patch…
+匯出修補檔…
+
+Export filtered rows
+匯出篩選後的資料列
+
+Exported {} rows.
+已匯出 {} 列。
+
+Exporting audio…
+正在輸出音訊…
+
+Exporting drawing…
+正在輸出繪圖…
+
+Fade In
+淡入
+
+Fade Out
+淡出
+
+Fade in
+淡入
+
+Fade out
+淡出
+
+Families
+字型家族
+
+Favorite
+喜好項目
+
+Fill Series
+填滿數列
+
+Filter Families
+篩選字型家族
+
+Filter Rows
+篩選列
+
+Filter by Value
+依值篩選
+
+Filter rows
+篩選列
+
+Filters
+篩選條件
+
+Find and Replace
+尋找與取代
+
+Find and Replace…
+尋找與取代…
+
+Find recordings
+搜尋錄音
+
+Finding character…
+正在尋找字元…
+
+Finding inputs…
+正在搜尋輸入…
+
+Finding recordings…
+正在搜尋錄音…
+
+Finding…
+正在尋找…
+
+Finish Path
+完成路徑
+
+Finish the current operation first.
+請先完成目前的操作。
+
+Firewall
+防火牆
+
+First Column
+第一欄
+
+Fit Images
+符合影像大小
+
+Fit Project
+顯示整個專案
+
+Fit to width
+符合寬度
+
+Flatten Image
+平面化影像
+
+Flowchart
+流程圖
+
+Flower Study
+花卉習作
+
+Fold Unchanged Lines
+摺疊未變更的行
+
+Follow Key
+依鍵值跳轉
+
+Follow Key…
+依鍵值跳轉…
+
+Font Book couldn’t copy the specimen.
+字型簿無法拷貝樣張。
+
+Font Book couldn’t locate a private folder for these fonts.
+字型簿找不到存放這些字型的專用檔案夾。
+
+Font Book will delete the temporary copy. The original stays where it is.
+字型簿將刪除暫存副本。原始檔案會留在原處。
+
+Font Inspector
+字型檢閱器
+
+Font Tools
+字型工具
+
+Font family
+字型系列
+
+Font size
+字級
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+AAC 請使用 8 到 48 kHz 之間的標準取樣率。
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Excel 工作表名稱不得超過 31 個字元，且不得包含方括號、斜線、冒號、問號或星號。
+
+Foreign key
+外部索引鍵
+
+Format Cells
+設定儲存格格式
+
+Format Cells…
+設定儲存格格式…
+
+Format SQL
+格式化 SQL
+
+Freeze Panes
+凍結窗格
+
+From table
+來源資料表
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+從渡輪上可以看見整座城市。陽光映在高樓的窗戶上，海灣上最後一縷霧氣也散了。
+
+From “{}”
+從「{}」
+
+Gain
+增益
+
+Gamma × 100
+色差補正 × 100
+
+Git
+Git
+
+Go to Range
+移至範圍
+
+Go to frame
+前往影格
+
+Gradient
+漸層
+
+Grayscale
+灰階
+
+Greek
+希臘文
+
+Grid lines
+格線
+
+Group by
+分組依據
+
+Hardness
+硬度
+
+Header row
+標題列
+
+Heading
+標題
+
+Headphone monitoring
+耳機監聽
+
+Headphones disconnected.
+耳機已中斷連線。
+
+Hebrew
+希伯來文
+
+Height:
+高度：
+
+Hexadecimal
+十六進位
+
+Hide Columns
+隱藏欄
+
+Hide Inspector
+隱藏檢閱器
+
+Hide Panels
+隱藏面板
+
+Hide Rows
+隱藏列
+
+Highlight Whole Words
+醒目標示整個單字
+
+Highlight whole words
+醒目標示整個單字
+
+Highlights
+亮部
+
+Hindi
+印地文
+
+Hue
+色相
+
+Ignore Case
+忽略大小寫
+
+Ignore Line Endings
+忽略行尾
+
+Ignore Whitespace
+忽略空白字元
+
+Ignore pattern
+忽略模式
+
+Image Size
+影像大小
+
+Image Size…
+影像大小…
+
+Import CSV
+匯入 CSV
+
+Import CSV…
+匯入 CSV…
+
+Import JSON
+匯入 JSON
+
+Import JSON…
+匯入 JSON…
+
+Import SVG
+輸入 SVG
+
+Import SVG…
+輸入 SVG…
+
+Import Text
+匯入文字
+
+Import Text…
+匯入文字…
+
+Import rows
+匯入資料列
+
+Import {} rows
+匯入 {} 列
+
+Include names
+包含名稱
+
+Input gain
+輸入增益
+
+Input or Output
+輸入或輸出
+
+Input unavailable
+無法使用輸入
+
+Insert Columns
+插入欄
+
+Insert Node
+插入節點
+
+Insert Rows
+插入列
+
+Inserting here would push data off the sheet.
+在這裡插入會使資料超出工作表範圍。
+
+Inspect Value…
+檢視值…
+
+Inspector
+檢閱器
+
+Install Fonts
+安裝字型
+
+Install {} font files for your account? The originals stay where they are.
+要為你的帳號安裝 {} 個字型檔案嗎？原始檔案會留在原處。
+
+Integrity Check
+完整性檢查
+
+Internet
+網際網路
+
+Intersect
+交集
+
+Invert Colors
+反轉顏色
+
+Keep at least one row and column visible.
+請至少保留一列和一欄可見。
+
+Keep at least one sheet in the workbook.
+活頁簿中至少需要一張工作表。
+
+Keep original in “{}”
+將原始檔保留在「{}」
+
+Korean
+韓文
+
+Landscape
+橫向
+
+Language sample
+語言範例
+
+Lasso
+套索
+
+Layer Mask
+圖層遮色片
+
+Left branch
+左側分支
+
+Left revision
+左側版本
+
+Left text
+左側文字
+
+Levels
+色階
+
+Library
+錄音庫
+
+Lighten
+變亮
+
+Line endings
+行尾
+
+Line {}, column {} · {}
+第 {} 行，第 {} 欄 · {}
+
+Lining
+等高數字
+
+List items
+清單項目
+
+Loading fonts…
+正在載入字型…
+
+Loading image…
+正在載入影像…
+
+Lock Alpha
+鎖定透明度
+
+Lock Object
+鎖定物件
+
+Locked
+已鎖定
+
+Lower
+下移
+
+Magic wand
+魔術棒
+
+Margin
+邊界
+
+Marker name
+標記名稱
+
+Marker {}
+標記 {}
+
+Markers
+標記
+
+Master volume
+主音量
+
+Merge Down
+向下合併
+
+Merge from Git Base
+從 Git 基準合併
+
+Merge result
+合併結果
+
+Merging changes…
+正在合併變更…
+
+Middle
+置中
+
+Midrange
+中音
+
+Midtones
+中間調
+
+Minimum gap
+最短靜音時間
+
+Missing characters
+缺少的字元
+
+Mixer
+混音器
+
+Monospace
+等寬
+
+Mountain Lake
+高山湖泊
+
+Move Columns
+移動欄
+
+Move Layer
+移動圖層
+
+Move Left
+左移
+
+Move Page
+移動頁面
+
+Move Right
+右移
+
+Move Rows
+移動列
+
+Move Selection Here
+將所選物件移到這裡
+
+Move clip
+移動片段
+
+Move the clip to a gap long enough to hold it.
+請將片段移到足夠長的空隙中。
+
+Move to Layer
+移至圖層
+
+Multiply
+色彩增值
+
+Name, character or U+0041
+名稱、字元或 U+0041
+
+Named ranges
+命名範圍
+
+Navigator
+導覽器
+
+Nearest neighbor
+最接近像素
+
+Needs Review
+待檢查
+
+New Query Tab
+新增查詢分頁
+
+New Shapes
+新增形狀
+
+New name
+新名稱
+
+Next Marker
+下一個標記
+
+Next Region
+下一個區域
+
+No change selected.
+未選取變更。
+
+No conflict selected.
+未選取衝突。
+
+No differences with these filters.
+套用這些篩選條件後沒有差異。
+
+No fonts are available.
+沒有可用的字型。
+
+No indexes
+沒有索引
+
+No markers
+尚無標記
+
+No matching cells.
+找不到相符的儲存格。
+
+No matching columns, tables or keywords.
+沒有相符的欄位、資料表或關鍵字。
+
+No matching font
+沒有相符的字型
+
+No matching recordings
+沒有相符的錄音
+
+No numeric values
+沒有數值
+
+No objects on this layer
+此圖層沒有物件
+
+No pending changes.
+沒有待處理的變更。
+
+No quiet section matches these settings.
+沒有符合這些設定的靜音區段。
+
+No tables found
+找不到資料表
+
+No transcript
+尚無逐字稿
+
+Noise and silence
+雜訊與靜音
+
+Noise floor
+底噪
+
+Normalize
+標準化
+
+Number format
+數字格式
+
+Numerals
+數字
+
+Objects
+物件
+
+Office Network
+辦公室網路
+
+Oldstyle
+舊式數字
+
+Opacity (%)
+不透明度 (%)
+
+Open Comparison
+開啟比較
+
+Open Comparison…
+開啟比較…
+
+Open Palette
+打開調色盤
+
+Open Palette…
+打開調色盤…
+
+Open Query
+開啟查詢
+
+Open Query…
+開啟查詢…
+
+Open Recent
+打開最近使用的檔案
+
+Open Recording
+打開錄音
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+要打開「{}」的副本並保留未儲存的變更嗎？原始檔案不會改變。
+
+Open or record audio first.
+請先打開或錄製音訊。
+
+Open these comparison inputs?
+要開啟這些比較項目嗎？
+
+Open two text files first.
+請先開啟兩個文字檔。
+
+OpenDocument Spreadsheet…
+OpenDocument 試算表…
+
+OpenType
+OpenType
+
+Opening comparison…
+正在開啟比較…
+
+Opening input…
+正在開啟輸入…
+
+Operation
+操作
+
+Optimize Database
+最佳化資料庫
+
+Optimize Database…
+最佳化資料庫…
+
+Outside image
+影像外
+
+Overlay
+疊加
+
+Page Setup
+版面設定
+
+Page Setup…
+版面設定…
+
+Page height
+頁面高度
+
+Page width
+頁面寬度
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+繪圖和字型簿可使用暫存副本，直到你停用字型或登出。
+
+Paint couldn’t copy the image to the clipboard.
+Paint 無法將影像拷貝到剪貼板。
+
+Paint couldn’t save the palette. Choose another file.
+Paint 無法儲存調色盤。請選擇其他檔案。
+
+Palette
+調色盤
+
+Pan
+平移
+
+Paper
+紙張
+
+Parent table
+父資料表
+
+Paste Specimen
+貼上樣張
+
+Paste rows
+貼上資料列
+
+Pasting objects…
+正在貼上物件…
+
+Patch context differs at line {}.
+修補檔上下文在第 {} 行不符。
+
+Pen
+鋼筆
+
+Pencil
+鉛筆
+
+Pending changes
+待處理的變更
+
+Pending changes · {}
+待處理的變更 · {}
+
+Percent
+百分比
+
+Pick color
+滴管
+
+Pie
+圓形圖
+
+Pin Face
+釘選字型樣式
+
+Pin View
+釘選檢視畫面
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+最多可釘選三種字型樣式，再選擇另一個字型家族來比較。「搭配」會將第一個釘選的樣式用於內文。
+
+Pinned Faces
+已釘選的字型樣式
+
+Pinned View
+已釘選的檢視畫面
+
+Pivot Table
+樞紐分析表
+
+Pivot Table…
+樞紐分析表…
+
+Pixel
+像素
+
+Pixel Art
+像素畫
+
+Pixel Grid
+像素格線
+
+Pixelate
+像素化
+
+Place Guide
+放置參考線
+
+Place Image
+置入影像
+
+Place Image…
+置入影像…
+
+Place the text inside the canvas.
+請將文字放在畫布內。
+
+Plan
+執行計畫
+
+Plan {}
+執行計畫 {}
+
+Posterize
+色調分離
+
+Preparing folder changes…
+正在準備資料夾變更…
+
+Preparing rows…
+正在準備資料列…
+
+Preparing specimen…
+正在準備樣張…
+
+Preparing the comparison…
+正在準備比較…
+
+Preparing the patch…
+正在準備修補檔…
+
+Preview Left to Right…
+預覽從左至右…
+
+Preview Right to Left…
+預覽從右至左…
+
+Previous Marker
+上一個標記
+
+Previous Region
+上一個區域
+
+Print Specimen
+列印樣張
+
+Print area
+列印範圍
+
+Printing…
+正在列印…
+
+Processing audio…
+正在處理音訊…
+
+Processing file…
+正在處理檔案…
+
+Properties
+屬性
+
+Proposed migration
+建議的移轉
+
+Publish
+發佈
+
+Query History
+查詢記錄
+
+Query plan
+查詢計畫
+
+Query {}
+查詢 {}
+
+Queue
+佇列
+
+Radius
+半徑
+
+Raise
+上移
+
+Range name
+範圍名稱
+
+Rasterize Text
+點陣化文字
+
+Ratio
+比率
+
+Reading Git branches…
+正在讀取 Git 分支…
+
+Reading clipboard…
+正在讀取剪貼簿…
+
+Reading query…
+正在讀取查詢…
+
+Reading relationships…
+正在讀取關聯…
+
+Reading text…
+正在讀取文字…
+
+Reading value…
+正在讀取值…
+
+Recent
+最近使用
+
+Record a new track at the cursor
+從游標位置錄製新音軌
+
+Recording source
+錄音來源
+
+Recording tools
+錄音工具
+
+Recordings
+錄音
+
+Recover
+復原
+
+Recover Document
+復原文件
+
+Recover Documents
+復原文件
+
+Recovered changes
+已復原的變更
+
+Reduce Noise
+降噪
+
+Reduce noise
+降噪
+
+Refresh Automatically
+自動重新整理
+
+Refresh Inputs
+重新整理輸入
+
+Refresh Pivot Table
+重新整理樞紐分析表
+
+Refresh automatically
+自動重新整理
+
+Region {} of {} · ({}, {}) to ({}, {})
+區域 {} / {} · ({}, {}) 到 ({}, {})
+
+Regular expression
+規則運算式
+
+Related rows
+相關資料列
+
+Relationships
+關聯
+
+Relationships…
+關聯…
+
+Remote tables are read-only.
+遠端資料表僅供讀取。
+
+Remove Chart
+移除圖表
+
+Remove Effects
+移除效果
+
+Remove Fonts
+移除字型
+
+Remove Fonts…
+移除字型…
+
+Remove Guide
+移除參考線
+
+Remove Mask
+移除遮色片
+
+Remove Name
+移除名稱
+
+Remove Rules
+移除規則
+
+Remove Silence
+移除靜音
+
+Remove Track
+移除音軌
+
+Remove effects
+移除效果
+
+Remove from Favorites
+從喜好項目移除
+
+Remove marker
+移除標記
+
+Remove silence
+移除靜音
+
+Remove track
+移除音軌
+
+Remove {} files from your account? You can restore them from Removed.
+要從你的帳號移除 {} 個檔案嗎？你可從「已移除」還原這些檔案。
+
+Rename Column
+重新命名欄位
+
+Rename Layer
+重新命名圖層
+
+Rename Page
+重新命名頁面
+
+Rename Sheet
+重新命名工作表
+
+Rename track
+重新命名音軌
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+請以相同的設定檔重新開啟 Olo Rex Client (otalk)，以重新連接這個視窗。
+
+Repeat columns
+重複欄
+
+Repeat rows
+重複列
+
+Replace Text
+取代文字
+
+Replace and keep backup
+取代並保留備份
+
+Replace the selected swatch
+取代所選色票
+
+Resampling
+重新取樣
+
+Reset Clone Source
+重設仿製來源
+
+Reset Typography
+重設排版
+
+Resize Cells
+調整儲存格大小
+
+Resize Page
+調整頁面大小
+
+Resize Selection
+調整選取範圍大小
+
+Resize Selection…
+調整選取範圍大小…
+
+Resolve Conflict
+解決衝突
+
+Restore Fonts
+還原字型
+
+Restore Fonts…
+還原字型…
+
+Restore {} font files to your account?
+要將 {} 個字型檔案還原到你的帳號嗎？
+
+Result {}
+結果 {}
+
+Review Changes…
+檢閱變更…
+
+Review SQL…
+檢閱 SQL…
+
+Review the schema changes and back up your database before running this migration.
+執行移轉前，請檢查結構描述的變更並備份資料庫。
+
+Revise
+修訂
+
+Right branch
+右側分支
+
+Right revision
+右側版本
+
+Right text
+右側文字
+
+Roll Back…
+復原交易…
+
+Rotate
+旋轉
+
+Rotation
+旋轉角度
+
+Router
+路由器
+
+Row
+列
+
+Rule
+規則
+
+Run a SELECT to see its rows. SQLite writes go to review.
+執行 SELECT 查看資料列。SQLite 寫入操作會先供您檢閱。
+
+SQL completion
+SQL 自動補齊
+
+SQL statement
+SQL 陳述式
+
+SQLite compacted the database.
+SQLite 已壓縮資料庫。
+
+SQLite found no foreign keys.
+SQLite 找不到外部索引鍵。
+
+SQLite found no integrity or foreign key errors.
+SQLite 未發現完整性或外部索引鍵錯誤。
+
+SQLite updated the query planner statistics.
+SQLite 已更新查詢規劃工具的統計資料。
+
+Sans serif
+無襯線
+
+Saturation
+飽和度
+
+Save Comparison
+儲存比較
+
+Save Comparison…
+儲存比較…
+
+Save Left
+儲存左側
+
+Save Left As
+左側另存新檔
+
+Save Merge Result
+儲存合併結果
+
+Save Migration
+儲存移轉指令碼
+
+Save Migration…
+儲存移轉指令碼…
+
+Save Palette
+儲存調色盤
+
+Save Palette…
+儲存調色盤…
+
+Save Project As
+將專案另存為
+
+Save Query
+儲存查詢
+
+Save Query As…
+另存查詢為…
+
+Save Result…
+儲存結果…
+
+Save Right
+儲存右側
+
+Save Right As
+右側另存新檔
+
+Save Value
+儲存值
+
+Save Value…
+儲存值…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+請存成 Tables 活頁簿以保留圖表、規則、樞紐分析表設定及列印版面。
+
+Save or discard your edits before switching comparisons.
+切換比較前，請儲存或捨棄編輯。
+
+Save the result separately to keep both inputs and the common ancestor.
+請將結果另存，以保留兩個輸入檔及共同祖先。
+
+Saved Comparison
+已儲存的比較
+
+Saved PDF
+已儲存 PDF
+
+Saved. Backup in “{}”.
+已儲存。備份位於「{}」。
+
+Saving file…
+正在儲存檔案…
+
+Saving query…
+正在儲存查詢…
+
+Scatter
+散佈圖
+
+Script
+手寫體
+
+Search column
+搜尋欄位
+
+Search table
+搜尋資料表
+
+Select a family.
+請選擇字型家族。
+
+Select a shorter section to copy.
+請選取較短的片段來拷貝。
+
+Select a shorter section to join.
+請選取較短的片段來合併。
+
+Select a shorter section to remove silence.
+請選取較短的片段來移除靜音。
+
+Select a smaller range to fill.
+請選擇較小的填滿範圍。
+
+Select by color
+依顏色選取
+
+Select fewer cells to format.
+請選擇較少的儲存格來設定格式。
+
+Select one SQL statement to run.
+請選取一條要執行的 SQL 陳述式。
+
+Selecting…
+正在選取…
+
+Selection only
+僅選取範圍
+
+Semicolon
+分號
+
+Sent to printer
+已傳送至印表機
+
+Set Cell
+設定儲存格
+
+Set Rule
+設定規則
+
+Set peak to −1 dB
+將峰值設為 −1 dB
+
+Shadow
+陰影
+
+Shadows
+暗部
+
+Shapes
+形狀
+
+Sharpen
+銳利化
+
+Sheet Options…
+工作表選項…
+
+Sheet name
+工作表名稱
+
+Shorten the specimen or reduce the type size.
+請縮短樣張文字或縮小字級。
+
+Show All Columns
+顯示所有欄
+
+Show All Rows
+顯示所有列
+
+Show Inspector
+顯示檢閱器
+
+Show Line Numbers
+顯示行號
+
+Show Object
+顯示物件
+
+Show Query Plan
+顯示查詢計畫
+
+Show line numbers
+顯示行號
+
+Show rulers
+顯示尺規
+
+Show {} families
+顯示 {} 個字型家族
+
+Skipped columns use their SQLite defaults.
+略過的欄位會使用 SQLite 預設值。
+
+Smooth or Corner
+平滑或轉角
+
+Smoothing
+平滑
+
+Smudge
+塗抹
+
+Solo
+獨奏
+
+Some formatting could not be preserved.
+部分格式無法保留。
+
+Some formulas use features outside Tables. Check the results before saving.
+部分公式使用了 Tables 不支援的功能。請在儲存前檢查結果。
+
+Some text can’t be read with this encoding. Choose another encoding.
+此編碼無法讀取部分文字。請選擇其他編碼。
+
+Sort Rows
+排序列
+
+Sort and Filter
+排序與篩選
+
+Sort and Filter…
+排序與篩選…
+
+Sound Recorder couldn’t recognize this audio file.
+錄音機無法辨識此音訊檔。
+
+Specimen edits appear here.
+樣張的編輯記錄會顯示在這裡。
+
+Specimen text
+樣張文字
+
+Split
+分割
+
+Spreadsheet Tools
+試算表工具
+
+Stage
+暫存
+
+Start or End
+開始或結束
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+名稱須以字母或底線開頭，不可使用儲存格位址。
+
+Stroke
+筆畫
+
+Stylistic alternates
+風格替代字形
+
+Subtract
+減去
+
+Summarize by
+彙總方式
+
+Swap Colors
+交換顏色
+
+Swap channels
+交換聲道
+
+Synchronize
+同步
+
+Synchronize Scrolling
+同步捲動
+
+Synchronize scrolling
+同步捲動
+
+Syntax Highlighting
+語法醒目提示
+
+Syntax highlighting
+語法醒目提示
+
+System font
+系統字體
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+各表格的總和檢查碼相符
+
+Tables omits macros and links to other workbooks.
+Tables 會略過巨集和連至其他活頁簿的連結。
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables 會開啟儲存格資料，略過部分繪圖、篩選條件和頁面設定。
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables 已略過參照公式或不支援範圍的名稱。
+
+Tablet pressure
+筆壓
+
+Tabular
+等寬數字
+
+Templates
+範本
+
+Temporary
+暫時
+
+Text Style
+文字樣式
+
+Text color
+文字顏色
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+文字比較支援 100,000 行，每行最多 16 KiB。
+
+Thai
+泰文
+
+That playback stream has ended. Refresh the inputs.
+該播放串流已結束。請重新整理輸入。
+
+The AAC encoder couldn’t finish this recording.
+AAC 編碼器無法完成此錄音的編碼。
+
+The backup is ready.
+備份已完成。
+
+The channel count or sample rate changes partway through this file.
+此檔案的聲道數或取樣率在中途改變。
+
+The clipboard did not accept the recording.
+無法將錄音拷貝到剪貼簿。
+
+The clipboard doesn’t contain a valid range.
+剪貼簿中沒有有效的範圍。
+
+The clipboard has no text or table that fits this sheet.
+剪貼簿中沒有適合這張工作表的文字或表格。
+
+The database server took too long to respond.
+資料庫伺服器回應逾時。
+
+The decoded recording would exceed 256 MiB.
+解碼後的錄音將超過 256 MiB。
+
+The destination folder is missing.
+目的資料夾不存在。
+
+The edit history is too large for one project.
+編輯歷史記錄過大，無法存入單一專案。
+
+The encoder couldn’t finish the audio file.
+編碼器無法完成音訊檔的寫入。
+
+The encoder couldn’t open this format at the recording’s sample rate.
+編碼器不支援以此錄音的取樣率開啟該格式。
+
+The encoder couldn’t write all the audio samples.
+編碼器無法寫入所有音訊取樣。
+
+The file changed. Check “{}” before exporting again.
+檔案已更改。再次輸出前請檢查「{}」。
+
+The files changed on disk. Save a copy before refreshing.
+磁碟上的檔案已變更。重新整理前請儲存副本。
+
+The font collections file is full.
+字型選集檔案已滿。
+
+The image is incomplete or too complex for Draw.
+影像不完整或過於複雜，Draw 無法處理。
+
+The library already contains a copy of this font data.
+字型資料庫中已有這份字型資料的副本。
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+合併超過 8 MiB 或 10,000 個衝突。
+
+The merged text exceeds 8 MiB.
+合併文字超過 8 MiB。
+
+The new column references the parent table’s primary key.
+新欄位參照父資料表的主索引鍵。
+
+The page range is outside the specimen.
+頁碼範圍超出樣張頁數。
+
+The pasted range would extend past the sheet.
+貼上的範圍會超出工作表。
+
+The patch exceeds 20 MiB.
+修補檔超過 20 MiB。
+
+The patched file exceeds 8 MiB.
+套用修補檔後的檔案超過 8 MiB。
+
+The print area has no visible cells.
+列印範圍內沒有可見的儲存格。
+
+The repeating headers fill the page. Choose fewer rows or columns.
+重複標題占滿頁面。請減少重複的列或欄。
+
+The replacement would make a cell too long.
+取代後的儲存格內容會太長。
+
+The result is empty or too complex. The original shapes are unchanged.
+結果為空或過於複雜。原始形狀未更改。
+
+The result is too complex for this page.
+結果過於複雜，無法放入本頁。
+
+The schemas match.
+結構描述相符。
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+安全連線失敗。請檢查伺服器名稱、憑證和登入資訊。
+
+The selected group column is empty.
+所選的分組欄是空的。
+
+The selection is already at the edge.
+選取範圍已在邊緣。
+
+The selection is no longer available.
+選取內容已無法使用。
+
+The selection is silent.
+選取範圍內沒有聲音。
+
+The selection is too large for this page.
+所選內容過大，無法放入本頁。
+
+The selection would be outside the canvas.
+選取範圍將超出畫布。
+
+The series exceeds the numeric range.
+數列超出數值範圍。
+
+The server could not complete this read-only request.
+伺服器無法完成這項唯讀要求。
+
+The source sheet is missing.
+找不到來源工作表。
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+文字會變得太小。請關閉「符合寬度」或縮小列印範圍。
+
+The transcript is too long for this project.
+逐字稿過長，無法存入此專案。
+
+The value in {} doesn’t meet the validation rule.
+{} 中的值不符合驗證規則。
+
+The workbook exceeds 24 MiB.
+活頁簿超過 24 MiB。
+
+There are no changes to export.
+沒有可匯出的變更。
+
+There are no files to copy in this direction.
+沒有可往此方向複製的檔案。
+
+This Sound Recorder project is damaged or incomplete.
+此錄音機專案已損壞或不完整。
+
+This comparison changed. Read it again.
+此比較已變更。請重新讀取。
+
+This document is unavailable.
+此文件無法使用。
+
+This drawing exceeds the 32 MiB limit.
+此繪圖超過 32 MiB 的限制。
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+此編碼器需要 libsndfile 1.2 或更新版本。你可以改為輸出 WAV 檔。
+
+This file has no supported audio track.
+此檔案沒有支援的音軌。
+
+This font family is unavailable.
+此字型家族無法使用。
+
+This font has damaged tables. Open it in Font Info to review them.
+此字型有損壞的表格。請打開「字型資訊」檢查。
+
+This project has no room for another take.
+此專案沒有空間加入新錄音。
+
+This recording contains invalid samples.
+此錄音包含無效取樣。
+
+This recording contains no audio.
+此錄音不含音訊。
+
+This selection cannot take another effect.
+無法再為此選取範圍加入效果。
+
+This text layer is too large. Reduce the size or shorten the text.
+文字圖層過大。請縮小字級或縮短文字。
+
+This version is read-only.
+此版本為唯讀。
+
+This version of Tables can’t read that workbook format.
+這個版本的 Tables 無法讀取此活頁簿格式。
+
+This workbook contains too many cells.
+活頁簿中的儲存格太多。
+
+This workbook has an invalid sheet, format or range.
+活頁簿內的工作表、格式或範圍無效。
+
+This workbook has too many names.
+活頁簿中的名稱太多。
+
+This workbook is incomplete or damaged.
+這份活頁簿不完整或已損壞。
+
+This workbook is too large to open in Tables.
+這份活頁簿太大，Tables 無法開啟。
+
+Threshold
+臨界值
+
+Threshold · {}
+臨界值 · {}
+
+To table
+目標資料表
+
+To “{}”
+到「{}」
+
+Tolerance
+容許度
+
+Tool Options
+工具選項
+
+Top Row
+第一列
+
+Total
+總計
+
+Track
+音軌
+
+Track mix
+音軌混音
+
+Track name
+音軌名稱
+
+Track volume
+音軌音量
+
+Track {}
+音軌 {}
+
+Tracker couldn’t read this project.
+Tracker 無法讀取此專案。
+
+Tracks
+音軌
+
+Transaction
+交易
+
+Transcribe
+轉寫
+
+Transcribe…
+轉寫…
+
+Transcribing locally…
+正在本機轉寫…
+
+Transcription needs audio at 8 kHz or higher.
+轉寫需要取樣率至少為 8 kHz 的音訊。
+
+Transform
+變形
+
+Transform Selection
+變形選取範圍
+
+Treble
+高音
+
+Turkish
+土耳其文
+
+Two files have the same name or font data. Choose one copy.
+兩個檔案的名稱或字型資料相同。請選擇其中一個。
+
+Ukrainian
+烏克蘭文
+
+Undo this resolution to choose another version.
+請還原這項衝突解決方式以選擇其他版本。
+
+Unfinished edit
+未完成的編輯
+
+Unfreeze Panes
+取消凍結窗格
+
+Unified Diff
+統一差異
+
+Union
+聯集
+
+Unique
+唯一
+
+Unlock alpha or rasterize the text before moving selected pixels.
+移動所選像素前，請先解除透明度鎖定或將文字點陣化。
+
+Unpin
+取消釘選
+
+Unpin Face
+取消釘選字型樣式
+
+Unpin a face before adding another.
+請先取消釘選一種字型樣式，再加入其他樣式。
+
+Unsaved documents are available.
+有未儲存的文件。
+
+Update query planner statistics for this database?
+要更新此資料庫的查詢規劃工具統計資料嗎？
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+已更新 {} 個檔案，共 {} 個。於「{}」停止。\n{}
+
+Updating database…
+正在更新資料庫…
+
+Use .olorec for a Sound Recorder project.
+錄音機專案請使用 .olorec 副檔名。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+使用 .olotables 可保留所有工作表與格式。單張未設定格式的工作表也可存成 .csv。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+使用 .olotables 可保留所有工作表與格式。單張未設定格式的工作表也可存成 .csv 或 .tsv。
+
+Use Base
+使用基準
+
+Use Both
+使用兩者
+
+Use Color
+使用顏色
+
+Use Import Text to choose the file’s character encoding.
+請使用「匯入文字」選擇檔案編碼。
+
+Use Left
+使用左側
+
+Use Right
+使用右側
+
+Use Selection
+使用選取範圍
+
+Use a .{} file name for this export.
+請以副檔名 .{} 匯出。
+
+Use a pattern of at most 1,024 bytes.
+請使用不超過 1,024 位元組的模式。
+
+Use an .olotables name to save the workbook, or choose an export format.
+請使用 .olotables 副檔名儲存活頁簿，或選擇匯出格式。
+
+Use for Body
+用於內文
+
+Use shorter filename filters.
+請縮短檔名篩選條件。
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+邊界最多 144 點，最多可重複 128 列和 32 欄。
+
+Validation
+資料驗證
+
+Validation…
+資料驗證…
+
+Value format
+值格式
+
+Values
+值
+
+Vertical Bar
+豎線
+
+Wait for Compare to finish aligning the text.
+請等候文字對齊完成。
+
+Web Application
+網頁應用程式
+
+Weight
+字重
+
+Whisper found no speech in this mix.
+Whisper 未在此混音中偵測到語音。
+
+White
+白色
+
+White point
+白點
+
+Whitespace
+空白字元
+
+Width:
+寬度：
+
+Workbook
+活頁簿
+
+Working tree
+工作樹
+
+Workstation
+工作站
+
+Write “{}”
+寫入「{}」
+
+Writing {} of {} · {}
+正在寫入 {} / {} · {}
+
+Writing…
+正在寫入…
+
+Yes, No
+是, 否
+
+Zoom in, then drag to pan.
+放大後拖曳以平移。
+
+Zoom to Selection
+縮放到選取範圍
+
+Zoom · {}%
+縮放 · {}%
+
+pause
+暫停
+
+track
+音軌
+
+tracks
+音軌
+
+{} isn’t a date.
+{} 不是日期。
+
+{} isn’t a number.
+{} 不是數字。
+
+{} of {} operations completed. “{}” · {}
+已完成 {} / {} 個操作。「{}」· {}
+
+{} operations
+{} 個操作
+
+{} operations completed.
+已完成 {} 個操作。
+
+{} regions
+{} 個區域
+
+{} tracks
+{} 條音軌
+
+{} · Window {} · Tab {}
+{} · 視窗 {} · 標籤頁 {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · {} 張工作表
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\n將執行 {} 個操作。會為所有 {} 個被取代的檔案保留備份。停止後，已完成的操作仍會保留。
+
+{}… ({} bytes in all)
+{}…（共 {} 位元組）
+
+“{}” changed after it was opened. Review the comparison again.
+「{}」開啟後已變更。請重新檢查比較。
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+「{}」受到保護、有連結或不是一般檔案。請在其他位置儲存副本。
+
+36 pt / 16 pt
+36 點 / 16 點
+
+A foreign key refers to a missing column.
+外部索引鍵參照的欄位不存在。
+
+A foreign key refers to a missing table.
+外部索引鍵參照的資料表不存在。
+
+A number is not finite.
+含有非有限數值。
+
+Allow Native Controls?
+允許使用原生控制項？
+
+Allow “{}” to use {} in this window?
+允許「{}」在此視窗中使用{}？
+
+Broad wash
+寬幅淡彩
+
+Brush presets
+筆刷預設集
+
+Check the cell value.
+請檢查儲存格的值。
+
+Check the size and encoding of the imported values.
+請檢查匯入值的大小和編碼。
+
+Choose Use Sample to keep a proof in your draft.
+選取「使用範例」可將校樣保留在草稿中。
+
+Choose a BLOB.
+請選擇 BLOB。
+
+Choose a UTF-8 SQL file.
+請選擇 UTF-8 編碼的 SQL 檔案。
+
+Choose a column.
+請選擇欄位。
+
+Choose a complete value.
+請選擇完整的值。
+
+Choose a destination column.
+請選擇目標欄位。
+
+Choose a destination folder.
+請選擇目標資料夾。
+
+Choose a file action.
+請選擇檔案操作。
+
+Choose a filter column.
+請選擇要篩選的欄位。
+
+Choose a nonempty cell.
+請選擇非空白的儲存格。
+
+Choose a read-only SELECT without locks or file operations.
+請選擇不含鎖定或檔案操作的唯讀 SELECT。
+
+Choose a read-only query.
+請選擇唯讀查詢。
+
+Choose a relationship for this table.
+請選擇這個資料表的關聯。
+
+Choose a row with a complete foreign key.
+請選擇外部索引鍵完整的資料列。
+
+Choose a row.
+請選擇資料列。
+
+Choose a search column.
+請選擇要搜尋的欄位。
+
+Choose a single SELECT without session variables or escape sequences.
+請選擇一條不含工作階段變數或逸出序列的 SELECT 陳述式。
+
+Choose a sort column.
+請選擇排序欄位。
+
+Choose a table with at most 256 visible columns.
+請選擇可見欄位不超過 256 個的資料表。
+
+Choose a table, index or row change.
+請選擇資料表、索引或資料列的變更。
+
+Choose a table.
+請選擇資料表。
+
+Choose a width on the toolbar to adjust the brush.
+在工具列上調整筆刷寬度。
+
+Choose an editable column.
+請選擇可編輯的欄位。
+
+Choose an editable row.
+請選擇可編輯的資料列。
+
+Choose at most 256 columns.
+最多可選擇 256 個欄位。
+
+Choose up to 256 columns.
+最多可選擇 256 個欄位。
+
+Clean edge
+修整邊緣
+
+Compact Viewer
+精簡檢視器
+
+Compare Languages
+比較語言
+
+Compare Numbers
+比較數字
+
+Connect to View
+以檢視模式連線
+
+Couldn’t open Rex
+無法開啟 Rex
+
+Discard…
+捨棄…
+
+Editorial Pair
+標題與內文
+
+Enter a name.
+請輸入名稱。
+
+Fine ink
+細鋼筆
+
+Generated columns are read-only.
+產生的欄位僅供讀取。
+
+Give each column a short, nonempty name.
+請為每個欄位指定簡短且非空白的名稱。
+
+Import a smaller batch of rows.
+請減少每次匯入的資料列數。
+
+Index lookup
+索引查閱
+
+Ink and wash
+鋼筆淡彩
+
+Invalid decimal value.
+小數值無效。
+
+Invalid text value.
+文字值無效。
+
+Make the window larger to see the computer and account.
+請放大視窗以查看電腦和帳號。
+
+Map at least one column.
+請至少對應一個欄位。
+
+Map each destination column only once.
+每個目標欄位只能對應一次。
+
+Move the contents of {} before expanding the pivot table.
+請先移走 {} 中的內容，再擴充樞紐分析表。
+
+Open a database.
+請開啟資料庫。
+
+Open the original SQLite table to inspect a large value.
+請開啟原始 SQLite 資料表以檢視大型值。
+
+Open this Rex tool?
+要開啟此 Rex 工具嗎？
+
+Paste fewer rows at a time.
+請減少每次貼上的資料列數。
+
+Paste up to 1 MiB at a time.
+每次最多可貼上 1 MiB。
+
+Paste up to 1,024 rows and 256 columns at a time.
+每次最多可貼上 1,024 列和 256 欄。
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+PostgreSQL 環境設定會覆寫這項連線。請先移除這些設定再連線。
+
+Presets
+預設集
+
+Proofs
+校樣
+
+Recovered changes can only be copied.
+已復原的變更僅可複製。
+
+Recovered copy of “{}”
+「{}」的復原副本
+
+Refresh the row.
+請重新整理資料列。
+
+Remote Desktop needs a complete sign-in form and session bar.
+遠端桌面需要完整的登入表單和工作階段列。
+
+Remove comments and use the server’s identifier quotes.
+請移除註解並使用伺服器指定的識別碼引號。
+
+Select a BLOB or text value.
+請選擇 BLOB 或文字值。
+
+Select complete rows that haven’t been deleted.
+請選擇尚未刪除的完整資料列。
+
+Session Color…
+工作階段顏色…
+
+Show 1 family
+顯示 1 個字型家族
+
+Show Edit Shortcuts
+顯示編輯快捷工具
+
+Show Layer Colors
+在圖層上方顯示顏色
+
+Show Presets
+顯示預設集
+
+Show Proofs
+顯示校樣
+
+Show Toolbox
+顯示工具箱
+
+Subquery
+子查詢
+
+Tabular Numbers
+等寬數字
+
+Tabular numbers apply to pinned faces too.
+固定的字體也會使用等寬數字。
+
+Temporary index
+暫存索引
+
+The backup took too long. Try again when the database is idle.
+備份逾時。請在資料庫閒置時重試。
+
+The controls can connect to a database and run queries you choose.
+你可以連接資料庫並執行所選查詢。
+
+The controls can connect to a remote desktop you choose.
+你可以連接所選遠端桌面。
+
+The controls can preview fonts and ask to install or remove them.
+你可以預覽字體。安裝或移除字體前會要求確認。
+
+The controls can record audio when you press Record. The app receives display choices only.
+按一下「錄音」即可錄製音訊。App 只會收到你選取的顯示選項。
+
+The controls can request a screenshot.
+你可以要求擷取螢幕畫面。
+
+The controls can show local folders and file details.
+你可以查看本機資料夾和檔案詳細資訊。
+
+The controls show running programs and their resource use.
+控制項會顯示執行中的程式及其資源用量。
+
+The database is busy. Try the backup again.
+資料庫忙碌中。請重新備份。
+
+The file contains no rows.
+檔案中沒有資料列。
+
+The filter column no longer exists.
+篩選欄位已不存在。
+
+The key column no longer exists.
+索引鍵欄位已不存在。
+
+The migration script is too large.
+移轉指令碼過大。
+
+The night ferry
+夜航渡輪
+
+The parent key is incomplete.
+父索引鍵不完整。
+
+The paste extends beyond the editable rows on this page.
+貼上的內容超出本頁可編輯的資料列範圍。
+
+The paste extends beyond the last column.
+貼上的內容超出最後一個欄位。
+
+The pending changes are full.
+待處理的變更已達上限。
+
+The previous pivot range is unknown. Create a new pivot table.
+無法確定原樞紐分析表的範圍。請新增樞紐分析表。
+
+The row is unchanged or too large.
+這筆資料列沒有變更或過大。
+
+The schema is too large to compare.
+結構描述過大，無法比較。
+
+The table changed. Refresh the database.
+資料表已變更。請重新整理資料庫。
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+資料表沒有相符的欄位。變更結構描述前，請明確指定資料轉換方式。
+
+This change would break a foreign key.
+這項變更會違反外部索引鍵條件約束。
+
+This database has too many relationships to draw.
+資料庫的關聯太多，無法繪製。
+
+This document action isn’t available.
+這項文件操作無法使用。
+
+This edit isn’t available.
+這項編輯操作無法使用。
+
+This file is too large. Choose a smaller file.
+檔案過大。請選擇較小的檔案。
+
+This statement would change other rows.
+這條陳述式會變更其他資料列。
+
+Use Sample
+使用範例
+
+Use hexadecimal bytes in $blob.
+請在 $blob 中使用十六進位位元組。
+
+Use one statement of at most 32 KiB.
+請使用一條不超過 32 KiB 的陳述式。
+
+Use one write without parameters or RETURNING.
+請使用一條不含參數或 RETURNING 的寫入陳述式。
+
+View Once
+僅檢視一次
+
+View only
+僅檢視
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+你可以在此瀏覽資料夾、建立、移動或移除檔案。App 只會收到顯示設定。
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+你可以在此開啟、編輯和儲存文件。App 只會收到你選取的工具和顯示選項。
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+「{}」可能會在此 App 專用的 Rex 設定檔中開啟終端機。共用設定會保持關閉。App 看不到你的工作階段或選項。
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+「{}」會開啟桌面共用設定，也可能在此 App 專用的 Rex 設定檔中開啟終端機。App 看不到你的主機或選項。
+
+{n} layers
+other: {n} 個圖層
+
+{n} pages
+other: {n} 頁
+
+{n} objects
+other: {n} 個物件
+
+Open Result Query
+打開此結果的查詢
+
+Open a SQLite database to run queries and review changes.
+打開 SQLite 資料庫以執行查詢並檢查變更。
+
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+所有視窗現在都使用版本 {}。若要復原版本 {}，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+
+App Update
+應用程式更新
+
+App Versions…
+應用程式版本…
+
+Binary file ({} bytes)
+二進位檔案（{} 位元組）
+
+Both you and Olo changed this item. Choose which version to keep.
+你和 Olo 都變更了這個項目。請選擇要保留的版本。
+
+Cancel Edit
+取消編輯
+
+Checking the app and your layers…
+正在檢查應用程式和你的圖層…
+
+Choose a version of {}
+選擇 {} 的版本
+
+Choose how to handle the older layer.
+請選擇如何處理舊圖層。
+
+Closing the comparison…
+正在關閉比較…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+關閉檢查視窗會捨棄合併後的文字。執行中的應用程式不會變更。
+
+Combined source
+合併後的原始碼
+
+Comparison closed.
+已關閉比較。
+
+Current version
+目前版本
+
+Discard Combined Source?
+捨棄合併後的原始碼？
+
+Included with Olo
+Olo 隨附
+
+Join Clips
+合併片段
+
+Layer · {}
+圖層 · {}
+
+Letter case
+字母大小寫
+
+No file in this version.
+此版本中沒有這個檔案。
+
+No update is available.
+沒有可用的更新。
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo 已合併 {} 中不同行的更動。請在更新前檢查合併結果。
+
+Olo found local source edits. Review how they combine with the update.
+Olo 偵測到本機原始碼有變更。請檢查這些變更與更新合併後的結果。
+
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo 已還原版本 {} 及其圖層。如要再次更新，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+
+Open Edit Source to see the whole file.
+選擇「編輯原始碼」即可查看完整檔案。
+
+Personal layer
+個人圖層
+
+Preparing both versions…
+正在準備兩個版本…
+
+Previous version
+上一個版本
+
+Proposed version
+建議版本
+
+Removed in this version.
+已在此版本移除。
+
+Restore Previous Version?
+還原上一個版本？
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+將應用程式和圖層還原到更新前的狀態。後續編輯仍保留在原始碼歷史記錄中。文件仍在原處。
+
+Restore version {}
+還原版本 {}
+
+Restore version {} and its layers in every window? Your documents stay in place.
+要在所有視窗中還原版本 {} 和圖層嗎？文件仍在原處。
+
+Restoring the previous version…
+正在還原上一個版本…
+
+Review canceled.
+已取消檢查。
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+部分圖層是為舊版編寫的。你可以在這次更新中試用這些圖層，或將其關閉。Olo 會保留這些圖層的原始碼。
+
+Stop Comparing
+停止比較
+
+The app stayed on its current version. Check the details in Overview.
+應用程式仍為目前版本。請在「概覽」中查看詳細資訊。
+
+The comparison uses example data.
+比較時使用範例資料。
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+作者尚未將此圖層標示為與此版本相容。請在新版應用程式中試用或將其關閉。
+
+The proposed app did not pass its checks.
+新版本未通過檢查。
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+新版本會保留本機的原始碼變更。開啟應用程式時，原生服務可能會要求授權。
+
+The update asks for {}. You choose what to allow.
+此更新要求{}。你可以選擇要允許的權限。
+
+The update includes this layer. You can turn it off and check the update again.
+此更新包含這個圖層。你可以將它關閉，然後重新檢查更新。
+
+The update no longer asks for {}.
+此更新不再要求{}。
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+此應用程式已是 Olo 隨附的版本。你可以在「編輯原始碼」中查看先前的變更。
+
+This app changed. Refresh the review before continuing.
+此 App 已更改。請重新整理檢閱畫面後再繼續。
+
+This app’s publisher or original source has changed. Check its source before updating.
+此應用程式的發行者或原始碼已變更。更新前請先檢查原始碼。
+
+This change would interrupt {}.
+此更動會中斷 {} 的執行。
+
+This layer was written for version {}.
+此圖層是為版本 {} 編寫的。
+
+This layer was written for versions {} through {}.
+此圖層是為版本 {} 至 {} 編寫的。
+
+This layer will be off. Its source and settings stay in your profile.
+此圖層將關閉。其原始碼和設定會保留在你的設定檔中。
+
+Try Layer
+試用圖層
+
+Update App?
+更新應用程式？
+
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+將所有開啟的視窗從版本 {} 更新到 {}？若要復原上一個版本，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+
+Update to version {}
+更新至版本 {}
+
+Updating the open windows…
+正在更新開啟的視窗…
+
+Use Combined
+使用合併版
+
+Use Update
+使用更新版
+
+Version {} is active.
+目前使用版本 {}。
+
+Version {} is available from Olo.
+Olo 提供了版本 {}。
+
+What changed
+變更內容
+
+You already turned this layer off. It will stay off.
+你已關閉此圖層。它會維持關閉。
+
+Your app
+你的應用程式
+
+Your documents stayed open.
+文件仍保持開啟。
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+你正在使用版本 {}。Olo 包含版本 {}。請在此檢視更動，或選擇「稍後」保留目前的版本。
+
+{} checks passed. No permissions changed.
+{} 項檢查已通過。權限未變更。
+
+Save the open documents before replacing this editor.
+請先儲存開啟的文件，再替換這個編輯器。
+
+Select at least one visible cell.
+請至少選取一個可見儲存格。
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+部分未儲存的文件需要權限才能重新開啟。請取消並檢查取用權限以儲存文件，或捨棄更改。
+
+Copy an image to paste here.
+請先拷貝要貼到這裡的影像。
+
+Enter a font weight from 1 to 1000.
+請輸入 1 到 1000 之間的字重。
+
+Paste as Image
+貼上為影像
+
+Agent’s proposal
+代理程式的提案
+
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+請在終端機回答代理程式的問題。若要重新開啟此視窗，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+
+Ask an Agent…
+詢問代理程式…
+
+Ask for a Revision…
+要求修改…
+
+Cancel Request
+取消要求
+
+Cancel the update request?
+取消更新要求？
+
+Changes to this app
+此應用程式的變更
+
+Check for Reply
+查看是否有回覆
+
+Describe what you’d like the agent to change.
+請說明你希望代理程式修改哪些內容。
+
+Hide Code
+隱藏程式碼
+
+Keep Waiting
+繼續等候
+
+Olo can keep your changes with this update.
+這次更新時，Olo 可以保留你的變更。
+
+Only you can approve the update.
+只有你能核准這次更新。
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+請對照新版本檢查我的變更。如果有衝突，請先詢問我，再決定要保留、調整或捨棄哪些變更。請用淺顯的話說明結果。
+
+Preparing the update for an agent…
+正在為代理程式準備更新內容…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+檢視提案並比較兩個版本。目前尚未做任何變更。
+
+Review with an agent
+與代理程式一起檢查
+
+Show Code
+顯示程式碼
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+部分變更需要你決定如何處理。代理程式可以協助你在這次更新中保留、調整或略過這些變更。
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+代理程式已無法回覆這項要求。你的應用程式會維持原狀。
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+變更有衝突時，代理程式會先詢問你，再提出更新方案。是否採用由你決定。
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+代理程式的提案未通過檢查。你可以要求修改，也可以保留目前的版本。
+
+The update needs your input.
+你需要決定如何繼續更新。
+
+This proposal is out of date. Refresh the review before continuing.
+這份提案已過時。請重新整理檢視畫面後再繼續。
+
+Waiting for your agent
+正在等候代理程式回覆
+
+Your changes
+你的變更
+
+Your instructions
+你的指示
+
+Access Not Saved
+未儲存存取權限
+
+Access changed. Review the current permissions.
+存取權限已變更。請檢查目前的權限。
+
+Access revoked.
+已撤銷存取權限。
+
+Access updated.
+已更新存取權限。
+
+Add {}
+加入 {}
+
+Align Bottom
+靠下對齊
+
+Align Middle
+垂直置中
+
+Align Top
+靠上對齊
+
+Allow This Edit?
+允許這次編輯嗎？
+
+Allow This Read?
+允許這次讀取嗎？
+
+Allow activity readings?
+允許讀取活動資料嗎？
+
+Allow in This Window
+在此視窗中允許
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+要允許「{}」在你每次登入時使用此憑證控制「{}」嗎？
+
+Allow “{}” to use {}?
+允許「{}」使用 {} 嗎？
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+要允許「{}」在你每次登入時使用此憑證檢視「{}」的畫面嗎？
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+選擇「永遠允許」後，此應用程式可以在任何一個視窗中擷取螢幕畫面，包括開啟此應用程式時。
+
+Always Allow applies to all current and future windows of this app.
+「永遠允許」適用於此應用程式目前及日後開啟的所有視窗。
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+「永遠允許」沒有時間限制。你可以在「檢查存取權限」中撤銷此權限。
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+選擇「永遠允許」後，此帳號中的任何本機用戶端都能讀取現在和日後啟動 {} 時開啟的所有文件。你可以在「檢查存取權限」中撤銷此權限。
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+選擇「永遠允許」後，此帳號中的任何本機用戶端都能對現在和日後啟動 {1} 時開啟的所有文件執行「{0}」。你可以在「檢查存取權限」中撤銷此權限。
+
+Always Allow lets “{}” open this tool each time you choose it.
+選擇「永遠允許」後，每次你選取此工具時，「{}」都能開啟它。
+
+Always Allow…
+永遠允許…
+
+Always allowed
+永遠允許
+
+App permissions
+應用程式權限
+
+CPU, memory and process readings
+CPU、記憶體和行程資料
+
+Change {}
+更改 {}
+
+Choose Permission…
+選擇權限…
+
+Control {}
+控制 {}
+
+Copy Change
+複製更改
+
+Copy text to the clipboard
+將文字複製到剪貼簿
+
+Couldn’t save this permission.
+無法儲存此權限。
+
+Couldn’t save this permission. Olo will ask again.
+無法儲存此權限。Olo 會再次詢問。
+
+Delete {}
+刪除 {}
+
+Duplicate Page
+複製頁面
+
+Fields “{}”
+欄位「{}」
+
+Layer “{}”
+圖層「{}」
+
+Command:
+命令：
+
+Host default
+主機預設資料夾
+
+Run this command?
+要執行此命令嗎？
+
+Live process monitoring
+即時監控行程
+
+Loading permissions…
+正在載入權限…
+
+Lock Layer
+鎖定圖層
+
+OTalk Access
+OTalk 存取權限
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk 無法儲存此選擇。請再試一次，或暫時選擇「允許」。
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk 會隱藏這些控制項。若要繼續編輯未儲存的文件，請重新允許存取。
+
+Olo will ask again before allowing this access.
+Olo 下次允許此存取前會再次詢問。
+
+Olo will ask before opening this tool again. Existing windows stay open.
+再次開啟此工具前，Olo 會先詢問你。已開啟的視窗會保持開啟。
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo 將中斷使用此權限的連線階段，下次會再次詢問。
+
+On behalf of “{}”
+代表「{}」提出要求
+
+Open {} in Rex
+在 Rex 中開啟{}
+
+Read Documents
+讀取文件
+
+Read {}
+讀取 {}
+
+Review canceled. Access is unchanged.
+已取消檢查。存取權限未變更。
+
+Revoke
+撤銷
+
+Revoke Access?
+要撤銷存取權限嗎？
+
+Revoke Access…
+撤銷存取權限…
+
+Revoke “{}” for “{}”?
+要撤銷「{1}」的「{0}」權限嗎？
+
+Revoke…
+撤銷…
+
+Revoking access…
+正在撤銷存取權限…
+
+Screenshot countdown
+螢幕截圖倒數計時
+
+Take Now
+立即擷取
+
+Taking the screenshot in {n} seconds.
+other: 將在 {n} 秒後擷取螢幕畫面。
+
+Show a picture of the active window in this OTalk window?
+要在此 OTalk 視窗中顯示目前作用中視窗的截圖嗎？
+
+Show a picture of the screen under the pointer in this OTalk window?
+要在此 OTalk 視窗中顯示指標所在螢幕的截圖嗎？
+
+Screenshot previews
+螢幕截圖預覽
+
+Select Layer
+選擇圖層
+
+Select Page
+選擇頁面
+
+Show notices
+顯示通知
+
+Take a screenshot?
+要擷取螢幕畫面嗎？
+
+The app says “{}”
+應用程式說明「{}」
+
+The countdown lasts {n} seconds.
+other: 倒數計時為 {n} 秒。
+
+This app requests no permissions.
+此應用程式未要求任何權限。
+
+This permission changed. Review it again.
+此權限已變更。請重新檢查。
+
+Trust this certificate?
+要信任此憑證嗎？
+
+Use {} controls
+使用「{}」控制項
+
+Use {} from {}
+使用 {1} 提供的 {0}
+
+View {}
+檢視 {}
+
+Waiting for confirmation…
+正在等待確認…
+
+You can review the picture before copying or saving it.
+你可以在複製或儲存前檢視圖片。
+
+You’ll still need your password.
+你仍需輸入密碼。
+
+entries
+項目
+
+projects
+專案
+
+{} ({}) requests “{}”
+{}（{}）要求「{}」權限
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+「允許」只在此處有效，直到你關閉此視窗或編輯應用程式。「永遠允許」適用於此應用程式的所有「{}」控制項，在新視窗及更新後仍然有效。你可以在「檢查存取權限」中撤銷此權限。
+
+“{}” can inspect processes, open files and environment variables your account can read.
+「{}」可檢視你的帳號有權讀取的行程、開啟的檔案和環境變數。
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+「{}」可讀取 CPU 和記憶體用量，以及你執行的行程名稱和 ID。
+
+“{}” will show a screenshot of the active window.
+「{}」將顯示目前作用中視窗的截圖。
+
+“{}” will show a screenshot of the screen under the pointer.
+「{}」將顯示指標所在螢幕的截圖。
+
+Olo will stop live monitoring and close the process inspectors.
+Olo 會停止即時監控並關閉行程檢閱器。
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo 會取消正在進行的倒數計時。已開啟的螢幕截圖預覽不會關閉。
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+一項待處理的結構描述變更會影響這個資料表。請在「檢閱變更」中複製要保留的編輯內容。復原後續操作，再提交結構描述變更。
+
+Commit this operation? You can’t undo it after it’s saved.
+要提交這項操作嗎？儲存後將無法復原。
+
+Discard this pending operation?
+要捨棄這項待處理操作嗎？
+
+Exported 1 row.
+已匯出 1 列。
+
+Import 1 row
+匯入 1 列
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+合併這些圖層會改變畫面。「平面化影像」會保留目前可見的畫面並移除隱藏的圖層。
+
+This text is too long for one layer. Split it into shorter sections.
+文字太長，無法放入單一圖層。請將文字分成較短的段落。
+
+This would split the pivot table. Insert or move rows or columns outside it.
+此操作會分割樞紐分析表。請在表格外插入或移動列或欄。
+
+The font file changed. Reopen it to update this preview.
+字型檔已變更。請重新開啟檔案以更新預覽。
+
+Checks passed.
+檢查已通過。
+
+Review record access again after accepting this change.
+接受這項變更後，請重新檢查記錄的存取權限。
+
+The app requests new access.
+應用程式要求新的存取權限。
+
+Data changes
+資料變更
+
+Your request
+你的要求
+
+Added items
+新增項目
+
+Removed items
+移除的項目
+
+Reordered
+已重新排序
+
+The example shows the same text.
+範例顯示的文字相同。
+
+Proposed
+建議版本
+
+No new permissions requested.
+未要求新權限。
+
+Enabled
+已啟用
+
+Requires {}
+需要 {}
+
+Used by {}
+{} 使用此圖層
+
+Requested access
+要求的存取權限
+
+No personal layers are installed.
+未安裝個人圖層。
+
+Enable “{}”
+啟用「{}」
+
+Disable “{}”
+停用「{}」
+
+Back to Layers
+返回圖層
+
+Choose Check to test this change.
+選擇「檢查」以測試這項變更。
+
+Review the results.
+請檢視結果。
+
+Resolve the conflicts first.
+請先解決衝突。
+
+Draft
+草稿
+
+Recovered draft
+已復原的草稿
+
+Reviewing layer changes…
+正在檢查圖層變更…
+
+Preparing a preview…
+正在準備預覽…
+
+Loading revision…
+正在載入修訂版…
+
+Opening the guide…
+正在開啟指南…
+
+Check the latest edit.
+請檢查最新的編輯內容。
+
+Preview without your records
+預覽不含你的記錄
+
+Safe start command copied.
+已複製安全啟動命令。
+
+Preparing layer…
+正在準備圖層…
+
+Layer exported.
+已匯出圖層。
+
+Finish the current edit before asking for a change.
+請先完成目前的編輯，再要求變更。
+
+Enter a layer name.
+請輸入圖層名稱。
+
+Couldn’t create a layer ID. Try again.
+無法建立圖層 ID。請再試一次。
+
+Installed source
+已安裝的原始碼
+
+Revision history
+修訂記錄
+
+Safe start
+安全啟動
+
+New access
+新增存取權限
+
+Rules
+規則
+
+New Layer
+新增圖層
+
+Export Layer…
+匯出圖層…
+
+Discard Draft…
+捨棄草稿…
+
+Enable Layer
+啟用圖層
+
+Disable Layer
+停用圖層
+
+Move Earlier
+上移
+
+Move Later
+下移
+
+Duplicate Layer…
+複製圖層…
+
+Remove Layer…
+刪除圖層…
+
+Copy Safe Start Command
+複製安全啟動命令
+
+Check first.
+請先選擇「檢查」。
+
+OTalk skipped checks for disabled layers.
+OTalk 已略過停用圖層的檢查。
+
+Active checks passed.
+已通過啟用的檢查。
+
+Sort the pivot table and the rows around it separately.
+請分別排序樞紐分析表及其周圍的列。
+
+Change Request
+變更要求
+
+Inconclusive
+無法判定
+
+OTalk tried the same steps in both versions with sample data.
+OTalk 已使用範例資料在兩個版本中嘗試了相同的操作。
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk 已使用範例資料在提議的版本中嘗試了額外的操作。
+
+Base app
+基礎應用程式
+
+Current app
+目前的應用程式
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+磁碟上的檔案已變更。請在「重新比較」前依序選擇「重做」和「另存新檔…」。
+
+What should change in {}?
+{} 需要改什麼？
+
+Request for {}
+關於 {} 的要求
+
+Requested change
+要求的變更
+
+Describe what should change and how to check it.
+請說明要改什麼，以及如何驗證。
+
+Ask with Rex
+透過 Rex 提問
+
+Save here for later
+先儲存在這裡
+
+Your records and notes stay out of the prompt.
+提示詞不會包含你的記錄和備註。
+
+No reply yet. Your request is saved here.
+還沒有回覆。你的要求已儲存在這裡。
+
+Edit canceled.
+已取消編輯。
+
+Request cleared.
+已清除要求。
+
+Request saved.
+已儲存要求。
+
+Request saved here.
+要求已儲存在這裡。
+
+Write a request of up to 16 KiB.
+請輸入不超過 16 KiB 的要求。
+
+Checking for a reply…
+正在查看是否有回覆…
+
+Saving the request…
+正在儲存要求…
+
+The app changed since you asked. Review your request before asking again.
+你提出要求後，App 已有變更。請先檢查要求內容，再重新送出。
+
+Opening the agent picker…
+正在開啟代理程式選擇視窗…
+
+Choose an agent in Rex.
+請在 Rex 中選擇代理程式。
+
+Choose an agent in Rex. Your request is saved here.
+請在 Rex 中選擇代理程式。你的要求已儲存在這裡。
+
+Rex couldn’t open. Your request is saved here.
+無法開啟 Rex。你的要求已儲存在這裡。
+
+Request not saved. {}
+要求未儲存。{}
+
+Check canceled.
+已取消檢查。
+
+The review is still open.
+檢閱視窗仍開著。
+
+Review the reply before accepting it.
+請先檢閱回覆，再決定是否接受。
+
+The reply failed its checks. The app is unchanged.
+回覆未通過檢查。App 沒有變更。
+
+The reply changed. Refresh the review.
+回覆已變更。請重新整理檢閱內容。
+
+Refresh Review
+重新整理檢閱
+
+Applying the reply…
+正在套用回覆…
+
+The reply is no longer available.
+這則回覆已無法使用。
+
+Apply canceled.
+已取消套用變更。
+
+Close Preview
+關閉預覽
+
+Opening the preview windows…
+正在開啟預覽視窗…
+
+Closing the preview…
+正在關閉預覽…
+
+Preview open
+已開啟預覽
+
+If Agent Screens has control, choose “Stop Controlling” and try again.
+若代理螢幕正在控制預覽，請選擇「交還操作」後再試一次。
+
+Couldn’t close the preview. {}
+無法關閉預覽。{}
+
+Preview closed.
+已關閉預覽。
+
+Preview canceled.
+已取消預覽。
+
+Couldn’t open the preview windows. {}
+無法開啟預覽視窗。{}
+
+No source files changed.
+未變更任何原始檔。
+
+Changed files
+已變更的檔案
+
+Preview screen “{}”
+預覽畫面「{}」
+
+The two windows use sample records.
+兩個視窗都使用範例記錄。
+
+Game
+遊戲
+
+Expression is nested too deeply
+表達式巢狀層級過深
+
+Expression is too long
+表達式過長
+
+Personal server
+個人
+
+Shared server mode
+共享
+
+Login server mode
+登入
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+登入伺服器只允許檔案中列出的帳號登入。以下項目會加入 /etc/rex/accounts.jsonc：
+
+Set Up Account Items {}
+設定 {} 項
+
+Their sessions will run as {}, with that account’s own files and rights.
+工作階段將以 {} 帳號執行，使用該帳號的檔案和權限。
+
+"{}" is taken out of "accounts" and "defaults"
+從「accounts」和「defaults」中移除「{}」
+
+Rex Sidebar
+Rex 側邊欄
+
+Olo’s bridge
+Olo 橋接工具
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+圖層「{}」是為版本 {} 編寫的。請讓代理程式在版本 {} 中檢查它。
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+圖層「{}」是為版本 {} 至 {} 編寫的。請讓代理程式在版本 {} 中檢查它。
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+代理程式可以調整你的變更，保留你想要的部分，或將這些變更排除在更新之外。由你決定是否核准結果。
+
+The app changed. Copy your edits before discarding this draft.
+App 已變更。捨棄這份草稿前，請先複製你修改的內容。
+
+Resume Request…
+繼續處理要求…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+請幫我在版本 {1} 中重新啟用「{0}」。如有需要，請做適當調整，並確認我做的其他變更仍然有效。
+
+Access…
+存取權限…
+
+Add Selected…
+加入所選項目…
+
+Add from Passwords
+從 Passwords 加入
+
+Add from Passwords…
+從 Passwords 加入…
+
+All Entries
+所有項目
+
+All hosts
+所有主機
+
+All sessions
+所有工作階段
+
+All trusted hosts and sessions
+所有信任的主機和工作階段
+
+Always
+一律允許
+
+Check host identity
+確認主機身分
+
+Choose items here, then approve the selection in Passwords.
+請在此選取項目，再到 Passwords 確認。
+
+Connect to this host over SSH
+透過 SSH 連線到此主機
+
+Create a secret or add items from Passwords.
+建立機密或從 Passwords 加入項目。
+
+Delete Entries?
+刪除項目？
+
+Deleted
+已刪除
+
+Deleted entry
+已刪除的項目
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+刪除所選項目也會撤銷其存取權限。原始項目仍保留在 Passwords 中。離線主機會在下次同步時收到變更。
+
+Edit Secrets
+編輯機密
+
+Enter a secret value.
+請輸入機密值。
+
+Keep the name within 256 bytes.
+名稱不可超過 256 位元組。
+
+Keep the secret value within 64 KiB.
+機密值不可超過 64 KiB。
+
+Remove hidden control characters from the name.
+請移除名稱中隱藏的控制字元。
+
+Entries {} · Hosts synced {}
+項目 {} · 已同步主機 {}
+
+Entry added
+已新增
+
+Entry deleted
+已刪除
+
+Entry edited
+已編輯
+
+Entry shared
+已分享
+
+Entry updated from Passwords
+已從 Passwords 更新
+
+Entry {} of {}. Leave the value blank to keep it.
+第 {} 項，共 {} 項。將值留空可保留原值。
+
+Expired
+已到期
+
+Expires
+到期時間
+
+Grant revoked
+已撤銷授權
+
+Helper disabled
+輔助程式已停用
+
+Host Sync
+主機同步
+
+Host disabled
+主機已停用
+
+Host enabled
+主機已啟用
+
+How long should access last?
+允許存取多久？
+
+In memory
+僅記憶體
+
+Leave the value blank to keep it.
+將值留空可保留原值。
+
+Lifetime
+有效期限
+
+Linked updates paused
+已暫停更新連結的項目
+
+List selection
+選取
+
+Loading Passwords…
+正在載入 Passwords…
+
+New Secret
+新增機密
+
+New Secret…
+新增機密…
+
+New entries stay private until you share them.
+新項目只有在你主動分享後才會開放存取。
+
+Next expiration
+下次到期時間
+
+No changes yet
+尚無變更
+
+No expiration
+無期限
+
+No hosts
+沒有主機
+
+No items available from Passwords
+Passwords 中沒有可用項目
+
+No matching grants
+沒有相符的授權
+
+No matching sessions or hosts
+沒有相符的工作階段或主機
+
+No secrets yet
+尚無機密
+
+Not shared
+未分享
+
+Offline
+離線
+
+One host
+一部主機
+
+One session
+一個工作階段
+
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+僅將新權限授予此工作階段。工作階段結束或其 Rex 伺服器重新啟動時，權限即失效。
+
+Open Olo Passwords to update linked entries.
+請開啟 Olo Passwords 更新連結的項目。
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+程式可以讀取這些機密，無須再次詢問。離線主機仍可存取，直到授權到期或主機收到你的撤銷通知。
+
+Protected
+受保護
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+受保護的主機可在重新啟動後還原所有工作階段共用的授權。僅存於記憶體的主機需要重新連接桌面一次。個別工作階段的授權會在 Rex 重新啟動時終止。
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+撤銷所選項目的所有存取權？離線主機會在同步時套用變更。
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+撤銷所選授權？其他授權仍然有效。離線主機會在同步時收到變更。
+
+Revoked
+已撤銷
+
+Search access
+搜尋存取權限
+
+Search entries
+搜尋項目
+
+Search history
+搜尋歷史記錄
+
+Search hosts
+搜尋主機
+
+Secret value
+機密值
+
+Secrets Vault
+機密保險庫
+
+Select one session or a group. You’ll review access before sharing.
+請選取一個工作階段或群組。分享前可檢查存取權限。
+
+Selected Entries
+所選項目
+
+Share Secrets
+分享機密
+
+Share Secrets?
+分享機密？
+
+Share the selection with this destination?
+要與此對象分享所選項目嗎？
+
+Share with
+分享對象
+
+Share with All Hosts
+與所有主機分享
+
+Some hosts still need to sync. Check Host Sync.
+部分主機尚未同步。請查看「主機同步」。
+
+Storage unknown
+儲存方式不明
+
+Sync status
+同步狀態
+
+Sync failed
+同步失敗
+
+Sync pending
+等待同步
+
+Synced
+已同步
+
+This entry stays in this app’s vault.
+此項目會留在本應用程式的保險庫中。
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+包含所有已啟用輔助程式的信任主機日後建立的工作階段，也包含你日後加入的主機。
+
+This includes future sessions on this host.
+包含此主機日後建立的工作階段。
+
+Type of change
+變更內容
+
+Unavailable host
+主機無法使用
+
+Unavailable session
+工作階段無法使用
+
+Unlock Passwords to update linked entries.
+請解鎖 Passwords 以更新連結的項目。
+
+Unlock Passwords to review linked entries before resuming access.
+請先解鎖 Passwords 並檢查連結的項目，再恢復存取。
+
+Unlock the screen to use the vault.
+請解鎖螢幕後使用保險庫。
+
+Until revoked
+直到撤銷
+
+Update the host helper
+更新主機輔助程式
+
+Updated from Passwords
+已從 Passwords 更新
+
+Updating the vault…
+正在更新保險庫…
+
+Waiting for approval in Passwords…
+正在等待 Passwords 核准…
+
+Who can use these entries?
+誰能使用這些項目？
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+你可以管理此應用程式的私人保險庫。只有你能從 Passwords 加入項目。應用程式無法讀取這些項目，也無法與 Rex 分享。
+
+{} selected of {}
+已選取 {} 項，共 {} 項
+
+{} · Changes pending
+{} · 有待同步的變更
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+某個項目或其存取權限已變更。請將變更儲存為私人副本，或關閉此視窗並重新選取「編輯」。
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+某個項目或其存取權限已變更。請關閉此視窗並重新選取「編輯」以查看最新版本。
+
+Check the name, the value and when sharing ends.
+請檢查名稱、值和分享結束時間。
+
+Couldn’t open or save the vault.
+無法開啟或儲存保險庫。
+
+Couldn’t verify the encrypted vault.
+無法驗證加密的保險庫。
+
+Each new entry needs a value. These copies start with no access grants.
+每個新項目都需要填入值。這些副本在建立時沒有任何存取授權。
+
+Edit this entry in Passwords.
+請在 Passwords 編輯此項目。
+
+Link to Vault
+連結到保險庫
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+將 {} 連結到 Rex 的機密保險庫？Rex 會儲存加密的副本並同步後續變更。你可以在 Rex 選擇允許存取的主機。
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+將 {} 連結到 OTalk 應用程式「{}」的機密保險庫？應用程式的私人保險庫會儲存加密的副本並同步後續變更。
+
+Linked password
+連結的密碼
+
+Removed host {}
+已移除的主機 {}
+
+That entry is already in the vault.
+保險庫中已有這個項目。
+
+The host or session changed. Choose it again.
+主機或工作階段已變更，請重新選取。
+
+The selection changed. Review it and try again.
+所選項目已變更，請確認後再試一次。
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+你尚未核准，分享期限就已結束。請選取「檢查」以設定新的結束時間。
+
+The selection is too large for the vault.
+所選內容超過保險庫容量。
+
+The vault refused this request.
+保險庫已拒絕此要求。
+
+Unlock the login keyring to open the vault.
+請解鎖登入鑰匙圈以開啟保險庫。
+
+Wait for the current vault change to finish.
+請等候保險庫完成目前的變更。
+
+“{}” in “{}”
+「{}」（位於「{}」）
+
+Add Another
+繼續加入
+
+Custom…
+自訂…
+
+Minutes
+分鐘
+
+Hours
+小時
+
+Days
+天
+
+Enter a number from 1 to {}.
+請輸入 1 到 {} 之間的數字。
+
+Entry {} of {}.
+第 {} 項，共 {} 項。
+
+Remove Entry
+移除項目
+
+{n} entries
+other: {n} 個項目
+
+{n} grants
+other: {n} 項授權
+
+{n} selected fields
+other: {n} 個所選欄位
+
+Edit {n} Custom Entries…
+other: 編輯 {n} 個自訂項目…
+
+Pause Access…
+暫停存取…
+
+Resume Access…
+恢復存取…
+
+Pause pending
+等待暫停
+
+Access paused
+已暫停存取
+
+Access resumed
+已恢復存取
+
+Pause Access?
+暫停存取？
+
+Resume Access?
+恢復存取？
+
+Pause Access
+暫停存取
+
+Resume Access
+恢復存取
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+這些主機將於下次同步時失去存取權。授權仍保留在保險庫中。
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+這些工作階段中的程式可再次讀取授權仍有效的項目，包含分享給所有主機的項目。存取連結的項目需要解鎖 Passwords。
+
+Pause and Remove
+暫停並移除
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+要暫停「{}」（{}）存取保險庫嗎？Rex 目前無法同步。原主機在副本到期或下次同步之前，仍可使用這些副本。
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+要在此設定檔中暫停「{}」（{}）存取保險庫，並從本機所有 Rex 用戶端移除此位址嗎？Rex 會等待主機確認。程式會繼續執行。
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex 保留了此位址。請在「主機同步」中查看原主機，等到顯示「已暫停存取」後再移除。
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+要從此桌面移除「{}」（{}）嗎？保險庫副本可能仍可離線使用。如要先停止共享，請在原本的 OTalk 設定檔中暫停存取，等到「主機同步」顯示「已暫停存取」後再移除。
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+請檢查 SSH 帳號和儲存的位址。若要同步，請重新連線至原伺服器。
+
+Check the host helper and use the OTalk profile that first synced this host.
+請檢查主機輔助程式，並使用最早同步此主機的 OTalk 設定檔。
+
+{n} hosts
+other: {n} 部主機
+
+The vault closed and cleared this draft.
+保險庫已關閉，並已清除此草稿。
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+選擇「永遠允許」後，你在此 App 中選取欄位時將不再看到這個問題。你可以在「檢查存取權限」中撤銷許可。
+
+Link the Passwords fields I select
+連結我選取的 Passwords 欄位
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+下次連結欄位時，Passwords 會再次詢問。現有的連結和主機存取權限維持不變。
+
+Couldn’t remember this choice. No fields were linked.
+無法儲存這項選擇。未連結任何欄位。
+
+Link Selected
+連結所選項目
+
+Linking selected fields…
+正在連結所選欄位…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+你已允許連結 Passwords 中的欄位。可在「檢查存取權限」中更改這項設定。
+
+Paused after restore
+還原後已暫停
+
+The host had a different copy. Review the grants before you resume access.
+主機上的副本不同。請先檢查已授予的權限，再恢復存取。
+
+Rex paused access after a restore. Open Host Sync to review it.
+還原後，Rex 已暫停存取。請開啟「主機同步」進行檢查。
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+將從此 App 的保險庫中移除所選項目。原始項目仍保留在 Passwords 中。
 
 This account has an unanswered reset request. Confirm before discarding it.
 此帳號有一個尚未收到回覆的重設請求。請先確認是否要捨棄此請求。
@@ -48526,6 +54958,36 @@ This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
 兩個項目的 ID 相同，因此 Passwords 無法同步這些變更。
 
+Private Preview
+私密預覽
+
+Copy fields from {n} records into a private preview of “{}”?
+other: 要將 {n} 筆記錄的欄位複製到「{}」的私密預覽中嗎？
+
+Draft {}
+草稿 {}
+
+OTalk links only
+僅連結
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+只會執行此草稿。副本會保留在記憶體中，直到你關閉隔離視窗。此視窗使用本機 ID 和範例文字，不會傳送任何內容，也不會儲存任何變更。
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+要將此映射套用至「{}」嗎？這會變更應用程式使用的記錄。請另行檢查存取權限。
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+視窗寬而矮時，「上一個」和「下一步」仍在清單上方。Billing 按開始時間將工時記錄分到各週，每頁最多顯示 100 筆。請先清除或完成草稿，再切換到其他週。
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+行事曆會標出已儲存的觀察行程。輸入地點即可查看到訪日期。在「日期」欄按 Alt+Down，用方向鍵選擇日期，再按 Enter 確認。按 Escape 取消。
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+你可以直接修改鳥種、數量或備註。如果已儲存的觀察記錄有變動，Fieldbook 會保留你的草稿，並停用「儲存變更」和「移除」。
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+按 Ctrl+N 新增觀察記錄。在欄位中按 Enter，或在表單顯示時按 Ctrl+S，即可儲存。
+
 No SSH key available
 沒有可用的 SSH 金鑰
 
@@ -48538,6 +55000,81 @@ Start or unlock your SSH agent and check that it has a key for {}.
 Lets apps ask Olo Passwords for logins and SSH keys.
 允許 App 向 Olo Passwords 要求登入資訊和 SSH 金鑰。
 
+Allow “{}” ({}) to forward your SSH agent to {}?
+允許「{}」（{}）將您的 SSH 代理程式轉送至 {} 嗎？
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+以該遠端帳號執行的所有程式都可以列出您的公開金鑰及其名稱，並要求簽章。您的私密金鑰仍留在這部電腦上。
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+「允許一次」僅適用於本次連線。「永遠允許」也適用於此應用程式日後與此帳號的連線。您可以在「檢查存取權限」中撤銷許可。
+
+SSH agent for {}
+{} 的 SSH 代理程式
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+開啟 Olo Passwords，在「偏好設定 ▸ 安全性 ▸ 密碼管理器」中選擇讓 SSH 和 Git 使用 Olo Passwords。
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+這會在此應用程式的 Rex 設定檔中開啟「SSH 代理程式轉送」。若要啟用轉送，須在 Passwords 中為此應用程式與遠端帳號另行授權。
+
+SSH Agent Forwarding…
+SSH 代理程式轉送…
+
+SSH Agent Forwarding
+SSH 代理程式轉送
+
+Verified SSH account
+已驗證的 SSH 帳號
+
+Choose a saved SSH host.
+請選擇已儲存的 SSH 主機。
+
+Connect to this host to verify the SSH account.
+請連線至此主機以驗證 SSH 帳號。
+
+Rex is verifying the SSH account…
+Rex 正在驗證 SSH 帳號…
+
+Turn on “{}” in Host Permissions.
+請在「主機權限」中開啟「{}」。
+
+SSH agent forwarding is unavailable in this window.
+此視窗無法使用 SSH 代理程式轉送。
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+轉送已關閉。請向 Passwords 申請允許此應用程式以此帳號使用您的 SSH 代理程式。
+
+Waiting for your choice in Passwords…
+正在等候您在 Passwords 中做出選擇…
+
+Allowed for this connection only.
+僅允許本次連線。
+
+Allowed for this account, including when this app reconnects.
+已允許此帳號使用，此應用程式重新連線時仍然有效。
+
+The SSH agent is available on this host.
+此主機可使用 SSH 代理程式。
+
+The SSH agent is not available on this host right now.
+此主機目前無法使用 SSH 代理程式。
+
+Stopping SSH agent forwarding…
+正在停止 SSH 代理程式轉送…
+
+Request Access…
+要求存取權限…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo 將停止向此帳號轉送 SSH 代理程式。終端機會保持開啟。
+
+First row
+第一列
+
+Last row
+最後一列
+
 Olo couldn’t confirm whether {} received your typing.
 Olo 無法確認 {} 是否收到你輸入的內容。
 
@@ -48549,3 +55086,252 @@ Token Manager on this host is newer. Update Olo on this computer.
 
 This version of Olo can’t manage Token Manager on this host.
 此版本的 Olo 無法管理此主機上的 Token Manager。
+
+Renaming on this drive could replace another file.
+在此磁碟機上重新命名可能會覆寫另一個檔案。
+
+Writing {}
+寫入時發生錯誤：{}
+
+Couldn’t remove the file. {}
+無法移除檔案。{}
+
+Kache’s settings in {} changed. Check them again.
+{} 中的 Kache 設定已變更，請重新檢查。
+
+Couldn’t restart {}. {}
+無法重新啟動 {}。{}
+
+Couldn’t start {}. {}
+無法啟動 {}。{}
+
+{} failed to start. Run “{}” to see why.
+無法啟動 {}。請執行「{}」查看原因。
+
+RPM Fusion’s repository couldn’t be reached: no network.
+未連上網路，無法存取 RPM Fusion 軟體庫。
+
+Markdown document
+Markdown 文件
+
+OpenDocument presentation
+OpenDocument 簡報
+
+{} source
+{} 原始碼
+
+{} (start shown)
+{}（僅顯示開頭）
+
+PowerPoint presentation
+PowerPoint 簡報
+
+OpenDocument spreadsheet
+OpenDocument 試算表
+
+Excel spreadsheet
+Excel 試算表
+
+{n} slides
+other: {n} 張投影片
+
+{n} sheets
+other: {n} 張工作表
+
+{n} glyphs
+other: {n} 個字形
+
+{} audio
+{} 音訊
+
+MPEG-4 file
+MPEG-4 檔案
+
+Matroska file
+Matroska 檔案
+
+{} video, {} × {}
+{} 影片，{} × {}
+
+Archive (no preview for this format)
+壓縮檔（無法預覽此格式）
+
+{}, protected by a password
+{}，受密碼保護
+
+{} unpacked
+解壓縮後 {}
+
+{} archive
+{} 壓縮檔
+
+Disc image
+光碟映像檔
+
+Compressed file
+壓縮檔案
+
+mastered to {} cd/m²
+以 {} cd/m² 製作母帶
+
+Album cover
+專輯封面
+
+This archive can’t be read ({}).
+無法讀取此壓縮檔（{}）。
+
+Tab completes a name. ↑↓ choose one.
+按 Tab 補齊名稱，按 ↑↓ 選取。
+
+Enter a host name after “rex://”.
+在「rex://」後輸入主機名稱。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker 無法確認「{}」是否仍是原來的項目。
+
+A different item now has the name “{}”.
+「{}」現在是另一個項目的名稱。
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo 無法驗證系統服務的預留核心設定。設定將維持不變。
+
+The processor list for system services is out of date.
+系統服務的處理器清單已過時。
+
+Pause requested
+已要求暫停存取
+
+Resume requested
+已要求恢復存取
+
+Revocation requested
+已要求撤銷授權
+
+Sharing requested
+已要求分享
+
+Session end
+工作階段結束時
+
+Until this session ends
+直到此工作階段結束
+
+No later than {}
+最晚到 {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager 無法讀取這個連線的設定。
+
+These settings changed elsewhere. Choose Revert to load them.
+這些設定已在其他地方變更。選擇「還原」即可載入新設定。
+
+Olo can’t save this change without losing an IPv4 address label.
+儲存這項變更會導致一個 IPv4 位址的標籤遺失，因此 Olo 無法儲存。
+
+Olo can’t change the address or router without losing other saved addresses.
+變更 IP 位址或路由器會導致其他已儲存的位址遺失，因此 Olo 無法進行這項變更。
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+選擇「{}」會保留目前的版本，代理程式仍可回覆這項要求。若要停止接收回覆，請先選擇「{}」，再選擇「{}」。
+
+To request a change to this layer, choose “{}”, then “{}”.
+若要請代理程式修改這個圖層，請先選擇「{}」，再選擇「{}」。
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+「{}」沒有錄到聲音。請確認選對了麥克風，且麥克風已開啟。
+
+The recording is silent. Check that the microphone is on.
+錄音中沒有聲音。請確認麥克風已開啟。
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo 偵測到聲音，但無法測量您說話時的音量。請試著說幾秒鐘。
+
+Olo couldn’t try this setting. {}
+Olo 無法測試此設定。{}
+
+Tuned for calls
+針對通話最佳化
+
+Tuned for recording
+針對錄音最佳化
+
+Rename Anyway
+仍要重新命名
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+要將「{}」重新命名為「{}」嗎？如果其他檔案先使用這個名稱，Tracker 可能會取代該檔案。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+要將「{}」重新命名為「{}」嗎？Tracker 無法確認這是否為您先前重新命名的項目。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+要將「{}」重新命名為「{}」嗎？Tracker 無法確認這是否為您先前重新命名的項目。如果其他檔案先使用這個名稱，Tracker 可能會取代該檔案。
+
+The item or its folder changed. Try renaming it again.
+此項目或其所在的資料夾已變更。請再試著重新命名此項目。
+
+Your swipe was too short. Try again.
+滑動距離太短。請再試一次。
+
+Center your finger on the sensor.
+請將手指放在感測器中央。
+
+Lift your finger and try again.
+請抬起手指，然後再試一次。
+
+That finger is already enrolled.
+這根手指的指紋已登錄。
+
+The sensor has no room for more fingerprints.
+感測器沒有足夠的空間儲存更多指紋。
+
+The fingerprint sensor was disconnected.
+指紋感測器已中斷連線。
+
+Choose from Passwords…
+從 Passwords 選擇…
+
+Passwords couldn’t provide this login.
+Passwords 無法提供這筆登入資訊。
+
+Choose a Login
+選擇登入資訊
+
+Choose a saved login for “{}” ({}).
+請為「{}」（{}）選擇已儲存的登入資訊。
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+允許「{0}」（{1}）使用保險庫「{3}」中的「{2}」登入嗎？
+
+Enter a server, port, database and username.
+請輸入伺服器、連接埠、資料庫和使用者名稱。
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+「資料庫」會使用受信任的 TLS 憑證建立唯讀連線。請輸入密碼或選擇已儲存的登入資訊。每次連線時，Passwords 都會檢查存取權限。
+
+Saved logins
+已儲存的登入資訊
+
+Review Saved Logins…
+檢視已儲存的登入資訊…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords 無法列出此應用程式的登入權限。
+
+Passwords couldn’t revoke this permission.
+Passwords 無法撤銷這項權限。
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+此應用程式下次使用這筆登入資訊前，Passwords 會再次徵求許可。登入資訊仍會保留在 Passwords 中。
+
+This app has no saved login permissions.
+此應用程式沒有使用已儲存登入資訊的權限。
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords 中儲存了此壓縮檔的多組密碼。請輸入要使用的密碼。
+
+Swipe your finger across the sensor.
+請在感測器上滑動手指。
+
+Swipe the same finger again.
+請用同一根手指再滑動一次。

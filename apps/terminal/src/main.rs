@@ -108,13 +108,12 @@ pub(crate) fn group_menu(g: usize, t: &TermWin, to_window: Menu) -> Menu {
         .checked(t.tiled)
 }
 
-/// Show `t`'s title on its window, and its folder, if it changed.
+/// Refresh the tab labels after a program or group changes its name.
 fn retitle(cx: &mut Cx, win: WindowId, t: &mut TermWin) {
-    if let Some(title) = t.retitle() {
-        cx.set_title(win, title);
-        // Shells retitle at each prompt, so after a `cd` too.
-        cx.set_path(win, tab_folder(t.tab()));
+    for tab in &mut t.tabs {
+        tab.title = tab.current_title();
     }
+    t.show_title(cx, win);
 }
 
 /// The most of a selection a question asked from a tab carries.
@@ -680,6 +679,7 @@ pub(crate) struct TermWin {
     /// Size to snap the window to once real font metrics are known.
     snap_to: Option<(usize, usize)>,
     shown_title: String,
+    shown_shell: Option<u64>,
     /// When a program's title was last shown here, and whether one that
     /// came sooner after it than `titles::EVERY` waits to be.
     titled: Option<Instant>,
@@ -719,6 +719,7 @@ impl TermWin {
             dragging: None,
             snap_to,
             shown_title: String::new(),
+            shown_shell: None,
             titled: None,
             title_due: false,
             focused: true,
@@ -866,20 +867,22 @@ impl TermWin {
         self.type_into_a_tile();
     }
 
-    /// Each tab's title, and the window's (the one showing, after its
-    /// group's name) if that changed.
-    fn retitle(&mut self) -> Option<String> {
-        for tab in self.tabs.iter_mut() {
-            tab.title = tab.current_title();
-        }
+    /// The window follows the selected tab, even when its shell is quiet.
+    /// Two tabs with the same title can have different working folders.
+    fn show_title(&mut self, cx: &mut Cx, win: WindowId) {
+        let shell = self.tab().session.id;
         let title = match self.group() {
             Some(g) => format!("{} — {}", g.name, self.tab().title),
             None => self.tab().title.clone(),
         };
-        (title != self.shown_title).then(|| {
+        if self.shown_shell != Some(shell) || self.shown_title != title {
+            self.shown_shell = Some(shell);
+            cx.set_path(win, tab_folder(self.tab()));
+        }
+        if self.shown_title != title {
             self.shown_title = title.clone();
-            title
-        })
+            cx.set_title(win, title);
+        }
     }
 
     fn tab(&self) -> &Tab {
@@ -3702,8 +3705,7 @@ impl Terminal {
                 }
                 self.retitle_soon(cx);
             }
-            // (Its window was told to draw it by the thread that took the
-            // output in.)
+            // The output thread handles pane updates separately.
             TermEvent::Printed => self.retitle_soon(cx),
             TermEvent::Title(title) => {
                 // (A spinner's next frame is the title it was: nothing to

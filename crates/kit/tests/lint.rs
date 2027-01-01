@@ -1195,6 +1195,50 @@ fn ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller() {
     let (height, body) = ask(&window, |v, cx| (f32::from(cx.viewport_size().height), v.body.get()));
     assert!((height - 301.0).abs() <= 0.25, "its content needs 300.5, the window is {height}, not 301");
     assert!((body - (height - 40.0)).abs() <= 0.5, "its body is {body} of a window {height} tall");
+
+    // Calendar's New Event grew as the display scale changed. The
+    // rendered height can vary by a fraction while the window stays put.
+    let original = olo_kit::size(px(466.0), px(402.0));
+    ask(&window, move |_, cx| cx.resize_window(original));
+    olo_kit::lint::settle(&window);
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 1.0] {
+        ask(&window, move |_, cx| cx.set_headless_scale(scale));
+        olo_kit::lint::until_drawn(&window, "the new display scale", move |_, cx| cx.scale_factor() == scale);
+        olo_kit::lint::settle(&window);
+        assert_eq!(ask(&window, |_, cx| cx.viewport_size()), original, "the dialog grew at {scale}×");
+    }
+
+    // A 466 × 402 dialog fills 583 × 503 pixels at 1.25×. Headless
+    // reports the size it receives, so give it that rendered viewport.
+    // At 2× a half point is a distinct pixel the app asked for.
+    for (scale, width, height, kept) in [(1.25, 583.0 / 1.25, 503.0 / 1.25, 466.0), (2.0, 466.5, 402.5, 466.5)] {
+        ask(&window, move |_, cx| cx.set_headless_scale(scale));
+        olo_kit::lint::settle(&window);
+        let size = olo_kit::size(px(width), px(height));
+        ask(&window, move |_, cx| cx.resize_window(size));
+        olo_kit::lint::settle(&window);
+        assert_eq!(ask(&window, |_, cx| cx.viewport_size()), size, "a full dialog grew at {scale}×");
+
+        ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(width), px(720.0))));
+        olo_kit::lint::settle(&window);
+        assert_eq!(ask(&window, |_, cx| cx.viewport_size()), olo_kit::size(px(kept), px(600.0)), "fitting the screen changed the width at {scale}×");
+    }
+
+    // At 2× a window matching its minimum loses one pixel. The root
+    // changes height, but the content keeps its previous measurement.
+    for least in [402.5, 403.0] {
+        let size = olo_kit::size(px(466.5), px(least));
+        ask(&window, move |v, cx| {
+            v.least = least;
+            cx.invalidate();
+            cx.resize_window(size);
+        });
+        olo_kit::lint::settle(&window);
+        assert_eq!(ask(&window, |_, cx| cx.viewport_size()), size, "a window at its minimum changed size");
+        ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(466.5), px(least - 0.5))));
+        olo_kit::lint::settle(&window);
+        assert_eq!(ask(&window, |_, cx| cx.viewport_size()), olo_kit::size(px(466.5), px(403.0)), "the last pixel of {least} points was cut off");
+    }
     window.close();
 }
 

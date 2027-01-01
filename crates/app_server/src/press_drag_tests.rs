@@ -10,7 +10,7 @@ use super::touch_input_tests::{Touch, Window};
 use crate::{
     input_thread::{Button, Dev, Ev, Threaded, test_device, test_touch_device},
     shell::{PointerResizeSurfaceGrab, WindowElement},
-    test_panels::{HEIGHT, Rig, TestBackend, WIDTH, isolated},
+    test_panels::{HEIGHT, Rig, TestBackend, WIDTH, isolated, isolated_with_env},
     touch_screens::TouchDevice,
 };
 use olo_protocol::{DragKey, Frame, OutputConfig, Request, SyntheticEvent as Input, Tile, TilingLayout, WindowingMode};
@@ -1701,6 +1701,193 @@ fn arrangement_guide_does_not_swap_with_a_window_minimized_while_dragging() {
 }
 
 #[test]
+fn scrolling_columns_stay_off_the_full_screen_next_door() {
+    use smithay::{
+        backend::{
+            allocator::Fourcc,
+            renderer::{Bind, Color32F, ExportMem, Offscreen, damage::OutputDamageTracker, pixman::PixmanRenderer},
+        },
+        utils::Transform,
+    };
+    use wayland_client::protocol::wl_pointer::ButtonState::{Pressed, Released};
+
+    // Screenshot's Screen choice captures the display under the pointer.
+    fn screen(rig: &Rig) -> Vec<u8> {
+        let name = rig.state.display_to_capture().unwrap();
+        let output = rig.panels.iter().find(|o| o.name() == name).unwrap();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (elements, background, scale) = crate::render::capture_elements(&mut renderer, output, &rig.state.space, Vec::new(), None, Color32F::BLACK, false, None, false);
+        let size = (WIDTH, HEIGHT);
+        let mut image = renderer.create_buffer(Fourcc::Abgr8888, size.into()).unwrap();
+        let mut fb = renderer.bind(&mut image).unwrap();
+        let mut tracker = OutputDamageTracker::new(size, scale, Transform::Normal);
+        tracker.render_output(&mut renderer, &mut fb, 0, &elements, background).unwrap();
+        let copy = renderer.copy_framebuffer(&fb, Rectangle::from_size(size.into()), Fourcc::Abgr8888).unwrap();
+        renderer.map_texture(&copy).unwrap().to_vec()
+    }
+
+    isolated("input_handler::press_drag_tests::scrolling_columns_stay_off_the_full_screen_next_door", || {
+        let mut rig = Rig::start();
+        let mut film = Window::on_panel(&mut rig, 1, false);
+        film.go_fullscreen(&mut rig);
+        film.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        let other = rig.panels[1].clone();
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &other).is_some());
+        to(&mut rig, f64::from(WIDTH + WIDTH / 2), f64::from(HEIGHT / 2));
+        let before = screen(&rig);
+
+        let mut columns = auto_tiles(&mut rig, 4);
+        let first = rig.panels[0].name();
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Scrolling, workspace: None, output: Some(first) });
+        all_drawn(&mut rig, &mut columns);
+        let left = columns.iter().min_by_key(|(_, w)| frame(&rig, w).loc.x).unwrap().1.clone();
+        rig.state.focus_window(&left);
+        rig.state.auto_tick();
+        all_drawn(&mut rig, &mut columns);
+
+        let (x, y) = middle(&rig, &left);
+        to(&mut rig, x, y);
+        assert!(screen(&rig) != before, "the first display should show the columns");
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        let (app, _) = columns.iter_mut().find(|(_, w)| *w == left).unwrap();
+        assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+
+        // Click through the middle of the largest hidden column on the second display.
+        let area = rig.state.space.output_geometry(&other).unwrap();
+        let overlap = columns.iter().filter_map(|(_, w)| frame(&rig, w).intersection(area)).max_by_key(|r| r.size.w).expect("no column crossed the display seam");
+        let at = overlap.loc + overlap.size.downscale(2).to_point();
+        to(&mut rig, f64::from(at.x), f64::from(at.y));
+        let after = screen(&rig);
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        let changed = before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!((changed, film.take_buttons(&mut rig)), (0, vec![Pressed, Released]), "changed pixels and buttons received by the full-screen window");
+    });
+}
+
+#[test]
+fn an_upgrade_keeps_the_main_tile_and_stack_when_the_main_app_disconnects_first() {
+    isolated_with_env("input_handler::press_drag_tests::an_upgrade_keeps_the_main_tile_and_stack_when_the_main_app_disconnects_first", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+        let stack = |r: &Rig| r.state.space.elements().map(|w| (w.app_id(), frame(r, w))).collect::<Vec<_>>();
+        let before = {
+            let mut rig = Rig::start();
+            let mut tiles = auto_tiles(&mut rig, 3);
+            let main = tiles.iter().position(|(_, w)| rig.state.is_main(w)).unwrap();
+            let (app, front) = tiles.remove(main);
+            rig.state.focus_window(&front);
+            let before = stack(&rig);
+            assert_eq!(before.last().unwrap().0, front.app_id());
+
+            // An exec closes the Wayland socket. The other windows take
+            // the room and keyboard before app_server is told to reload.
+            drop(app);
+            rig.until("the main app did not disconnect", |r| r.state.space.element_location(&front).is_none());
+            rig.state.auto_tick();
+            all_drawn(&mut rig, &mut tiles);
+            assert!(tiles.iter().any(|(_, w)| rig.state.is_main(w)));
+            rig.state.save_layout();
+            before
+        };
+
+        let (closed, remaining) = {
+            let mut rig = Rig::start();
+            let mut back: Vec<_> = [0, 2, 4].into_iter().map(|n| Window::returning(&mut rig, n, None)).collect();
+            rig.state.auto_tick();
+            all_drawn(&mut rig, &mut back);
+            rig.state.check_restored();
+            assert_eq!(stack(&rig), before);
+            assert_eq!(rig.state.focused_window().unwrap().app_id(), before.last().unwrap().0);
+
+            // Closing the window on a live connection gives up its tile.
+            // Only the other two windows should have room after reload.
+            let main = back.iter().position(|(_, w)| rig.state.is_main(w)).unwrap();
+            back.remove(main).0.accept_close(&mut rig);
+            rig.state.auto_tick();
+            all_drawn(&mut rig, &mut back);
+            rig.state.save_layout();
+            (main, stack(&rig))
+        };
+
+        let mut rig = Rig::start();
+        let mut back: Vec<_> = (0..3).filter(|&i| i != closed).map(|i| Window::returning(&mut rig, 2 * i as i32, None)).collect();
+        rig.state.auto_tick();
+        all_drawn(&mut rig, &mut back);
+        assert_eq!(stack(&rig), remaining);
+    });
+}
+
+#[test]
+fn a_scrolled_out_column_reopens_at_its_width_in_standard_mode() {
+    isolated("input_handler::press_drag_tests::a_scrolled_out_column_reopens_at_its_width_in_standard_mode", || {
+        for from_left in [true, false] {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].clone();
+            let mut columns = auto_tiles(&mut rig, 4);
+            rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Scrolling, workspace: None, output: Some(panel.name()) });
+            all_drawn(&mut rig, &mut columns);
+            let mut order: Vec<usize> = (0..columns.len()).collect();
+            order.sort_by_key(|&i| frame(&rig, &columns[i].1).loc.x);
+            if from_left {
+                order.reverse();
+            }
+            rig.state.focus_window(&columns[order[0]].1);
+            rig.state.note_recent();
+            rig.state.auto_tick();
+            all_drawn(&mut rig, &mut columns);
+            let index = *order.last().unwrap();
+            let hidden = frame(&rig, &columns[index].1);
+            let room = rig.state.tile_area(&panel).unwrap();
+            assert!(!hidden.overlaps(room), "column {hidden:?} still visible in {room:?}");
+            columns.remove(index).0.accept_close(&mut rig);
+            for (mut app, _) in columns {
+                app.accept_close(&mut rig);
+            }
+
+            rig.ask(&Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: Some(panel.name()) });
+            panel.change_current_state(None, None, Some(smithay::output::Scale::Fractional(1.25)), None);
+            let area = rig.state.tile_area(&panel).unwrap();
+            let (mut app, window) = Window::returning(&mut rig, index as i32 * 2, None);
+            settle(&mut rig, &mut app, &window);
+            rig.state.check_restored();
+            let back = frame(&rig, &window);
+            assert!(area.contains_rect(back), "restored {back:?} outside {area:?}");
+            assert_eq!(back.size.w, (hidden.size.w as f32 / room.size.w as f32 * area.size.w as f32).round() as i32);
+            assert_eq!(back.size.h, area.size.h);
+        }
+    });
+}
+
+#[test]
+fn a_returning_fullscreen_window_gets_the_size_of_the_requested_display() {
+    isolated_with_env("input_handler::press_drag_tests::a_returning_fullscreen_window_gets_the_size_of_the_requested_display", &[("WAYLAND_DISPLAY", "wayland-layout")], || {
+        {
+            let mut rig = Rig::start();
+            let first = rig.panels[0].name();
+            let (_app, window) = Window::returning(&mut rig, 1, Some(&first));
+            rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(first) });
+            assert!(rig.state.auto_tiled(&window));
+            rig.state.save_layout();
+        }
+
+        // The app asks for a different display before it draws. Its old
+        // tile on the first display must not pull it back during reload.
+        let mut rig = Rig::start();
+        let other = rig.panels[1].clone();
+        other.change_current_state(None, None, Some(smithay::output::Scale::Fractional(1.25)), None);
+        let screen = rig.state.space.output_geometry(&other).unwrap();
+        let (mut app, window) = Window::returning(&mut rig, 1, Some(&other.name()));
+        assert_eq!(app.told(&mut rig), (Some((screen.size.w, screen.size.h)), true));
+        rig.state.auto_tick();
+        rig.state.check_restored();
+        rig.state.space.refresh();
+        assert_eq!(frame(&rig, &window), screen);
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &other).is_some());
+    });
+}
+
+#[test]
 fn arrangement_guide_excludes_columns_clipped_to_the_other_display() {
     isolated("input_handler::press_drag_tests::arrangement_guide_excludes_columns_clipped_to_the_other_display", || {
         let mut rig = Rig::start();
@@ -2152,6 +2339,37 @@ fn mouse(id: u64, name: &str) -> Dev {
 /// `code` pressed or let go on `mouse`.
 fn click_with(rig: &mut Rig, mouse: &Dev, code: u32, pressed: bool) {
     rig.state.on_pointer_button::<Threaded>(Ev { time: 1000, device: mouse.clone(), data: Button { code, pressed } });
+}
+
+/// A click's delivery, the client's commit and the display it reached.
+/// The pad can date the click from first contact. A mouse dates the press.
+#[test]
+fn a_fingers_rest_is_not_a_delay_delivering_the_click() {
+    use crate::state::{felt_framed, felt_shown};
+    use olo_protocol::Reply;
+    use wayland_client::protocol::wl_pointer::ButtonState;
+
+    isolated("input_handler::press_drag_tests::a_fingers_rest_is_not_a_delay_delivering_the_click", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        to(&mut rig, f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+        let mut pad = mouse(2, "Tap pad");
+        std::sync::Arc::get_mut(&mut pad.0).unwrap().tap_fingers = 1;
+        for device in [test_device(1, "Gesture pad", DeviceCapability::Gesture), pad, mouse(3, "Mouse")] {
+            let now = crate::contacts::now_us();
+            for (time, pressed) in [(now - 96_000, true), (now, false)] {
+                rig.state.on_pointer_button::<Threaded>(Ev { time, device: device.clone(), data: Button { code: BTN_LEFT, pressed } });
+            }
+            assert_eq!(app.take_buttons(&mut rig), [ButtonState::Pressed, ButtonState::Released]);
+            app.title(&mut rig, &device.sysname);
+            rig.state.space.refresh();
+            felt_framed(&mut rig.state.felt, &rig.state.space, &rig.panels[0]);
+            felt_shown(&mut rig.state.felt, &rig.panels[0]);
+        }
+        let (Reply::Timings { timings }, _) = rig.ask(&Request::Timings { quiet: true }) else { panic!("missing timings") };
+        let clicks: Vec<_> = timings.felt.iter().filter(|t| t.what == "click").map(|t| t.to_here_us).collect();
+        assert!(matches!(clicks.as_slice(), [None, None, Some(96_000..)]), "{clicks:?}");
+    });
 }
 
 /// An Alt drag from `from` by `mouse`'s left button, ended by Escape:

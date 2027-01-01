@@ -1,0 +1,23 @@
+// @layer {"id":"rex-swatches","name":"Session swatches","app":"rex","origin":"olo","version":2,"host":[1,1],"base":[3,4]}
+// @replace session-swatches
+fn sessionSwatches() -> List<SessionSwatch> for lines rex.accent, rex.swatches {
+    [
+        SessionSwatch(name: "Harbor", hex: "#2563a0"),
+        SessionSwatch(name: "Pine", hex: "#19765a"),
+        SessionSwatch(name: "Clay", hex: "#a53b27")
+    ]
+}
+// @spec
+- Choose Harbor, Pine or Clay in Session Color. The wheel and Reset still work. {rex.swatches}
+// @checks
+check rex.swatches "Use a swatch and fine tune the result." {
+    given sessionKey = "1234567890abcdef1234567890abcdef"
+    resize(960, 600)
+    click("session-color")
+    expect screen.has("session-swatch-1")
+    click("session-swatch-1")
+    expect screen.text("session-hex") == "#19765a"
+    fill("session-wheel", with: "#155834")
+    expect screen.text("session-hex") == "#155834"
+    expect screen.count("workspace") == 1
+}

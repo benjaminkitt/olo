@@ -212,6 +212,12 @@ pub trait SshAskpass: Send + Sync + std::fmt::Debug {
     /// Ask for a passphrase or password (`echo = false` for secrets).
     fn prompt_secret(&self, title: &str, prompt: &str, echo: bool) -> Option<Zeroizing<String>>;
 
+    /// Only the verified destination's SSH password request reaches
+    /// this method. An interactive challenge can use any title it wants.
+    fn prompt_password(&self, _peer: &Verified, prompt: &str) -> Option<Zeroizing<String>> {
+        self.prompt_secret("SSH Password", prompt, false)
+    }
+
     /// The key agent was asked to sign for `host` and has not answered
     /// for a moment (`waiting`: it may be locked, or asking the person),
     /// or has now. Called on the connection's task: note it and return.
@@ -679,6 +685,8 @@ struct AgentSlot {
     relay: Option<AgentRelay>,
     generation: u64,
     expected: Option<Verified>,
+    /// The installation and saved host that own an OTalk offer.
+    app_offer: Option<[u8; 16]>,
 }
 
 type AgentCell = Arc<std::sync::Mutex<AgentSlot>>;
@@ -799,6 +807,26 @@ pub fn agent_kept_for(name: &str, about: &str) -> String {
         script = script.replace(&lock.replace("olo-rex", name), lock);
     }
     script
+}
+
+// OpenSSH keeps its agent listener for the whole connection. Give each
+// keeper a link of its own. Removing that link on EOF makes Match -S
+// skip a stopped offer, even if another keeper uses the same listener.
+const APP_AGENT_HOLD: &str = r##"[ -n "$SSH_AUTH_SOCK" ] || exit 42
+d="$HOME/.local/state/olo-otalk"
+mkdir -p "$d" && chmod 700 "$d" || exit 1
+keeper="$d/active.$$"
+ln -sfn "$SSH_AUTH_SOCK" "$keeper" || exit 1
+trap 'rm -f "$keeper"' EXIT
+trap 'exit 1' HUP INT TERM
+SSH_AUTH_SOCK="$keeper""##;
+
+fn app_agent_kept(offer: [u8; 16]) -> String {
+    let name = format!("olo-otalk-{:032x}", u128::from_be_bytes(offer));
+    let hold = APP_AGENT_HOLD.replace("olo-otalk", &name);
+    let kept = agent_kept_for(&name, "OTalk: this app offers SSH keys from Olo Passwords while connected and allowed.");
+    // The outer shell owns the EXIT trap when the keeper runs exec cat.
+    format!("{hold}\n(\n{kept}\n)")
 }
 
 /// What [`agent_kept_for`]'s script says before the path it gives the agent at.
@@ -2102,19 +2130,47 @@ impl SshSessionPool {
     /// identity so automatic re-forwarding refuses any replacement handle
     /// pointing at a different endpoint, remote user, or host key.
     pub fn set_agent_pinned(&self, target: &SshTarget, relay: Option<AgentRelay>, expected: Option<Verified>) {
+        self.update_agent(target, relay, expected, None);
+    }
+
+    /// Install an authorized OTalk relay for this verified account. The
+    /// caller checks the app grant. The stable offer ID only names its
+    /// socket and config on the host, independently of native Rex.
+    pub fn set_app_agent_pinned(&self, target: &SshTarget, relay: AgentRelay, expected: Verified, offer: [u8; 16]) {
+        self.update_agent(target, Some(relay), Some(expected), Some(offer));
+    }
+
+    /// Whether the target still carries this installation's offer.
+    pub fn has_app_agent(&self, target: &SshTarget, offer: [u8; 16]) -> bool {
+        self.agents.lock().unwrap_or_else(|e| e.into_inner()).get(target).is_some_and(|cell| cell.lock().unwrap_or_else(|e| e.into_inner()).app_offer == Some(offer))
+    }
+
+    /// Stop this offer only. The caller checks the live connection and
+    /// watcher generation before retiring a previous visit to the same host.
+    pub fn clear_app_agent(&self, target: &SshTarget, offer: [u8; 16]) -> bool {
+        self.update_agent(target, None, None, Some(offer))
+    }
+
+    fn update_agent(&self, target: &SshTarget, relay: Option<AgentRelay>, expected: Option<Verified>, offer: Option<[u8; 16]>) -> bool {
         let old = {
             let mut channels = self.agent_channels.lock().unwrap_or_else(|e| e.into_inner());
             let cell = self.agent_cell(target);
             let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
-            slot.generation = slot.generation.wrapping_add(1);
             let clearing = relay.is_none();
+            if clearing && offer.is_some() && slot.app_offer != offer {
+                return false;
+            }
+            let retire = clearing || slot.app_offer != offer;
+            slot.generation = slot.generation.wrapping_add(1);
             slot.relay = relay;
             slot.expected = if clearing { None } else { expected };
-            if clearing { channels.remove(target) } else { None }
+            slot.app_offer = if clearing { None } else { offer };
+            if retire { channels.remove(target) } else { None }
         };
         if let Some(old) = old {
             old.stop(AgentForwardEnd::Stopped);
         }
+        true
     }
 
     /// Whether a relay is currently installed for `target`.
@@ -2166,13 +2222,13 @@ impl SshSessionPool {
         // identity BEFORE opening the channel so a slow older attempt can
         // never overwrite a newer forward or sneak past `set_agent(None)`.
         let id = self.agent_next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (relay_gen, expected_verified) = {
+        let (relay_gen, expected_verified, app_offer) = {
             let cell = self.agent_cell(target);
             let slot = cell.lock().unwrap_or_else(|e| e.into_inner());
             if slot.relay.is_none() {
                 return Err(RexError::Ssh("no agent has been given for this host".to_owned()));
             }
-            (slot.generation, slot.expected.clone())
+            (slot.generation, slot.expected.clone(), slot.app_offer)
         };
         // (The network it is had on: kept only while that is still the
         // one, its channel never put in place of one had on the new.)
@@ -2188,7 +2244,14 @@ impl SshSessionPool {
         }
         let kept = async {
             channel.agent_forward(false).await.map_err(|e| RexError::Ssh(format!("asking {} to forward the agent failed: {e}", target.display())))?;
-            channel.exec_and_confirm(format!("sh -c {}", shell_escape(AGENT_KEPT)), Duration::from_secs(15), &format!("exec on {} refused", target.display())).await?;
+            // A slow channel open can outlive its grant. Avoid updating
+            // an app's socket after another visit took over the relay.
+            if app_offer.is_some() && self.agent_cell(target).lock().unwrap_or_else(|e| e.into_inner()).generation != relay_gen {
+                return Err(RexError::Ssh("The SSH agent offer changed before forwarding.".into()));
+            }
+            let app_script = app_offer.map(app_agent_kept);
+            let script = app_script.as_deref().unwrap_or(AGENT_KEPT);
+            channel.exec_and_confirm(format!("sh -c {}", shell_escape(script)), Duration::from_secs(15), &format!("exec on {} refused", target.display())).await?;
             let mut said = Vec::new();
             let mut line_start = 0usize;
             loop {
@@ -2603,9 +2666,22 @@ impl SshSessionPool {
     /// each 20 kB: a command that stops reading, or a link that stops,
     /// isn't waited for longer.
     pub async fn put(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
+        self.put_inner(target, askpass, None, command, input).await
+    }
+
+    /// A background transfer may use the signed-in account but cannot
+    /// start a login, even if the server runs out of session channels.
+    pub(crate) async fn put_connected(&self, target: &SshTarget, expected: &Verified, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
+        self.put_inner(target, None, Some(expected), command, input).await
+    }
+
+    async fn put_inner(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, expected: Option<&Verified>, command: &str, input: &[u8]) -> Result<crate::provision::Ran, RexError> {
         let within = Duration::from_secs(120 + input.len() as u64 / 20_000);
         let sent = async {
-            let channel = self.session(target, askpass).await?;
+            let channel = match expected {
+                Some(identity) => self.connected_session(target, identity).await?,
+                None => self.session(target, askpass).await?,
+            };
             let (rx, tx) = channel.into_parts();
             let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
             let feed = async {
@@ -2619,7 +2695,8 @@ impl SshSessionPool {
             let target_display = target.display();
             // Whole-reply callers (such as carried-settings comparisons) can
             // legitimately return more than `PUT_STREAM_MAX_OUTPUT` (1 MiB).
-            let run = put_stream_driver(&target_display, rx, tx, command, chunk_rx, PUT_STREAM_SEND_TIMEOUT, PUT_STREAM_DRAIN_IDLE_TIMEOUT, PUT_STREAM_EXIT_DRAIN_TIMEOUT, None, None);
+            let limit = expected.map(|_| PUT_STREAM_MAX_OUTPUT);
+            let run = put_stream_driver(&target_display, rx, tx, command, chunk_rx, PUT_STREAM_SEND_TIMEOUT, PUT_STREAM_DRAIN_IDLE_TIMEOUT, PUT_STREAM_EXIT_DRAIN_TIMEOUT, limit, None);
             let ((), res) = tokio::join!(feed, run);
             res
         };
@@ -2657,6 +2734,22 @@ impl SshSessionPool {
     ///   (legacy `history --wire`, `open_screen_stream`).
     pub async fn exec_io(&self, target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, command: &str) -> Result<Pin<Box<dyn AsyncReadWrite + Send>>, RexError> {
         self.exec_io_kind(target, askpass, command, ExecKind::Command, false).await
+    }
+
+    /// Open a command stream only on an existing, authenticated connection
+    /// to the same SSH account and key as the active Rex control connection.
+    pub async fn exec_io_connected(&self, target: &SshTarget, expected: &Verified, command: &str) -> Result<Pin<Box<dyn AsyncReadWrite + Send>>, RexError> {
+        let mut channel = self.connected_session(target, expected).await?;
+        channel.exec_and_confirm(command, SSH_OPEN_TIMEOUT, "remote SSH server refused exec").await?;
+        Ok(channel.into_exec_stream(ExecKind::Command))
+    }
+
+    async fn connected_session(&self, target: &SshTarget, expected: &Verified) -> Result<GuardedChannel, RexError> {
+        let (channel, handle) = self.session_with_handle_timeout(target, None, SSH_OPEN_TIMEOUT, false).await?;
+        if handle.verified.as_ref() != Some(expected) {
+            return Err(RexError::SshRefused("The active SSH connection changed.".into()));
+        }
+        Ok(channel)
     }
 
     async fn exec_io_kind(
@@ -4005,15 +4098,21 @@ fn compresses(said: Option<bool>, knob: Option<bool>, opened_in: Option<Duration
 }
 
 async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn SshAskpass>>, agent: AttemptAgent<'_>, mode: ConnectMode) -> Result<PooledHandle, RexError> {
-    let (pinned, peer, verified, silent) = match mode {
+    let (pinned, peer, verified, prompts) = match mode {
         ConnectMode::Primary { peer, verified, generation } => {
             let resolved = resolve_ssh_config(target)?;
             let via = jump::open(target, &resolved, askpass.clone(), generation).await?;
-            (PinnedEndpoint { resolved, peer_addr: None, verified_key: None, generation, via }, peer, verified, false)
+            (PinnedEndpoint { resolved, peer_addr: None, verified_key: None, generation, via }, peer, verified, PromptMode::Destination)
         }
-        ConnectMode::Secondary { pinned, silent } => (pinned, PeerCell::default(), KeyCell::default(), silent),
+        ConnectMode::Secondary { pinned, silent } => (pinned, PeerCell::default(), KeyCell::default(), if silent { PromptMode::Silent } else { PromptMode::Manual }),
     };
-    authenticate_one(target, askpass, agent, pinned, peer, verified, silent).await
+    authenticate_one(target, askpass, agent, pinned, peer, verified, prompts).await
+}
+
+enum PromptMode {
+    Destination,
+    Manual,
+    Silent,
 }
 
 async fn authenticate_one(
@@ -4023,8 +4122,9 @@ async fn authenticate_one(
     pinned: PinnedEndpoint,
     peer: PeerCell,
     verified: KeyCell,
-    silent: bool,
+    prompts: PromptMode,
 ) -> Result<PooledHandle, RexError> {
+    let silent = matches!(prompts, PromptMode::Silent);
     let PinnedEndpoint { resolved, peer_addr: pinned_addr, verified_key: expected_key, generation, via } = pinned;
     let mut config = client::Config::default();
     // Post-quantum KEX (`mlkem768x25519-sha256` first, classical fallback for
@@ -4164,7 +4264,10 @@ async fn authenticate_one(
     let connect_limit = if silent { resolved.connect_timeout.min(SILENT_SCREEN_CONNECT_TIMEOUT) } else { resolved.connect_timeout };
     let auth_limit = if silent { SILENT_SCREEN_CONNECT_TIMEOUT } else { Duration::from_secs(120) };
     let session = network_timeout(connect_limit, &mut waiting, connection).await?;
-    let handle = network_timeout(auth_limit, &mut waiting, authenticate(session, target, &resolved, askpass, agent.issue)).await?;
+    // The key belongs to this handshake. Never use the pool's last
+    // successful connection or a jump host for a saved login.
+    let checked = matches!(prompts, PromptMode::Destination).then_some(&attempt_verified);
+    let handle = network_timeout(auth_limit, &mut waiting, authenticate(session, target, &resolved, askpass, checked, agent.issue)).await?;
     drop(notice);
     let peer_addr = *connected_addr.lock().unwrap_or_else(|e| e.into_inner());
     // Bind and publish Verified identity ONLY after user authentication succeeds.
@@ -4212,6 +4315,7 @@ async fn authenticate(
     target: &SshTarget,
     resolved: &ResolvedSshConfig,
     askpass: Option<Prompts>,
+    checked: Option<&KeyCell>,
     report: Option<&mut Option<AgentIssue>>,
 ) -> Result<Handle<SshClientHandler>, RexError> {
     // 1. Try SSH Agent (`SSH_AUTH_SOCK` / Olo Passwords).
@@ -4343,7 +4447,17 @@ async fn authenticate(
         if methods.contains(&MethodKind::Password) {
             let prompt = format!("Password for {}@{}:", resolved.user, resolved.hostname);
             for _ in 0..3 {
-                let pw = ask.secret("SSH Password", &prompt, false).await?;
+                let peer = checked.and_then(|cell| cell.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                let pw = if let Some(peer) = peer {
+                    let (shown, text) = (peer.clone(), prompt.clone());
+                    let answer = ask.ask(move |ui| ui.prompt_password(&shown, &text)).await.map_err(|e| RexError::Ssh(e.to_string()))?.ok_or_else(cancelled)?;
+                    if !checked.is_some_and(|key| key.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&peer)) {
+                        return Err(cancelled());
+                    }
+                    answer
+                } else {
+                    ask.secret("SSH Password", &prompt, false).await?
+                };
                 match session.authenticate_password(&resolved.user, pw.as_str()).await.map_err(|e| RexError::Ssh(e.to_string()))? {
                     AuthResult::Success => return Ok(session),
                     AuthResult::Failure { remaining_methods, .. } if !remaining_methods.contains(&MethodKind::Password) => break,
@@ -4635,6 +4749,95 @@ mod dial_tests {
     }
 
     #[tokio::test]
+    async fn only_a_verified_destination_password_can_offer_a_saved_login() {
+        use russh::{MethodSet, server};
+        // Every question is canceled. No password, agent or network is needed.
+        #[derive(Debug, Default)]
+        struct Questions(std::sync::Mutex<Vec<Option<Verified>>>);
+        impl SshAskpass for Questions {
+            fn confirm_host_key(&self, _: &str, _: u16, _: &str, _: &str, _: bool) -> bool {
+                false
+            }
+
+            fn prompt_secret(&self, _: &str, _: &str, _: bool) -> Option<Zeroizing<String>> {
+                self.0.lock().unwrap().push(None);
+                None
+            }
+
+            fn prompt_password(&self, peer: &Verified, _: &str) -> Option<Zeroizing<String>> {
+                self.0.lock().unwrap().push(Some(peer.clone()));
+                None
+            }
+        }
+
+        struct Peer(bool);
+        impl server::Handler for Peer {
+            type Error = russh::Error;
+
+            async fn auth_none(&mut self, _: &str) -> Result<server::Auth, Self::Error> {
+                let mut methods = MethodSet::empty();
+                methods.push(if self.0 { MethodKind::KeyboardInteractive } else { MethodKind::Password });
+                Ok(server::Auth::Reject { proceed_with_methods: Some(methods), partial_success: false })
+            }
+
+            async fn auth_keyboard_interactive<'a>(&'a mut self, _: &str, _: &str, _: Option<server::Response<'a>>) -> Result<server::Auth, Self::Error> {
+                Ok(server::Auth::Partial { name: "SSH Password".into(), instructions: "".into(), prompts: vec![("Password for fixture@host.invalid:".into(), false)].into() })
+            }
+        }
+
+        let scratch = crate::test_dir::new("rex-password-");
+        let known = scratch.path().join("known_hosts");
+        let key = russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&crate::quic::new_token().unwrap()));
+        let public = key.public_key().to_openssh().unwrap();
+        std::fs::write(&known, format!("host.invalid {public}\n")).unwrap();
+        let mut server = server::Config::default();
+        server.keys.push(key);
+        let server = Arc::new(server);
+        let mut target = SshTarget::parse("fixture@host.invalid").unwrap();
+        target.agent_socket = Some(scratch.path().join("no-agent"));
+        let cfg = ResolvedSshConfig {
+            hostname: target.host.clone(),
+            port: 22,
+            user: "fixture".into(),
+            identity_files: Vec::new(),
+            keepalive_secs: 0,
+            keepalive_max: 0,
+            connect_timeout: Duration::from_secs(5),
+            proxy_command: None,
+            jumps: Vec::new(),
+            compression: None,
+        };
+        let peer = Verified { hostname: cfg.hostname.clone(), port: cfg.port, user: cfg.user.clone(), key: public };
+        let prompts = Arc::new(Questions::default());
+        let checks = async {
+            for (interactive, destination) in [(false, true), (true, true), (false, false)] {
+                let (local, remote) = tokio::io::duplex(128 * 1024);
+                let checked = KeyCell::default();
+                let handler = SshClientHandler {
+                    host: cfg.hostname.clone(),
+                    port: cfg.port,
+                    user: cfg.user.clone(),
+                    known_hosts: Some(known.clone()),
+                    askpass: None,
+                    round_trip: None,
+                    came: (std::time::Instant::now(), 0),
+                    fixed: false,
+                    agent: Default::default(),
+                    verified: checked.clone(),
+                    expected_key: None,
+                };
+                let (connection, serving) = tokio::join!(client::connect_stream(Arc::new(client::Config::default()), local, handler), server::run_stream(server.clone(), remote, Peer(interactive)));
+                let _serving = serving.unwrap();
+                let ui = Prompts { ui: prompts.clone(), waiting: tokio::sync::watch::channel(false).0, notice: Default::default() };
+                let reply = authenticate(connection.unwrap(), &target, &cfg, Some(ui), destination.then_some(&checked), None).await;
+                assert!(matches!(reply, Err(RexError::Ssh(why)) if why == "SSH authentication canceled"));
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(12), checks).await.expect("in-memory sign-in did not finish");
+        assert_eq!(*prompts.0.lock().unwrap(), [Some(peer), None, None]);
+    }
+
+    #[tokio::test]
     async fn accepting_an_ssh_host_rechecks_the_policy_from_the_prompt() {
         use russh::keys::{
             PrivateKey,
@@ -4719,10 +4922,35 @@ mod dial_tests {
     /// agent and its own file, both read by the account's ssh, each saying whose it is.
     /// (Sharing Rex's link, the program that went last took the keys away from the other's
     /// sessions when it disconnected.)
-    #[test]
-    fn another_programs_keys_are_kept_beside_rexs() {
-        use std::os::unix::net::UnixListener;
-        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-armada-keys/agent.sock".len());
+    #[tokio::test]
+    async fn another_programs_keys_are_kept_beside_rexs() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+        async fn start(home: &Path, script: &str, socket: &Path) -> (tokio::process::Child, PathBuf) {
+            let mut child = tokio::process::Command::new("sh")
+                .args(["-c", script])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home)
+                .env("SSH_AUTH_SOCK", socket)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            let line = tokio::time::timeout(Duration::from_secs(8), lines.next_line()).await.expect("waiting for the agent link").unwrap().unwrap();
+            (child, line.strip_prefix(AGENT_SOCK_TAG).unwrap().into())
+        }
+
+        async fn stop(mut child: tokio::process::Child) {
+            drop(child.stdin.take());
+            assert!(tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("waiting for keeper EOF").unwrap().success());
+        }
+
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-otalk-00000000000000000000000000000000/agent.sock".len());
         let home = scratch.path().to_owned();
         let (rex_sock, other_sock) = (home.join("rex.sock"), home.join("other.sock"));
         let _listening = (UnixListener::bind(&rex_sock).unwrap(), UnixListener::bind(&other_sock).unwrap());
@@ -4744,6 +4972,34 @@ mod dial_tests {
         let own = std::fs::read_to_string(home.join(".ssh/olo-armada-keys.conf")).unwrap();
         assert!(own.starts_with("# Olo Agent Armada: your SSH keys, while it is connected. Used where") && !own.contains("Rex"), "{own}");
         assert!(own.contains("IdentityAgent ~/.local/state/olo-armada-keys/agent.sock"), "{own}");
+        // Two OTalk apps share the remote account. Replacing a keeper
+        // can reuse the same OpenSSH listener and the same advertised path.
+        let first = app_agent_kept([0x12; 16]);
+        let second = app_agent_kept([0xab; 16]);
+        let sockets = ["first", "second"].map(|name| home.join(format!("{name}.sock")));
+        let _listeners = sockets.each_ref().map(|path| UnixListener::bind(path).unwrap());
+        let (original, first_link) = start(&home, &first, &sockets[0]).await;
+        let (newer, second_link) = start(&home, &second, &sockets[1]).await;
+        let config_with_apps = std::fs::read_to_string(home.join(".ssh/config")).unwrap();
+        assert_eq!(config_with_apps.lines().filter(|l| l.starts_with("Include ~/.ssh/olo-otalk-")).count(), 2);
+        assert!(config_with_apps.ends_with(&config));
+        let (replacement, again) = start(&home, &first, &sockets[0]).await;
+        assert_eq!(again, first_link);
+        stop(original).await;
+        assert_eq!(first_link.canonicalize().unwrap(), sockets[0]);
+        assert_eq!(second_link.canonicalize().unwrap(), sockets[1]);
+        assert_eq!(std::fs::read_to_string(home.join(".ssh/config")).unwrap(), config_with_apps);
+        // The first Include must fall through when its relay stops.
+        // Both SSH transports and their listening sockets remain up.
+        stop(newer).await;
+        assert!(!second_link.exists());
+        UnixStream::connect(&sockets[1]).expect("the underlying listener is still up");
+        UnixStream::connect(&first_link).expect("the remaining app still offers its agent");
+        stop(replacement).await;
+        assert!(!first_link.exists());
+        for live in [rex_link, other_link] {
+            UnixStream::connect(live).expect("the other connection still offers its agent");
+        }
         let no_sock = std::process::Command::new("sh").arg("-c").arg(&other).env("HOME", &home).env_remove("SSH_AUTH_SOCK").stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(no_sock.status.code(), Some(AGENT_UNSUPPORTED_EXIT as i32));
     }
@@ -6321,6 +6577,40 @@ mod round3_mock_server_tests {
         assert!(pool.on_network_change(&target, 1));
         let ended = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf)).await.expect("the stream on the old network's connection ends at the change");
         assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn stopping_an_old_app_offer_leaves_the_current_forward_alone() {
+        let pool = SshSessionPool::default();
+        let target = SshTarget::parse("ssh://tester@127.0.0.1:22").unwrap();
+        let (pooled, srv) = attach_mock_primary(&pool, &target, Arc::new(MockStats::default()), 65536).await;
+        let peer = pooled.verified.clone().unwrap();
+        let relay: AgentRelay = Arc::new(|_| None);
+        let first = [1; 16];
+        let second = [2; 16];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            pool.set_app_agent_pinned(&target, relay.clone(), peer.clone(), first);
+            let (_, replaced) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            pool.set_app_agent_pinned(&target, relay.clone(), peer, second);
+            assert_eq!(replaced.await.unwrap(), AgentForwardEnd::Stopped);
+            let (_, mut current) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            assert!(!pool.clear_app_agent(&target, first));
+            assert!(pool.has_app_agent(&target, second));
+            assert!(matches!(current.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
+            assert!(pool.clear_app_agent(&target, second));
+            assert_eq!(current.await.unwrap(), AgentForwardEnd::Stopped);
+            assert!(!pool.has_agent(&target));
+
+            pool.set_agent(&target, Some(relay));
+            let (_, native) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            assert!(!pool.clear_app_agent(&target, second));
+            assert!(pool.has_agent(&target));
+            pool.set_agent(&target, None);
+            assert_eq!(native.await.unwrap(), AgentForwardEnd::Stopped);
+        })
+        .await
+        .expect("the replaced agent keeper failed to stop");
         srv.abort();
     }
 

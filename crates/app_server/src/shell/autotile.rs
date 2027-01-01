@@ -2161,7 +2161,7 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Every tree with its splits as laid out on its display now (see
     /// [`as_laid_out`]), to keep across a restart.
-    pub fn auto_trees_as_laid_out(&self) -> Vec<((u32, String), Node)> {
+    pub fn auto_trees_as_laid_out(&self, reconnecting: &HashSet<u64>, places: &mut [crate::layout::Placement]) -> Vec<((u32, String), Node)> {
         let windows = self.all_windows();
         self.auto
             .trees()
@@ -2172,6 +2172,43 @@ impl<B: Backend + 'static> AnvilState<B> {
                 if t.any_leaf(&gone)
                     && let Some(laid) = self.auto.laid.get(key)
                 {
+                    // Main and Stack promotes a neighbor when the main
+                    // window goes. Keep the order as well as the splits
+                    // if only the connections changed during an upgrade.
+                    let mut before = laid.windows();
+                    let mut now = t.windows();
+                    t.each_leaf(&mut |n| {
+                        if let Node::Kept(Kept { who: Who::Like { was: Some(id), .. }, .. }) = n
+                            && reconnecting.contains(id)
+                        {
+                            now.push(*id);
+                        }
+                    });
+                    before.sort_unstable();
+                    now.sort_unstable();
+                    if before == now
+                        && before.iter().any(|id| reconnecting.contains(id))
+                        && let Some(output) = self.space.outputs().find(|o| o.name() == key.1)
+                        && let Some(g) = self.space.output_geometry(output)
+                        && let Some((area, gap)) = self.auto_area(output, laid)
+                    {
+                        // A neighbor can cross the display seam mid-resize.
+                        // Its first configure must find the original tile.
+                        let scrolling = self.layout_of(key) == olo_protocol::TilingLayout::Scrolling;
+                        for (leaf, fraction) in layout(laid, &|_| (0.0, 0.0), Inset::of(area, gap)) {
+                            let Node::Window(id) = leaf else { continue };
+                            let Some(p) = places.iter_mut().find(|p| p.id == *id) else { continue };
+                            p.screen = Some((output.name(), [g.loc.x, g.loc.y, g.size.w, g.size.h]));
+                            p.screen_key = Some(crate::desktop::display_key(output));
+                            p.workspace = key.0;
+                            if !scrolling && !p.zoomed && p.tile == Some(Tile::Cell) {
+                                let rect = part(area, fraction, gap);
+                                (p.x, p.y) = (rect.loc.x, rect.loc.y);
+                                p.part = Some(fraction);
+                            }
+                        }
+                        return (key.clone(), laid.clone());
+                    }
                     return (key.clone(), with_ratios_of(t, laid));
                 }
                 let area = self.space.outputs().find(|o| o.name() == key.1).and_then(|o| self.tile_area(o));
@@ -3448,9 +3485,12 @@ impl<B: Backend + 'static> AnvilState<B> {
             info!(window = id, ?tile, "locked into its slot, as before the restart");
         }
         self.auto.kept_for.insert(id, slots);
-        // On its display, so it is one of its tiles.
-        let at = self.saved_location(&p);
-        self.space.relocate_element(w, at);
+        // The full-screen request already placed the window at the
+        // corner of its chosen display. Its saved tile can be elsewhere.
+        if !w.meta().fullscreen.get() {
+            let at = self.saved_location(&p);
+            self.space.relocate_element(w, at);
+        }
         info!(window = id, app_id = w.app_id(), slot, "back into the tile kept for it");
         // At once, so its first configure has its tile's size.
         self.auto_output(&output);

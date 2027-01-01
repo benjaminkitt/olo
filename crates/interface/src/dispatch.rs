@@ -23,6 +23,13 @@ use crate::{
     window::WindowCore,
 };
 
+/// A field can send the keyboard elsewhere in its focus callback.
+/// Its parents still know the original field until callbacks finish.
+pub(crate) enum FocusChange {
+    Leaving(Option<NodeId>),
+    Entering(Option<NodeId>),
+}
+
 /// No clip at all, in points.
 const ANYWHERE: Bounds<Pixels> = Bounds { origin: Point { x: Pixels(-1.0e7), y: Pixels(-1.0e7) }, size: crate::Size { width: Pixels(2.0e7), height: Pixels(2.0e7) } };
 
@@ -137,7 +144,9 @@ impl WindowCore {
             }
             if style != node.style {
                 let subtree = style.text != node.style.text || style.opacity != node.style.opacity;
-                self.relayout |= style.visibility != node.style.visibility;
+                let visibility = style.visibility != node.style.visibility;
+                self.relayout |= visibility;
+                self.focus_path_stale |= visibility && self.focus.is_some();
                 node.style = style;
                 let layout = node.layout;
                 let (rem, scale) = (self.gfx.rem_size, self.gfx.scale_factor);
@@ -175,9 +184,9 @@ impl WindowCore {
     /// own keys: its menus').
     fn unfocused_path(&self) -> SmallVec<[NodeId; 16]> {
         let mut path: SmallVec<[NodeId; 16]> = SmallVec::new();
-        if let Some(root) = self.root {
+        if let Some(root) = self.root.filter(|id| self.is_shown(*id)) {
             path.push(root);
-            if let Some(first) = self.nodes.get(root).and_then(|n| n.children.first().copied()) {
+            if let Some(first) = self.nodes[root].children.first().copied().filter(|id| self.is_shown(*id)) {
                 path.push(first);
             }
         }
@@ -202,6 +211,35 @@ impl WindowCore {
             .iter()
             .copied()
             .find(|id| self.nodes.get(*id).and_then(|n| n.inter.as_ref()).is_some_and(|i| i.default_key && !i.disabled) && self.is_shown(*id) && !self.local_return(*id))
+    }
+
+    /// Update the ancestors that draw focus and return the path for
+    /// keyboard listeners. A retained field can change parents while
+    /// the old parent stays on screen around another field.
+    pub(crate) fn sync_focus_path(&mut self) -> SmallVec<[NodeId; 16]> {
+        let path = self.focus.map(|id| self.path_to(id)).unwrap_or_default();
+        let old = std::mem::take(&mut self.focus_ancestors);
+        for &id in path.iter().rev().skip(1) {
+            let Some(node) = self.nodes.get_mut(id) else { continue };
+            if node.inter.as_ref().is_some_and(|i| i.focus_within) {
+                self.focus_ancestors.push(id);
+                if !node.focused {
+                    node.focused = true;
+                    self.state_changed(id);
+                }
+            }
+        }
+        for id in old {
+            if self.focus != Some(id)
+                && !self.focus_ancestors.contains(&id)
+                && let Some(node) = self.nodes.get_mut(id)
+                && node.focused
+            {
+                node.focused = false;
+                self.state_changed(id);
+            }
+        }
+        path
     }
 
     /// The path from the window's root down to a node.
@@ -1137,42 +1175,46 @@ impl WindowCx<'_> {
         self.cancel_pending_key();
         self.core.ime_surrounding = None;
         self.core.focus = to;
-        for (id, focused) in [(from, false), (to, true)] {
+        // A redirect during blur skips the prospective field entirely.
+        // A redirect after it gained focus must tell it about the loss.
+        let (origin, leaving) = match self.core.focus_change.take() {
+            Some(FocusChange::Leaving(origin)) => (origin, None),
+            Some(FocusChange::Entering(origin)) => (origin, from),
+            None => (from, from),
+        };
+        for (id, focused) in [(leaving, false), (to, true)] {
             let Some(id) = id else { continue };
             let Some(node) = self.core.nodes.get_mut(id) else { continue };
             node.focused = focused;
             let listeners: SmallVec<[Listener<bool>; 1]> = node.inter.as_ref().map(|i| i.focus_changed.clone()).unwrap_or_default();
             self.core.state_changed(id);
+            if listeners.is_empty() {
+                continue;
+            }
             // (Its listeners run as its own: `invalidate_owner` and
             // `listener_bounds` are this element's, not whatever was
             // being handled when the keyboard moved, or nothing at all:
             // a list given the keyboard as its window opened kept its
             // selection in the colour of one without it.)
             let outer = std::mem::replace(&mut self.core.current, Some(id));
+            self.core.focus_change = Some(if focused { FocusChange::Entering(origin) } else { FocusChange::Leaving(origin) });
             for listener in listeners {
                 listener(&focused, self);
+                if self.core.focus_change.is_none() && (focused || self.core.focus == Some(id)) {
+                    break;
+                }
             }
             self.core.current = outer;
+            if self.core.focus_change.take().is_none() {
+                // The redirected transfer already told the new field,
+                // its parents and the input method.
+                return;
+            }
         }
-        // What holds them and counts the keyboard as its own while it's
-        // inside (`focus_within`).
+        // Tell ancestors when the keyboard enters or leaves them.
+        let from = origin;
         let old = from.map(|f| self.core.path_to(f)).unwrap_or_default();
-        let new = self.core.focus.map(|f| self.core.path_to(f)).unwrap_or_default();
-        for id in old.iter().chain(new.iter()) {
-            let Some(node) = self.core.nodes.get_mut(*id) else { continue };
-            if !node.inter.as_ref().is_some_and(|i| i.focus_within) {
-                continue;
-            }
-            let within = new.contains(id);
-            if node.focused != within {
-                node.focused = within;
-                self.core.state_changed(*id);
-            }
-        }
-        // And what holds them and asked to hear of it: told when the
-        // keyboard came into it or left it altogether (a search field's
-        // ring, round the text field it holds, went on showing after a
-        // click elsewhere took the keyboard).
+        let new = self.core.sync_focus_path();
         let crossed = old.iter().filter(|id| !new.contains(id) && Some(**id) != from).map(|id| (*id, false)).chain(new.iter().filter(|id| !old.contains(id) && Some(**id) != to).map(|id| (*id, true)));
         for (id, within) in crossed.collect::<Vec<_>>() {
             let listeners: SmallVec<[Listener<bool>; 1]> = self.core.nodes.get(id).and_then(|n| n.inter.as_ref()).map(|i| i.focus_changed.clone()).unwrap_or_default();

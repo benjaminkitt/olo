@@ -31,9 +31,12 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::fs;
+use crate::{
+    fs,
+    undo::{Identity, LocalProof, RenameMatch, Tracked, Transfer},
+};
 use olo_files::kept::Locked;
-use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, Restored, Unshut, hold_folders};
+use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, ReceiptMove, Restored, Unshut, hold_folders};
 use olo_kit::files::system_reason;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,13 +101,78 @@ impl Job {
     }
 }
 
+/// A question about exactly one Undo or Redo Rename. The worker keeps
+/// its observation only until the answer, never in the history.
+#[derive(Debug)]
+pub struct RenameQuestion {
+    from: PathBuf,
+    to: PathBuf,
+    identity: Identity,
+    observed: Observed,
+}
+
+#[derive(Debug)]
+enum Observed {
+    Local { proof: LocalProof, action: LocalConsent },
+    Remote(crate::rex::RemoteIdentity),
+}
+
+#[derive(Debug)]
+enum LocalConsent {
+    // Another link to this file in a different folder is not this name.
+    Identity { parent: File, held: File, fallback: bool },
+    Destination { pending: fs::PendingRename, uncertain: bool },
+}
+
+impl RenameQuestion {
+    pub(crate) fn from(&self) -> &Path {
+        &self.from
+    }
+
+    pub(crate) fn to(&self) -> &Path {
+        &self.to
+    }
+
+    pub(crate) fn destination_risk(&self) -> bool {
+        match &self.observed {
+            Observed::Local { action, .. } => matches!(action, LocalConsent::Destination { .. } | LocalConsent::Identity { fallback: true, .. }),
+            Observed::Remote(entry) => entry.destination_risk(),
+        }
+    }
+
+    pub(crate) fn identity_uncertain(&self) -> bool {
+        !matches!(self.observed, Observed::Local { action: LocalConsent::Destination { uncertain: false, .. }, .. })
+    }
+
+    pub(crate) fn approved(self: Box<Self>) -> Targets {
+        Targets::UndoRename { to: self.to.clone(), identity: self.identity.clone(), approval: Some(self) }
+    }
+}
+
 /// An Undo of a Trash move needs the original pair, even when its
 /// slot has the same name as the item there today.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Targets {
     Paths(Vec<PathBuf>),
+    /// Only the archive named in the saved password request. Never number it.
+    SavedArchive(PathBuf),
+    /// One source identity per item. Put Back also needs its original path.
+    Undo {
+        paths: Vec<PathBuf>,
+        identities: Vec<Identity>,
+    },
+    /// A single rename can ask the user. Never extend that consent to a move.
+    UndoRename {
+        to: PathBuf,
+        identity: Identity,
+        approval: Option<Box<RenameQuestion>>,
+    },
     Trashed(Vec<Receipt>),
+    /// Only receipts present when this job was requested.
+    Emptying(TrashReceipts),
 }
+
+pub type TrashReceipts = HashMap<PathBuf, Vec<Receipt>>;
 
 impl From<Vec<PathBuf>> for Targets {
     fn from(paths: Vec<PathBuf>) -> Self {
@@ -119,9 +187,26 @@ pub struct Outcome {
     pub created: Vec<PathBuf>,
     /// What was moved (moved, put back, trashed, restored): from, to.
     pub moved: Vec<(PathBuf, PathBuf)>,
+    /// In the order published, before the next item in the job.
+    pub identities: Vec<Identity>,
+    /// The source before a move or a trip to the Trash.
+    pub previous: Vec<Identity>,
+    /// Earlier Undo entries copied inside a folder that changed volumes.
+    pub descendants: Vec<Transfer>,
+    /// The next Undo item no longer names the original file.
+    pub stale_source: bool,
+    pub rename_question: Option<Box<RenameQuestion>>,
+    /// A desktop icon can move to another number when its name changes.
+    pub renamed_fuse: Option<Box<fs::FuseFile>>,
+    /// This rename cannot prove a link to any older Undo entry.
+    pub rename_uncertain: bool,
     pub trashed: Vec<Receipt>,
     /// Drop this entry from Undo even if something else occupies its slot.
     pub stale_trash: bool,
+    /// Confirmed removals only, including those completed before Stop.
+    pub emptied: TrashReceipts,
+    /// Exact old and new receipts for pairs returned by this emptying.
+    pub returned_trash: HashMap<PathBuf, (Receipt, Receipt)>,
     pub error: Option<String>,
     pub cancelled: bool,
     /// An archive wants a password: none was given (false), or the one
@@ -133,6 +218,67 @@ pub struct Outcome {
 }
 
 pub use olo_folder_view::Leftovers;
+
+impl Outcome {
+    /// A new item can take this slot before the hub sees our completion.
+    /// Only retire an earlier receipt if it no longer claims the pair.
+    pub(crate) fn removed_from_trash(&mut self, slot: &Path, before: &TrashReceipts) {
+        if let Some(receipts) = before.get(slot) {
+            for receipt in receipts {
+                if matches!(receipt.claim(), Ok(None)) {
+                    self.emptied.entry(slot.to_owned()).or_default().push(receipt.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Only this job's receipts. A directory swap keeps the entry stamps.
+/// Staging one pair at a time needs a verified handoff on both moves.
+#[derive(Default)]
+struct Survivors<'a> {
+    before: Option<&'a TrashReceipts>,
+    staged: HashMap<OsString, (Receipt, Receipt)>,
+    partial: BTreeSet<OsString>,
+    returned: HashMap<PathBuf, (Receipt, Receipt)>,
+}
+
+impl Survivors<'_> {
+    fn hold(&self, original: &Path, at: &Path, staged: bool) -> Option<(Receipt, ReceiptMove)> {
+        let before = self.before?;
+        let name = original.file_name()?;
+        if self.partial.contains(name) {
+            return None;
+        }
+        if let Some((old, current)) = self.staged.get(name) {
+            let held = current.hold_for_move(at)?;
+            return Some((old.clone(), held));
+        }
+        if staged {
+            return None;
+        }
+        before.get(original)?.iter().find_map(|receipt| {
+            let held = receipt.hold_for_move(at)?;
+            Some((receipt.clone(), held))
+        })
+    }
+
+    fn in_stage(&mut self, name: &OsStr, at: &Path, proof: Option<(Receipt, ReceiptMove)>) {
+        if let Some((old, pair)) = proof
+            && let Some(current) = pair.arrived(at)
+        {
+            self.staged.insert(name.to_owned(), (old, current));
+        }
+    }
+
+    fn back(&mut self, at: &Path, proof: Option<(Receipt, ReceiptMove)>) {
+        if let Some((old, pair)) = proof
+            && let Some(current) = pair.arrived(at)
+        {
+            self.returned.insert(old.at.clone(), (old, current));
+        }
+    }
+}
 
 /// A destination's name stays as supplied unless Tracker itself names the folder.
 pub enum Destination {
@@ -260,12 +406,19 @@ impl Job {
 /// receipts for Undo. The worker calls `done` when the job ends.
 #[cfg(test)]
 pub fn start(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, targets: impl Into<Targets>, done: impl FnOnce(Outcome) + Send + 'static) -> Job {
-    start_with(id, kind, sources, dest, targets, None, done)
+    start_recorded(id, kind, sources, dest, targets, JobOptions::default(), done)
 }
 
-/// `start`, with an archive's password (Compress, Extract).
-pub fn start_with(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, targets: impl Into<Targets>, password: Option<String>, done: impl FnOnce(Outcome) + Send + 'static) -> Job {
+#[derive(Default)]
+pub struct JobOptions {
+    pub password: Option<String>,
+    pub tracked: Option<Tracked>,
+}
+
+/// Keep a snapshot of Undo's relevant names during a move.
+pub fn start_recorded(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, targets: impl Into<Targets>, options: JobOptions, done: impl FnOnce(Outcome) + Send + 'static) -> Job {
     let targets = targets.into();
+    let JobOptions { password, tracked } = options;
     let job = Job {
         id,
         kind,
@@ -284,13 +437,17 @@ pub fn start_with(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<PathB
         .spawn(move || {
             let w = Worker { p: &progress, cancel: &cancel, cancel_wake: &cancel_wake };
             let mut out = Outcome::default();
-            let (targets, receipts) = match targets {
-                Targets::Paths(paths) => (paths, None),
-                Targets::Trashed(items) => (Vec::new(), Some(items)),
-            };
-            let r = match kind {
-                Kind::Compress(_) | Kind::Extract => w.archive(kind, &sources, dest.as_deref(), targets.first().map(PathBuf::as_path), password.as_deref(), &mut out),
-                _ => w.run(kind, &sources, dest.as_deref(), &targets, receipts.as_deref(), &mut out),
+            let r = match (targets, kind) {
+                (Targets::UndoRename { to, identity, approval }, Kind::PutBack) if dest.is_none() => w.undo_rename(&sources, to, identity, approval, LocalProof::observe, &mut out),
+                (Targets::SavedArchive(path), Kind::Compress(format)) if format.takes_password() && password.as_deref().is_some_and(|p| !p.is_empty()) && path.parent() == dest.as_deref() => {
+                    w.archive(kind, &sources, dest.as_deref(), Some(path), password.as_deref(), &mut out)
+                }
+                (Targets::Paths(_), Kind::Extract) => w.archive(kind, &sources, dest.as_deref(), None, password.as_deref(), &mut out),
+                (Targets::Paths(paths), Kind::Compress(_)) => {
+                    let named = paths.first().map(|p| olo_archive::unique(p));
+                    w.archive(kind, &sources, dest.as_deref(), named, password.as_deref(), &mut out)
+                }
+                (targets, _) => w.run(kind, &sources, dest.as_deref(), &targets, tracked.as_ref(), &mut out),
             };
             match r {
                 Ok(()) => {}
@@ -375,7 +532,7 @@ fn context(e: io::Error, p: &Path) -> io::Error {
 impl Worker<'_> {
     /// Compress or extract (`olo_archive`), its progress as bytes of the
     /// whole; what it made in `out.created`.
-    fn archive(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, named: Option<&Path>, password: Option<&str>, out: &mut Outcome) -> io::Result<()> {
+    fn archive(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, named: Option<PathBuf>, password: Option<&str>, out: &mut Outcome) -> io::Result<()> {
         let p = self.p;
         let mut progress = |pr: &olo_archive::Progress| {
             p.total_bytes.store(pr.total, Ordering::Relaxed);
@@ -387,7 +544,6 @@ impl Worker<'_> {
                 *c = pr.item.rsplit('/').next().unwrap_or(&pr.item).to_owned();
             }
         };
-        let ctl = olo_archive::Control::new(self.cancel, &mut progress);
         let result = match kind {
             Kind::Compress(format) => {
                 let dir = match dest {
@@ -395,12 +551,38 @@ impl Worker<'_> {
                     None => sources.first().and_then(|s| s.parent()).unwrap_or(Path::new("/")).to_owned(),
                 };
                 // (Named by Compress As…, or after what's in it.)
-                let to = olo_archive::unique(&named.map(Path::to_owned).unwrap_or_else(|| dir.join(olo_archive::archive_name(sources, format))));
-                olo_archive::compress(sources, format, &to, password, &ctl).map(|()| out.created.push(to))
+                let to = named.unwrap_or_else(|| olo_archive::unique(&dir.join(olo_archive::archive_name(sources, format))));
+                let mut identity = Identity::Unverified;
+                let mut record = |path: &Path, metadata: sfs::Metadata| {
+                    if path == to {
+                        identity = Identity::local(&metadata);
+                    }
+                };
+                let ctl = olo_archive::Control::new(self.cancel, &mut progress).on_published(&mut record);
+                let result = olo_archive::compress(sources, format, &to, password, &ctl);
+                if result.is_ok() {
+                    out.created.push(to);
+                    out.identities.push(identity);
+                }
+                result
             }
             _ => sources.iter().try_for_each(|s| {
                 let into = dest.map(Path::to_owned).unwrap_or_else(|| s.parent().unwrap_or(Path::new("/")).to_owned());
-                olo_archive::extract(s, &into, password, &ctl).map(|made| out.created.extend(made))
+                // Keep each archive separate. A later one can land at a
+                // name that the user has already moved out of the way.
+                let mut published = HashMap::new();
+                let mut record = |path: &Path, metadata: sfs::Metadata| {
+                    published.insert(path.to_owned(), Identity::local(&metadata));
+                };
+                let ctl = olo_archive::Control::new(self.cancel, &mut progress).on_published(&mut record);
+                let (made, result) = match olo_archive::extract(s, &into, password, &ctl) {
+                    Ok(made) => (made, Ok(())),
+                    Err(olo_archive::Error::Partial { made, error }) => (made, Err(*error)),
+                    Err(error) => return Err(error),
+                };
+                out.identities.extend(made.iter().map(|p| published.remove(p).unwrap_or(Identity::Unverified)));
+                out.created.extend(made);
+                result
             }),
         };
         match result {
@@ -418,12 +600,233 @@ impl Worker<'_> {
         if self.cancel.load(Ordering::Relaxed) { Err(cancelled()) } else { Ok(()) }
     }
 
-    fn run(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &[PathBuf], receipts: Option<&[Receipt]>, out: &mut Outcome) -> io::Result<()> {
+    /// A Rename stays in one folder. Only this job can ask about an
+    /// uncertain entry or a drive without no-replace support. A fresh
+    /// worker sees the same paths and checks both names after each answer.
+    fn undo_rename(
+        &self,
+        sources: &[PathBuf],
+        to: PathBuf,
+        identity: Identity,
+        approval: Option<Box<RenameQuestion>>,
+        observe: impl Fn(&File) -> io::Result<LocalProof>,
+        out: &mut Outcome,
+    ) -> io::Result<()> {
+        self.check()?;
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Undo Rename needs one item and its original name in the same folder");
+        let [from] = sources else { return Err(invalid()) };
+        let parent = fs::parent_of(from).ok_or_else(invalid)?;
+        let (Some(old_name), Some(new_name)) = (from.file_name(), to.file_name()) else { return Err(invalid()) };
+        if from == &to || fs::parent_of(&to).as_ref() != Some(&parent) {
+            return Err(invalid());
+        }
+        let approved = match approval {
+            Some(q) if q.from.as_os_str() == from.as_os_str() && q.to.as_os_str() == to.as_os_str() && q.identity == identity => Some(q.observed),
+            Some(_) => return Err(invalid()),
+            None => None,
+        };
+        self.p.total_items.store(1, Ordering::Relaxed);
+        self.p.counting.store(false, Ordering::Relaxed);
+        self.p.set_current(fs::leaf_name(from));
+        let question = |observed| Some(Box::new(RenameQuestion { from: from.clone(), to: to.clone(), identity: identity.clone(), observed }));
+        let occupied = || io::Error::other(olo_kit::tr!("something else is called “{}” there now", fs::leaf_name(&to)));
+        let missing = || io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(from)));
+        if matches!(identity, Identity::Unverified) {
+            out.stale_source = true;
+            return Err(crate::undo::source_error(from, false));
+        }
+        let (before, after, uncertain) = if fs::is_remote(from) || fs::is_remote(&to) {
+            let Identity::Remote(original) = &identity else {
+                return Err(crate::undo::source_error(from, false));
+            };
+            let (Some(src), Some(dst)) = (fs::rex_path(from), fs::rex_path(&to)) else { return Err(invalid()) };
+            if !src.same_host(&dst) || original.location() != *from {
+                return Err(crate::undo::source_error(from, false));
+            }
+            let observed = match approved {
+                Some(Observed::Remote(entry)) => Some(entry),
+                None => None,
+                _ => return Err(invalid()),
+            };
+            let stat = |p| crate::rex::rename_source_cancellable(p, Some(original), self.cancel, self.cancel_wake);
+            let taken = stat(&dst).map_err(|e| context(e, &to))?.is_some();
+            self.check()?;
+            let Some(current) = stat(&src).map_err(|e| context(e, from))? else {
+                out.stale_source = true;
+                return Err(missing());
+            };
+            let Identity::Remote(found) = &current else { return Err(crate::undo::source_error(from, false)) };
+            let status = original.compare_rename(found);
+            if status == RenameMatch::Replaced || observed.as_ref().is_some_and(|entry| entry.compare_rename(found) == RenameMatch::Replaced) {
+                out.stale_source = true;
+                return Err(crate::undo::source_error(from, true));
+            }
+            if taken {
+                return Err(occupied());
+            }
+            self.check()?;
+            if status == RenameMatch::Unavailable || observed.as_ref().is_some_and(|entry| entry != found) {
+                return Err(crate::undo::source_error(from, false));
+            }
+            // A legacy host may check the name and rename in two steps.
+            // The same question must cover both risks before sending.
+            let uncertain = status == RenameMatch::Ambiguous || found.destination_risk();
+            if uncertain && observed.is_none() {
+                out.rename_question = question(Observed::Remote(found.clone()));
+                return Ok(());
+            }
+            // A lost reply cannot authorize another attempt. A confirmed
+            // move survives Stop even if the final stat was interrupted.
+            let risk_accepted = observed.as_ref().is_some_and(|entry| entry.destination_risk());
+            let (_, after) = crate::rex::put_back_cancellable(&src, &dst, found, risk_accepted, self.cancel, self.cancel_wake).map_err(|failure| {
+                out.stale_source = failure.unconfirmed;
+                context(failure.error, from)
+            })?;
+            (current, after, uncertain)
+        } else {
+            if !matches!(identity, Identity::Local(_)) {
+                return Err(crate::undo::source_error(from, false));
+            }
+            let mut no_source = |e: io::Error| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    out.stale_source = true;
+                    missing()
+                } else {
+                    context(e, from)
+                }
+            };
+            let dir = if parent.as_os_str().is_empty() { Path::new(".") } else { &parent };
+            let folder = sfs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(dir).map_err(&mut no_source)?;
+            let at = by_fd(&folder);
+            let taken = match sfs::symlink_metadata(at.join(new_name)) {
+                Ok(_) => true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                Err(e) => return Err(context(e, &to)),
+            };
+            let held = hold_item(&at.join(old_name)).map_err(no_source)?;
+            let current = observe(&held).map_err(|e| context(e, from))?;
+            let status = identity.rename_match(&current);
+            if status == RenameMatch::Replaced {
+                out.stale_source = true;
+                return Err(crate::undo::source_error(from, true));
+            }
+            if status == RenameMatch::Unavailable {
+                return Err(crate::undo::source_error(from, false));
+            }
+            if taken {
+                return Err(occupied());
+            }
+            let changed = || io::Error::other(olo_kit::words::tr("The item or its folder changed. Try renaming it again."));
+            // The original file must still have this name. Both open
+            // descriptors must agree now, even if the number changed.
+            let verify = |proof: &LocalProof, original: &File, now: &LocalProof, named: &File| {
+                if !proof.matches(now)
+                    || observe(original).ok().as_ref() != Some(now)
+                    || sfs::read_link(by_fd(original)).map_err(|_| changed())? != sfs::read_link(by_fd(named)).map_err(|_| changed())?
+                {
+                    return Err(changed());
+                }
+                Ok(())
+            };
+            let consent = match approved {
+                Some(Observed::Local { proof, action }) => {
+                    if proof.unstable || current.unstable {
+                        let LocalConsent::Identity { held: original, fallback: true, .. } = &action else { return Err(changed()) };
+                        verify(&proof, original, &current, &held)?;
+                    } else {
+                        if proof.identity().rename_match(&current) == RenameMatch::Replaced {
+                            out.stale_source = true;
+                            return Err(crate::undo::source_error(from, true));
+                        }
+                        if !proof.matches(&current) {
+                            return Err(crate::undo::source_error(from, false));
+                        }
+                    }
+                    Some(action)
+                }
+                Some(_) => return Err(invalid()),
+                None => None,
+            };
+            self.check()?;
+            let uncertain = status == RenameMatch::Ambiguous;
+            if uncertain && consent.is_none() {
+                let action = LocalConsent::Identity { parent: folder, held, fallback: current.unstable };
+                out.rename_question = question(Observed::Local { proof: current, action });
+                return Ok(());
+            }
+            let failure = |e: io::Error| match e.kind() {
+                io::ErrorKind::AlreadyExists => occupied(),
+                io::ErrorKind::Interrupted => e,
+                kind => context(io::Error::new(kind, olo_kit::words::of_said(&e.to_string())), from),
+            };
+            if let Some(LocalConsent::Destination { pending, .. }) = consent {
+                pending.confirm().map_err(failure)?;
+            } else {
+                let (dir, original) = match &consent {
+                    Some(LocalConsent::Identity { parent, held, fallback }) => (parent, fallback.then_some(held)),
+                    _ => (&folder, None),
+                };
+                if let fs::RenameAttempt::NeedsConfirmation(pending) = fs::try_rename_open_item(from, &to, &held, Some(dir)).map_err(failure)? {
+                    self.check()?;
+                    if let Some(original) = original {
+                        // The question covered both risks. A failed protected
+                        // rename may have taken time. Check the source again
+                        // before PendingRename checks the folder and both names.
+                        let named = hold_item(&at.join(old_name)).map_err(|_| changed())?;
+                        verify(&current, original, &observe(&named).map_err(|_| changed())?, &named)?;
+                        self.check()?;
+                        pending.confirm().map_err(failure)?;
+                    } else {
+                        let action = LocalConsent::Destination { pending, uncertain };
+                        out.rename_question = question(Observed::Local { proof: current, action });
+                        return Ok(());
+                    }
+                }
+            }
+            let after = observe(&held).map_or(Identity::Unverified, |item| item.identity());
+            if current.unstable
+                && parent == crate::desktop::desktop_dir()
+                && let Ok(meta) = held.metadata()
+                && meta.is_file()
+                && after.matches_local(&meta) == Some(true)
+            {
+                out.renamed_fuse = Some(fs::FuseFile::after_rename(meta));
+            }
+            (current.identity(), after, uncertain)
+        };
+        out.previous.push(before);
+        out.identities.push(after);
+        out.rename_uncertain = uncertain;
+        out.moved.push((from.clone(), to.clone()));
+        out.created.push(to);
+        self.p.done_items.store(1, Ordering::Relaxed);
+        self.check()
+    }
+
+    fn run(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &Targets, tracked: Option<&Tracked>, out: &mut Outcome) -> io::Result<()> {
+        let (targets, receipts, expected) = match targets {
+            Targets::Emptying(before) if kind == Kind::EmptyTrash && sources.is_empty() && dest.is_none() => {
+                let trash = fs::trash_dir();
+                let files = trash.join("files");
+                let mut stayed = None;
+                let mut survivors = Survivors { before: Some(before), ..Default::default() };
+                let result = self.empty_noting(&trash, &mut stayed, |name| out.removed_from_trash(&files.join(name), before), &mut survivors);
+                out.returned_trash = survivors.returned;
+                out.stayed = stayed;
+                return result;
+            }
+            Targets::Undo { paths, identities } if identities.len() == sources.len() && ((kind == Kind::PutBack && paths.len() == sources.len()) || (kind == Kind::Trash && paths.is_empty())) => {
+                (paths.as_slice(), None, Some(identities.as_slice()))
+            }
+            Targets::Trashed(items) if kind == Kind::Restore => (&[][..], Some(items.as_slice()), None),
+            Targets::Paths(paths) if !matches!(kind, Kind::PutBack | Kind::Compress(_) | Kind::Extract) => (paths.as_slice(), None, None),
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "Undo needs one identity per source and one original path per move")),
+        };
         let created = &mut out.created;
         let moved = &mut out.moved;
         let any_remote = sources.iter().any(|s| fs::is_remote(s)) || dest.is_some_and(fs::is_remote) || targets.iter().any(|t| fs::is_remote(t));
         if any_remote || kind == Kind::Delete {
-            return self.run_remote(kind, sources, dest, targets, out);
+            return self.run_remote(kind, sources, dest, targets, expected, out);
         }
         match kind {
             Kind::Copy | Kind::Duplicate => {
@@ -437,16 +840,14 @@ impl Worker<'_> {
                         None => s.parent().unwrap_or(Path::new("/")).to_owned(),
                     };
                     let target = fs::copy_target(s, &dir);
-                    created.push(target.clone());
-                    if let Err(e) = self.copy(s, &target) {
-                        created.pop();
-                        return Err(e);
-                    }
+                    let item = self.copy_as(s, &target, true, true, None)?;
+                    out.identities.push(item);
+                    created.push(target);
                 }
             }
             Kind::Move => {
                 let dir = dest.ok_or_else(|| io::Error::other("no destination"))?;
-                self.measure_moves(sources.iter().map(|s| (s.as_path(), dir.to_path_buf())))?;
+                self.measure_moves(sources.iter().map(|s| (s.as_path(), dir.to_path_buf())), expected)?;
                 for s in sources {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(s));
@@ -458,35 +859,41 @@ impl Worker<'_> {
                         self.p.done_items.fetch_add(1, Ordering::Relaxed);
                         continue;
                     }
-                    let mut mover = Moving::new(self, s, dir);
+                    let mut mover = Moving::new(self, s, dir).tracking(tracked, s);
                     let went = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s));
                     let target = moved_or(went, &mut mover, s, &mut out.stayed)?;
+                    mover.record_children(&target, &mut out.descendants);
+                    out.identities.push(mover.published_identity());
+                    out.previous.push(mover.previous);
                     moved.push((s.clone(), target.clone()));
                     created.push(target);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
                 }
             }
             Kind::PutBack => {
-                self.measure_moves(sources.iter().zip(targets).map(|(s, target)| (s.as_path(), standing(target.parent().unwrap_or(Path::new("/"))))))?;
-                for (s, target) in sources.iter().zip(targets) {
+                self.measure_moves(sources.iter().zip(targets).map(|(s, target)| (s.as_path(), standing(target.parent().unwrap_or(Path::new("/"))))), expected)?;
+                for ((s, target), prior) in sources.iter().zip(targets).zip(expected.expect("one identity per Undo source")) {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(s));
                     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    if sfs::symlink_metadata(s).is_err() {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", name(s))));
-                    }
+                    let dir = target.parent().unwrap_or(Path::new("/"));
+                    let mut mover = Moving::new(self, s, dir).tracking(tracked, s);
+                    mover.guard(prior, &mut out.stale_source)?;
                     if sfs::symlink_metadata(target).is_ok() {
                         return Err(io::Error::other(olo_kit::tr!("something else is called “{}” there now", name(target))));
                     }
                     // Its folder may have gone meanwhile: made again.
-                    let dir = target.parent().unwrap_or(Path::new("/"));
                     sfs::create_dir_all(dir).map_err(|e| context(e, dir))?;
-                    let mut mover = Moving::new(self, s, dir);
                     let went = mover.to(target).map(|()| target.clone()).map_err(|m| match m {
+                        fs::Moved::Nowhere(e) if mover.stale => e,
                         fs::Moved::Nowhere(e) if e.raw_os_error() == Some(libc::EEXIST) => io::Error::other(olo_kit::tr!("something else is called “{}” there now", name(target))),
                         fs::Moved::Nowhere(e) | fs::Moved::There(e) => context(e, s),
                     });
+                    out.stale_source = mover.stale;
                     moved_or(went, &mut mover, s, &mut out.stayed)?;
+                    mover.record_children(target, &mut out.descendants);
+                    out.identities.push(mover.published_identity());
+                    out.previous.push(mover.previous);
                     moved.push((s.clone(), target.clone()));
                     created.push(target.clone());
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
@@ -497,16 +904,23 @@ impl Worker<'_> {
                 let checked = (kind == Kind::RequestedTrash).then(|| trash_sources(sources, &trash, &fs::home())).transpose()?;
                 let items = sources.iter().enumerate().map(|(i, p)| checked.as_ref().map_or((p, p), |items| (&items[i].at, &items[i].origin)));
                 let into = standing(&trash);
-                self.measure_moves(items.clone().map(|(s, _)| (s.as_path(), into.clone())))?;
-                for (s, origin) in items {
+                self.measure_moves(items.clone().map(|(s, _)| (s.as_path(), into.clone())), expected)?;
+                for (i, (s, origin)) in items.enumerate() {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(origin));
                     // (A copy across volumes is staged in the Trash's own folder,
                     // out of `files` and `info`. An Empty Trash waits for both, as
                     // for any move there: BUG-22.)
-                    let mut mover = Moving::new(self, s, &trash);
+                    let mut mover = Moving::new(self, s, &trash).tracking(tracked, origin);
+                    if let Some(prior) = expected {
+                        mover.guard(&prior[i], &mut out.stale_source)?;
+                    }
                     let receipt = olo_files::trash::move_to_trash_recorded(&trash, s, origin, || self.check(), |_, to| mover.publish_to_trash(to)).map_err(|e| {
                         mover.report_cleanup(&mut out.stayed);
+                        if mover.stale {
+                            out.stale_source = true;
+                            return e;
+                        }
                         // If publication succeeded but the record changed,
                         // the error about Undo must not hide a partial move.
                         if let Some((at, why)) = mover.left.take() {
@@ -523,6 +937,8 @@ impl Worker<'_> {
                         }
                     })?;
                     let target = moved_or(Ok(receipt.at.clone()), &mut mover, origin, &mut out.stayed)?;
+                    mover.record_children(&target, &mut out.descendants);
+                    out.previous.push(mover.previous);
                     moved.push((origin.clone(), target));
                     out.trashed.push(receipt);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
@@ -533,9 +949,12 @@ impl Worker<'_> {
                     if items.iter().map(|r| &r.at).ne(sources) {
                         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Undo needs one receipt per Trash item"));
                     }
-                    self.measure_moves(items.iter().map(|r| (r.at.as_path(), r.origin.parent().map(standing).unwrap_or_else(|| r.at.clone()))))?;
+                    self.measure_moves(items.iter().map(|r| (r.at.as_path(), r.origin.parent().map(standing).unwrap_or_else(|| r.at.clone()))), expected)?;
                 } else {
-                    self.measure_moves(sources.iter().map(|s| (s.as_path(), fs::trash_origin(s).ok().and_then(|(origin, _)| origin.parent().map(standing)).unwrap_or_else(|| s.to_path_buf()))))?;
+                    self.measure_moves(
+                        sources.iter().map(|s| (s.as_path(), fs::trash_origin(s).ok().and_then(|(origin, _)| origin.parent().map(standing)).unwrap_or_else(|| s.to_path_buf()))),
+                        expected,
+                    )?;
                 }
                 for (i, s) in sources.iter().enumerate() {
                     self.check()?;
@@ -559,9 +978,11 @@ impl Worker<'_> {
                     // Its folder may have gone too; something new in its
                     // place keeps its name and this one gets a number.
                     sfs::create_dir_all(dir).map_err(|e| context(e, dir))?;
-                    let mut mover = Moving::new(self, s, dir);
+                    let mut mover = Moving::new(self, s, dir).tracking(tracked, s);
                     let went = fs::move_into_free(dir, origin.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s));
                     let target = moved_or(went, &mut mover, s, &mut out.stayed)?;
+                    mover.record_children(&target, &mut out.descendants);
+                    out.identities.push(mover.published_identity());
                     claim.done();
                     moved.push((s.clone(), target.clone()));
                     created.push(target);
@@ -615,11 +1036,17 @@ impl Worker<'_> {
     /// was measured as its own copy began, and counted every file in it as
     /// an item: "Moving 2 items" read "3 of 4 items", and the bar filled,
     /// then fell back as the next one's bytes arrived — QA 019.)
-    fn measure_moves<'m>(&self, moves: impl Iterator<Item = (&'m Path, PathBuf)>) -> io::Result<()> {
+    fn measure_moves<'m>(&self, moves: impl Iterator<Item = (&'m Path, PathBuf)>, expected: Option<&[Identity]>) -> io::Result<()> {
         let mut items = 0;
-        for (from, into) in moves {
+        for (i, (from, into)) in moves.enumerate() {
+            self.check()?;
             items += 1;
-            if crosses(from, &into) {
+            // Leave any refusal for the worker's turn at this item. An
+            // earlier item may still be moved or need another attempt.
+            if let (Ok(item), Ok(dir)) = (sfs::symlink_metadata(from), sfs::metadata(&into))
+                && item.dev() != dir.dev()
+                && expected.is_none_or(|ids| ids[i].matches_local(&item) == Some(true))
+            {
                 self.measure_bytes(from)?;
             }
         }
@@ -642,28 +1069,39 @@ impl Worker<'_> {
         Ok(())
     }
 
-    fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
-        self.copy_as(from, to, true)
-    }
-
-    /// [`Self::copy`], each entry counted as an item done or not (`items`:
-    /// a copy's own count is of entries; a move's is of what was chosen,
-    /// counted by the move).
-    fn copy_as(&self, from: &Path, to: &Path, items: bool) -> io::Result<()> {
+    /// Only the root of each copy goes into history. A move counts the
+    /// chosen items itself, while a copy counts each entry it visits.
+    fn copy_as(&self, from: &Path, to: &Path, items: bool, root: bool, mut children: Option<&mut CopiedChildren<'_>>) -> io::Result<Identity> {
         self.check()?;
         self.p.set_current(fs::leaf_name(from));
         let md = sfs::symlink_metadata(from).map_err(|e| context(e, from))?;
+        let tracked = children.as_deref().and_then(|c| c.relative(from, &md));
+        let record = root || tracked.is_some();
+        let mut identity = Identity::Unverified;
         let r = if md.file_type().is_symlink() {
             std::os::unix::fs::symlink(sfs::read_link(from)?, to)
         } else if md.is_dir() {
             sfs::create_dir(to).map_err(|e| context(e, to))?;
+            // Keep the new folder through the walk. Its name could have
+            // changed by the time its last child is copied.
+            let held = record.then(|| open_dir(to)).transpose().map_err(|e| context(e, to))?;
+            let at = held.as_ref().map(by_fd);
+            let folder = at.as_deref().unwrap_or(to);
             for entry in sfs::read_dir(from).map_err(|e| context(e, from))? {
                 let e = entry.map_err(|err| context(err, from))?;
-                self.copy_as(&e.path(), &to.join(e.file_name()), items)?;
+                self.copy_as(&e.path(), &folder.join(e.file_name()), items, false, children.as_deref_mut())?;
             }
-            sfs::set_permissions(to, md.permissions())
+            let set = sfs::set_permissions(folder, md.permissions());
+            if let Some(file) = held {
+                identity = file.metadata().map_or(Identity::Unverified, |m| Identity::local(&m));
+            }
+            set
         } else if md.is_file() {
-            self.copy_file(from, to, &md)
+            olo_files::copy::copy_file_recorded(from, to, &md, self.p, self.cancel).map(|published| {
+                if record {
+                    identity = Identity::local(&published);
+                }
+            })
         } else if std::os::unix::fs::FileTypeExt::is_fifo(&md.file_type()) {
             // (A named pipe is made again, never opened: opened for
             // reading it waits for a writer that may never come, and no
@@ -680,11 +1118,23 @@ impl Worker<'_> {
         if items {
             self.p.done_items.fetch_add(1, Ordering::Relaxed);
         }
-        r.map_err(|e| context(e, from))
-    }
-
-    fn copy_file(&self, from: &Path, to: &Path, md: &sfs::Metadata) -> io::Result<()> {
-        olo_files::copy::copy_file(from, to, md, self.p, self.cancel)
+        r.map_err(|e| context(e, from))?;
+        // Creating a link or pipe returns no descriptor. Read the new
+        // entry itself immediately, without opening a pipe or following a link.
+        if record
+            && !md.is_file()
+            && !md.is_dir()
+            && let Ok(published) = sfs::symlink_metadata(to)
+            && published.file_type() == md.file_type()
+        {
+            identity = Identity::local(&published);
+        }
+        if let (Some(children), Some(relative)) = (children, tracked)
+            && matches!(identity, Identity::Local(_))
+        {
+            children.copied.push((relative, Identity::local(&md), identity.clone()));
+        }
+        Ok(identity)
     }
 
     /// Delete `p` (recursively), counting items as it goes.
@@ -738,12 +1188,29 @@ impl Worker<'_> {
     /// here, for an alert); what can't even be put back stays in the stage
     /// it was moved to, named with where it is.
     fn empty_trash_at(&self, trash: &Path, warning: &mut Option<Leftovers>) -> io::Result<()> {
+        self.empty_noting(trash, warning, |_| {}, &mut Survivors::default())
+    }
+
+    fn empty_noting(&self, trash: &Path, warning: &mut Option<Leftovers>, mut removed: impl FnMut(&OsStr), survivors: &mut Survivors<'_>) -> io::Result<()> {
         if !olo_kit::tracker::can_empty_trash() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        self.empty_trash_at_with(trash, &mut |p, gone| self.remove(p, gone), warning)
+        self.empty_with_history(
+            trash,
+            &mut |path, gone| {
+                self.remove(path, gone)?;
+                if let Some(name) = path.file_name() {
+                    removed(name);
+                }
+                Ok(())
+            },
+            &mut exchange,
+            warning,
+            survivors,
+        )
     }
 
+    #[cfg(test)]
     /// `empty_trash_at`, its removal given (`remove` is the Worker's in
     /// life, and a test's to fail one item where it wants to): how many
     /// entries it removed, so an item that stopped part way is said so.
@@ -754,12 +1221,24 @@ impl Worker<'_> {
     /// `empty_trash_at_with`, the swap of two folders given too (`exchange`
     /// in life; a test's, for a file system that can't, or with something
     /// happening between the two).
+    #[cfg(test)]
     fn empty_trash_swapping(
         &self,
         trash: &Path,
         remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>,
         swap: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
         warning: &mut Option<Leftovers>,
+    ) -> io::Result<()> {
+        self.empty_with_history(trash, remove, swap, warning, &mut Survivors::default())
+    }
+
+    fn empty_with_history(
+        &self,
+        trash: &Path,
+        remove: &mut dyn FnMut(&Path, &mut u64) -> io::Result<()>,
+        swap: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+        warning: &mut Option<Leftovers>,
+        survivors: &mut Survivors<'_>,
     ) -> io::Result<()> {
         let (files, info) = (trash.join("files"), trash.join("info"));
         real_folders(&files, &info)?;
@@ -834,7 +1313,7 @@ impl Worker<'_> {
             // is removed, and while no daemon can take its name; all of them on a
             // Stop. One that can't stays in the stage.)
             let (early_back, early_kept) =
-                put_back_but(goes.as_ref().unwrap_or(&BTreeSet::new()), &stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &Ok(Vec::new()));
+                put_back_but(goes.as_ref().unwrap_or(&BTreeSet::new()), &stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &Ok(Vec::new()), survivors);
             restored.extend(early_back.iter().map(|(_, name)| name.clone()));
             back.extend(early_back);
             for (folder, error) in early_kept.unreadable {
@@ -855,7 +1334,7 @@ impl Worker<'_> {
                 retire_empty_stage(&stage);
                 return Err(error);
             }
-            let (entries, moved, result) = move_each(trash, &stage, &goes, &began, &mut stayed_in_trash, &mut stayed, &mut journal, &contents.protected, &mut || self.check());
+            let (entries, moved, result) = move_each(trash, &stage, &goes, &began, &mut stayed_in_trash, &mut stayed, &mut journal, &contents.protected, &mut || self.check(), survivors);
             contents.staged = Some(entries);
             (moved, result)
         };
@@ -883,10 +1362,22 @@ impl Worker<'_> {
         claims.note_unreadable_folders(&unrecovered);
         // (This emptying's own stage: emptied, and what stayed goes back
         // with its record, its folders' own modes looked to once more.)
-        let emptied = staging.and_then(|()| self.empty_in(&goes, &old_files, &old_info, remove, &mut stayed, &contents));
+        let mut checked_remove = |path: &Path, gone: &mut u64| {
+            let result = remove(path, gone);
+            // A deep deletion need not change its top folder's timestamps.
+            if result.is_err()
+                && *gone != 0
+                && let Some(name) = path.file_name()
+                && survivors.before.is_some_and(|before| before.contains_key(&files.join(name)))
+            {
+                survivors.partial.insert(name.to_owned());
+            }
+            result
+        };
+        let emptied = staging.and_then(|()| self.empty_in(&goes, &old_files, &old_info, &mut checked_remove, &mut stayed, &contents));
         let mut restored_modes = Restored::default();
         let unshut = restore_modes(&stage, &files, &contents, &mut restored_modes);
-        let (left, mut kept) = put_back(&stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &unshut);
+        let (left, mut kept) = put_back_but(&BTreeSet::new(), &stage, &files, &info, &mut contents, &blocked, &mut claims, RestorePass::All, &unshut, survivors);
         restored.extend(left.iter().map(|(_, name)| name.clone()));
         back.extend(left);
         if kept.unreadable.is_empty() {
@@ -1008,10 +1499,18 @@ impl Worker<'_> {
         Ok(())
     }
 
+    /// Measuring and checking a transfer can wait on a disconnected host.
+    /// Keep Stop distinct from a failure returned as text by the browser.
+    fn transfer_stat(&self, path: &fs::RexPath) -> io::Result<crate::rex::StatResult> {
+        let result = crate::rex::stat_cancellable(path, self.cancel, Some(self.cancel_wake));
+        self.check()?;
+        result.map_err(io::Error::other)
+    }
+
     /// Operations where any source or destination is a `rex://HOST/PATH` URI
     /// (same-host rename/copy/delete via `olo-rex-link fs`, cross-host and
     /// desktop↔host transfers via `olo-rex-sync` with progress and Stop).
-    fn run_remote(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &[PathBuf], out: &mut Outcome) -> io::Result<()> {
+    fn run_remote(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &[PathBuf], expected: Option<&[Identity]>, out: &mut Outcome) -> io::Result<()> {
         // Refuse the whole drop before copying any earlier file or downloading a Rex source.
         self.check()?;
         let mut paths = sources.iter().chain(targets).map(PathBuf::as_path).chain(dest);
@@ -1035,34 +1534,64 @@ impl Worker<'_> {
             Kind::PutBack => {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 self.p.counting.store(false, Ordering::Relaxed);
-                for (s, target) in sources.iter().zip(targets) {
+                let expected = expected.expect("one identity per Undo source");
+                for ((s, target), prior) in sources.iter().zip(targets).zip(expected) {
                     self.check()?;
                     self.p.set_current(fs::leaf_name(s));
                     let (Some(sr), Some(tr)) = (fs::rex_path(s), fs::rex_path(target)) else {
                         return Err(io::Error::other("can’t undo across local and remote paths"));
                     };
-                    let st = crate::rex::stat(&sr).map_err(|e| context(io::Error::other(e), s))?;
-                    if !st.exists {
-                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
+                    let Identity::Remote(original) = prior else {
+                        out.stale_source = matches!(prior, Identity::Unverified);
+                        return Err(crate::undo::source_error(s, false));
+                    };
+                    if !sr.same_host(&tr) {
+                        return Err(crate::undo::source_error(s, false));
                     }
-                    let dst_st = crate::rex::stat(&tr).map_err(|e| context(io::Error::other(e), target))?;
-                    if dst_st.exists {
+                    // Check the original name first. The last request before renaming
+                    // must check the source, including the link itself for a symlink.
+                    let occupied = crate::rex::rename_source_cancellable(&tr, Some(original), self.cancel, self.cancel_wake).map_err(|e| context(e, target))?.is_some();
+                    self.check()?;
+                    let Some(checked) = crate::rex::rename_source_cancellable(&sr, Some(original), self.cancel, self.cancel_wake).map_err(|e| context(e, s))? else {
+                        out.stale_source = true;
+                        return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
+                    };
+                    let Identity::Remote(found) = &checked else {
+                        return Err(crate::undo::source_error(s, false));
+                    };
+                    match original.matches_entry(found) {
+                        Some(true) => {}
+                        Some(false) => {
+                            // A changed timestamp alone cannot prove which item is here.
+                            out.stale_source = true;
+                            return Err(crate::undo::source_error(s, !original.same_inode(found)));
+                        }
+                        None => return Err(crate::undo::source_error(s, false)),
+                    }
+                    if occupied {
                         return Err(io::Error::other(olo_kit::tr!("something else is called “{}” there now", fs::leaf_name(target))));
                     }
-                    let back = crate::rex::rename(&sr, &tr, false).map_err(|e| context(io::Error::other(e), s))?;
+                    self.check()?;
+                    let (back, identity) = crate::rex::move_recorded_cancellable(&sr, &tr, false, Some(found), self.cancel, self.cancel_wake).map_err(|e| context(e, s))?;
+                    out.previous.push(checked);
+                    out.identities.push(identity);
                     let back_pb = back.to_path_buf();
                     moved.push((s.clone(), back_pb.clone()));
                     created.push(back_pb);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
+                    // Stop may have interrupted only the final lookup.
+                    // Keep the confirmed move and any Undo evidence.
+                    self.check()?;
                 }
             }
             Kind::Copy | Kind::Duplicate => {
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
+                    self.check()?;
                     if !fs::is_remote(s) {
                         self.measure_bytes(s)?;
                     } else if let Some(rp) = fs::rex_path(s)
-                        && let Ok(st) = crate::rex::stat(&rp)
+                        && let Ok(st) = self.transfer_stat(&rp)
                         && let Some(e) = st.entry
                     {
                         self.p.total_bytes.fetch_add(e.size, Ordering::Relaxed);
@@ -1077,6 +1606,7 @@ impl Worker<'_> {
                         None => fs::parent_of(s).ok_or_else(|| io::Error::other("no destination folder"))?,
                     };
                     let copied = self.copy_any_checked(s, &dir, false, &mut out.stayed).map_err(|e| context(e, s))?;
+                    out.identities.push(copied.identity);
                     created.push(copied.made);
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
                 }
@@ -1085,13 +1615,14 @@ impl Worker<'_> {
                 let dir = dest.ok_or_else(|| io::Error::other("no destination"))?;
                 self.p.total_items.store(sources.len() as u64, Ordering::Relaxed);
                 for s in sources {
+                    self.check()?;
                     if !fs::is_remote(s) {
                         if fs::is_remote(dir) || crosses(s, dir) {
                             self.measure_bytes(s)?;
                         }
                     } else if let Some(rp) = fs::rex_path(s)
                         && !fs::rex_path(dir).is_some_and(|to| rp.same_host(&to))
-                        && let Ok(st) = crate::rex::stat(&rp)
+                        && let Ok(st) = self.transfer_stat(&rp)
                         && let Some(e) = st.entry
                     {
                         self.p.total_bytes.fetch_add(e.size, Ordering::Relaxed);
@@ -1104,9 +1635,23 @@ impl Worker<'_> {
                     match (fs::rex_path(s), fs::rex_path(dir)) {
                         (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                             let target = dr.join(sr.file_name());
-                            let moved_to = crate::rex::rename(&sr, &target, true).map_err(|e| context(io::Error::other(e), s))?;
+                            let Some(prior) = crate::rex::rename_source_cancellable(&sr, None, self.cancel, self.cancel_wake).map_err(|e| context(e, s))? else {
+                                return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(s))));
+                            };
+                            let source = match &prior {
+                                Identity::Remote(id) => Some(id),
+                                Identity::Unverified => None,
+                                Identity::Local(_) => return Err(crate::undo::source_error(s, false)),
+                            };
+                            self.check()?;
+                            let (moved_to, identity) = crate::rex::move_recorded_cancellable(&sr, &target, true, source, self.cancel, self.cancel_wake).map_err(|e| context(e, s))?;
+                            // Keep the resolved name so a later change of the
+                            // account's home cannot redirect Undo to another folder.
+                            let before = source.map_or_else(|| s.clone(), |id| id.location());
+                            out.previous.push(prior);
+                            out.identities.push(identity);
                             let pb = moved_to.to_path_buf();
-                            moved.push((s.clone(), pb.clone()));
+                            moved.push((before, pb.clone()));
                             created.push(pb);
                         }
                         (None, None) => {
@@ -1121,6 +1666,8 @@ impl Worker<'_> {
                             let mut mover = Moving::new(self, s, dir);
                             let went = fs::move_into_free(dir, s.file_name().unwrap_or_default(), s, |_, to| mover.to(to)).map_err(|e| context(e, s));
                             let target = moved_or(went, &mut mover, s, &mut out.stayed)?;
+                            out.identities.push(mover.published_identity());
+                            out.previous.push(mover.previous);
                             moved.push((s.clone(), target.clone()));
                             created.push(target);
                         }
@@ -1153,6 +1700,7 @@ impl Worker<'_> {
                         }
                     }
                     self.p.done_items.fetch_add(1, Ordering::Relaxed);
+                    self.check()?;
                 }
             }
             _ => return Err(io::Error::other("This operation isn’t available for remote folders.")),
@@ -1170,11 +1718,11 @@ impl Worker<'_> {
             (Some(sr), Some(dr)) if sr.same_host(&dr) => {
                 let target = dr.join(&wanted_name);
                 let made = crate::rex::copy_remote(&sr, &target, self.cancel, Some(self.cancel_wake))?;
-                Ok(CopiedItem { made: made.to_path_buf(), complete: true, remote_source: None, local_source: None })
+                Ok(CopiedItem { identity: Identity::Unverified, made: made.to_path_buf(), complete: true, remote_source: None, local_source: None })
             }
             // Remote -> Local: olo-rex-sync download with progress & Stop.
             (Some(sr), None) => {
-                let st = crate::rex::stat(&sr).map_err(io::Error::other)?;
+                let st = self.transfer_stat(&sr)?;
                 if !st.exists {
                     return Err(io::Error::new(io::ErrorKind::NotFound, format!("“{}” doesn’t exist on {}.", sr.file_name(), sr.host)));
                 }
@@ -1192,7 +1740,7 @@ impl Worker<'_> {
                     }
                     Ok(exp)
                 });
-                Ok(CopiedItem { made: res.path, complete: res.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                Ok(CopiedItem { identity: Identity::Unverified, made: res.path, complete: res.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
             }
             // Local -> Remote: olo-rex-sync upload with progress & Stop.
             (None, Some(dr)) => {
@@ -1203,11 +1751,11 @@ impl Worker<'_> {
                     (sfs::symlink_metadata(s)?.is_dir(), None)
                 };
                 let res = crate::rex::upload_checked(s, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                Ok(CopiedItem { made: res.path.to_path_buf(), complete: res.complete, remote_source: None, local_source: manifest })
+                Ok(CopiedItem { identity: Identity::Unverified, made: res.path.to_path_buf(), complete: res.complete, remote_source: None, local_source: manifest })
             }
             // Remote host A -> Remote host B: exclusive 0700 stage on disk in /var/tmp per hop.
             (Some(sr), Some(dr)) => {
-                let st = crate::rex::stat(&sr).map_err(io::Error::other)?;
+                let st = self.transfer_stat(&sr)?;
                 if !st.exists {
                     return Err(io::Error::new(io::ErrorKind::NotFound, format!("“{}” doesn’t exist on {}.", sr.file_name(), sr.host)));
                 }
@@ -1228,7 +1776,13 @@ impl Worker<'_> {
                         Ok(exp)
                     });
                     let up = crate::rex::upload_checked(&dl.path, &dr, &wanted_name, is_dir, self.p, self.cancel, Some(self.cancel_wake))?;
-                    Ok(CopiedItem { made: up.path.to_path_buf(), complete: dl.complete && up.complete, remote_source: Some((sr, is_dir, expect_res)), local_source: None })
+                    Ok(CopiedItem {
+                        identity: Identity::Unverified,
+                        made: up.path.to_path_buf(),
+                        complete: dl.complete && up.complete,
+                        remote_source: Some((sr, is_dir, expect_res)),
+                        local_source: None,
+                    })
                 })();
                 report(stayed, stage.clean(false));
                 result
@@ -1236,10 +1790,66 @@ impl Worker<'_> {
             (None, None) => {
                 let target = fs::copy_target(s, dir);
                 // A mixed job counts selected items, like a move.
-                self.copy_as(s, &target, false)?;
-                Ok(CopiedItem { made: target, complete: true, remote_source: None, local_source: None })
+                let identity = self.copy_as(s, &target, false, true, None)?;
+                Ok(CopiedItem { identity, made: target, complete: true, remote_source: None, local_source: None })
             }
         }
+    }
+}
+
+/// A temporary handle to the directory entry itself, including a
+/// dangling link or a named pipe. History keeps only its identity.
+fn hold_item(path: &Path) -> io::Result<File> {
+    sfs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path)
+}
+
+/// Check the actual item before creating a destination folder or a Trash
+/// record, and again at publication. Stop and temporary lookup failures
+/// leave this item and the rest of the step available for another attempt.
+fn move_source(path: &Path, expected: Option<&Identity>, stale: &mut bool) -> io::Result<(File, Identity)> {
+    if matches!(expected, Some(Identity::Unverified)) {
+        *stale = true;
+        return Err(crate::undo::source_error(path, false));
+    }
+    let read = hold_item(path).and_then(|f| f.metadata().map(|m| (f, m)));
+    let (file, current) = match read {
+        Err(e) if expected.is_some() && e.kind() == io::ErrorKind::NotFound => {
+            *stale = true;
+            return Err(io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(path))));
+        }
+        other => other?,
+    };
+    if let Some(expected) = expected {
+        match expected.matches_local(&current) {
+            Some(true) => {}
+            Some(false) => {
+                *stale = true;
+                return Err(crate::undo::source_error(path, !expected.same_local_entry(&current)));
+            }
+            None => return Err(crate::undo::source_error(path, false)),
+        }
+    }
+    Ok((file, Identity::local(&current)))
+}
+
+/// A staged folder may get a numbered name. Keep its matching children
+/// relative until the folder has been published and its source removed.
+struct CopiedChildren<'a> {
+    tracked: &'a Tracked,
+    source: &'a Path,
+    origin: &'a Path,
+    copied: Vec<(PathBuf, Identity, Identity)>,
+}
+
+impl CopiedChildren<'_> {
+    fn relative(&self, from: &Path, meta: &sfs::Metadata) -> Option<PathBuf> {
+        let relative = from.strip_prefix(self.source).ok()?;
+        if relative.as_os_str().is_empty() {
+            return None;
+        }
+        // Requested Trash can read through a held parent descriptor.
+        let matched = if self.source == self.origin { self.tracked.matches(from, meta) } else { self.tracked.matches(&self.origin.join(relative), meta) };
+        matched.then(|| relative.to_owned())
     }
 }
 
@@ -1260,6 +1870,11 @@ struct Moving<'a, 'w> {
     /// Where a stage is claimed: the destination's folder, or the Trash's own
     /// folder for the Trash (never its `files`, which an emptying swaps).
     stage_in: &'a Path,
+    expected: Option<&'a Identity>,
+    stale: bool,
+    previous: Identity,
+    published: Option<File>,
+    children: Option<CopiedChildren<'a>>,
     manifest: Option<LocalSourceManifest>,
     staged: Option<Staged>,
     cleanup: Option<Leftovers>,
@@ -1274,6 +1889,7 @@ struct Moving<'a, 'w> {
 struct Staged {
     dir: StageDir,
     child: OsString,
+    identity: Identity,
 }
 
 fn sync_volume(dir: &File) -> io::Result<()> {
@@ -1292,7 +1908,29 @@ fn sync_volume(dir: &File) -> io::Result<()> {
 
 impl<'a, 'w> Moving<'a, 'w> {
     fn new(w: &'a Worker<'w>, from: &'a Path, stage_in: &'a Path) -> Self {
-        Self { w, from, stage_in, manifest: None, staged: None, cleanup: None, left: None }
+        Self { w, from, stage_in, expected: None, stale: false, previous: Identity::Unverified, published: None, children: None, manifest: None, staged: None, cleanup: None, left: None }
+    }
+
+    fn tracking(mut self, tracked: Option<&'a Tracked>, origin: &'a Path) -> Self {
+        self.children = tracked.map(|tracked| CopiedChildren { tracked, source: self.from, origin, copied: Vec::new() });
+        self
+    }
+
+    fn record_children(&mut self, to: &Path, records: &mut Vec<Transfer>) {
+        if let Some(children) = self.children.take() {
+            for (relative, before, after) in children.copied {
+                records.push(Transfer::new(children.origin.join(&relative), before, to.join(relative), after));
+            }
+        }
+    }
+
+    fn guard(&mut self, prior: &'a Identity, stale: &mut bool) -> io::Result<()> {
+        self.expected = Some(prior);
+        move_source(self.from, self.expected, stale).map(drop).map_err(|e| if e.raw_os_error().is_some() { context(e, self.from) } else { e })
+    }
+
+    fn published_identity(&mut self) -> Identity {
+        self.published.take().and_then(|file| file.metadata().ok()).map_or(Identity::Unverified, |m| Identity::local(&m))
     }
 
     /// `from` moved to `to`, never over anything there: `EEXIST` where the name
@@ -1300,43 +1938,20 @@ impl<'a, 'w> Moving<'a, 'w> {
     /// other failure, `There` where it is published and only part of the source
     /// could not be let go of.
     fn to(&mut self, to: &Path) -> Result<(), fs::Moved> {
-        self.publish(to, |_| Ok(()))
-    }
-
-    fn publish_to_trash(&mut self, to: &Path) -> Result<File, fs::Moved> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut held = None;
-        let from = self.from;
-        let result = self.publish(to, |stage| {
-            let child;
-            let at = match stage {
-                None => from,
-                Some(stage) => {
-                    child = by_fd(&stage.dir.fd).join(&stage.child);
-                    &child
-                }
-            };
-            held = Some(sfs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(at)?);
-            Ok(())
-        });
-        // A whole copy reached the Trash even if part of the source
-        // stayed behind. Keep its receipt and report the leftovers.
-        match result {
-            Ok(()) | Err(fs::Moved::There(_)) => Ok(held.expect("opened before publication")),
-            Err(e) => Err(e),
-        }
-    }
-
-    fn publish(&mut self, to: &Path, mut before: impl FnMut(Option<&Staged>) -> io::Result<()>) -> Result<(), fs::Moved> {
         // (Stop between names, before anything is committed.)
         self.w.check().map_err(fs::Moved::Nowhere)?;
         if self.staged.is_none() {
-            before(None)?;
+            let (file, previous) = move_source(self.from, self.expected, &mut self.stale)?;
+            self.previous = previous;
             match fs::rename_new(self.from, to) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    self.published = Some(file);
+                    return Ok(());
+                }
                 Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
                 Err(e) => return Err(fs::Moved::Nowhere(e)),
             }
+            drop(file);
             // (Its own stage on the destination's volume, made once: a copy,
             // whole or not at all, that any number of taken names can be
             // published from.)
@@ -1350,21 +1965,23 @@ impl<'a, 'w> Moving<'a, 'w> {
             let child = self.from.file_name().map(OsStr::to_os_string).ok_or_else(|| fs::Moved::Nowhere(io::Error::other("nothing to move: a path with no name")))?;
             let dir = StageDir::claim(self.stage_in).map_err(|e| fs::Moved::Nowhere(context(e, self.stage_in)))?;
             let child_path = by_fd(&dir.fd).join(&child);
-            self.staged = Some(Staged { dir, child });
-            if let Err(e) = self.w.copy_as(self.from, &child_path, false) {
-                // (What the copy made goes with the stage; the name it was going
-                // to has never been touched.)
-                return Err(fs::Moved::Nowhere(context(e, self.from)));
-            }
+            let staged = self.staged.insert(Staged { dir, child, identity: Identity::Unverified });
+            staged.identity = self.w.copy_as(self.from, &child_path, false, true, self.children.as_mut()).map_err(|e| fs::Moved::Nowhere(context(e, self.from)))?;
             self.manifest = Some(manifest);
         }
         // (The copy is done: Stop is asked once more before anything is
         // published, and before every publish after a name taken.)
         self.w.check().map_err(fs::Moved::Nowhere)?;
         let staged = self.staged.as_ref().expect("a stage");
-        before(Some(staged))?;
+        let file = hold_item(&by_fd(&staged.dir.fd).join(&staged.child))?;
+        if !staged.identity.same_local_entry(&file.metadata()?) {
+            return Err(fs::Moved::Nowhere(crate::undo::source_error(to, false)));
+        }
+        if self.expected.is_some() {
+            move_source(self.from, self.expected, &mut self.stale)?;
+        }
         match fs::rename_new_from(&staged.dir.fd, &staged.child, to) {
-            Ok(()) => {}
+            Ok(()) => self.published = Some(file),
             Err(e) if e.raw_os_error() == Some(libc::EEXIST) => return Err(fs::Moved::Nowhere(io::Error::from_raw_os_error(libc::EEXIST))),
             Err(e) => return Err(fs::Moved::Nowhere(context(e, to))),
         }
@@ -1379,18 +1996,39 @@ impl<'a, 'w> Moving<'a, 'w> {
         let flushed = sync_volume(&staged.dir.fd);
         // The child has left. Don't remove anything that arrived after it.
         self.cleanup = self.staged.take().and_then(|mut s| s.dir.clean(true));
-        flushed.and_then(|()| manifest.remove_verified()).map_err(|e| {
-            // (Where it is now, and why its source stayed: the move
-            // happened, and is counted, undone and said as one that did.)
-            self.left = Some((to.to_path_buf(), Why::of(&e)));
-            fs::Moved::There(io::Error::other(olo_kit::tr!(
-                "“{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}",
-                fs::leaf_name(self.from),
-                to.display(),
-                self.from.display(),
-                e
-            )))
-        })
+        flushed
+            .and_then(|()| {
+                // The volume flush can take time. Do not touch a replacement
+                // source. The published item still belongs to this job.
+                if self.expected.is_some() {
+                    let mut stale = false;
+                    move_source(self.from, self.expected, &mut stale)?;
+                }
+                manifest.remove_verified()
+            })
+            .map_err(|e| {
+                // (Where it is now, and why its source stayed: the move
+                // happened, and is counted, undone and said as one that did.)
+                // The original may still be present. Undo must not adopt a copy.
+                self.children = None;
+                self.left = Some((to.to_path_buf(), Why::of(&e)));
+                fs::Moved::There(io::Error::other(olo_kit::tr!(
+                    "“{}” was copied to “{}”, but what it came from, “{}”, couldn’t all be removed: {}",
+                    fs::leaf_name(self.from),
+                    to.display(),
+                    self.from.display(),
+                    e
+                )))
+            })
+    }
+
+    fn publish_to_trash(&mut self, to: &Path) -> Result<File, fs::Moved> {
+        // A whole copy reached the Trash even if part of the source
+        // stayed behind. Keep its receipt and report the leftovers.
+        match self.to(to) {
+            Ok(()) | Err(fs::Moved::There(_)) => Ok(self.published.take().expect("opened before publication")),
+            Err(e) => Err(e),
+        }
     }
 
     fn report_cleanup(&mut self, stayed: &mut Option<Leftovers>) {
@@ -1468,6 +2106,7 @@ fn by_fd(folder: &File) -> PathBuf {
 
 struct CopiedItem {
     made: PathBuf,
+    identity: Identity,
     complete: bool,
     remote_source: Option<(olo_kit_base::tracker::RexPath, bool, Result<crate::rex::RemoveExpect, String>)>,
     local_source: Option<LocalSourceManifest>,
@@ -2385,6 +3024,7 @@ fn move_each(
     journal: &mut File,
     protected: &ProtectedRecords,
     check: &mut dyn FnMut() -> io::Result<()>,
+    survivors: &mut Survivors<'_>,
 ) -> (StagedItems, BTreeSet<OsString>, io::Result<()>) {
     let (files, info) = (trash.join("files"), trash.join("info"));
     let mut entries = StagedItems::new();
@@ -2461,6 +3101,7 @@ fn move_each(
         }
         #[cfg(test)]
         tests::meanwhile(tests::Then::Goes, &from);
+        let mut proof = record.as_ref().and_then(|_| survivors.hold(&from, &from, false));
         if let Err(error) = trash_rename(&from, &to) {
             if error.kind() == io::ErrorKind::NotFound && sfs::symlink_metadata(&from).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
                 continue;
@@ -2477,6 +3118,7 @@ fn move_each(
             if as_written(&there) != as_written(&looked_at) {
                 return Ok(None);
             }
+            proof = proof.take().filter(|(_, pair)| pair.record_unchanged());
             let record_moved = match &record {
                 Some(rec) => rec.move_to(&old_record)?,
                 None => true,
@@ -2485,6 +3127,7 @@ fn move_each(
         });
         match outcome {
             Ok(Some(is)) => {
+                survivors.in_stage(name, &to, proof);
                 ours.insert((is.0, is.1), is);
                 observed.remove = true;
                 entries.insert(name.clone(), observed);
@@ -2500,6 +3143,8 @@ fn move_each(
             Err(error) => {
                 let failure = Stayed { name: name.clone(), why: Why::of(&error), partial: false };
                 if observed.item.matches(&to) && trash_rename(&to, &from).is_ok() {
+                    // The item moved twice. Its record must never have moved.
+                    survivors.back(&from, proof.filter(|(_, pair)| pair.record_unchanged()));
                     unstaged.push(failure);
                 } else {
                     entries.insert(failure.name.clone(), observed);
@@ -2749,7 +3394,7 @@ fn put_back(
     pass: RestorePass,
     unshut: &io::Result<Vec<Unshut>>,
 ) -> (Vec<(OsString, OsString)>, Unrecovered) {
-    put_back_but(&BTreeSet::new(), stage, files, info, contents, blocked, claims, pass, unshut)
+    put_back_but(&BTreeSet::new(), stage, files, info, contents, blocked, claims, pass, unshut, &mut Survivors::default())
 }
 
 /// [`put_back`] of all but the items `goes`.
@@ -2764,6 +3409,7 @@ fn put_back_but(
     claims: &mut MissingClaims,
     pass: RestorePass,
     unshut: &io::Result<Vec<Unshut>>,
+    survivors: &mut Survivors<'_>,
 ) -> (Vec<(OsString, OsString)>, Unrecovered) {
     let (old_files, old_info) = (stage.join("files"), stage.join("info"));
     let (old_files, old_info) = (old_files.as_path(), old_info.as_path());
@@ -2973,8 +3619,10 @@ fn put_back_but(
             // Reserve the record in live `info` BEFORE publishing the item so no crash between
             // the two can leave an item in live Trash without its record: hard-link where the
             // filesystem supports it, or rename for the item's own name on a one-name filesystem.
+            let mut proof = None;
             let mut reserved: Option<bool> = None;
             if let Some(own) = own_record.as_ref().filter(|_| already.is_none()) {
+                proof = survivors.hold(&files.join(&name), &from, contents.staged.is_some());
                 let linked = match hard_link(&own.path, &to_record) {
                     Err(e) if target == name && olo_files::trash::links_nothing(&e) => trash_rename(&own.path, &to_record).map(|()| false),
                     linked => linked.map(|()| true),
@@ -2985,6 +3633,7 @@ fn put_back_but(
                     Err(_) => break,
                 }
             }
+            let proof = proof.filter(|(_, pair)| pair.item_unchanged());
             let moved = trash_rename(&from, &to);
             match moved {
                 Ok(()) => match EntryIdentity::at(&to) {
@@ -3003,6 +3652,7 @@ fn put_back_but(
                         if let Some(kind) = claim {
                             claims.release(&name, kind);
                         }
+                        survivors.back(&to, proof);
                         back.push((name.clone(), target));
                         done = true;
                         break;
@@ -3056,6 +3706,9 @@ fn put_back_but(
                         }
                     }
                     if e.kind() == io::ErrorKind::AlreadyExists {
+                        // Reserving and releasing the record changed its stamp.
+                        // Verify the rollback before trying a numbered name.
+                        survivors.in_stage(&name, &from, proof.filter(|(_, pair)| pair.item_unchanged()));
                         continue;
                     }
                     break;
@@ -3565,6 +4218,7 @@ mod tests {
         All(i32),
         Record { rollback: bool },
         RecordWithContender,
+        OccupyReservedSlot(&'static str),
         RecordForItem,
         RestoreRecordAndRollbackRefused,
         CancelDuringStaging { refuse: bool },
@@ -3604,6 +4258,18 @@ mod tests {
                 } else {
                     None
                 }
+            }
+            RenameRefusal::OccupyReservedSlot(name) => {
+                if from.file_name().is_some_and(|n| n == name)
+                    && let Some(stage) = from.parent().and_then(Path::parent)
+                    && stage.file_name().is_some_and(is_stage)
+                {
+                    TRASH_RENAME_REFUSAL.set(None);
+                    let trash = stage.parent().unwrap();
+                    assert!(trash.join("info").join(record_name(OsStr::new(name))).is_file());
+                    sfs::OpenOptions::new().create_new(true).write(true).open(trash.join("files").join(name)).unwrap().write_all(b"later").unwrap();
+                }
+                None
             }
             RenameRefusal::RecordForItem => {
                 let staged = from.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_stage);
@@ -4156,13 +4822,13 @@ mod tests {
         let w = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
         let began = w.there_now(&trash.join("files")).unwrap();
         let goes: BTreeSet<OsString> = began.keys().cloned().collect();
-        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()), &mut Survivors::default());
         assert!(result.is_err(), "stop staging after a failed journal write");
         assert!(items.is_empty());
         assert_eq!(sfs::read(stage.join(STAGE_JOURNAL)).unwrap(), prior);
         assert!(read_stage_contents(&stage).is_ok());
         assert_eq!(entries(&trash.join("files")).len(), 3);
-        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()));
+        let (items, _, result) = move_each(trash, &stage, &goes, &began, &mut unstaged, &mut staged, &mut journal, &ProtectedRecords::new(), &mut || Ok(()), &mut Survivors::default());
         assert!(result.is_ok());
         assert_eq!(items.len(), 3);
         drop(journal);
@@ -6190,6 +6856,187 @@ mod tests {
         assert_eq!((said, ["", "files", "info"].map(|at| entries(&trash.join(at)))), (true, stays));
     }
 
+    fn trash_for_emptying(trash: &Path, path: PathBuf, moved: &mut Outcome) {
+        moved.previous.push(Identity::at(&path));
+        let receipt = olo_files::trash::move_to_trash_recorded(
+            trash,
+            &path,
+            &path,
+            || Ok(()),
+            |from, to| {
+                let item = hold_item(from)?;
+                fs::rename_new(from, to)?;
+                Ok(item)
+            },
+        )
+        .unwrap();
+        moved.moved.push((path, receipt.at.clone()));
+        moved.trashed.push(receipt);
+    }
+
+    #[test]
+    fn undo_after_a_refused_record_move_restores_the_rolled_back_item() {
+        crate::undo::private_trash(|home| {
+            let trash = home.join("private");
+            let item = home.join("notes");
+            sfs::create_dir_all(trash.join("files")).unwrap();
+            sfs::write(&item, "first").unwrap();
+            let mut moved = Outcome::default();
+            trash_for_emptying(&trash, item.clone(), &mut moved);
+            let mut history = crate::undo::History::default();
+            history.done("Trash", crate::undo::Change::of(Kind::Trash, &moved).unwrap());
+            let Targets::Emptying(before) = crate::undo::emptying(&mut history) else { panic!() };
+            let mut survivors = Survivors { before: Some(&before), ..Default::default() };
+            let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+            let worker = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+            let mut warning = None;
+            refusing_rename(RenameRefusal::Record { rollback: false }, || {
+                worker.empty_with_history(&trash, &mut |_, _| panic!("unverified item removed"), &mut |_, _| Err(io::ErrorKind::Unsupported.into()), &mut warning, &mut survivors)
+            })
+            .unwrap();
+            assert!(warning.is_some());
+            let outcome = Outcome { returned_trash: survivors.returned, ..Default::default() };
+            assert_eq!(outcome.returned_trash.len(), 1);
+            crate::undo::emptied(&mut history, &outcome);
+            let (kind, sources, targets) = history.take_undo().unwrap().change.inverse().unwrap();
+            worker.run(kind, &sources, None, &targets, None, &mut Outcome::default()).unwrap();
+            assert_eq!(sfs::read(&item).unwrap(), b"first");
+        });
+    }
+
+    #[test]
+    fn undo_after_stop_restores_only_an_untouched_item_and_record() {
+        crate::undo::private_trash(|home| {
+            // Preserve the inode. A replacement would take a different
+            // recovery path on filesystems without a folder swap.
+            let edit = |path: &Path, text: &str| {
+                let was = as_it_is(path).unwrap();
+                let began = Instant::now();
+                loop {
+                    sfs::write(path, text).unwrap();
+                    if as_it_is(path).unwrap() != was {
+                        break;
+                    }
+                    assert!(began.elapsed().as_secs() < 3, "no change time after editing {}", path.display());
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            for swap in [true, false] {
+                let root = home.join(if swap { "swap" } else { "individual" });
+                let trash = root.join("private");
+                let files = trash.join("files");
+                sfs::create_dir_all(&files).unwrap();
+                let mut history = crate::undo::History::default();
+                // The newest Undo step has nine items. The sorted deletion
+                // reaches the older folder 08 before its last item, 09.
+                for group in [&["08", "10", "11", "12"][..], &["00", "01", "02", "03", "04", "05", "06", "07", "09"]] {
+                    let mut moved = Outcome::default();
+                    for &name in group {
+                        let path = root.join(name);
+                        if name == "08" {
+                            sfs::create_dir_all(path.join("sub")).unwrap();
+                            sfs::write(path.join("sub/file"), "part").unwrap();
+                        } else if name == "09" {
+                            sfs::create_dir(&path).unwrap();
+                            let (from, to) = (path.join("draft"), path.join("child"));
+                            sfs::write(&from, "original").unwrap();
+                            let before = Identity::at(&from);
+                            sfs::rename(&from, &to).unwrap();
+                            let after = Identity::at(&to);
+                            crate::undo::done(&mut history, "Rename", crate::undo::Change::renamed(from, to, before, after));
+                        } else {
+                            sfs::write(&path, name).unwrap();
+                        }
+                        trash_for_emptying(&trash, path, &mut moved);
+                    }
+                    crate::undo::finish(&mut history, None, crate::undo::Purpose::Do, "Trash".into(), Kind::Trash, &moved);
+                }
+                let Targets::Emptying(before) = crate::undo::emptying(&mut history) else { panic!() };
+                let mut stopped = Outcome::default();
+                let mut survivors = Survivors { before: Some(&before), ..Default::default() };
+                let (p, cancel, wake) = (Progress::default(), AtomicBool::new(false), CancelWake::new());
+                let worker = Worker { p: &p, cancel: &cancel, cancel_wake: &wake };
+                let mut swapped = false;
+                let error = refusing_rename(RenameRefusal::OccupyReservedSlot("09"), || {
+                    worker.empty_with_history(
+                        &trash,
+                        &mut |at, gone| {
+                            if !at.ends_with("08") {
+                                worker.remove(at, gone)?;
+                                stopped.removed_from_trash(&files.join(at.file_name().unwrap()), &before);
+                                return Ok(());
+                            }
+                            sfs::remove_file(at.join("sub/file")).unwrap();
+                            *gone += 1;
+                            let staged = at.parent().unwrap();
+                            edit(&staged.join("10"), "outside edit");
+                            let record = staged.parent().unwrap().join("info/11.trashinfo");
+                            let other = root.join("replacement");
+                            sfs::copy(&record, &other).unwrap();
+                            sfs::rename(&other, &record).unwrap();
+                            cancel.store(true, Ordering::Release);
+                            Err(cancelled())
+                        },
+                        &mut |a, b| {
+                            if !swap {
+                                return Err(io::ErrorKind::Unsupported.into());
+                            }
+                            exchange(a, b)?;
+                            swapped = true;
+                            Ok(())
+                        },
+                        &mut None,
+                        &mut survivors,
+                    )
+                })
+                .unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+                assert_eq!(swapped, swap);
+                stopped.cancelled = true;
+                stopped.returned_trash = survivors.returned;
+                assert_eq!(stopped.emptied.len(), 8);
+                assert_eq!(stopped.returned_trash.len(), 2);
+                let later = &stopped.returned_trash[&files.join("12")].1;
+                assert!(later.claim().unwrap().is_some());
+                edit(&later.at, "changed after return");
+                assert!(later.claim().unwrap().is_none());
+                crate::undo::emptied(&mut history, &stopped);
+                let step = history.take_undo().unwrap();
+                let (kind, sources, targets) = step.change.inverse().unwrap();
+                let tracked = Tracked::for_move(&mut history, kind, &sources).unwrap();
+                let child = sources[0].join("child");
+                let before = sfs::symlink_metadata(&child).unwrap();
+                let mut restored = Outcome::default();
+                cancel.store(false, Ordering::Release);
+                worker.run(kind, &sources, None, &targets, Some(&tracked), &mut restored).unwrap();
+                assert_eq!(restored.moved.len(), 1);
+
+                // Give the child a new inode as on a restore across volumes.
+                // Only the child observed at the numbered slot may be followed.
+                let next = root.join("09/child");
+                let kept = root.join("kept");
+                sfs::rename(&next, &kept).unwrap();
+                sfs::copy(&kept, &next).unwrap();
+                assert!(!tracked.matches(&child, &sfs::symlink_metadata(&next).unwrap()));
+                if tracked.matches(&child, &before) {
+                    restored.descendants.push(Transfer::new(child, Identity::local(&before), next.clone(), Identity::at(&next)));
+                }
+                restored.identities[0] = Identity::at(&root.join("09"));
+                crate::undo::finish(&mut history, Some(step.change), crate::undo::Purpose::Undo, step.name, kind, &restored);
+                let (kind, sources, targets) = history.take_undo().unwrap().change.inverse().unwrap();
+                // The child rename follows the same dispatch as Undo in Tracker.
+                let (tx, rx) = mpsc::channel();
+                start(1, kind, sources, None, targets, move |o| tx.send(o).unwrap());
+                let renamed = wait_for_worker(kind, rx);
+                assert!(renamed.error.is_none() && renamed.rename_question.is_none(), "{renamed:?}");
+                assert_eq!(sfs::read(root.join("09/draft")).unwrap(), b"original");
+                assert_eq!(sfs::read(files.join("09")).unwrap(), b"later");
+                assert!(files.join("08/sub").is_dir());
+                assert_eq!(sfs::read(files.join("10")).unwrap(), b"outside edit");
+            }
+        });
+    }
+
     /// A Move to Trash as the Trash is about to be emptied waits till the
     /// emptying has what it takes, so Undo can still put the item back.
     /// (Fault: it came between the emptying's look and its swap, was moved out
@@ -6438,8 +7285,36 @@ mod tests {
 
     fn run_pw(kind: Kind, sources: Vec<PathBuf>, dest: Option<PathBuf>, password: Option<&str>) -> Outcome {
         let (tx, rx) = mpsc::channel();
-        start_with(1, kind, sources, dest, Vec::new(), password.map(str::to_owned), move |o| tx.send(o).unwrap());
+        let options = JobOptions { password: password.map(str::to_owned), tracked: None };
+        start_recorded(1, kind, sources, dest, Vec::new(), options, move |o| tx.send(o).unwrap());
         wait_for_worker(kind, rx)
+    }
+
+    #[test]
+    fn a_saved_archive_password_never_follows_a_numbered_name() {
+        let scratch = crate::test_dir::new("archive-name-");
+        let dir = scratch.path();
+        let source = dir.join("Notes");
+        let chosen = dir.join("Trip.zip");
+        let numbered = dir.join("Trip 2.zip");
+        sfs::write(&source, "sample").unwrap();
+        sfs::write(&chosen, "other").unwrap();
+        let create = |targets| {
+            let (tx, rx) = mpsc::channel();
+            let kind = Kind::Compress(olo_archive::Format::Zip);
+            let options = JobOptions { password: Some("fixture".into()), ..Default::default() };
+            start_recorded(1, kind, vec![source.clone()], Some(dir.to_owned()), targets, options, move |o| tx.send(o).unwrap());
+            wait_for_worker(kind, rx)
+        };
+        let held = create(Targets::SavedArchive(chosen.clone()));
+        assert!(held.error.is_some() && held.created.is_empty() && !numbered.exists());
+        assert_eq!(sfs::read_to_string(&chosen).unwrap(), "other");
+        let manual = create(Targets::Paths(vec![chosen.clone()]));
+        assert_eq!(manual.created, [numbered]);
+        sfs::remove_file(&chosen).unwrap();
+        let saved = create(Targets::SavedArchive(chosen.clone()));
+        assert_eq!(saved.created, [chosen.clone()]);
+        assert_eq!(run(Kind::Extract, vec![chosen], None).needs_password, Some(false));
     }
 
     /// Compress beside, extract beside (into a folder named for it when
@@ -6457,8 +7332,16 @@ mod tests {
         let o = run(Kind::Extract, vec![dir.join("Archive.zip")], None);
         assert_eq!(o.created, [dir.join("Archive")]);
         assert_eq!(sfs::read_to_string(dir.join("Archive/photos/sub/a.txt")).unwrap(), "a");
-        // Undo puts what they made in the Trash: it's what they made.
-        assert!(matches!(crate::undo::Change::of(Kind::Extract, &o), Some(crate::undo::Change::Made(_))));
+        // Hold the extraction result while the name changes hands. The
+        // job handed to Undo still identifies the folder Tracker published.
+        let extracted = dir.join("Archive");
+        let published = Identity::at(&extracted);
+        sfs::rename(&extracted, dir.join("Saved")).unwrap();
+        sfs::create_dir(&extracted).unwrap();
+        let change = crate::undo::Change::of(Kind::Extract, &o).unwrap();
+        let Some((Kind::Trash, sources, Targets::Undo { identities, .. })) = change.inverse() else { panic!("missing archive Undo") };
+        assert_eq!(sources, [extracted]);
+        assert_eq!(identities, [published]);
 
         let o = run_pw(Kind::Compress(olo_archive::Format::SevenZip), vec![dir.join("notes.txt")], None, Some("pw"));
         assert_eq!(o.created, [dir.join("notes.txt.7z")]);
@@ -6621,16 +7504,293 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_folder_across_volumes_tracks_only_the_original_children_for_undo() {
+        let Some((disk, shm)) = move_folders("tracker-child-") else { return };
+        let from = disk.path().join("Reports");
+        let child = from.join("notes/January");
+        let other = from.join("February");
+        sfs::create_dir_all(from.join("notes")).unwrap();
+        sfs::write(&child, "first").unwrap();
+        sfs::hard_link(&child, from.join("another name")).unwrap();
+        sfs::write(&other, "second").unwrap();
+        let before = Identity::at(&child);
+        let mut history = crate::undo::History::default();
+        history.done("Create", crate::undo::Change::made(vec![child.clone(), other.clone()], vec![before.clone(), Identity::at(&other)]));
+        sfs::rename(&other, disk.path().join("saved")).unwrap();
+        sfs::write(&other, "replacement").unwrap();
+        sfs::create_dir(shm.path().join("Reports")).unwrap();
+        let tracked = Tracked::for_move(&mut history, Kind::Move, std::slice::from_ref(&from));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let options = JobOptions { password: None, tracked };
+        start_recorded(1, Kind::Move, vec![from.clone()], Some(shm.path().into()), Vec::new(), options, move |o| tx.send(o).unwrap());
+        let out = wait_for_worker(Kind::Move, rx);
+        assert!(out.error.is_none() && out.stayed.is_none(), "{out:?}");
+        let to = shm.path().join("Reports 2");
+        let moved = to.join("notes/January");
+        assert_eq!(out.moved, [(from, to.clone())]);
+        assert_eq!(sfs::read(&moved).unwrap(), b"first");
+        assert_eq!(sfs::read(to.join("February")).unwrap(), b"replacement");
+        assert_eq!(out.descendants, [Transfer::new(child, before, moved.clone(), Identity::at(&moved))]);
+    }
+
+    fn put_name(from: &Path, target: Targets) -> Outcome {
+        let (tx, rx) = mpsc::channel();
+        start(1, Kind::PutBack, vec![from.to_owned()], None, target, move |o| tx.send(o).unwrap());
+        wait_for_worker(Kind::PutBack, rx)
+    }
+
+    // Stand in only for the metadata from the rclone mount. Both names,
+    // open descriptors, the worker, and the actual rename are real.
+    fn fuse_rename(from: &Path, target: Targets, number: u64) -> Outcome {
+        let Targets::UndoRename { to, identity, approval } = target else { panic!("expected a rename") };
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        if let Err(e) = w.undo_rename(&[from.to_owned()], to, identity, approval, |file| LocalProof::fuse(file, number), &mut out) {
+            out.error = Some(e.to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn a_fuse_rename_asks_again_on_undo_and_redo_despite_changing_file_numbers() {
+        use crate::undo::{Change, History, Purpose, finish};
+        let scratch = crate::test_dir::new("rename-fuse-");
+        let (a, b) = (scratch.path().join("draft"), scratch.path().join("finished"));
+        sfs::write(&a, "notes").unwrap();
+        let before = LocalProof::fuse(&hold_item(&a).unwrap(), 81).unwrap().identity();
+        sfs::rename(&a, &b).unwrap();
+        let after = before.after_renumbering(&LocalProof::fuse(&hold_item(&b).unwrap(), 31).unwrap());
+        let mut history = History::default();
+        history.done("Rename", Change::renamed(a.clone(), b.clone(), before, after));
+        for (redo, from, to) in [(false, &b, &a), (true, &a, &b)] {
+            let step = if redo { history.take_redo() } else { history.take_undo() }.unwrap();
+            let ask = || {
+                let (kind, sources, targets) = step.change.inverse().unwrap();
+                assert_eq!(kind, Kind::PutBack);
+                assert_eq!(sources, [from.clone()]);
+                let first = fuse_rename(from, targets, 31);
+                assert!(first.error.is_none() && first.moved.is_empty() && !first.stale_source && !to.exists(), "{first:?}");
+                let question = first.rename_question.unwrap();
+                assert!(question.identity_uncertain() && question.destination_risk());
+                question
+            };
+            drop(ask());
+            assert_eq!(sfs::read(from).unwrap(), b"notes");
+            let occupied = ask();
+            sfs::write(to, "another").unwrap();
+            let refused = fuse_rename(from, occupied.approved(), 81);
+            assert!(refused.error.is_some() && !refused.stale_source && refused.moved.is_empty());
+            assert_eq!(sfs::read(to).unwrap(), b"another");
+            sfs::remove_file(to).unwrap();
+            let out = fuse_rename(from, ask().approved(), 81);
+            assert!(out.rename_question.is_none() && out.error.is_none() && out.rename_uncertain, "{out:?}");
+            assert_eq!(out.moved, [(from.clone(), to.clone())]);
+            assert!(!from.exists());
+            assert_eq!(sfs::read(to).unwrap(), b"notes");
+            finish(&mut history, Some(step.change), if redo { Purpose::Redo } else { Purpose::Undo }, step.name, Kind::PutBack, &out);
+        }
+    }
+
+    #[test]
+    fn a_fuse_answer_never_accepts_a_change_or_a_replacement_with_the_same_number() {
+        let scratch = crate::test_dir::new("rename-fuse-changed-");
+        let (from, to, saved) = (scratch.path().join("new"), scratch.path().join("old"), scratch.path().join("saved"));
+        sfs::write(&from, "notes").unwrap();
+        let identity = LocalProof::fuse(&hold_item(&from).unwrap(), 31).unwrap().identity();
+        let request = || Targets::UndoRename { to: to.clone(), identity: identity.clone(), approval: None };
+        let ask = || fuse_rename(&from, request(), 31).rename_question.unwrap();
+        let refuse = |q: Box<RenameQuestion>| {
+            let out = fuse_rename(&from, q.approved(), 31);
+            assert!(out.error.is_some() && !out.stale_source && out.rename_question.is_none() && out.moved.is_empty() && !to.exists(), "{out:?}");
+        };
+        let question = ask();
+        let modified = from.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(8);
+        File::options().write(true).open(&from).unwrap().set_modified(modified).unwrap();
+        refuse(question);
+        let question = ask();
+        sfs::rename(&from, &saved).unwrap();
+        sfs::write(&from, "other").unwrap();
+        // Even the reported times, number and size are identical here.
+        File::options().write(true).open(&from).unwrap().set_modified(modified).unwrap();
+        refuse(question);
+        assert_eq!(sfs::read(&from).unwrap(), b"other");
+        assert_eq!(sfs::read(&saved).unwrap(), b"notes");
+        let question = ask();
+        sfs::remove_file(&from).unwrap();
+        std::os::unix::fs::symlink(&saved, &from).unwrap();
+        let changed = fuse_rename(&from, question.approved(), 31);
+        assert!(changed.error.is_some() && changed.stale_source && changed.moved.is_empty() && !to.exists());
+        assert_eq!(sfs::read_link(&from).unwrap(), saved);
+    }
+
+    #[test]
+    fn undo_rename_needs_a_fresh_answer_after_another_edit() {
+        let scratch = crate::test_dir::new("undo-rename-edit-");
+        let (a, b) = (scratch.path().join("First"), scratch.path().join("Second"));
+        let identity = crate::undo::edited_rename(&b);
+        // Undo Move never offers Rename's exception, even for one name.
+        let ordinary = put_name(&b, Targets::Undo { paths: vec![a.clone()], identities: vec![identity.clone()] });
+        assert!(ordinary.error.is_some() && ordinary.rename_question.is_none() && ordinary.stale_source);
+        let ask = || {
+            let out = put_name(&b, Targets::UndoRename { to: a.clone(), identity: identity.clone(), approval: None });
+            assert!(out.moved.is_empty() && out.error.is_none() && !out.stale_source && !a.exists(), "{out:?}");
+            let question = out.rename_question.unwrap();
+            assert!(question.identity_uncertain() && !question.destination_risk());
+            assert_eq!((question.from(), question.to()), (b.as_path(), a.as_path()));
+            question
+        };
+        drop(ask());
+        assert_eq!(sfs::read(&b).unwrap(), b"edited");
+        let first = ask();
+        sfs::write(&b, "a second edit").unwrap();
+        let changed = put_name(&b, first.approved());
+        assert!(changed.error.is_some() && !changed.stale_source && changed.moved.is_empty() && changed.rename_question.is_none());
+        let moved = put_name(&b, ask().approved());
+        assert!(moved.error.is_none() && moved.rename_uncertain, "{moved:?}");
+        assert_eq!(moved.moved, [(b.clone(), a.clone())]);
+        assert_eq!(moved.identities, [Identity::at(&a)]);
+        assert_eq!(sfs::read(&a).unwrap(), b"a second edit");
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn undo_rename_cannot_approve_another_name_or_a_replacement() {
+        let scratch = crate::test_dir::new("undo-rename-new-");
+        let (a, b, other) = (scratch.path().join("First"), scratch.path().join("Second"), scratch.path().join("Other"));
+        let identity = crate::undo::edited_rename(&b);
+        let ask = || put_name(&b, Targets::UndoRename { to: a.clone(), identity: identity.clone(), approval: None }).rename_question.unwrap();
+
+        let mut approval = ask().approved();
+        let Targets::UndoRename { to, .. } = &mut approval else { unreachable!() };
+        *to = other.clone();
+        let wrong_name = put_name(&b, approval);
+        assert!(wrong_name.error.is_some() && !other.exists() && !a.exists());
+
+        let question = ask();
+        std::os::unix::fs::symlink("missing", &a).unwrap();
+        let occupied = put_name(&b, question.approved());
+        assert!(occupied.error.is_some() && !occupied.stale_source && occupied.rename_question.is_none());
+        assert_eq!(sfs::read_link(&a).unwrap(), Path::new("missing"));
+        sfs::remove_file(&a).unwrap();
+
+        let question = ask();
+        sfs::rename(&b, &other).unwrap();
+        sfs::write(&b, "different file").unwrap();
+        let refused = put_name(&b, question.approved());
+        assert!(refused.error.is_some() && refused.stale_source && refused.rename_question.is_none() && !a.exists());
+        assert_eq!(sfs::read(&b).unwrap(), b"different file");
+        assert_eq!(sfs::read(&other).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn confirming_undo_rename_keeps_the_folder_even_between_hard_links() {
+        crate::test_language::in_language("de", || {
+            use std::os::unix::fs::symlink;
+            let scratch = crate::test_dir::new("undo-folder-alias-");
+            let (first, second, alias) = (scratch.path().join("First"), scratch.path().join("Second"), scratch.path().join("View"));
+            sfs::create_dir(&first).unwrap();
+            sfs::create_dir(&second).unwrap();
+            symlink(&first, &alias).unwrap();
+            let from = alias.join("Open");
+            let to = alias.join("Original");
+            let identity = crate::undo::edited_rename(&from);
+            sfs::hard_link(&from, second.join("Open")).unwrap();
+            let ask = || put_name(&from, Targets::UndoRename { to: to.clone(), identity: identity.clone(), approval: None }).rename_question.unwrap();
+            let question = ask();
+            sfs::remove_file(&alias).unwrap();
+            symlink(&second, &alias).unwrap();
+            let refused = put_name(&from, question.approved());
+            assert!(refused.error.is_some() && refused.moved.is_empty() && !refused.stale_source && !to.exists());
+            let reason = olo_kit::words::tr("The item or its folder changed. Try renaming it again.");
+            assert!(reason.starts_with("Das Objekt"), "{reason}");
+            assert_eq!(refused.error.unwrap(), format!("“Open”: {reason}"));
+            assert!(first.join("Open").exists() && second.join("Open").exists());
+            sfs::remove_file(&alias).unwrap();
+            symlink(&first, &alias).unwrap();
+            let done = put_name(&from, ask().approved());
+            assert!(done.error.is_none() && first.join("Original").exists() && !first.join("Open").exists());
+            assert!(second.join("Open").exists() && !second.join("Original").exists());
+        });
+    }
+
+    #[test]
+    fn cross_volume_undo_rechecks_the_source_after_staging() {
+        let Some((disk, shm)) = move_folders("tracker-undo-stage-") else { return };
+        let here = disk.path().join("Notes");
+        let saved = disk.path().join("Saved");
+        let back = shm.path().join("Notes");
+        sfs::write(&here, "original").unwrap();
+        let prior = Identity::at(&here);
+        let targets = Targets::Undo { paths: vec![back], identities: vec![prior] };
+
+        // The source changes after the first check, as the worker
+        // claims its stage on the destination volume.
+        let (name, keep) = (here.clone(), saved.clone());
+        AFTER_LOOKUP.set(Some(Box::new(move |_| {
+            sfs::rename(&name, keep).unwrap();
+            sfs::write(name, "replacement").unwrap();
+        })));
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        let result = w.run(Kind::PutBack, std::slice::from_ref(&here), None, &targets, None, &mut out);
+        assert!(result.is_err() && out.stale_source && out.moved.is_empty(), "{result:?} {out:?}");
+        assert!(entries(shm.path()).is_empty(), "an unverified copy was published or its stage was left behind");
+        assert_eq!(sfs::read(saved).unwrap(), b"original");
+        assert_eq!(sfs::read(here).unwrap(), b"replacement");
+    }
+
+    #[test]
+    fn undo_checks_the_copy_that_arrived_on_the_other_volume() {
+        let Some((disk, shm)) = move_folders("tracker-undo-copy-") else { return };
+        let original = disk.path().join("Folder").join("Notes");
+        sfs::create_dir(original.parent().unwrap()).unwrap();
+        sfs::write(&original, "first").unwrap();
+        let moved = run(Kind::Move, vec![original.clone()], Some(shm.path().to_owned()));
+        let step = crate::undo::Change::of(Kind::Move, &moved).unwrap();
+        let sources = &moved.created;
+        let undo = || {
+            let (kind, paths, targets) = step.inverse().unwrap();
+            let (tx, rx) = mpsc::channel();
+            start(1, kind, paths, None, targets, move |o| tx.send(o).unwrap());
+            wait_for_worker(kind, rx)
+        };
+        // The name is occupied, but the moved copy is the right item.
+        // Undo should offer another try, including after an in-place edit.
+        if sfs::metadata(&sources[0]).unwrap().created().is_ok() {
+            sfs::write(&sources[0], "edited").unwrap();
+        }
+        sfs::write(&original, "occupied").unwrap();
+        let first = undo();
+        assert!(first.error.is_some() && !first.stale_source, "{first:?}");
+        assert_eq!(sfs::read(&original).unwrap(), b"occupied");
+        sfs::remove_file(&original).unwrap();
+        sfs::remove_dir(original.parent().unwrap()).unwrap();
+        let kept = shm.path().join("Saved");
+        sfs::rename(&sources[0], &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &sources[0]).unwrap();
+        let refused = undo();
+        assert!(refused.error.is_some() && refused.stale_source && refused.moved.is_empty(), "{refused:?}");
+        assert_eq!(sfs::read_link(&sources[0]).unwrap(), kept);
+        assert!(!original.parent().unwrap().exists(), "Undo made a folder for a replacement");
+    }
+
+    #[test]
     fn a_move_keeps_the_source_if_the_destination_cannot_be_flushed() {
         let Some((disk, shm)) = move_folders("tracker-flush-") else { return };
         let from = disk.path().join("Notes");
-        sfs::write(&from, "the only copy").unwrap();
+        sfs::create_dir(&from).unwrap();
+        let child = from.join("draft");
+        sfs::write(&child, "the only copy").unwrap();
+        let mut history = crate::undo::History::default();
+        history.done("Create", crate::undo::Change::made(vec![child.clone()], vec![Identity::at(&child)]));
+        let tracked = Tracked::for_move(&mut history, Kind::Move, std::slice::from_ref(&from));
         let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
         let mut out = Outcome::default();
         FAIL_SYNC.set(true);
-        w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut out).unwrap();
-        assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"the only copy");
-        assert_eq!(sfs::read(&from).unwrap(), b"the only copy");
+        w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &Targets::Paths(Vec::new()), tracked.as_ref(), &mut out).unwrap();
+        assert!(out.descendants.is_empty());
+        assert_eq!(sfs::read(shm.path().join("Notes/draft")).unwrap(), b"the only copy");
+        assert_eq!(sfs::read(&child).unwrap(), b"the only copy");
         assert_eq!(out.stayed.unwrap().show.as_deref(), Some(from.as_path()));
     }
 
@@ -6649,7 +7809,7 @@ mod tests {
         })));
         let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
         let mut result = Outcome::default();
-        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(dir), &[], None, &mut result);
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(dir), &Targets::Paths(Vec::new()), None, &mut result);
         let original_name = sfs::read_dir(dir).unwrap().flatten().find(|e| e.file_name().as_encoded_bytes().starts_with(b".olo-stage-"));
         assert!(original_name.is_some(), "cleanup took the replacement folder: {moved:?}");
         let claimed = original_name.unwrap().path();
@@ -6668,7 +7828,7 @@ mod tests {
         AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::write(stage.join("arrived"), "theirs").unwrap())));
         let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
         let mut out = Outcome::default();
-        w.run(Kind::Move, &[from], Some(shm.path()), &[], None, &mut out).unwrap();
+        w.run(Kind::Move, &[from], Some(shm.path()), &Targets::Paths(Vec::new()), None, &mut out).unwrap();
         assert_eq!(sfs::read(shm.path().join("Notes")).unwrap(), b"ours");
         let stage = out.stayed.expect("the leftover folder should be reported").show.unwrap();
         assert_eq!(sfs::read(stage.join("arrived")).unwrap(), b"theirs");
@@ -6681,7 +7841,7 @@ mod tests {
         sfs::write(&from, "private").unwrap();
         AFTER_LOOKUP.set(Some(Box::new(|stage| sfs::set_permissions(stage, sfs::Permissions::from_mode(0o755)).unwrap())));
         let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
-        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &[], None, &mut Outcome::default());
+        let moved = w.run(Kind::Move, std::slice::from_ref(&from), Some(shm.path()), &Targets::Paths(Vec::new()), None, &mut Outcome::default());
         assert!(moved.is_err());
         assert_eq!(sfs::read(&from).unwrap(), b"private");
         assert!(entries(shm.path()).is_empty());

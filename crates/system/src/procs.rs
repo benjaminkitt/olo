@@ -84,6 +84,9 @@ fn num(s: &str) -> u64 {
 pub struct Proc {
     pub pid: i32,
     pub ppid: i32,
+    /// Older Activity helpers omit the flag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_thread: Option<bool>,
     pub name: String,
     pub user: String,
     pub uid: u32,
@@ -125,6 +128,12 @@ pub struct Proc {
 impl Proc {
     pub fn id(&self) -> Id {
         Id::new(self.pid, self.start)
+    }
+
+    pub fn is_kernel_thread(&self) -> bool {
+        // PID 2 can be a program in a PID namespace. Keep the old
+        // restriction only for helpers that couldn't report the flag.
+        self.kernel_thread.unwrap_or(self.pid == 2 || self.ppid == 2)
     }
 }
 
@@ -277,6 +286,7 @@ fn processes_in(root: &Path, before: Before, elapsed: f64, users: &HashMap<u32, 
         list.push(Proc {
             pid,
             ppid,
+            kernel_thread: crate::cores::kernel_thread_flag(f[6]),
             name,
             user,
             uid,
@@ -634,6 +644,28 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampled_kernel_threads_follow_stat_flags_across_the_helper_pipe() {
+        let dir = crate::test_dir::new("proc-flags-");
+        for (pid, parent, flags) in [(2, 1, 4194560), (230, 2, 4194560), (231, 1, 2129984)] {
+            let path = dir.path().join(pid.to_string());
+            std::fs::create_dir(&path).unwrap();
+            let stat = format!("{pid} (worker) test) S {parent} 0 0 0 -1 {flags}{} 7 0 0\n", " 0".repeat(12));
+            std::fs::write(path.join("stat"), stat).unwrap();
+        }
+        let before = Before { ticks: &HashMap::new(), io: &HashMap::new(), with_io: false };
+        let (list, ..) = processes_in(dir.path(), before, 1., &HashMap::new(), 4096, 100., &mut Known::default());
+        let rows: Vec<Proc> = serde_json::from_slice(&serde_json::to_vec(&list).unwrap()).unwrap();
+        let process = |pid| rows.iter().find(|p| p.pid == pid).unwrap();
+        assert!(!process(2).is_kernel_thread());
+        assert!(!process(230).is_kernel_thread());
+        assert!(process(231).is_kernel_thread());
+
+        let mut legacy = serde_json::to_value(process(230)).unwrap();
+        legacy.as_object_mut().unwrap().remove("kernel_thread");
+        assert!(serde_json::from_value::<Proc>(legacy).unwrap().is_kernel_thread());
+    }
 
     #[test]
     fn a_new_process_with_the_same_number_starts_with_no_rates() {

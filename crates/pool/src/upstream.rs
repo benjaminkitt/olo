@@ -1111,17 +1111,60 @@ pub struct ClaimSummary {
     pub credits: Vec<ResetCredit>,
 }
 
+/// The usable list alone cannot distinguish a spent grant from a
+/// paused one. Only reconciliation needs the distinction.
+#[derive(Default)]
+pub(crate) struct CreditReport {
+    pub(crate) available: Vec<ResetCredit>,
+    incomplete: bool,
+    withheld: Vec<String>,
+}
+
+impl CreditReport {
+    pub(crate) fn known(available: Vec<ResetCredit>) -> Self {
+        Self { available, ..Self::default() }
+    }
+
+    pub(crate) fn read(provider: Provider, data: &Value) -> Self {
+        let mut report = Self::known(parse_credits(provider, data));
+        if provider == Provider::Claude {
+            let program = &data["cedar_ember"];
+            let grants = program["grants"].as_array();
+            report.incomplete = program["eligible"] != true || grants.is_none();
+            for g in grants.into_iter().flatten() {
+                let Some(id) = g["id"].as_str().filter(|id| !id.is_empty()) else {
+                    report.incomplete = true;
+                    continue;
+                };
+                let remaining = g["resets_left"].as_u64();
+                if remaining.is_none() || (g["paused"] == true && remaining != Some(0)) {
+                    report.withheld.push(id.to_owned());
+                }
+            }
+        }
+        report
+    }
+
+    pub(crate) fn uncertain(&self, id: &str) -> bool {
+        (self.incomplete || self.withheld.iter().any(|g| g == id)) && !self.available.iter().any(|g| g.id == id)
+    }
+}
+
 /// Read an account's reset credits.
 pub async fn credits(client: &Client, up: &Upstreams, p: Provider, c: &Credential, like: Option<&Like>) -> Result<Vec<ResetCredit>, Failure> {
+    Ok(credit_report(client, up, p, c, like).await?.available)
+}
+
+pub(crate) async fn credit_report(client: &Client, up: &Upstreams, p: Provider, c: &Credential, like: Option<&Like>) -> Result<CreditReport, Failure> {
     let _work = crate::ownership::admit(p).map_err(Failure::NotSent)?;
     if p == Provider::Antigravity {
         let credits = agy_quota_summary(client, up, c, like).await.credits?;
-        return credits.ok_or_else(|| Failure::Other("Reading reset credits: quota summary endpoint unavailable".into()));
+        return credits.map(CreditReport::known).ok_or_else(|| Failure::Other("Reading reset credits: quota summary endpoint unavailable".into()));
     }
     // (Claude Code's read of its resets: its quota read with this query.)
     let target = (p == Provider::Claude).then_some("/api/oauth/usage?cedar_ember=1&skip_spend=1");
     if let Some(answer) = as_client(like, What::Credits, up, c, target, None, "Reading reset credits").await {
-        return Ok(parse_credits(p, &ok_json("Reading reset credits", answer?)?));
+        return Ok(CreditReport::read(p, &ok_json("Reading reset credits", answer?)?));
     }
     let url = match p {
         Provider::Claude => format!("{}/api/oauth/usage?cedar_ember=1&skip_spend=1", up.claude),
@@ -1137,7 +1180,7 @@ pub async fn credits(client: &Client, up: &Upstreams, p: Provider, c: &Credentia
         return Err(http_failure("Reading reset credits", r).await);
     }
     let d: Value = read_json_bounded(r, "Reading reset credits", 2 << 20).await?;
-    Ok(parse_credits(p, &d))
+    Ok(CreditReport::read(p, &d))
 }
 
 fn ok_claim_json(doing: &str, p: Provider, a: likeness::Answer) -> Result<Value, Failure> {
@@ -1172,6 +1215,27 @@ pub async fn redeem(
     request: &str,
     like: Option<&Like>,
 ) -> Result<Option<ClaimSummary>, Failure> {
+    Ok(redeem_reply(client, up, p, c, org, credit, request, like).await?.summary)
+}
+
+/// A retry can confirm a reset that took place before this request.
+#[derive(Debug, Default)]
+pub(crate) struct ClaimReply {
+    pub(crate) already_used: bool,
+    pub(crate) summary: Option<ClaimSummary>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn redeem_reply(
+    client: &Client,
+    up: &Upstreams,
+    p: Provider,
+    c: &Credential,
+    org: Option<&str>,
+    credit: &ResetCredit,
+    request: &str,
+    like: Option<&Like>,
+) -> Result<ClaimReply, Failure> {
     let _work = crate::ownership::admit(p).map_err(Failure::NotSent)?;
     const DOING: &str = "Redeeming a reset credit";
     if let Some(l) = like
@@ -1249,17 +1313,19 @@ pub async fn redeem(
 /// ChatGPT's `code` (Codex's `ConsumeRateLimitResetCreditResponse`), whose
 /// `nothing_to_reset` and `no_credit` spent nothing; Antigravity's HTTP 200
 /// `ClaimBankedQuotaResetResponse` (with optional `quotaSummary`).
-fn claimed(p: Provider, d: &Value) -> Result<Option<ClaimSummary>, Failure> {
+pub(crate) fn claimed(p: Provider, d: &Value) -> Result<ClaimReply, Failure> {
     match p {
         // (Refused: nothing was spent, so no claim is left unclear.)
         Provider::Claude => match d["result"].as_str() {
-            Some("reset" | "already_used") => Ok(None),
+            Some("reset") => Ok(ClaimReply::default()),
+            Some("already_used") => Ok(ClaimReply { already_used: true, summary: None }),
             Some("not_limited") => Err(Failure::Refused("Claude found nothing to reset: no reset was used.".into())),
             Some(other @ ("ineligible" | "cooldown" | "unavailable")) => Err(Failure::Refused(format!("Claude refused the reset ({other}): none was used."))),
             _ => Err(Failure::Other("Claude didn't confirm the reset.".into())),
         },
         Provider::Codex => match d["code"].as_str() {
-            Some("reset" | "already_redeemed") => Ok(None),
+            Some("reset") => Ok(ClaimReply::default()),
+            Some("already_redeemed") => Ok(ClaimReply { already_used: true, summary: None }),
             Some("nothing_to_reset") => Err(Failure::Refused("ChatGPT found nothing to reset: no credit was used.".into())),
             Some("no_credit") => Err(Failure::Refused("ChatGPT says this account has no reset credit left.".into())),
             _ => Err(Failure::Other("ChatGPT didn't confirm the reset.".into())),
@@ -1268,9 +1334,9 @@ fn claimed(p: Provider, d: &Value) -> Result<Option<ClaimSummary>, Failure> {
             if let Some(qs) = d.get("quotaSummary").filter(|v| v.is_object()) {
                 let (windows, _) = parse_usage(Provider::Antigravity, qs);
                 let credits = parse_credits(Provider::Antigravity, qs);
-                Ok(Some(ClaimSummary { windows, credits }))
+                Ok(ClaimReply { summary: Some(ClaimSummary { windows, credits }), already_used: false })
             } else if d.is_object() {
-                Ok(None)
+                Ok(ClaimReply::default())
             } else {
                 Err(Failure::Other("Antigravity didn't confirm the reset.".into()))
             }

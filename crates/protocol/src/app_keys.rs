@@ -66,6 +66,10 @@ pub const LOCAL_CHORDS: &[&str] = &["olo.armada"];
 pub const LOCAL_CHORDS_TAG: &str = "local-chords-v1";
 
 const STYLED_EDIT: Option<&str> = Some("olo.styled-edit");
+const DATABASES: Option<&str> = Some("olo.databases");
+const DRAW: Option<&str> = Some("olo.draw");
+const FONT_BOOK: Option<&str> = Some("olo.font-book");
+const COMPARE: Option<&str> = Some("olo.compare");
 const VIEWER: Option<&str> = Some("olo.viewer");
 const PASSWORDS: Option<&str> = Some("olo.passwords");
 const LOGS: Option<&str> = Some("olo.logs");
@@ -96,6 +100,10 @@ pub const APPS: &[(&str, &str)] = &[
     ("olo.terminal", "Terminal"),
     ("olo.rex", "Olo Rex Client"),
     ("olo.styled-edit", "StyledEdit"),
+    ("olo.databases", "Databases"),
+    ("olo.draw", "Draw"),
+    ("olo.font-book", "Font Book"),
+    ("olo.compare", "Compare"),
     ("olo.viewer", "Viewer"),
     ("olo.quick-look", "Quick Look"),
     ("olo.passwords", "Passwords"),
@@ -185,6 +193,11 @@ pub const APP_KEYS: &[AppKey] = &[
     k("app.find-previous", None, "find-previous", "Find Previous", &["Shift+Cmd+G"], &["Shift+F3"], &["Alt+Shift+G"]),
     k("app.find-selection", None, "find-selection", "Find the selection", &["Cmd+E"], &["Ctrl+F3"], &["Alt+H"]),
     k("app.new-tab", None, "new-tab", "New Tab", &["Cmd+T"], &["Ctrl+T"], &["Alt+T"]),
+    k("app.next-tab", None, "next-tab", "Next Tab", &["Shift+Cmd+BracketRight"], &["Ctrl+Shift+BracketRight"], &["Alt+Shift+BracketRight"]),
+    k("app.previous-tab", None, "previous-tab", "Previous Tab", &["Shift+Cmd+BracketLeft"], &["Ctrl+Shift+BracketLeft"], &["Alt+Shift+BracketLeft"]),
+    k("app.close-window", None, "close-window", "Close Window", &["Shift+Cmd+W"], &["Ctrl+Shift+W"], &["Alt+Shift+W"]),
+    // Mac apps receive Ctrl+Cmd+F as Find. Font Book uses Alt+Shift+F for Filters on BeOS.
+    k("app.distraction-free", None, "distraction-free", "Hide Panels", &["F11"], &["F11"], &["F11"]),
     k("app.bigger", None, "bigger", "Bigger text", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
     k("app.smaller", None, "smaller", "Smaller text", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
     k("app.default-size", None, "default-size", "Text at its own size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),
@@ -343,6 +356,35 @@ pub const APP_KEYS: &[AppKey] = &[
     k("quick-look.zoom-100", Some("olo.quick-look"), "zoom-100", "Actual Size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),
     k("quick-look.zoom-fit", Some("olo.quick-look"), "zoom-fit", "Zoom to Fit", &["Cmd+9"], &["Ctrl+9"], &["Alt+9"]),
     // Viewer: Preview's on a Mac.
+    k("databases.run-query", DATABASES, "run-query", "Run Query", &["Cmd+Return"], &["Ctrl+Return"], &["Alt+Return"]),
+    k("databases.plan", DATABASES, "plan", "Show Query Plan", &["Shift+Cmd+Return"], &["Ctrl+Shift+Return"], &["Alt+Shift+Return"]),
+    k("databases.complete", DATABASES, "complete", "Complete Word", &["Ctrl+Space"], &["Ctrl+Space"], &["Ctrl+Space"]),
+    k("draw.place", DRAW, "place", "Place Image…", &["Shift+Cmd+I"], &["Ctrl+Shift+I"], &["Alt+Shift+I"]),
+    k("draw.png", DRAW, "png", "Export PNG…", &["Shift+Cmd+E"], &["Ctrl+Shift+E"], &["Alt+Shift+E"]),
+    k("draw.duplicate", DRAW, "duplicate", "Duplicate", &["Cmd+D"], &["Ctrl+D"], &["Alt+D"]),
+    k("draw.group", DRAW, "group", "Group", &["Cmd+G"], &["Ctrl+G"], &["Alt+G"]),
+    k("draw.ungroup", DRAW, "ungroup", "Ungroup", &["Shift+Cmd+G"], &["Ctrl+Shift+G"], &["Alt+Shift+G"]),
+    k("draw.front", DRAW, "front", "Bring to Front", &["Cmd+BracketRight"], &["Ctrl+BracketRight"], &["Alt+BracketRight"]),
+    k("draw.bold", DRAW, "bold", "Bold", &["Cmd+B"], &["Ctrl+B"], &["Alt+B"]),
+    k("draw.inspector", DRAW, "inspector", "Inspector", &["Cmd+I"], &["Ctrl+I"], &["Alt+I"]),
+    k("draw.rulers", DRAW, "rulers", "Show rulers", &["Cmd+R"], &["Ctrl+R"], &["Alt+R"]),
+    k("font-book.export-pdf", FONT_BOOK, "export-pdf", "Export PDF…", &["Shift+Cmd+E"], &["Ctrl+Shift+E"], &["Alt+Shift+E"]),
+    k("font-book.font-typeset", FONT_BOOK, "font-typeset", "Typography", &["Shift+Cmd+T"], &["Ctrl+Shift+T"], &["Alt+Shift+T"]),
+    k("font-book.font-filters", FONT_BOOK, "font-filters", "Filters", &["Shift+Cmd+F"], &["Ctrl+Shift+F"], &["Alt+Shift+F"]),
+    k("font-book.font-favorite", FONT_BOOK, "font-favorite", "Add to Favorites", &["Cmd+D"], &["Ctrl+D"], &["Alt+D"]),
+    k("font-book.font-pin", FONT_BOOK, "font-pin", "Pin Face", &["Shift+Cmd+P"], &["Ctrl+Shift+P"], &["Alt+Shift+P"]),
+    k("font-book.compare", FONT_BOOK, "compare", "Compare", &["Shift+Cmd+C"], &["Ctrl+Shift+C"], &["Alt+Shift+C"]),
+    k("font-book.glyphs", FONT_BOOK, "glyphs", "Glyphs", &["Cmd+G"], &["Ctrl+G"], &["Alt+G"]),
+    k("font-book.font-inspector", FONT_BOOK, "font-inspector", "Hide Inspector", &["Cmd+I"], &["Ctrl+I"], &["Alt+I"]),
+    k("font-book.font-history", FONT_BOOK, "font-history", "History", &["Shift+Cmd+H"], &["Ctrl+Shift+H"], &["Alt+Shift+H"]),
+    k("compare.zoom-in", COMPARE, "zoom-in", "Zoom In", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
+    k("compare.zoom-out", COMPARE, "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
+    k("compare.copy-left", COMPARE, "copy-left", "Copy to Left", &["Shift+Cmd+Left"], &["Ctrl+Alt+Left"], &["Alt+Shift+Left"]),
+    k("compare.copy-right", COMPARE, "copy-right", "Copy to Right", &["Shift+Cmd+Right"], &["Ctrl+Alt+Right"], &["Alt+Shift+Right"]),
+    k("compare.edit", COMPARE, "edit", "Edit", &["Shift+Cmd+E"], &["Ctrl+E"], &["Alt+E"]),
+    k("compare.choose-base", COMPARE, "choose-base", "Choose Common Ancestor…", &["Shift+Cmd+O"], &["Ctrl+Shift+O"], &["Alt+Shift+O"]),
+    k("compare.history", COMPARE, "history", "History", &["Cmd+Y"], &["Ctrl+H"], &["Alt+Y"]),
+    k("compare.inspector", COMPARE, "inspector", "Inspector", &["Cmd+I"], &["Ctrl+I"], &["Alt+I"]),
     k("viewer.zoom-in", VIEWER, "zoom-in", "Zoom In", &["Cmd+Equal"], &["Ctrl+Equal"], &["Alt+Equal"]),
     k("viewer.zoom-out", VIEWER, "zoom-out", "Zoom Out", &["Cmd+Minus"], &["Ctrl+Minus"], &["Alt+Minus"]),
     k("viewer.zoom-100", VIEWER, "zoom-100", "Actual Size", &["Cmd+0"], &["Ctrl+0"], &["Alt+0"]),

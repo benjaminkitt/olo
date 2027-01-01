@@ -1,0 +1,33 @@
+check draw.tools "Keep the same tool when the toolbar folds into a menu." {
+    expect screen.checked("Rectangle")
+    click("Ellipse")
+    resize(346, 220)
+    expect screen.checked("Ellipse")
+    expect screen.text("drawing") == "ellipse:grid"
+    click("Diamond")
+    resize(960, 690)
+    expect screen.checked("Diamond")
+    expect screen.text("drawing") == "diamond:grid"
+}
+
+check draw.grid "Keep grid snapping independent of the drawing tool." {
+    click("Line")
+    click("Snap to grid")
+    expect screen.text("drawing") == "line"
+    click("Arrow")
+    expect screen.text("drawing") == "arrow"
+    restart()
+    expect !screen.checked("Snap to grid")
+    click("Select")
+    click("Snap to grid")
+    expect screen.text("drawing") == "select:grid"
+}
+
+check draw.canvas "Use the tool selected on the canvas after a keyboard shortcut." {
+    given tool = "select"
+    expect screen.checked("Select")
+    click("Text")
+    expect screen.text("drawing") == "text:grid"
+    click("Rectangle")
+    expect screen.text("drawing") == "rectangle:grid"
+}

@@ -690,6 +690,7 @@ impl Panel {
             Panel::Phone => "Phone",
             Panel::Power => "Power",
             Panel::RemoteDesktop => "Remote Desktop",
+            Panel::Rex if crate::rex_live::otalk() => "Olo Rex Client (otalk)",
             Panel::Rex => "Olo Rex Client",
             Panel::ScreenSaver => "Screen Saver",
             Panel::Security => "Security",
@@ -1114,7 +1115,7 @@ impl State {
             Panel::AirPlay => State::AirPlay(Box::new(airplay::State::new(cx))),
             Panel::RemoteDesktop => State::RemoteDesktop(Box::new(remote_desktop::State::new())),
             Panel::Touchpad => State::Touchpad(touchpad::State::new(cx)),
-            Panel::Rex => State::Rex(rex::State::default()),
+            Panel::Rex => State::Rex(rex::State::in_window(cx.window_id())),
             Panel::Power => State::Power(power::State::new(cx)),
             Panel::ScreenSaver => State::ScreenSaver(screensaver::State::new(cx)),
             Panel::About => State::About(about::State::new(cx)),
@@ -1298,7 +1299,8 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
     let close = |enabled| Button::new("Close").enabled(enabled).on_click(|_, cx| cx.request_close());
     if !resettable || page.places_revert() {
         let close_network = matches!((page, &v.state), (Page::Network(route), State::Network(st)) if !st.has_actions(route));
-        if close_network || matches!(page, Page::Whole(Panel::DefaultApps | Panel::Performance)) || matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound | Panel::RemoteDesktop) {
+        if close_network || matches!(page, Page::Whole(Panel::DefaultApps | Panel::Performance)) || matches!(panel, Panel::Rex | Panel::Bluetooth | Panel::Phone | Panel::Sound | Panel::RemoteDesktop)
+        {
             let mut footer = div().flex().flex_row().px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
             if inspecting
                 && let State::Rex(st) = &mut v.state

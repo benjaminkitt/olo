@@ -19,7 +19,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::{
-        Once,
+        Arc, Once,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use crate::{
     fs::{Entry, Shown},
     ops::{CancelWake, Progress},
+    undo::{Change, Identity, RenameMatch},
 };
 
 pub use olo_folder_view::remote::{HostInfo, HostState, ListResult, StatResult};
@@ -178,11 +179,16 @@ const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 const STALE_STAGE_AGE: Duration = Duration::from_secs(3600);
 
 fn connect_with_read_timeout(read_timeout: Duration) -> Result<UnixStream, String> {
-    let sock = olo_kit_base::tracker::rex_files_socket();
+    connect_for_reply(read_timeout, &AtomicBool::new(false), None).map_err(|e| e.to_string())
+}
+
+fn connect_for_reply(read_timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> io::Result<UnixStream> {
     let deadline = Instant::now() + read_timeout;
-    let stream = connect_until(&sock, deadline, &AtomicBool::new(false), None).map_err(|e| e.to_string())?;
+    let stream = connect_until(&olo_kit_base::tracker::rex_files_socket(), deadline, cancel, wake)?;
     let left = deadline.saturating_duration_since(Instant::now());
-    stream.set_read_timeout(Some(left)).and_then(|()| stream.set_write_timeout(Some(left.min(Duration::from_secs(30))))).and_then(|()| stream.set_nonblocking(false)).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(left))?;
+    stream.set_write_timeout(Some(left.min(Duration::from_secs(30))))?;
+    stream.set_nonblocking(false)?;
     Ok(stream)
 }
 
@@ -345,12 +351,30 @@ fn send_cancel_best_effort(writer: &mut UnixStream) {
     }
 }
 
-fn call_on_stream(mut stream: UnixStream, req: Value) -> Result<Value, String> {
+fn call_on_stream(stream: UnixStream, req: Value) -> Result<Value, String> {
+    accepted(exchange(stream, req)?.0)
+}
+
+fn accepted(val: Value) -> Result<Value, String> {
+    if val.get("ok").and_then(Value::as_bool) == Some(true) { Ok(val) } else { Err(val.get("error").and_then(Value::as_str).unwrap_or("Remote operation failed.").to_owned()) }
+}
+
+fn request_line(req: Value) -> Result<Vec<u8>, String> {
     let mut line = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     // Release the JSON Value immediately after serialization so large inline
     // payloads are never kept in memory twice while writing or awaiting reply.
     drop(req);
     line.push(b'\n');
+    Ok(line)
+}
+
+fn exchange(stream: UnixStream, req: Value) -> Result<(Value, bool), String> {
+    exchange_line(stream, request_line(req)?)
+}
+
+// Rex can reply even if it closed its read end before we finished
+// writing. Keep that explanation, but distinguish an incomplete send.
+fn exchange_line(mut stream: UnixStream, line: Vec<u8>) -> Result<(Value, bool), String> {
     let write_err = match stream.write_all(&line).and_then(|()| stream.flush()) {
         Ok(()) => None,
         Err(e) if matches!(e.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset) => Some(e),
@@ -369,7 +393,7 @@ fn call_on_stream(mut stream: UnixStream, req: Value) -> Result<Value, String> {
         }
         Ok(Some(resp_line)) => {
             let val: Value = serde_json::from_str(resp_line.trim()).map_err(|e| format!("Unexpected response from Rex: {e}"))?;
-            if val.get("ok").and_then(Value::as_bool) == Some(true) { Ok(val) } else { Err(val.get("error").and_then(Value::as_str).unwrap_or("Remote operation failed.").to_owned()) }
+            Ok((val, write_err.is_none()))
         }
         Err(e) => {
             if let Some(we) = write_err {
@@ -382,10 +406,17 @@ fn call_on_stream(mut stream: UnixStream, req: Value) -> Result<Value, String> {
 }
 
 fn call_on_stream_cancellable(stream: UnixStream, req: Value, total_deadline: Duration, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<Value> {
-    call_on_stream_cancellable_mode(stream, req, total_deadline, cancel, cancel_wake, false)
+    call_on_stream_cancellable_mode(stream, req, total_deadline, cancel, cancel_wake, false).map(|(reply, _)| reply)
 }
 
-fn call_on_stream_cancellable_mode(mut stream: UnixStream, req: Value, total_deadline: Duration, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>, drop_on_cancel: bool) -> io::Result<Value> {
+fn call_on_stream_cancellable_mode(
+    mut stream: UnixStream,
+    req: Value,
+    total_deadline: Duration,
+    cancel: &AtomicBool,
+    cancel_wake: Option<&CancelWake>,
+    drop_on_cancel: bool,
+) -> io::Result<(Value, bool)> {
     stream.set_nonblocking(true)?;
     let started = Instant::now();
     let deadline = started + total_deadline;
@@ -421,7 +452,7 @@ fn call_on_stream_cancellable_mode(mut stream: UnixStream, req: Value, total_dea
             Ok(Some(resp_line)) => {
                 let val: Value = serde_json::from_str(resp_line.trim()).map_err(|e| io::Error::other(format!("Unexpected response from Rex: {e}")))?;
                 if val.get("ok").and_then(Value::as_bool) == Some(true) {
-                    return Ok(val);
+                    return Ok((val, write_err.is_none()));
                 }
                 if val.get("cancelled").and_then(Value::as_bool) == Some(true) {
                     return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
@@ -490,17 +521,40 @@ fn connect_until(socket: &Path, deadline: Instant, cancel: &AtomicBool, wake: Op
 }
 
 fn browse(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> Result<Value, String> {
+    browse_reply(req, timeout, cancel, wake).map(|(reply, _)| reply).map_err(|e| e.to_string())
+}
+
+fn browse_reply(req: Value, timeout: Duration, cancel: &AtomicBool, wake: Option<&CancelWake>) -> io::Result<(Value, bool)> {
     let deadline = Instant::now() + timeout;
-    let stream = connect_until(&olo_kit_base::tracker::rex_files_socket(), deadline, cancel, wake).map_err(|e| e.to_string())?;
-    call_on_stream_cancellable_mode(stream, req, deadline.saturating_duration_since(Instant::now()), cancel, wake, true).map_err(|e| e.to_string())
+    let stream = connect_until(&olo_kit_base::tracker::rex_files_socket(), deadline, cancel, wake)?;
+    call_on_stream_cancellable_mode(stream, req, deadline.saturating_duration_since(Instant::now()), cancel, wake, true)
 }
 
-fn entry_at_path_from_json(host: &str, full_path: &str, v: &Value) -> Option<Entry> {
+fn entry_endpoint(reply: &Value) -> Option<Arc<str>> {
+    reply.get("endpoint_id").and_then(Value::as_str).filter(|ep| !ep.is_empty() && !ep.contains("|unverified")).map(Arc::from)
+}
+
+fn nanoseconds(value: &Value) -> Option<u32> {
+    value.as_u64().filter(|&n| n < 1_000_000_000).map(|n| n as u32)
+}
+
+fn entry_time(entry: &Value, seconds: &str, nanos: &str) -> Result<Option<(i64, u32)>, &'static str> {
+    match (entry.get(seconds), entry.get(nanos)) {
+        (Some(s), Some(ns)) => Ok(Some((s.as_i64().ok_or_else(bad_reply)?, nanoseconds(ns).ok_or_else(bad_reply)?))),
+        (None, None) => Ok(None),
+        _ => Err(bad_reply()),
+    }
+}
+
+fn entry_at_path_from_json(host: &str, full_path: &str, reply: &Value) -> Option<Entry> {
+    let v = reply.get("entry")?;
     let name = v.get("name")?.as_str()?.to_owned();
-    Some(remote_entry(RexPath::new(host, full_path), name, v))
+    Some(remote_entry(RexPath::new(host, full_path), name, v, entry_endpoint(reply)))
 }
 
-fn remote_entry(rp: RexPath, name: String, v: &Value) -> Entry {
+fn remote_entry(rp: RexPath, name: String, v: &Value, endpoint: Option<Arc<str>>) -> Entry {
+    let mut shown = Shown::default();
+    shown.set_rex_source(endpoint, entry_time(v, "lstat_ctime_secs", "lstat_ctime_nanos").ok().flatten());
     let is_dir = v.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
     let is_link = v.get("is_link").and_then(Value::as_bool).unwrap_or(false);
     let size = v.get("size").and_then(Value::as_u64).unwrap_or(0);
@@ -508,9 +562,17 @@ fn remote_entry(rp: RexPath, name: String, v: &Value) -> Entry {
     // Older helpers give the target's mode on success and the link's
     // own mode if the host couldn't follow it.
     let broken = is_link && v.get("broken").and_then(Value::as_bool).unwrap_or(mode & libc::S_IFMT == libc::S_IFLNK);
-    let mtime_secs = v.get("mtime_secs").and_then(Value::as_i64);
-    let mtime_nanos = v.get("mtime_nanos").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let modified = mtime_secs.and_then(|s| if s >= 0 { UNIX_EPOCH.checked_add(Duration::new(s as u64, mtime_nanos)) } else { UNIX_EPOCH.checked_sub(Duration::from_secs(s.unsigned_abs())) });
+    let modified = v.get("mtime_secs").and_then(Value::as_i64).and_then(|seconds| {
+        // Unix seconds round down. Even before 1970 the fraction adds
+        // to that second. A seconds-only listing has no finer precision.
+        let nanos = match v.get("mtime_nanos") {
+            Some(value) => nanoseconds(value)?,
+            None => 0,
+        };
+        let whole = Duration::from_secs(seconds.unsigned_abs());
+        let base = if seconds < 0 { UNIX_EPOCH.checked_sub(whole) } else { UNIX_EPOCH.checked_add(whole) }?;
+        base.checked_add(Duration::from_nanos(u64::from(nanos)))
+    });
     let kind = olo_kit_base::files::kind_for_name(&name, is_dir, mode);
     Entry {
         path: rp.to_path_buf(),
@@ -525,9 +587,9 @@ fn remote_entry(rp: RexPath, name: String, v: &Value) -> Entry {
         app_icon: None,
         downloading: None,
         leads_out: None,
-        ident: None,
+        ident: listed_identity(v),
         launcher: None,
-        shown: Shown::default(),
+        shown,
     }
 }
 
@@ -596,6 +658,7 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
     let reported = val.get("omitted_names").and_then(Value::as_u64);
     let mut omitted_names = reported.unwrap_or_default();
     let directory = RexPath::new(&host, &resolved);
+    let endpoint = entry_endpoint(&val);
     let mut entries = Vec::new();
     let mut verified = std::collections::HashMap::new();
     for row in val.get("entries").and_then(Value::as_array).into_iter().flatten() {
@@ -628,19 +691,18 @@ pub fn list_cancellable(rex: &RexPath, hidden: bool, cancel: &AtomicBool, cancel
             }
             *literal = None;
         }
-        entries.push(remote_entry(directory.join(name), name.to_owned(), row));
+        entries.push(remote_entry(directory.join(name), name.to_owned(), row, endpoint.clone()));
     }
     Ok(ListResult { host, resolved, free_bytes, omitted_names, entries })
 }
 
 fn listed_identity(row: &Value) -> Option<(u64, u64)> {
-    if let (Some(dev), Some(ino)) = (row.get("lstat_dev"), row.get("lstat_ino")) {
-        return Some((dev.as_u64()?, ino.as_u64()?));
+    match (row.get("lstat_dev"), row.get("lstat_ino")) {
+        (Some(dev), Some(ino)) => Some((dev.as_u64()?, ino.as_u64()?)),
+        // Older helpers can report the target's numbers for a link.
+        (None, None) if row.get("is_link").and_then(Value::as_bool) == Some(false) => Some((row.get("dev")?.as_u64()?, row.get("ino")?.as_u64()?)),
+        _ => None,
     }
-    if row.get("is_link").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    Some((row.get("dev")?.as_u64()?, row.get("ino")?.as_u64()?))
 }
 
 pub fn stat(rex: &RexPath) -> Result<StatResult, String> {
@@ -756,7 +818,7 @@ fn parse_stat_result(val: &Value, rex: &RexPath) -> StatResult {
     let exists = val.get("exists").and_then(Value::as_bool).unwrap_or(false);
     let endpoint_id = val.get("endpoint_id").and_then(Value::as_str).map(str::to_owned);
     let raw_entry = val.get("entry").filter(|v| !v.is_null());
-    let entry = raw_entry.and_then(|v| entry_at_path_from_json(&host, &resolved, v));
+    let entry = entry_at_path_from_json(&host, &resolved, val);
     StatResult {
         host,
         resolved,
@@ -768,16 +830,16 @@ fn parse_stat_result(val: &Value, rex: &RexPath) -> StatResult {
         ino: raw_entry.and_then(|v| v.get("ino")).and_then(Value::as_u64),
         size: raw_entry.and_then(|v| v.get("size")).and_then(Value::as_u64),
         mtime_secs: raw_entry.and_then(|v| v.get("mtime_secs")).and_then(Value::as_i64),
-        mtime_nanos: raw_entry.and_then(|v| v.get("mtime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        mtime_nanos: raw_entry.and_then(|v| v.get("mtime_nanos")).and_then(nanoseconds),
         ctime_secs: raw_entry.and_then(|v| v.get("ctime_secs")).and_then(Value::as_i64),
-        ctime_nanos: raw_entry.and_then(|v| v.get("ctime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        ctime_nanos: raw_entry.and_then(|v| v.get("ctime_nanos")).and_then(nanoseconds),
         lstat_dev: raw_entry.and_then(|v| v.get("lstat_dev")).and_then(Value::as_u64),
         lstat_ino: raw_entry.and_then(|v| v.get("lstat_ino")).and_then(Value::as_u64),
         lstat_size: raw_entry.and_then(|v| v.get("lstat_size")).and_then(Value::as_u64),
         lstat_mtime_secs: raw_entry.and_then(|v| v.get("lstat_mtime_secs")).and_then(Value::as_i64),
-        lstat_mtime_nanos: raw_entry.and_then(|v| v.get("lstat_mtime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        lstat_mtime_nanos: raw_entry.and_then(|v| v.get("lstat_mtime_nanos")).and_then(nanoseconds),
         lstat_ctime_secs: raw_entry.and_then(|v| v.get("lstat_ctime_secs")).and_then(Value::as_i64),
-        lstat_ctime_nanos: raw_entry.and_then(|v| v.get("lstat_ctime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        lstat_ctime_nanos: raw_entry.and_then(|v| v.get("lstat_ctime_nanos")).and_then(nanoseconds),
     }
 }
 
@@ -786,20 +848,336 @@ pub fn mkdir(rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), St
     let val = call(json!({ "op": "mkdir", "host": rex.host, "path": rex.path, "unique": unique }))?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&rex.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&rex.path).to_owned();
-    let entry = val.get("entry").filter(|v| !v.is_null()).and_then(|v| entry_at_path_from_json(&host, &path, v));
+    let entry = entry_at_path_from_json(&host, &path, &val);
     Ok((RexPath::new(host, path), entry))
 }
 
-pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, String> {
+fn rename_request(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>) -> Result<Value, String> {
     require_rex(from)?;
     require_rex(to)?;
     if !from.same_host(to) {
         return Err("Can’t rename across different hosts.".into());
     }
-    let val = call(json!({ "op": "rename", "host": from.host, "from": from.path, "to": to.path, "unique": unique }))?;
+    let mut request = json!({ "op": "rename", "host": from.host, "from": from.path, "to": to.path, "unique": unique });
+    // The profile can change after stat. Rex checks this on the actual
+    // connection before it asks the remote helper to rename anything.
+    if let Some(id) = source {
+        request["expect_endpoint"] = Value::String(id.endpoint.to_string());
+    }
+    Ok(request)
+}
+
+fn rename_reply(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>) -> Result<(Value, bool), String> {
+    let request = rename_request(from, to, unique, source)?;
+    exchange(connect_with_read_timeout(DEFAULT_READ_TIMEOUT)?, request)
+}
+
+pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, String> {
+    let val = accepted(rename_reply(from, to, unique, None)?.0)?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&from.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&to.path).to_owned();
     Ok(RexPath::new(host, path))
+}
+
+/// The path the host resolved and the directory entry it named.
+/// Older hosts may have only the change time to distinguish a reused inode.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RemoteIdentity {
+    endpoint: Arc<str>,
+    path: RexPath,
+    kind: Option<u32>,
+    evidence: Evidence,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Evidence {
+    Entry { file: (u64, u64), changed: (i64, u32), born: Option<(i64, u32)> },
+    // These older hosts cannot distinguish two files with the same
+    // metadata. This snapshot can only support an explicit answer.
+    Older { mode: u32, size: u64, modified: (i64, u32) },
+}
+
+impl RemoteIdentity {
+    pub(crate) fn location(&self) -> PathBuf {
+        self.path.to_path_buf()
+    }
+
+    pub(crate) fn selection(&self, after_move: bool) -> Option<crate::folder::PutBackIdentity> {
+        let Evidence::Entry { file, changed, .. } = self.evidence else { return None };
+        Some(crate::folder::PutBackIdentity { endpoint: self.endpoint.clone(), file, changed: after_move.then_some(changed) })
+    }
+
+    // Some hosts from before lstat checked the destination separately
+    // from the move. Their replies do not identify the helper version.
+    pub(crate) fn destination_risk(&self) -> bool {
+        matches!(self.evidence, Evidence::Older { .. })
+    }
+
+    fn different_item(&self, other: &Self) -> bool {
+        if self.endpoint != other.endpoint || !self.path.same_host(&other.path) || self.kind.zip(other.kind).is_some_and(|(a, b)| a != b) {
+            return true;
+        }
+        match (self.evidence, other.evidence) {
+            (Evidence::Entry { file, born, .. }, Evidence::Entry { file: now, born: creation, .. }) => file != now || born.zip(creation).is_some_and(|(a, b)| a != b),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn same_inode(&self, other: &Self) -> bool {
+        matches!((self.evidence, other.evidence), (Evidence::Entry { .. }, Evidence::Entry { .. })) && !self.different_item(other)
+    }
+
+    /// Ordinary Move cannot ask about an uncertain item.
+    pub(crate) fn matches_entry(&self, other: &Self) -> Option<bool> {
+        if self.path != other.path || self.different_item(other) {
+            return Some(false);
+        }
+        match (self.evidence, other.evidence) {
+            (Evidence::Entry { born: Some(_), .. }, Evidence::Entry { born, .. }) => born.map(|_| true),
+            (Evidence::Entry { changed, .. }, Evidence::Entry { changed: now, .. }) => Some(changed == now),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn compare_rename(&self, other: &Self) -> RenameMatch {
+        match self.matches_entry(other) {
+            Some(false) if self.path != other.path || self.different_item(other) => RenameMatch::Replaced,
+            _ if self.kind.is_some() && other.kind.is_none() => RenameMatch::Unavailable,
+            Some(true) => RenameMatch::Same,
+            _ => RenameMatch::Ambiguous,
+        }
+    }
+
+    // A rename changes ctime. Preserve weaker evidence only when the
+    // original and the result both have the older format.
+    fn follows_move(&self, now: &Self) -> bool {
+        !self.different_item(now)
+            && (self.kind.is_none() || now.kind.is_some())
+            && match (self.evidence, now.evidence) {
+                (Evidence::Entry { born, .. }, Evidence::Entry { born: after, .. }) => born.is_none() || after.is_some(),
+                (Evidence::Older { .. }, Evidence::Older { .. }) => true,
+                _ => false,
+            }
+    }
+}
+
+impl std::fmt::Debug for RemoteIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("RemoteIdentity")
+    }
+}
+
+fn resolved_name(request: &RexPath, path: &str) -> bool {
+    if !path.starts_with('/') || path.contains('\0') || path.split('/').any(|part| part == "..") || RexPath::new(&request.host, path).path != path {
+        return false;
+    }
+    request.path.strip_prefix("~/").map_or_else(|| path == request.path, |relative| Path::new(path).ends_with(relative))
+}
+
+fn bad_reply() -> &'static str {
+    olo_kit::words::tr("Unexpected reply from the host.")
+}
+
+fn changed_host() -> String {
+    olo_kit::tr!("The host or its connection changed. Choose the host again.").to_owned()
+}
+
+fn checked_reply(reply: Value, sent: bool, path: &RexPath) -> Result<Value, String> {
+    let reply = accepted(reply)?;
+    if !sent || reply.get("error").is_some() || reply.get("cancelled").is_some_and(|v| v.as_bool() != Some(false)) || reply.get("endpoint_id").is_some_and(|v| !v.is_string()) {
+        return Err(bad_reply().into());
+    }
+    if reply["host"].as_str() != Some(path.host.as_str()) {
+        return Err(changed_host());
+    }
+    Ok(reply)
+}
+
+fn rename_source(path: &RexPath, expected: Option<&RemoteIdentity>) -> Result<Option<Identity>, String> {
+    require_rex(path)?;
+    let stream = connect_with_read_timeout(DEFAULT_READ_TIMEOUT)?;
+    let reply = exchange(stream, json!({ "op":"stat", "host":path.host, "path":path.path }))?;
+    checked_source(path, expected, reply, true)
+}
+
+pub(crate) fn rename_source_cancellable(path: &RexPath, expected: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> io::Result<Option<Identity>> {
+    require_rex(path).map_err(io::Error::other)?;
+    let request = json!({ "op":"stat", "host":path.host, "path":path.path });
+    let older = expected.is_some_and(|id| matches!(id.evidence, Evidence::Older { .. }));
+    let result = browse_reply(request, DEFAULT_READ_TIMEOUT, cancel, Some(wake)).and_then(|reply| checked_source(path, expected, reply, older).map_err(io::Error::other));
+    if cancel.load(Ordering::Acquire) { Err(olo_files::progress::cancelled()) } else { result }
+}
+
+/// Only an explicit negative stat means the name is free.
+fn checked_source(path: &RexPath, expected: Option<&RemoteIdentity>, (reply, sent): (Value, bool), older: bool) -> Result<Option<Identity>, String> {
+    let reply = checked_reply(reply, sent, path)?;
+    let resolved = reply["resolved"].as_str().ok_or_else(bad_reply)?;
+    if !resolved_name(path, resolved) {
+        return Err(bad_reply().into());
+    }
+    let endpoint = entry_endpoint(&reply);
+    if expected.is_some_and(|source| !path.same_host(&source.path) || endpoint.as_ref() != Some(&source.endpoint)) {
+        return Err(changed_host());
+    }
+    let entry = &reply["entry"];
+    match reply["exists"].as_bool() {
+        Some(false) if entry.is_null() => return Ok(None),
+        Some(true) if entry.get("name").and_then(Value::as_str) == Some(path.file_name()) => {}
+        _ => return Err(bad_reply().into()),
+    }
+    let file = match (entry.get("lstat_dev"), entry.get("lstat_ino")) {
+        (Some(d), Some(i)) => Some((d.as_u64().ok_or_else(bad_reply)?, i.as_u64().ok_or_else(bad_reply)?)),
+        (None, None) => None,
+        _ => return Err(bad_reply().into()),
+    };
+    let changed = entry_time(entry, "lstat_ctime_secs", "lstat_ctime_nanos")?;
+    let born = entry_time(entry, "lstat_btime_secs", "lstat_btime_nanos")?;
+    let Some(endpoint) = endpoint else { return Ok(Some(Identity::Unverified)) };
+    let mode = entry.get("mode").map(|m| m.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(bad_reply)).transpose()?;
+    // The ordinary mode and size on a symlink can belong to its target.
+    let kind = match entry.get("is_link") {
+        Some(link) if link.as_bool().ok_or_else(bad_reply)? => Some(libc::S_IFLNK),
+        Some(_) => mode.map(|m| m & libc::S_IFMT),
+        None => None,
+    };
+    let evidence = if let (Some(file), Some(changed)) = (file, changed) {
+        Evidence::Entry { file, changed, born }
+    } else if older
+        // Require the complete original stat format. Never downgrade a
+        // partial lstat or use a link target's size and modification time.
+        && entry.as_object().is_some_and(|fields| fields.len() == 7)
+        && kind == Some(libc::S_IFREG)
+        && entry["is_dir"].as_bool() == Some(false)
+        && let (Some(mode), Some(size), Some(modified)) = (mode, entry["size"].as_u64(), entry_time(entry, "mtime_secs", "mtime_nanos")?)
+    {
+        Evidence::Older { mode, size, modified }
+    } else {
+        return Ok(Some(Identity::Unverified));
+    };
+    Ok(Some(Identity::Remote(RemoteIdentity { endpoint, path: RexPath::new(&path.host, resolved), kind, evidence })))
+}
+
+/// A lost reply can mean the rename already happened. In that case
+/// Tracker must retire this Undo instead of sending it a second time.
+pub(crate) struct MoveError {
+    pub error: io::Error,
+    pub unconfirmed: bool,
+}
+
+impl From<io::Error> for MoveError {
+    fn from(error: io::Error) -> Self {
+        Self { error, unconfirmed: false }
+    }
+}
+
+pub(crate) fn put_back_cancellable(from: &RexPath, to: &RexPath, source: &RemoteIdentity, accepted_risk: bool, cancel: &AtomicBool, wake: &CancelWake) -> Result<(RexPath, Identity), MoveError> {
+    if source.destination_risk() && !accepted_risk {
+        return Err(crate::undo::source_error(&from.to_path_buf(), false).into());
+    }
+    recorded_move(from, to, false, Some(source), cancel, wake)
+}
+
+pub(crate) fn move_recorded_cancellable(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> io::Result<(RexPath, Identity)> {
+    recorded_move(from, to, unique, source, cancel, wake).map_err(|e| e.error)
+}
+
+fn recorded_move(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> Result<(RexPath, Identity), MoveError> {
+    if source.is_some_and(|s| !s.path.same_host(from) || !resolved_name(from, &s.path.path)) {
+        return Err(io::Error::other(changed_host()).into());
+    }
+    // Keep the absolute source even if the account's home moved.
+    let from = source.map_or(from, |s| &s.path);
+    let line = rename_request(from, to, unique, source).and_then(request_line).map_err(io::Error::other)?;
+    let stream = connect_for_reply(DEFAULT_READ_TIMEOUT, cancel, Some(wake))?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(olo_files::progress::cancelled().into());
+    }
+    // Once sent, the move needs its answer. Stop can abandon the
+    // following stat, but the confirmed move still belongs to the job.
+    let reply = exchange_line(stream, line).map_err(|e| MoveError { error: io::Error::other(e), unconfirmed: true })?;
+    if let Some(reason) = refusal(from, &reply.0, reply.1, source) {
+        return Err(io::Error::other(olo_kit::words::tr(reason)).into());
+    }
+    published(to, unique, source, reply, Some((cancel, wake))).map_err(|e| MoveError { error: io::Error::other(e), unconfirmed: true })
+}
+
+// A successful rename changes ctime. Check the same endpoint and file
+// across the move, then keep the new change time for the next inverse.
+fn published(to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, (reply, sent): (Value, bool), stop: Option<(&AtomicBool, &CancelWake)>) -> Result<(RexPath, Identity), String> {
+    let reply = checked_reply(reply, sent, to)?;
+    if source.is_some_and(|id| entry_endpoint(&reply).as_ref() != Some(&id.endpoint)) {
+        return Err(changed_host());
+    }
+    let path = reply["path"].as_str().ok_or_else(bad_reply)?;
+    let moved = RexPath::new(&to.host, path);
+    let requested = if unique { to.parent().ok_or_else(bad_reply)?.join(moved.file_name()) } else { to.clone() };
+    if !resolved_name(&requested, path) {
+        return Err(bad_reply().into());
+    }
+    let verify = |original: &RemoteIdentity| match stop {
+        Some((cancel, wake)) => rename_source_cancellable(&moved, Some(original), cancel, wake).ok().flatten(),
+        None => rename_source(&moved, Some(original)).ok().flatten(),
+    };
+    let current = if let Some(original) = source
+        && let Some(Identity::Remote(now)) = verify(original)
+        && original.follows_move(&now)
+    {
+        Identity::Remote(now)
+    } else {
+        Identity::Unverified
+    };
+    Ok((moved, current))
+}
+
+#[derive(Debug)]
+pub(super) enum NameError {
+    Refused(&'static str),
+    Unconfirmed(String),
+}
+
+fn refusal(from: &RexPath, reply: &Value, sent: bool, source: Option<&RemoteIdentity>) -> Option<&'static str> {
+    let same_host = reply.get("host").is_none_or(|v| v.as_str() == Some(from.host.as_str()));
+    let complete = sent && same_host && reply.get("cancelled").is_none_or(|v| v.as_bool() == Some(false));
+    if complete && reply["ok"].as_bool() == Some(false) && reply.get("path").is_none() {
+        match reply["error"].as_str() {
+            Some("ssh error: the SSH endpoint changed before rename") if source.is_some() => return Some("The host or its connection changed. Choose the host again."),
+            Some("a file with that name already exists") => return Some("That name is already in the destination folder."),
+            Some(
+                "the file system can’t move the file without risking an overwrite"
+                | "atomic no-replace rename is not supported on this filesystem"
+                | "atomic no-replace rename is not supported for directories on this filesystem",
+            ) => return Some("Renaming on this drive could replace another file."),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// An inline edit always requests the exact name. Only a definite
+/// refusal can give the name back for another edit. In particular a
+/// helper can report failure after publishing a destination.
+pub(super) fn edit_name(old: &Path, typed: &str) -> Result<(PathBuf, Change), NameError> {
+    use NameError::{Refused, Unconfirmed};
+    let from = RexPath::from_remote_path(old).ok_or_else(|| Unconfirmed("Invalid file name.".into()))?;
+    let parent = from.parent().ok_or_else(|| Unconfirmed("cannot rename root".into()))?;
+    if typed.contains('/') {
+        return Err(Refused("A name can’t contain “/”."));
+    }
+    if matches!(typed, "" | "." | "..") || typed.contains('\0') || (typed == "~" && parent.path == "/") {
+        return Err(Refused("Invalid file name."));
+    }
+    let previous = rename_source(&from, None).map_err(Unconfirmed)?.ok_or_else(|| Unconfirmed(olo_kit::tr!("“{}” isn’t there any more", from.file_name())))?;
+    let source = if let Identity::Remote(id) = &previous { Some(id) } else { None };
+    let from = source.map_or(&from, |s| &s.path);
+    let to = from.parent().unwrap_or(parent).join(typed);
+    let (reply, sent) = rename_reply(from, &to, false, source).map_err(Unconfirmed)?;
+    if let Some(reason) = refusal(from, &reply, sent, source) {
+        return Err(Refused(reason));
+    }
+    let (new, current) = published(&to, false, source, (reply, sent), None).map_err(Unconfirmed)?;
+    let new = new.to_path_buf();
+    let original = source.map_or_else(|| old.to_owned(), RemoteIdentity::location);
+    Ok((new.clone(), Change::renamed(original, new, previous, current)))
 }
 
 pub fn copy_remote(from: &RexPath, to: &RexPath, cancel: &AtomicBool, cancel_wake: Option<&CancelWake>) -> io::Result<RexPath> {
@@ -1355,7 +1733,7 @@ mod tests {
         let wake = CancelWake::new();
         let (sent, done) = mpsc::channel();
         std::thread::scope(|scope| {
-            let operations = ["stat", "list", "preview", "copy", "paste", "download"];
+            let operations = ["stat", "list", "preview", "copy", "move", "paste", "download"];
             for op in operations {
                 let (cancel, wake, sent, socket) = (&cancel, &wake, sent.clone(), &socket);
                 scope.spawn(move || {
@@ -1367,6 +1745,7 @@ mod tests {
                         "list" => list_cancellable(&path, false, cancel, Some(wake)).map(|_| ()),
                         "preview" => read_to_cache_cancellable(&path, cancel, Some(wake)).map(|_| ()),
                         "copy" => copy_remote(&path, &RexPath::new("dev", "/Backup"), cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
+                        "move" => move_recorded_cancellable(&path, &RexPath::new("dev", "/Backup"), false, None, cancel, wake).map(|_| ()).map_err(|e| e.to_string()),
                         "paste" => write_file_to_socket_with_progress(socket, dest, &path, true, b"note", &progress, cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
                         _ => download_checked(&path, dest, "Photos", true, &progress, cancel, Some(wake)).map(|_| ()).map_err(|e| e.to_string()),
                     };

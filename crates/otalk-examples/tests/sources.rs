@@ -51,9 +51,12 @@ fn packed_apps_match_the_editable_sources() -> Result<()> {
         }
         let catalog = |locale: &str| serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&disk.files[&format!("catalogs/{locale}.json")]);
         let en = catalog("en")?;
-        let de = catalog("de")?;
-        assert!(!en.is_empty() && en.keys().eq(de.keys()), "Check the English and German catalogs for {id}.");
-        assert!(de.values().all(|s| !s.trim().is_empty() && !s.contains(char::is_control)));
+        assert!(!en.is_empty() && disk.files.contains_key("catalogs/de.json"));
+        for path in disk.files.keys().filter(|path| path.starts_with("catalogs/")) {
+            let words = catalog(path.trim_start_matches("catalogs/").trim_end_matches(".json"))?;
+            assert!(en.keys().eq(words.keys()), "Check the keys in {id}/{path} against the English catalog.");
+            assert!(words.values().all(|s| !s.trim().is_empty() && !s.contains(char::is_control)), "Check the translations in {id}/{path}.");
+        }
         let path = temp.path().join(id);
         package.pack(&path)?;
         assert!(Package::open(&path)? == disk, "Packing changed the {id} package.");
@@ -103,14 +106,40 @@ fn standalone_demos_run_without_dependencies_or_requests() -> Result<()> {
     Ok(())
 }
 
+fn node(app: &mut otalk_runtime::Runtime, id: &str) -> Result<otalk_runtime::Node> {
+    app.render(760., 540.)?.walk().find(|n| n.key == id).cloned().with_context(|| format!("Missing {id}"))
+}
+
+#[test]
+fn remote_desktop_restores_the_display_options_without_reconnecting() -> Result<()> {
+    use otalk_runtime::Runtime;
+
+    let program = Arc::new(demo("rdp")?.effective(&[])?.compile(&[])?);
+    let mut app = Runtime::new(program.clone())?;
+    app.open()?;
+    for (id, value) in [("display", "connected".into()), ("scale", 1.into()), ("resolution", 2.into())] {
+        let change = node(&mut app, id)?.callbacks["change"];
+        app.invoke(change, &[value])?;
+    }
+    assert_eq!(node(&mut app, "resolution-label")?.text(), "Next connection");
+    let display = node(&mut app, "display")?;
+    assert_eq!(display.props["fit"], false);
+    assert_eq!(display.text(), "connected");
+
+    let mut restored = Runtime::new(program)?;
+    restored.restore_window(&app.window_state())?;
+    let display = node(&mut restored, "display")?;
+    assert_eq!(display.text(), "idle");
+    assert_eq!(display.props["resolution"], "1920x1080");
+    assert_eq!(display.props["fit"], false);
+    Ok(())
+}
+
 #[test]
 fn rex_editor_uses_legible_numbers_and_swaps_both_indexed_colors() -> Result<()> {
-    use otalk_runtime::{Node, Runtime};
+    use otalk_runtime::Runtime;
     use serde_json::{Value, json};
 
-    fn node(app: &mut Runtime, id: &str) -> Result<Node> {
-        app.render(760., 540.)?.walk().find(|n| n.key == id).cloned().with_context(|| format!("Missing {id}"))
-    }
     fn send(app: &mut Runtime, id: &str, action: &str, args: &[Value]) -> Result<()> {
         let callback = node(app, id)?.callbacks[action];
         app.invoke(callback, args)?;
@@ -173,7 +202,7 @@ fn activity_page_priorities_keep_the_other_sections_and_window_history() -> Resu
     let activity = demo("activity")?;
     let base = Arc::new(activity.effective(&[])?.compile(&[])?);
     let layer = Layer::parse(
-        r#"// @layer {"id":"priority","name":"Priority pages","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+        r#"// @layer {"id":"priority","name":"Priority pages","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace page-order
 fn pageOrder() -> List<Text> for line activity.pages {
     ["Graphs", "Unknown", "Graphs", "Memory"]
@@ -213,6 +242,54 @@ fn pageOrder() -> List<Text> for line activity.pages {
         restored.key("Alt+Left", down)?;
     }
     browser(&mut restored, "Graphs", &normal)?;
+    Ok(())
+}
+
+#[test]
+fn activity_cpu_layer_keeps_layout_choices_when_disabled() -> Result<()> {
+    use otalk_runtime::Runtime;
+
+    fn choose(app: &mut Runtime, section: &str) -> Result<()> {
+        let change = node(app, "browser")?.callbacks["change"];
+        app.invoke(change, &[section.into()])?;
+        Ok(())
+    }
+
+    let guide = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../otalk-tools/src/layers.md"))?;
+    let (_, example) = guide.split_once("```otalk-layer\n").context("Missing the CPU layer in the guide")?;
+    let (source, _) = example.split_once("```").context("Incomplete CPU layer")?;
+    let profile = tempfile::tempdir()?;
+    let mut draft = otalk_package::Registry::new(profile.path()).propose(demo("activity")?)?;
+    let mut original = Runtime::new(Arc::new(draft.effective()?.compile(&[])?))?;
+    original.open()?;
+    for id in ["cores", "filters"] {
+        let press = node(&mut original, id)?.callbacks["press"];
+        original.invoke(press, &[])?;
+    }
+    choose(&mut original, "CPU")?;
+
+    draft.put(Layer::parse(source)?)?;
+    let mut edited = Runtime::new(verify(&draft.base, &draft.layers, &Options::default())?)?;
+    edited.transfer_window(&original)?;
+    let cpu = edited.render(760., 540.)?;
+    assert!(cpu.walk().any(|n| n.key == "cpu-detail" && n.kind == "ResourceGraph"));
+    assert!(!cpu.walk().any(|n| n.kind == "ProcessorUse" || n.key == "core-load"));
+
+    draft.toggle("cpu-detail", false)?;
+    let mut restored = Runtime::new(Arc::new(draft.effective()?.compile(&[])?))?;
+    restored.transfer_window(&edited)?;
+    let cpu = restored.render(760., 540.)?;
+    assert!(cpu.walk().any(|n| n.kind == "ProcessorUse"));
+    assert!(!cpu.walk().any(|n| n.key == "cpu-detail" || n.key == "core-load"));
+
+    for app in [&mut edited, &mut restored] {
+        choose(app, "Memory")?;
+        assert!(app.render(760., 540.)?.walk().any(|n| n.kind == "MemoryUse"));
+        choose(app, "Processes")?;
+        let processes = app.render(760., 540.)?;
+        assert!(!processes.walk().any(|n| n.key == "process-filters"));
+        assert!(processes.walk().any(|n| n.key == "inspect-process"));
+    }
     Ok(())
 }
 
@@ -751,12 +828,37 @@ fn levels() -> List<Stage> {{
 }
 
 #[test]
+fn editor_layers_keep_the_native_document_in_small_tiles_and_request_no_new_access() -> Result<()> {
+    for (id, source) in otalk_examples::demo_layers() {
+        if id == "sam-trails" {
+            continue;
+        }
+        let layer = Layer::parse(source)?;
+        let app = demo(&layer.info().app)?;
+        let program = verify(&app, &[layer], &Options::default())?;
+        assert!(program.needs.is_empty() && program.dependencies.is_empty() && program.offers.is_empty());
+        let mut runtime = otalk_runtime::Runtime::new(program)?;
+        runtime.open()?;
+        for width in [1060., 346., 840.] {
+            let view = runtime.render(width, 500.)?;
+            let slots: Vec<_> = view
+                .walk()
+                .filter(|n| matches!(n.kind.as_str(), "DocumentModel" | "TerminalLayout" | "FolderModel" | "MonitorModel" | "DisplayModel" | "VolumePicker" | "UsageModel" | "CapturePreview"))
+                .collect();
+            assert_eq!(slots.len(), 1, "{id} at {width}");
+            assert!(slots[0].callbacks.contains_key("change"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_game_layer_adds_art_levels_and_movement_without_host_changes() -> Result<()> {
     let sam = demo("sam")?;
     let guide = include_str!("../../otalk-lang/src/guide/games.md");
     let examples = guide.split("```otalk-layer\n").skip(1).map(|part| part.split_once("```").unwrap().0);
     let mut checked = Vec::new();
-    for source in otalk_examples::demo_layers().into_iter().map(|(_, text)| text).chain(examples) {
+    for source in otalk_examples::demo_layers().into_iter().filter_map(|(id, text)| (id == "sam-trails").then_some(text)).chain(examples) {
         let layer = Layer::parse(source)?;
         let base = verify(&sam, &[], &Options::default())?;
         let layered = verify(&sam, &[layer], &Options::default())?;

@@ -590,6 +590,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keys_and_return_stay_on_the_visible_tab_while_a_switch_is_pending() {
+        use crate::{lint, widgets::Button};
+        use olo_interface::{Cx, FocusHandle, TextInputEvent, View};
+        use std::sync::mpsc;
+
+        struct Pages {
+            shown: usize,
+            fields: [FocusHandle; 2],
+            heard: mpsc::Sender<(usize, &'static str)>,
+        }
+
+        impl View for Pages {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let pages = self.fields.iter().enumerate().map(|(i, field)| {
+                    let [key, text, click] = std::array::from_fn(|_| self.heard.clone());
+                    let input = div()
+                        .h(px(24.0))
+                        .track_focus(field)
+                        .on_key_down(move |e, _| {
+                            if e.keystroke.key == "down" {
+                                key.send((i, "down")).unwrap();
+                            }
+                        })
+                        .on_text_input(move |_, _| text.send((i, "text")).unwrap());
+                    div().flex().flex_col().child(input).child(Button::new("Apply").default(true).on_click(move |_, _| click.send((i, "apply")).unwrap()))
+                });
+                // Agent Settings requests the list's focus before Rex
+                // replies with the page to display.
+                let fields = self.fields.clone();
+                TabView::new("pages", vec!["Changes".into(), "Remembered".into()], self.shown).pages(pages).on_select(move |&i, cx| fields[i].focus(cx)).into_element()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let (heard, events) = mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Agent Settings", 320.0, 180.0), move |cx| {
+            let fields = [FocusHandle::new(), FocusHandle::new()];
+            fields[0].focus(cx);
+            Pages { shown: 0, fields, heard }
+        });
+        let press = |key: &'static str| lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let input = || {
+            press("down");
+            press("enter");
+            lint::drawn(&window, |cx| cx.headless_text_input(TextInputEvent::Insert("x".into())));
+            events.try_iter().collect::<Vec<_>>()
+        };
+        let show = |page| {
+            window.update(move |view, cx| {
+                view.shown = page;
+                cx.invalidate();
+            });
+        };
+        press("ctrl-tab");
+        assert_eq!(input(), [(0, "down"), (0, "apply"), (0, "text")]);
+        show(1);
+        assert_eq!(input(), [(1, "down"), (1, "apply"), (1, "text")]);
+        show(0);
+        assert_eq!(input(), [(0, "apply")], "the hidden field still took input");
+        window.close();
+    }
+
+    #[test]
     fn fitting_a_tab_name_allows_an_ellipsis_but_still_reports_a_clip() {
         use olo_interface::{Cx, View};
         const NAME: &str = "Storefront passwords";

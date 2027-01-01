@@ -70,6 +70,10 @@ pub struct CompositionCancelled;
 /// Paste was asked of a field that leaves it to its owner ([`TextField::owner_pastes`]).
 pub struct PasteAsked;
 
+/// The proposed edit exceeded the field's UTF-8 byte limit. Its text,
+/// selection and history are unchanged.
+pub struct ByteLimitExceeded;
+
 /// Which side the text keeps to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -98,11 +102,20 @@ struct FieldWord {
 impl FieldWord {
     fn set(&mut self, text: SharedString) -> bool {
         if self.source == text && self.source.as_static().is_some() == text.as_static().is_some() {
-            return false;
+            // A parent can set the same key after changing the language.
+            // Refresh the child if its hint or accessible name changed.
+            return self.translated.get().is_some_and(|(_, shown)| self.translation() != Some(shown));
         }
         self.source = text;
         self.translated.set(None);
         true
+    }
+
+    fn set_hint(&mut self, hint: SharedString) -> bool {
+        if hint.as_static().is_none() {
+            crate::words::unasked(&hint);
+        }
+        self.set(hint)
     }
 
     fn translation(&self) -> Option<&'static str> {
@@ -119,6 +132,10 @@ impl FieldWord {
 
     fn shown(&self) -> SharedString {
         self.translation().map(SharedString::new_static).unwrap_or_else(|| self.source.clone())
+    }
+
+    fn shown_if_set(&self) -> Option<SharedString> {
+        (!self.source.is_empty()).then(|| self.shown())
     }
 }
 
@@ -153,6 +170,7 @@ pub struct TextField {
     font: Option<olo_interface::Font>,
     /// The most characters it takes (a PDF field's limit).
     max_len: Option<usize>,
+    byte_limit: Option<usize>,
     /// Takes no control characters: a tab becomes a space, the rest
     /// are left out ([`TextField::no_controls`]).
     no_controls: bool,
@@ -182,12 +200,14 @@ pub struct TextField {
     password: bool,
     /// A secret, shown or not ([`TextField::secret`]).
     secret: bool,
+    private_input: bool,
     /// How often its text was written ([`TextField::written`]), and how often
     /// it was cleared as a secret (a paste asked for before isn't taken).
     written: u64,
     cleared: u64,
     /// Shown dim while it's empty ("Password").
     hint: FieldWord,
+    compact_hint: FieldWord,
     /// Can't be typed in now (a password while PAM checks the last).
     enabled: bool,
     /// Its text's colours, from its text (a search's filters).
@@ -240,6 +260,14 @@ struct Text {
     changes: u64,
 }
 
+impl Drop for TextField {
+    fn drop(&mut self) {
+        if self.private_input {
+            drop(SecretText(std::mem::take(&mut self.text.text)));
+        }
+    }
+}
+
 impl std::ops::Deref for Text {
     type Target = String;
     fn deref(&self) -> &String {
@@ -273,6 +301,15 @@ pub enum FieldMessage {
     Blink,
 }
 
+impl Drop for FieldMessage {
+    fn drop(&mut self) {
+        // A paste can arrive after the field or the window has closed.
+        if let Self::Pasted { text, .. } = self {
+            drop(SecretText(std::mem::take(text)));
+        }
+    }
+}
+
 impl Default for TextField {
     fn default() -> Self {
         Self::new()
@@ -294,6 +331,7 @@ impl TextField {
             font_size: style::PLAIN_SIZE,
             font: None,
             max_len: None,
+            byte_limit: None,
             no_controls: false,
             color: None,
             align: Align::Left,
@@ -313,10 +351,12 @@ impl TextField {
             blink: None,
             password: false,
             secret: false,
+            private_input: false,
             written: 0,
             cleared: 0,
             enabled: true,
             hint: FieldWord::default(),
+            compact_hint: FieldWord::default(),
             colors: None,
             multiline: false,
             enter_sends: false,
@@ -436,30 +476,37 @@ impl TextField {
         if self.text.is_empty() {
             return self.hint_rows(width);
         }
-        let run = TextRun { len: self.text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
-        olo_interface::thread_text_system()
-            .shape_text(SharedString::from(self.text.clone()), px(self.font_size), &[run], Some(width), None)
-            .map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
+        let text: SharedString = self.shown().into();
+        let runs = self.wrapped_runs(&text);
+        olo_interface::thread_text_system().shape_text(text, px(self.font_size), &runs, Some(width), None).map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
     }
 
     /// What it shows, dim, while it's empty.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
-        self.replace_hint(hint.into());
+        self.hint.set_hint(hint.into());
         self
     }
 
-    /// Changes the hint (a composer's "Message" or "Edit message").
-    pub fn set_hint(&mut self, hint: impl Into<SharedString>, cx: &mut Cx<Self>) {
-        if self.replace_hint(hint.into()) {
-            cx.notify();
-        }
+    /// In a single-line field, show this shorter hint if the full hint
+    /// would be cut off. Leave the field blank if neither fits.
+    pub fn compact_hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.compact_hint.set_hint(hint.into());
+        self
     }
 
-    fn replace_hint(&mut self, hint: SharedString) -> bool {
-        if hint.as_static().is_none() {
-            crate::words::unasked(&hint);
+    /// Change the hint and clear any compact alternative.
+    pub fn set_hint(&mut self, hint: impl Into<SharedString>, cx: &mut Cx<Self>) {
+        self.set_hints(hint, SharedString::default(), cx);
+    }
+
+    /// Update both hints together. An empty compact hint restores the
+    /// normal single hint. The text and selection stay put.
+    pub fn set_hints(&mut self, hint: impl Into<SharedString>, compact: impl Into<SharedString>, cx: &mut Cx<Self>) {
+        let changed = self.hint.set_hint(hint.into());
+        let compact_changed = self.compact_hint.set_hint(compact.into());
+        if changed || compact_changed {
+            cx.notify();
         }
-        self.hint.set(hint)
     }
 
     /// Shows bullets for its characters and never copies them.
@@ -477,8 +524,16 @@ impl TextField {
     /// clipboard ([`crate::copy::secret_for_chosen_time`]). (For a field of
     /// one line.)
     pub fn secret(mut self, on: bool) -> Self {
-        self.secret = on;
+        self.secret = on || self.private_input;
         self
+    }
+
+    /// Keep even visible text such as a vault entry name out of the
+    /// clipboard, undo history, input method context and agent tree.
+    /// Add `password(true)` to show bullets in place of the text.
+    pub fn private_input(mut self) -> Self {
+        self.private_input = true;
+        self.secret(true)
     }
 
     /// Bullets or the text (PAM asks a password, or a name to echo).
@@ -525,14 +580,10 @@ impl TextField {
     pub fn clear_secret(&mut self, cx: &mut Cx<Self>) {
         self.written += 1;
         self.cleared += 1;
-        // SAFETY: zero bytes keep the strings valid UTF-8.
-        unsafe { self.text.as_bytes_mut().fill(0) };
-        for (t, _) in self.undo.iter_mut().chain(self.redo.iter_mut()) {
-            unsafe { t.as_bytes_mut().fill(0) };
+        drop(SecretText(std::mem::take(&mut *self.text)));
+        for (text, _) in self.undo.drain(..).chain(self.redo.drain(..)) {
+            drop(SecretText(text));
         }
-        self.text.clear();
-        self.undo.clear();
-        self.redo.clear();
         self.selected = 0..0;
         self.marked = None;
         self.before_marked = None;
@@ -592,6 +643,13 @@ impl TextField {
         self
     }
 
+    /// Reject the entire edit if the result would exceed this many
+    /// UTF-8 bytes. Subscribe to [`ByteLimitExceeded`] to explain the
+    /// limit. The owner can still load an existing value with `set_text`.
+    pub fn set_byte_limit(&mut self, limit: Option<usize>) {
+        self.byte_limit = limit;
+    }
+
     /// Takes no control characters, typed, pasted or put in by an input
     /// method: a tab becomes a space and the others are left out (a line
     /// break is already a space in one line). For text kept where a
@@ -638,9 +696,16 @@ impl TextField {
 
     /// Its text to begin with (the caret after it).
     pub fn with_text(mut self, text: impl Into<String>) -> Self {
-        *self.text = text.into();
+        self.assign(text.into());
         self.selected = self.text.len()..self.text.len();
         self
+    }
+
+    fn assign(&mut self, text: String) {
+        let previous = std::mem::replace(&mut *self.text, text);
+        if self.private_input {
+            drop(SecretText(previous));
+        }
     }
 
     pub fn text(&self) -> &str {
@@ -654,9 +719,11 @@ impl TextField {
         if text != *self.text {
             self.replace_next_typed = None;
             self.written += 1;
-            *self.text = text;
+            self.assign(text);
             self.marked = None;
             self.before_marked = None;
+        } else if self.private_input {
+            drop(SecretText(text));
         }
         self.move_to(self.text.len(), cx);
         cx.notify();
@@ -829,7 +896,11 @@ impl TextField {
         } else {
             new
         };
-        // Past its limit, what's typed is cut short.
+        if self.byte_limit.is_some_and(|limit| self.text.len() - range.len() + new.len() > limit) {
+            cx.emit(ByteLimitExceeded);
+            return false;
+        }
+        // Past the character limit, what's typed is cut short.
         let new = match self.max_len {
             Some(n) => {
                 let room = n.saturating_sub(self.text.chars().count() - self.text[range.clone()].chars().count());
@@ -849,7 +920,7 @@ impl TextField {
         let joins = typing && range.is_empty() && self.typed.is_some_and(|(t, at)| at == range.start && t.elapsed() < Duration::from_millis(1500));
         self.typed = typing.then(|| (std::time::Instant::now(), range.start + new.len()));
         // (A password keeps no copies to undo to.)
-        if !self.password && !joins {
+        if !self.password && !self.private_input && !joins {
             self.undo.push((self.text.clone(), self.selected.clone()));
             if self.undo.len() > UNDO {
                 self.undo.remove(0);
@@ -858,7 +929,7 @@ impl TextField {
         self.redo.clear();
         self.replace_next_typed = None;
         self.written += 1;
-        self.text.replace_range(range.clone(), new);
+        self.edit_text(range.clone(), new);
         let at = range.start + new.len();
         self.selected = at..at;
         self.reversed = false;
@@ -870,6 +941,21 @@ impl TextField {
         }
         cx.notify();
         true
+    }
+
+    fn edit_text(&mut self, range: Range<usize>, replacement: &str) {
+        // Growing a String can otherwise free a private value before the
+        // field can clear its old allocation.
+        let len = self.text.len() - range.len() + replacement.len();
+        if self.private_input && len > self.text.capacity() {
+            let mut next = String::with_capacity(len.max(self.text.capacity().saturating_mul(2)).max(8));
+            next.push_str(&self.text[..range.start]);
+            next.push_str(replacement);
+            next.push_str(&self.text[range.end..]);
+            self.assign(next);
+        } else {
+            self.text.replace_range(range, replacement);
+        }
     }
 
     fn backspace(&mut self, cx: &mut Cx<Self>) {
@@ -989,7 +1075,7 @@ impl TextField {
 
     /// Something is selected, and it isn't shown as bullets.
     fn copyable(&self) -> bool {
-        !self.selected.is_empty() && !self.password
+        !self.selected.is_empty() && !self.password && !self.private_input
     }
 
     /// The selection put on the clipboard, a secret's as a secret.
@@ -1073,8 +1159,14 @@ impl TextField {
     /// Paste `text` over the selection. In a single-line field drop
     /// line breaks at the ends and replace interior breaks with spaces.
     /// Ordinary spaces at either end can belong to a file name.
+    /// A masked private input preserves the exact value, including line
+    /// endings in a multiline credential. The field shows only bullets.
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
         self.stop_for_edit(cx);
+        if self.private_input && self.password {
+            self.replace(self.selected.clone(), text, cx);
+            return;
+        }
         let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { crate::style::one_line(text.trim_matches(['\r', '\n', '\u{2028}', '\u{2029}'])) };
         self.replace(self.selected.clone(), &text, cx);
     }
@@ -1165,17 +1257,12 @@ impl TextField {
         out
     }
 
-    fn shown_hint(&self) -> Option<SharedString> {
-        let hint = self.hint.shown();
-        (!hint.is_empty()).then_some(hint)
-    }
-
     /// How many lines a multi-line field's hint takes wrapped to `width`:
     /// it wraps as its text does (one line, a hint longer than the field
     /// was cut at its edge mid-word: Olo Agent Armada's Keep It Going
     /// words, 2026-12-08).
     fn hint_rows(&self, width: Pixels) -> usize {
-        let Some(hint) = self.shown_hint() else { return 1 };
+        let Some(hint) = self.hint.shown_if_set() else { return 1 };
         let run = TextRun { len: hint.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
         olo_interface::thread_text_system().shape_text(hint, px(self.font_size), &[run], Some(width), None).map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum::<usize>().max(1))
     }
@@ -1253,6 +1340,10 @@ impl TextField {
             self.stop_composition(cx);
             return;
         }
+        if self.byte_limit.is_some_and(|limit| self.undo.last().is_some_and(|(text, _)| text.len() > limit)) {
+            cx.emit(ByteLimitExceeded);
+            return;
+        }
         self.typed = None;
         if let Some((text, selected)) = self.undo.pop() {
             self.replace_next_typed = None;
@@ -1266,6 +1357,10 @@ impl TextField {
 
     fn redo(&mut self, cx: &mut Cx<Self>) {
         if self.marked.is_some() {
+            return;
+        }
+        if self.byte_limit.is_some_and(|limit| self.redo.last().is_some_and(|(text, _)| text.len() > limit)) {
+            cx.emit(ByteLimitExceeded);
             return;
         }
         if let Some((text, selected)) = self.redo.pop() {
@@ -1497,7 +1592,7 @@ impl TextField {
             let before = self.before_marked.take();
             let selected = before.as_ref().map_or("", |s| s.0.as_str());
             self.selected = marked.start..marked.start + selected.len();
-            self.text.replace_range(marked, selected);
+            self.edit_text(marked, selected);
         }
         self.selected.clone()
     }
@@ -1520,14 +1615,13 @@ impl TextField {
     /// single-line field, as Paste puts it (`one_line`), then cleaned in a
     /// field that keeps no control characters.
     fn input_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        let text = if self.multiline { text.into() } else { crate::style::one_line(text) };
+        let text = if self.multiline || self.private_input && self.password { text.into() } else { crate::style::one_line(text) };
         if self.no_controls && text.chars().any(char::is_control) {
             text.chars().filter_map(|c| if c == '\t' { Some(' ') } else { (!c.is_control()).then_some(c) }).collect::<String>().into()
         } else {
             text
         }
     }
-
 }
 
 impl TextInput for TextField {
@@ -1543,7 +1637,7 @@ impl TextInput for TextField {
             let range = self.typing_range(self.selected.clone(), text);
             self.replace_range(range, text, Edit::Typing, cx);
         }
-        if !text.is_empty() {
+        if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
     }
@@ -1560,7 +1654,7 @@ impl TextInput for TextField {
         }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.written += 1;
-        self.text.replace_range(range.clone(), text);
+        self.edit_text(range.clone(), text);
         self.marked = Some(range.start..range.start + text.len());
         self.selected = range.start + text.len()..range.start + text.len();
         cx.notify();
@@ -1608,7 +1702,7 @@ impl TextInput for TextField {
         let range = self.typing_range(start..end, text);
         let edit = if range.is_empty() { Edit::Typing } else { Edit::Command };
         self.replace_range(range, text, edit, cx);
-        if !text.is_empty() {
+        if !self.private_input && !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
     }
@@ -1619,9 +1713,8 @@ impl View for TextField {
 
     fn message(&mut self, message: FieldMessage, cx: &mut Cx<Self>) {
         match message {
-            FieldMessage::Pasted { text, cleared } if cleared == self.cleared => self.insert(&text, cx),
-            // SAFETY: zero bytes keep the string valid UTF-8.
-            FieldMessage::Pasted { mut text, .. } => unsafe { text.as_bytes_mut().fill(0) },
+            FieldMessage::Pasted { ref text, cleared } if cleared == self.cleared => self.insert(text, cx),
+            FieldMessage::Pasted { .. } => {}
             // (An earlier cut's stays: the last is what is on the clipboard.)
             FieldMessage::Cut { number, taken } => {
                 if let Some(cut) = self.cutting.take_if(|c| c.number == number)
@@ -1721,8 +1814,8 @@ impl TextField {
         let Some(width) = self.laid_width.get() else { return root };
         let lh = TextField::line_height_for(cx.scale_factor(), self.font_size);
         let text: SharedString = self.shown().into();
-        let run = TextRun { len: text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
-        let lines: Vec<WrappedLine> = olo_interface::thread_text_system().shape_text(text, px(self.font_size), &[run], Some(width), None).map(|l| l.into_vec()).unwrap_or_default();
+        let runs = self.wrapped_runs(&text);
+        let lines: Vec<WrappedLine> = olo_interface::thread_text_system().shape_text(text, px(self.font_size), &runs, Some(width), None).map(|l| l.into_vec()).unwrap_or_default();
         *self.paragraphs.borrow_mut() = lines;
         self.line_height.set(lh);
         // (Empty, as tall as its hint shows, wrapped.)
@@ -1743,6 +1836,54 @@ impl TextField {
         if self.enabled { style::secondary_on(p, p.document_background) } else { style::disabled_text(p) }
     }
 
+    // Layout and paint must agree on span boundaries. They can affect
+    // shaping even when each span uses the same font.
+    fn styled_runs(&self, text: &str, run: TextRun, palette: &olo_theme::Palette, scale: f32) -> Vec<TextRun> {
+        let spans = match (&self.colors, self.marked.is_none() && !self.password && !self.secret && self.enabled) {
+            (Some(f), true) => f(text, palette),
+            _ => Vec::new(),
+        };
+        match self.marked.clone().filter(|_| !self.password) {
+            None if !spans.is_empty() => {
+                let mut out = Vec::new();
+                let mut at = 0;
+                for (r, ink) in spans {
+                    if r.start < at || r.end > text.len() || r.start >= r.end || !text.is_char_boundary(r.start) || !text.is_char_boundary(r.end) {
+                        continue;
+                    }
+                    if r.start > at {
+                        out.push(TextRun { len: r.start - at, ..run.clone() });
+                    }
+                    out.push(TextRun { len: r.end - r.start, color: ink, ..run.clone() });
+                    at = r.end;
+                }
+                if at < text.len() {
+                    out.push(TextRun { len: text.len() - at, ..run.clone() });
+                }
+                out
+            }
+            Some(m) => [
+                TextRun { len: m.start, ..run.clone() },
+                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(run.color), thickness: px(style::line_pixels(scale) / scale), wavy: false }), ..run.clone() },
+                TextRun { len: text.len() - m.end, ..run.clone() },
+            ]
+            .into_iter()
+            .filter(|r| r.len > 0)
+            .collect(),
+            None => vec![run],
+        }
+    }
+
+    fn wrapped_runs(&self, text: &str) -> smallvec::SmallVec<[TextRun; 1]> {
+        let mut run = TextRun { len: text.len(), font: self.face(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+        if self.colors.is_none() && self.marked.is_none() {
+            return smallvec::smallvec![run];
+        }
+        let palette = theme::palette();
+        run.color = self.color.unwrap_or(style::c(palette.document_text));
+        smallvec::SmallVec::from_vec(self.styled_runs(text, run, &palette, olo_interface::scale_factor()))
+    }
+
     /// Draws the text, the selection and the caret.
     fn paint(&self, g: &mut Painter, bounds: Bounds<Pixels>) {
         if self.multiline {
@@ -1761,40 +1902,7 @@ impl TextField {
         .into();
         let run = TextRun { len: text.len(), font: field.face(), color, background_color: None, underline: None, strikethrough: None, size: None };
         let plain = run.clone();
-        // Coloured parts (not while composing, or a password's).
-        let spans = match (&field.colors, field.marked.is_none() && !field.password && field.enabled) {
-            (Some(f), true) => f(&text, &palette),
-            _ => Vec::new(),
-        };
-        let runs = match field.marked.clone().filter(|_| !field.password) {
-            None if !spans.is_empty() => {
-                let mut out = Vec::new();
-                let mut at = 0;
-                for (r, ink) in spans {
-                    if r.start < at || r.end > text.len() || r.start >= r.end {
-                        continue;
-                    }
-                    if r.start > at {
-                        out.push(TextRun { len: r.start - at, ..run.clone() });
-                    }
-                    out.push(TextRun { len: r.end - r.start, color: ink, ..run.clone() });
-                    at = r.end;
-                }
-                if at < text.len() {
-                    out.push(TextRun { len: text.len() - at, ..run.clone() });
-                }
-                out
-            }
-            Some(m) => [
-                TextRun { len: m.start, ..run.clone() },
-                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(color), thickness: style::hairline(g), wavy: false }), ..run.clone() },
-                TextRun { len: text.len() - m.end, ..run.clone() },
-            ]
-            .into_iter()
-            .filter(|r| r.len > 0)
-            .collect(),
-            None => vec![run],
-        };
+        let runs = self.styled_runs(&text, run, &palette, g.scale_factor());
         let size_px = field.font_size;
         // (A secret's own text, not its bullets: laid out with none of it
         // kept, and noted nowhere.)
@@ -1889,20 +1997,34 @@ impl TextField {
             }
             if text.is_empty()
                 && marked.is_none()
-                && let Some(hint) = field.shown_hint()
+                && let Some(hint) = field.hint.shown_if_set()
             {
                 let ink = field.hint_ink(&palette);
                 // Keep one device pixel between the caret and the hint,
                 // even during the part of the blink when the caret is hidden.
-                let gap = if focused && field.enabled { caret_w + px(1.0 / g.scale_factor()) } else { px(0.) };
+                let hint_gap = if focused && field.enabled && field.align != Align::Center { caret_w + px(1.0 / g.scale_factor()) } else { px(0.) };
                 let (x, align) = match field.align {
-                    Align::Left => (bounds.left() + gap, style::Align::Left),
+                    Align::Left => (bounds.left() + hint_gap, style::Align::Left),
                     Align::Center => (bounds.center().x, style::Align::Center),
-                    Align::Right => (bounds.right() - gap, style::Align::Right),
+                    Align::Right => (bounds.right() - hint_gap, style::Align::Right),
                 };
                 let font = style::ui_font(olo_interface::FontWeight::NORMAL);
-                let room = if field.align == Align::Center { bounds.size.width } else { bounds.size.width - gap };
-                style::label_fit(g, x, bounds.center().y, align, hint, size_px, font, ink, room);
+                let room = (bounds.size.width - hint_gap).max(px(0.));
+                let private = field.password || field.secret;
+                if let Some(compact) = field.compact_hint.shown_if_set() {
+                    let shown = [&hint, &compact].into_iter().find(|text| style::text_width((*text).clone(), size_px, font.clone()) <= room);
+                    if shown != Some(&hint) && !private {
+                        g.note_cut(hint.clone(), bounds);
+                    }
+                    if let Some(shown) = shown {
+                        style::label(g, x, bounds.center().y, align, shown.clone(), size_px, font, ink);
+                    }
+                } else if private {
+                    let shown = style::fit(g, hint, size_px, &font, room);
+                    style::label(g, x, bounds.center().y, align, shown, size_px, font, ink);
+                } else {
+                    style::label_fit(g, x, bounds.center().y, align, hint, size_px, font, ink, room);
+                }
             }
             if field.show_focus && selected.is_empty() && caret_on {
                 let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));
@@ -1929,17 +2051,7 @@ impl TextField {
         let text: SharedString = field.shown().into();
         let font = field.face();
         let run = TextRun { len: text.len(), font: font.clone(), color, background_color: None, underline: None, strikethrough: None, size: None };
-        let runs = match field.marked.clone().filter(|_| !field.password) {
-            Some(m) => [
-                TextRun { len: m.start, ..run.clone() },
-                TextRun { len: m.end - m.start, underline: Some(UnderlineStyle { color: Some(color), thickness: style::hairline(g), wavy: false }), ..run.clone() },
-                TextRun { len: text.len() - m.end, ..run.clone() },
-            ]
-            .into_iter()
-            .filter(|r| r.len > 0)
-            .collect(),
-            None => vec![run],
-        };
+        let runs = self.styled_runs(&text, run, &palette, g.scale_factor());
         let size_px = field.font_size;
         let lh = TextField::line_height_for(g.scale_factor(), size_px);
         let paragraphs: Vec<olo_interface::WrappedLine> = g.text_system().shape_text(text.clone(), px(size_px), &runs, Some(bounds.size.width), None).map(|l| l.into_vec()).unwrap_or_default();
@@ -2002,7 +2114,7 @@ impl TextField {
             }
             if text.is_empty()
                 && marked.is_none()
-                && let Some(hint) = field.shown_hint()
+                && let Some(hint) = field.hint.shown_if_set()
             {
                 // Drawn as the first row's text is (a shaped line, in its
                 // height), so the first letter typed lands where the hint
@@ -2132,6 +2244,49 @@ mod language_tests {
             let row = |field| div().w_full().h(px(36.)).child(field);
             div().size_full().flex().flex_col().child(row(self.draft.element())).child(row(self.empty.element())).child(row(self.search.element()))
         }
+    }
+
+    #[test]
+    fn a_narrow_field_distinguishes_compact_hint_keys_from_app_text() {
+        const FULL: &str = "Find a command or key…";
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let window = crate::open_window(crate::WindowOptions::new("Commands", 96., 32.), |_| TextField::new().name("Find").hint(FULL).compact_hint("Command"));
+            let painted = |language: &'static str| {
+                window.with(move |cx| {
+                    crate::words::set(language);
+                    cx.refresh();
+                });
+                let ink = lint::drawn(&window, crate::review::drawn_text);
+                assert_eq!(ink.len(), 1, "{ink:?}");
+                ink.into_iter().next().unwrap().label
+            };
+            assert_eq!(painted("de"), "Befehl");
+            assert_eq!(painted("en"), "Command");
+
+            // Both sources change while the English wording stays the same.
+            window.update(|field, cx| field.set_hints(FULL.to_owned(), "Command".to_owned(), cx));
+            assert_eq!(painted("de"), "Command");
+            assert_eq!(painted("en"), "Command");
+            window.update(|field, cx| field.set_hints(FULL, "Command", cx));
+            assert_eq!(painted("de"), "Befehl");
+
+            // Replacing the hint during composition clears the short alternative.
+            let edit = lint::drawn(&window, |cx| {
+                cx.update_main_view(|field: &mut TextField, cx| {
+                    cx.focus();
+                    field.set_marked_text("ä", cx);
+                    field.set_hint(FULL, cx);
+                    let edit = (field.text().to_owned(), field.selection(), field.is_composing());
+                    field.delete_marked_text(cx);
+                    edit
+                })
+                .unwrap()
+            });
+            assert_eq!(edit, ("ä".to_owned(), 2..2, true));
+            assert!(painted("de").starts_with("Befehl "));
+            window.close();
+        });
     }
 
     #[test]

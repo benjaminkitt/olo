@@ -10,6 +10,7 @@ from pathlib import Path
 import runpy
 import select
 import signal
+import subprocess
 import threading
 import time
 
@@ -22,6 +23,7 @@ clock = time.monotonic
 
 PLAYBACK = {"image": "ladybird-image", "media": "ladybird-media", "video": "ladybird-video"}
 CAPTURE = {"camera": ("ladybird-camera", "video"), "microphone": ("ladybird-audio", "audio")}
+COMPOSITOR = {"gpu-start", "gpu", "gpu-limit"}
 
 
 class Station(fixture["Site"]):
@@ -44,6 +46,11 @@ class Station(fixture["Site"]):
               :root {{color-scheme:light dark;font:18px system-ui}}
               body {{max-width:650px;margin:58px auto}}
               button {{font:inherit;padding:.4em .9em}}
+              :root[data-reading] {{color:#1c3038;background:#d2e7ed}}
+              @media (min-resolution: 1.2dppx) {{
+                :root[data-reading="1"] {{background:#dcefd1}}
+              }}
+              :root[data-reading="2"] {{background:#f6e5cb}}
               </style>
               <h1>Station report</h1>
               <p>Submit tonight’s measurement to the observer.</p>
@@ -52,6 +59,15 @@ class Station(fixture["Site"]):
                 <button>Submit report</button>
               </form>
               <script>
+              // Let a later key report both edges of a key sent while
+              // the compositor was away, even if no frame was ready.
+              let edges = '';
+              for (const kind of ['keydown', 'keyup']) {{
+                addEventListener(kind, e => {{
+                  if (e.key === 'k') edges += kind === 'keydown' ? 'D' : 'U';
+                  if (e.key === 'v' && kind === 'keydown') document.title = 'Edges ' + (edges || 'none');
+                }});
+              }}
               addEventListener('keydown', e => {{
                 if (e.key === 's') {{
                   const start = performance.now();
@@ -59,11 +75,13 @@ class Station(fixture["Site"]):
                   document.title = 'Ready again';
                 }} else if (e.key === 'n') {{
                   document.title = 'Reading ' + ++window.count;
+                  document.documentElement.dataset.reading = window.count;
                 }} else if (e.key === 'p') {{
                   document.querySelector("button").click();
                 }}
               }});
               window.count = 0;
+              document.documentElement.dataset.reading = 0;
               </script>""".encode(), headers={"Cache-Control": "no-store"})
         super().do_GET()
 
@@ -75,11 +93,14 @@ class Station(fixture["Site"]):
                   headers={"Cache-Control": "no-store"})
 
 
-def interrupt(desk, root, role):
+def interrupt(desk, root, role, *, starting=False):
     # Only the descendants of the window launched in this test are eligible.
     # Pin the chosen PID before checking its start time and ancestry again.
-    tree = desk.sample(root)["tree"]
-    options = [p for pid, p in tree.items() if pid != root and p["name"] == role]
+    def candidates():
+        tree = desk.sample(root)["tree"]
+        return [p for pid, p in tree.items() if pid != root and p["name"] == role]
+
+    options = until(candidates, 20) if starting else candidates()
     if not options:
         raise RuntimeError(f"Missing {role} in this Browser")
     target = max(options, key=lambda p: p["rss"])
@@ -87,7 +108,7 @@ def interrupt(desk, root, role):
     fd = os.pidfd_open(pid)
     try:
         current = desk.sample(root)["tree"][pid]
-        if (target["parent"], target["born"]) != (current["parent"], current["born"]):
+        if (target["parent"], target["born"], role) != (current["parent"], current["born"], current["name"]):
             raise RuntimeError("The child process changed before the interruption")
         signal.pidfd_send_signal(fd, signal.SIGKILL)
         print("Interrupted", role, pid, "in Browser", root, flush=True)
@@ -99,7 +120,11 @@ def interrupt(desk, root, role):
 class Family:
     """Hold references to the original children and any replacements."""
 
-    def __init__(self, desk, root, stack, *, engine="ladybird"):
+    def __init__(self, desk, root, stack, process, *, engine="ladybird"):
+        # When tsession runs as root, sudo launches the UI as the repo owner.
+        if process.pid != root and root not in desk.sample(process.pid)["tree"]:
+            raise RuntimeError(f"Browser window {root} did not come from launch {process.pid}")
+        self.process = process
         self.desk = desk
         self.root = root
         self.stack = stack
@@ -133,7 +158,15 @@ class Family:
             raise RuntimeError("The interruption opened an unexpected window")
         if self.desk.ipc("close", id=current["id"])["type"] != "ok":
             raise RuntimeError("The window did not accept Close")
+        # A pidfd also becomes readable when the UI dies from a signal.
+        # Wait for its status and give the helpers the rest of the same deadline.
         deadline = clock() + 15
+        try:
+            status = self.process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"Browser {self.root} did not exit within 15 seconds of Close") from None
+        if status:
+            raise subprocess.CalledProcessError(status, f"olo-browser (pid {self.root}) after Close")
         pending = dict(self.handles.values())
         while pending:
             ready, _, _ = select.select(list(pending), [], [], max(0, deadline - clock()))
@@ -146,15 +179,26 @@ class Family:
 
 
 def exercise(desk, case, server, dest, stack):
+    if desk.ipc("get_settings")["settings"]["browser"].get("engine") == "chromium":
+        raise RuntimeError("fault-check needs Ladybird. For Chromium, run installed-check with --engine chromium --gpu --restart-chromium-gpu.")
     address = f"http://127.0.0.1:{server.server_port}/instrument"
     flags = {"OLO_BROWSER_SYNTHETIC_INPUTS": 1} if case in CAPTURE else {}
-    root = desk.launch(address, env=flags)["pid"]
+    process = desk.spawn_browser(address, env=flags)
+    root = until(lambda: desk.mapped(desk.window()), 45)["pid"]
+    hardware = os.environ.get("TSESSION_GPU") == "1"
+    if case == "gpu-start":
+        # Interrupt the first helper as soon as we see it. A cold start
+        # can still be waiting for the presentation connection here.
+        victim = interrupt(desk, root, "ladybird-gpu", starting=True)
+        until(lambda: victim not in desk.sample(root)["tree"])
     desk.wait_title("Station 1")
     until(lambda: any(n["role"] == "Document" for n in desk.nodes()))
+    if case in COMPOSITOR:
+        desk.wait_page_colour((210, 231, 237), gpu=hardware)
     desk.point(216, 162)
     desk.key(49)
     desk.wait_title("Reading 1")
-    family = Family(desk, root, stack)
+    family = Family(desk, root, stack, process)
     if case == "close":
         family.close()
         return
@@ -171,7 +215,47 @@ def exercise(desk, case, server, dest, stack):
     def error():
         return desk.control("Open in Chrome…")
 
-    if case in PLAYBACK or case in CAPTURE:
+    if case in COMPOSITOR:
+        def services():
+            return {(pid, p["born"]) for pid, p in desk.sample(root)["tree"].items()
+                    if p["name"] in ("ladybird-hub", "ladybird-render")}
+
+        original = services()
+        assert len(original) >= 2
+        if case != "gpu-start":
+            for attempt in range(4 if case == "gpu-limit" else 1):
+                family.record()
+                victim = interrupt(desk, root, "ladybird-gpu")
+                until(lambda: victim not in desk.sample(root)["tree"])
+                if attempt == 3:
+                    until(error, 12)
+                    assert any("GPU" in (node.get("name") or "") for node in desk.nodes())
+                    shot("offer")
+                    break
+                desk.type_ascii("k")
+                # A retained frame can outlive its compositor. Changing
+                # scale must bring a fresh frame from the same document.
+                scale = 1 if attempt % 2 else 1.25
+                desk.command("scale", scale)
+                desk.wait_appearance("light", scale)
+                desk.wait_page_colour((210, 231, 237) if scale == 1 else (220, 239, 209), gpu=hardware)
+                desk.type_ascii("v")
+                desk.wait_title("Edges " + "DU" * (attempt + 1), 8)
+        if case != "gpu-limit":
+            desk.key(49)
+            desk.wait_title("Reading 2", 8)
+            desk.wait_page_colour((246, 229, 203), gpu=hardware)
+        assert server.hits["get"] == 1
+        assert services() == original, "Recovering the compositor replaced the Hub or page"
+        if case != "gpu-start":
+            desk.command("scale", 1)
+            desk.wait_appearance("light", 1)
+        if case == "gpu-limit":
+            desk.button("Reload")
+        else:
+            action("reload")
+        desk.wait_title("Station 2")
+    elif case in PLAYBACK or case in CAPTURE:
         if case in PLAYBACK:
             role = PLAYBACK[case]
             desk.navigate(address.replace("/instrument", "/watch"))
@@ -318,11 +402,11 @@ def exercise(desk, case, server, dest, stack):
             desk.key(25)
             desk.wait_title("Submitted")
             assert server.hits["post"] == 1
-        role = {"renderer": "ladybird-render", "gpu": "ladybird-gpu", "network": "ladybird-net",
+        role = {"renderer": "ladybird-render", "network": "ladybird-net",
                 "hub": "ladybird-hub", "submit": "ladybird-hub", "adapter": "olo-browser-eng"}[case]
         victim = interrupt(desk, root, role)
         until(lambda: victim not in desk.sample(root)["tree"])
-        if case in ("gpu", "network"):
+        if case == "network":
             desk.key(49)
             desk.wait_title("Reading 2", 8)
             assert server.hits["get"] == 1
@@ -343,6 +427,8 @@ def exercise(desk, case, server, dest, stack):
     desk.point(216, 162)
     desk.key(49)
     desk.wait_title("Reading 2" if case == "recover" else "Reading 1")
+    if case in COMPOSITOR:
+        desk.wait_page_colour((210, 231, 237), gpu=hardware)
     shot("recovered")
     print(case, "recovered in the same Browser", dict(server.hits), flush=True)
     family.close()
@@ -351,7 +437,7 @@ def exercise(desk, case, server, dest, stack):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("cases", nargs="*", default="renderer gpu network hub submit adapter windows stall recover navigation hung".split())
+    parser.add_argument("cases", nargs="*", default="renderer gpu-start gpu network hub submit adapter windows stall recover navigation hung".split())
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--video", type=Path)
     args = parser.parse_args()
@@ -362,6 +448,8 @@ def main():
         clip = {"ridge": args.video.read_bytes(), "poster": args.video.with_suffix(".png").read_bytes()}
     if args.cycles < 1:
         parser.error("Choose at least one cycle")
+    if "gpu-limit" in args.cases and os.environ.get("TSESSION_GPU") != "1":
+        parser.error("gpu-limit needs a private hardware desktop. Set TSESSION_GPU=1")
     args.destination.mkdir(parents=True, exist_ok=True)
     failed = []
     for index, case in enumerate(args.cases * args.cycles):

@@ -146,6 +146,54 @@ fn desktop_settings() -> Option<Settings> {
 /// The palette windows draw in. From any thread: a looper reads it as it
 /// draws, and is told to draw again when it changes.
 pub fn palette() -> Arc<Palette> {
+    let base = desktop_palette();
+    let colors = olo_interface::control_colors();
+    if colors == Default::default() {
+        return base;
+    }
+    type Tinted = (Arc<Palette>, olo_interface::ControlColors, Arc<Palette>);
+    thread_local! {static TINTED: std::cell::RefCell<Option<Tinted>>=const {std::cell::RefCell::new(None)};}
+    TINTED.with_borrow_mut(|last| {
+        if let Some((old, key, value)) = last
+            && Arc::ptr_eq(old, &base)
+            && *key == colors
+        {
+            return value.clone();
+        }
+        let value = Arc::new(tinted(&base, colors));
+        *last = Some((base, colors, value.clone()));
+        value
+    })
+}
+
+fn tinted(base: &Palette, colors: olo_interface::ControlColors) -> Palette {
+    use olo_theme::{BLACK, WHITE, contrast, mix};
+    let mut p = base.clone();
+    let readable = |fill| {
+        let ink = base.ink_on(fill);
+        if contrast(ink, fill) >= 4.5 {
+            ink
+        } else if contrast(WHITE, fill) > contrast(BLACK, fill) {
+            WHITE
+        } else {
+            BLACK
+        }
+    };
+    if let Some([r, g, b]) = colors.menu_highlight {
+        p.menu_selected_background = [r, g, b, 255];
+        p.menu_selected_item_text = readable(p.menu_selected_background);
+    }
+    if let Some([r, g, b]) = colors.focus_ring {
+        // Keep the ring visible even when a light color follows a
+        // session from a dark window to a light one, or vice versa.
+        let color = [r, g, b, 255];
+        let ink = readable(base.panel_background);
+        p.keyboard_navigation = (0..=20).map(|i| mix(color, ink, i as f32 / 20.)).find(|&rgb| contrast(rgb, base.panel_background) >= 3.).unwrap_or(ink);
+    }
+    p
+}
+
+fn desktop_palette() -> Arc<Palette> {
     if let Some(palette) = kept_palette() {
         return palette;
     }

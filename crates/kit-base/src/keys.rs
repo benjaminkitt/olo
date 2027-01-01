@@ -41,8 +41,8 @@ pub fn has_command_profile() -> bool {
     COMMAND_PROFILE.get().is_some()
 }
 
-fn command_profile() -> &'static str {
-    COMMAND_PROFILE.get().copied().unwrap_or_else(app_id)
+fn borrowed_profile(owner: Option<&'static str>) -> Option<&'static str> {
+    owner.or_else(|| COMMAND_PROFILE.get().copied())
 }
 
 fn menu_keys(entry: &app_keys::AppKey, profile: &KeyboardProfile, borrowed: Option<&str>) -> Vec<olo_protocol::Keys> {
@@ -211,26 +211,33 @@ pub struct Choice {
 /// The menu groups this window can start, indexed by the keys it receives.
 #[derive(Default)]
 pub struct Groups {
-    generation: Option<(u64, bool)>,
+    generation: Option<(u64, bool, Option<&'static str>)>,
     prefixes: HashMap<Shortcut, Vec<Choice>>,
 }
 
 impl Groups {
     pub fn choices(&mut self, key: Shortcut, raw: bool) -> &[Choice] {
-        let stamp = (generation(), raw);
+        self.choices_for(None, key, raw)
+    }
+
+    /// A window can change its menu owner while the keyboard profile stays the same.
+    pub fn choices_for(&mut self, owner: Option<&'static str>, key: Shortcut, raw: bool) -> &[Choice] {
+        let borrowed = borrowed_profile(owner);
+        let stamp = (generation(), raw, borrowed);
         if self.generation != Some(stamp) {
             self.generation = Some(stamp);
             self.prefixes.clear();
             let profile = profile();
             let letters = letters::current();
             let side = |c| app_side(&c, profile.command_key, raw);
-            for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == command_profile())) {
-                if entry.app.is_none() && app_keys::app_key(command_profile(), entry.command).is_some_and(|e| e.app.is_some()) {
+            let app = borrowed.unwrap_or_else(app_id);
+            for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == app)) {
+                if entry.app.is_none() && app_keys::app_key(app, entry.command).is_some_and(|e| e.app.is_some()) {
                     continue;
                 }
                 // (By the one name of its keys: two groups that begin on
                 // the same keys are one.)
-                for keys in menu_keys(entry, &profile, COMMAND_PROFILE.get().copied()).into_iter().filter_map(|keys| letters.settled(keys)) {
+                for keys in menu_keys(entry, &profile, borrowed).into_iter().filter_map(|keys| letters.settled(keys)) {
                     let first = keys.first;
                     let (Some(start), Some((then, together))) = (side(first), keys.seconds()) else { continue };
                     if let (Some(alone), Some(held)) = (side(then), side(together)) {
@@ -263,23 +270,35 @@ pub struct Known {
 /// The keys `command` has in this app (as a terminal-style window, `raw`,
 /// presses them): None if the profile doesn't know the command.
 pub fn known(command: &str, raw: bool) -> Option<Known> {
+    known_for(None, command, raw)
+}
+
+/// Look up a command in the active menu owner's profile. Two windows can
+/// give the same command different keys, e.g. Duplicate in Draw and Tracker.
+pub fn known_for(owner: Option<&'static str>, command: &str, raw: bool) -> Option<Known> {
     // (A map for each of `raw`, so a command is looked up as it's given:
     // menus ask for every item at every body, and nothing is made to ask.)
-    type Cache = (u64, [HashMap<String, Option<Known>>; 2]);
+    type Lookups = [HashMap<String, Option<Known>>; 2];
+    type Cache = (u64, Lookups, HashMap<&'static str, Lookups>);
     static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     let generation = generation();
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.as_ref().is_none_or(|(g, _)| *g != generation) {
-        *cache = Some((generation, Default::default()));
+    if cache.as_ref().is_none_or(|(g, ..)| *g != generation) {
+        *cache = Some((generation, Default::default(), HashMap::new()));
     }
-    let (_, maps) = cache.as_mut()?;
+    let (_, default, hosted) = cache.as_mut()?;
+    let maps = match owner {
+        Some(app) => hosted.entry(app).or_default(),
+        None => default,
+    };
     let map = &mut maps[raw as usize];
     if let Some(known) = map.get(command) {
         return known.clone();
     }
-    let known = app_keys::app_key(command_profile(), command).map(|entry| {
+    let borrowed = borrowed_profile(owner);
+    let known = app_keys::app_key(borrowed.unwrap_or_else(app_id), command).map(|entry| {
         let p = profile();
-        let chords = menu_keys(entry, &p, COMMAND_PROFILE.get().copied());
+        let chords = menu_keys(entry, &p, borrowed);
         let mut terminal_command = None;
         let mut extra_control = false;
         let keys = chords.iter().find_map(|k| match k.single() {
@@ -364,6 +383,26 @@ mod tests {
         assert_eq!(shortcut_of("tracker.go-to"), Some(Shortcut { key: 34, shift: true, command: true, alt: false }));
         assert_eq!(shortcut_of("tracker.go-to"), shortcut_of("tracker.go-to"));
         assert_eq!(shortcut_of("no.such-entry"), None);
+    }
+
+    #[test]
+    fn hiding_document_panels_leaves_find_and_font_filters_available() {
+        let binding = |profile: &KeyboardProfile, id: &str| {
+            let chord = working_keys(id, profile).first()?.single()?;
+            app_side(&chord, profile.command_key, false)
+        };
+        for platform in Platform::ALL {
+            let mut profile = KeyboardProfile::builtin(platform);
+            let panels = binding(&profile, "app.distraction-free").unwrap();
+            for id in ["app.find", "font-book.font-filters"] {
+                assert_ne!(panels, binding(&profile, id).unwrap(), "{platform:?} {id}");
+            }
+            // A saved profile can replace the default or clear it entirely.
+            profile.shortcuts.insert("app.distraction-free".into(), vec!["Shift+F11".into()]);
+            assert_eq!(binding(&profile, "app.distraction-free"), Some(panels.shifted()));
+            profile.shortcuts.insert("app.distraction-free".into(), vec![]);
+            assert_eq!(binding(&profile, "app.distraction-free"), None);
+        }
     }
 
     #[test]

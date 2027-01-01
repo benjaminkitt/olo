@@ -70,6 +70,7 @@ impl Blocker {
 
 pub enum PageError {
     Stopped,
+    Gpu,
     MemoryLimit,
     Failed(String),
 }
@@ -93,7 +94,9 @@ pub struct Tab {
     pub inspector: Option<crate::inspector::Handle>,
     pub player: Option<crate::player::Handle>,
     pub related: Option<Related>,
-    pub adopting_view: bool,
+    /// The offer of a view that already existed when Hub sent it.
+    pub adopting_view: Option<u64>,
+    pub open_request: u64,
     pub return_to: Option<u64>,
     pub pending_url: Option<String>,
     pub verification: Option<olo_browser_engine::Verification>,
@@ -133,7 +136,8 @@ impl Tab {
             inspector: None,
             player: None,
             related: None,
-            adopting_view: false,
+            adopting_view: None,
+            open_request: 0,
             return_to: None,
             pending_url: None,
             verification: None,
@@ -190,13 +194,16 @@ impl Tab {
             related: related.filter(|r| r.run == run).map(|r| r.token),
             visible,
         };
-        let result = grant.and_then(|_| profile.open(check, self.id, next_id(), open));
+        let result = grant.and_then(|_| profile.open(check, self.id, open));
         match result {
-            Ok(run) => {
+            Ok((run, request)) => {
+                self.open_request = request;
                 self.requested = true;
                 self.run = run;
                 self.last_frame = None;
-                self.adopting_view &= related.is_some_and(|related| related.run == run);
+                if related.is_none_or(|related| related.run != run) {
+                    self.adopting_view = None;
+                }
                 self.related = None;
                 self.life = Life::Active;
                 self.state.loading = true;
@@ -437,6 +444,8 @@ impl Tab {
     }
 
     pub fn visibility(&mut self, profile: &Profile, visible: bool) {
+        // Selecting this tab shows Reload. Keep its failed view hidden.
+        let visible = visible && !matches!(self.error, Some(PageError::Gpu));
         if !visible {
             self.verification = None;
         }
@@ -461,7 +470,7 @@ impl Tab {
     }
 
     pub fn forget_related(&mut self, profile: &Profile) {
-        self.adopting_view = false;
+        self.adopting_view = None;
         if let Some(Related { run, token }) = self.related.take() {
             let _ = profile.send(run, None, 0, next_id(), Action::ForgetRelated { token });
         }
@@ -502,6 +511,7 @@ impl Tab {
         self.id.generation = next_id();
         self.surface = next_id();
         self.requested = false;
+        self.open_request = 0;
         self.last_frame = None;
         self.run = 0;
         self.icon = None;
@@ -511,7 +521,7 @@ impl Tab {
         self.awaiting.clear();
         self.hung = false;
         self.state = PageState::default();
-        self.adopting_view = false;
+        self.adopting_view = None;
         self.player.take();
         self.capture = Default::default();
         self.committed.clear();

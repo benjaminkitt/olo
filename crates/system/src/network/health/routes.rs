@@ -35,7 +35,7 @@ fn key(d: &ObservedDevice, inputs: &Readings) -> Option<String> {
         || !dhcp(d)
         || !expected_v4(&d.v4)
         || !inputs.order.first().is_some_and(|s| s.kind() == d.device.kind)
-        || [d.v4.connectivity, d.v6.connectivity].contains(&Some(2))
+        || d.behind_portal()
         || !assigned(&d.v4, address(d.v4.lease_address.as_deref()?)?)
     {
         return None;
@@ -141,6 +141,78 @@ impl Watch {
         }
         recent(&path, inputs.now, wall)
     }
+}
+
+// A dock can inherit the name and profile of an unplugged adapter. The
+// kernel index in a route message identifies the link within this boot.
+pub(super) fn journal(snapshot: &Snapshot<'_>) -> Vec<u64> {
+    const CHANGE_US: u64 = 5_000_000;
+    let d = snapshot.link;
+    let inputs = snapshot.inputs;
+    let Some(id) = &d.uuid else { return Vec::new() };
+    if snapshot.local.ifindex == 0 || !expected_v4(&d.v4) || !inputs.order.first().is_some_and(|s| s.kind() == d.device.kind) {
+        return Vec::new();
+    }
+    // A missing default can leave Gateway empty. A single DHCP router
+    // still identifies it when the gateway property was readable.
+    let f = &d.v4;
+    if !f.gateway_known || f.multiple_lease_routers {
+        return Vec::new();
+    }
+    let Some(router) = f.gateway.as_deref().or(f.lease_router.as_deref()).and_then(address) else { return Vec::new() };
+    let preferred = f.metric.or_else(|| f.route_metric.and_then(|v| u32::try_from(v).ok()));
+    let events: Vec<_> = inputs.history.events.iter().filter(|e| e.interface == d.device.interface && e.monotonic_us <= inputs.now && inputs.now - e.monotonic_us <= DAY_US).collect();
+    let mut activating = false;
+    let mut active = false;
+    let mut losses = HashMap::<u32, Vec<&Event>>::new();
+    for (i, &event) in events.iter().enumerate() {
+        if event.profile.as_ref().is_some_and(|other| other != id) {
+            active = false;
+            activating = false;
+            continue;
+        }
+        match event.kind {
+            EventKind::Activating => {
+                activating = event.profile.is_some();
+                active = false;
+            }
+            EventKind::Activated => {
+                active = activating || event.profile.is_some();
+                activating = false;
+            }
+            EventKind::Disconnected => {
+                activating = false;
+                active = false;
+            }
+            EventKind::DefaultRoute { ifindex, gateway, metric, removed: true } if active && ifindex == snapshot.local.ifindex && gateway == router && preferred.is_none_or(|m| m == metric) => {
+                // Service Order can replace a route in either order. Only
+                // pair adjacent changes of metric on this link and gateway.
+                let replaced = [events[..i].last(), events.get(i + 1)].into_iter().flatten().any(|e| {
+                    e.monotonic_us.abs_diff(event.monotonic_us) < CHANGE_US
+                        && e.profile.as_ref().is_none_or(|other| other == id)
+                        && matches!(e.kind, EventKind::DefaultRoute { ifindex: index, gateway: via, metric: next, removed: false } if index == ifindex && via == gateway && next != metric)
+                });
+                // A loss immediately after activation is still relevant.
+                // Ignore withdrawals that precede teardown instead.
+                let teardown = events[i + 1..]
+                    .iter()
+                    .any(|e| e.monotonic_us >= event.monotonic_us && e.monotonic_us - event.monotonic_us < CHANGE_US && matches!(e.kind, EventKind::Disconnected | EventKind::Activating));
+                if replaced || teardown {
+                    continue;
+                }
+                let group = losses.entry(metric).or_default();
+                if group.last().is_none_or(|e| event.monotonic_us.saturating_sub(e.monotonic_us) > CHANGE_US) {
+                    group.push(event);
+                }
+            }
+            _ => {}
+        }
+    }
+    // With an automatic metric a missing route can leave its priority
+    // unknown. Never combine withdrawals of different priorities.
+    let best = losses.into_iter().max_by_key(|(metric, g)| (g.len() >= 2, g.last().map(|e| e.monotonic_us), std::cmp::Reverse(*metric)));
+    let Some((_, group)) = best else { return Vec::new() };
+    group.iter().skip(group.len().saturating_sub(6)).map(|e| e.at_ms).collect()
 }
 
 pub(super) fn merge(snapshot: &Snapshot<'_>, times: &mut Vec<u64>) -> bool {

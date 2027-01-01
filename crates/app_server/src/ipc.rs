@@ -1644,7 +1644,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             // nothing is written to them or kept. REMOTE-1 goes on as
             // ever: it has no brightness to set.
             Request::SetBrightness { .. } | Request::SetKeyboardBacklight { .. } if self.remote_desktop.holds() => Reply::Error { message: crate::remote_desktop::KEPT_DARK.into() },
-            Request::SetOutputBrightness { name, .. } if self.remote_desktop.holds() && name != olo_protocol::remote_desktop::OUTPUT => {
+            Request::SetOutputBrightness { name, .. } | Request::EditOutput { name, edit: olo_protocol::OutputEdit::Brightness { .. }, .. }
+                if self.remote_desktop.holds() && name != olo_protocol::remote_desktop::OUTPUT =>
+            {
                 Reply::Error { message: crate::remote_desktop::KEPT_DARK.into() }
             }
             Request::SetBrightness { level } => {
@@ -1671,6 +1673,14 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Ok
             }
+            Request::KeepOutputPreview { name, attachment, id } => {
+                self.keep_display_trial(&name, attachment, id, conn);
+                Reply::Ok
+            }
+            Request::EditOutput { name, attachment, edit } => match self.edit_output(&name, attachment, edit, conn) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
             Request::ConfigureOutput { name, config, mode_preview } => match self.configure_output_request(&name, config, mode_preview) {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },

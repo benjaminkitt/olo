@@ -110,9 +110,10 @@ class PilotTest(unittest.TestCase):
             invalid = dict(date, value="2023-02-29")
             warning = dict(base, role="Error", name=text("A job already has this name."))
             duplicate = dict(field, value="Dryer vent")
-            draft = dict(field, value="SMOKE   alarms")
+            draft = dict(field, value="  SMOKE   alarms ")
             self.assertFalse(errors("duplicate", draft, date, disabled, warning))
-            self.assertTrue(errors("duplicate", dict(draft, value="SMOKE alarms"), date, disabled, warning))
+            for changed in ("SMOKE   alarms", "  SMOKE alarms "):
+                self.assertTrue(errors("duplicate", dict(draft, value=changed), date, disabled, warning))
             self.assertTrue(errors("duplicate", draft, date, save, warning))
             self.assertFalse(errors("valid", field, date, save))
             self.assertTrue(errors("valid", field, invalid, save))
@@ -262,6 +263,13 @@ class PilotTest(unittest.TestCase):
         self.assertTrue(errors(folder, *buttons, dict(folder, role="ScrollBar", enabled=True)))
         self.assertTrue(errors(*buttons))
 
+        area["height"] = 344
+        footer = [dict(b, y=304) for b in buttons]
+        caption = dict(role="Label", name="2560 × 1600 px", x=296, y=271, width=84, height=17)
+        self.assertFalse(errors(folder, caption, *footer))
+        self.assertTrue(errors(folder, dict(caption, y=294), *footer))
+        self.assertTrue(errors(folder, dict(caption, offscreen=True), *footer))
+
     def test_screenshot_save_tracks_the_name_and_extension_in_both_languages(self):
         layouts = script("otalk-layouts")
         area = dict(width=840, height=560)
@@ -304,6 +312,9 @@ class PilotTest(unittest.TestCase):
             clipped = [dict(n, offscreen=True) for n in (entry, menu, warning)]
             scroll = dict(role="ScrollBar", x=300, y=88, width=14, height=23, enabled=True)
             self.assertFalse(errors("long", *clipped, scroll, clipboard, disabled, size=tight))
+            compact = dict(clipboard, name="Copy" if language == "en" else "Kopieren")
+            self.assertFalse(errors("long", *clipped, scroll, compact, disabled, size=tight))
+            self.assertTrue(errors("long", *clipped, scroll, dict(compact, clickable=False), disabled, size=tight))
             self.assertTrue(errors("long", *clipped, clipboard, disabled, size=tight))
             self.assertTrue(errors("long", *clipped, scroll, clipboard, active, size=tight))
             self.assertTrue(errors("long", *clipped, scroll, clipboard, disabled))
@@ -1749,10 +1760,16 @@ else:
                         result[side] = {"view": {"nodes": controls}, "effects": []}
                 return {"ok": True, "revision": op, "result": result}
 
+            removed = []
+
             def menu(invoke_in):
                 self.assertEqual(invoke_in["surface"], 9)
                 self.assertTrue(grouped)
-                field["value"] = field["value"].removesuffix(" 3") if invoke_in["command"] == "undo" else field["value"] + " 3"
+                if invoke_in["command"] == "undo":
+                    removed.append(field["value"][-1])
+                    field["value"] = field["value"][:-1]
+                else:
+                    field["value"] += removed.pop()
                 return {"ok": True}
 
             session.wait, session.kit, session.cli, session.menu = wait, kit, client, menu

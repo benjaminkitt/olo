@@ -136,6 +136,9 @@ def main():
         return
     if args.jobs < 1 or output.exists() or output.is_symlink():
         parser.error("Use a positive job count and a new output directory")
+    for tool in ("strip", "patchelf"):
+        if not shutil.which(tool):
+            parser.error(f"Install {tool} or add it to PATH before building Ladybird’s decoders")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         root = Path(tmp).resolve() / "component"

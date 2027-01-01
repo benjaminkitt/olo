@@ -71,6 +71,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub(super) fn select_bundle(&mut self, w: &WindowElement) {
         self.attach_tabs(w);
         self.focus_window(w);
+        // The panel can show before its client draws at the group's size.
+        // A swipe can ask for Overview before the next paint or group sync.
+        groups::mark_behind(&self.space);
         self.backend_data.wake(None);
     }
 

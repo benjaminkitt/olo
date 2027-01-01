@@ -30,6 +30,8 @@ pub struct Health {
     pub problems: Vec<Problem>, // in priority order
     pub connectivity: Option<u32>,
     pub complex: bool,
+    /// The only extra links are external TUNs without default routes.
+    pub external_tunnels_only: bool,
     pub available: bool,
 }
 
@@ -269,7 +271,7 @@ fn fallback_routes(main: &ObservedDevice, link: &ObservedDevice) -> bool {
     ready
 }
 
-fn physical(d: &ObservedDevice) -> bool {
+pub(super) fn physical(d: &ObservedDevice) -> bool {
     d.physical == Some(true) && d.managed == Some(true) && !d.complex && matches!(d.device.kind, Kind::Wifi | Kind::Ethernet)
 }
 
@@ -563,7 +565,7 @@ impl Snapshot<'_> {
         }
         // NetworkManager already offers its Sign In action. A portal is
         // neither a duplicate address nor a failed DNS configuration.
-        if [f.connectivity, d.v6.connectivity].contains(&Some(2)) {
+        if d.behind_portal() {
             return None;
         }
         let recent = || current_events(d, self.inputs).filter(|e| self.inputs.now - e.monotonic_us <= INCIDENT_WINDOW);
@@ -623,58 +625,7 @@ impl Snapshot<'_> {
         if self.scan.complex {
             return None;
         }
-        let preferred = self.inputs.order.first().is_some_and(|s| s.kind() == d.device.kind);
-        let mut losses = Vec::new();
-        if preferred
-            && expected_v4(f)
-            && let Some(id) = &d.uuid
-        {
-            let mut activating = false;
-            let mut active = false;
-            let mut last_loss = None;
-            for event in self.inputs.history.events.iter().filter(|e| e.interface == d.device.interface && e.monotonic_us <= self.inputs.now && self.inputs.now - e.monotonic_us <= 24 * 60 * MINUTE_US)
-            {
-                if event.profile.as_ref().is_some_and(|other| other != id) {
-                    active = false;
-                    activating = false;
-                    continue;
-                }
-                match event.kind {
-                    EventKind::Activating => {
-                        activating = event.profile.is_some();
-                        active = false;
-                    }
-                    EventKind::Activated => {
-                        active = activating || event.profile.is_some();
-                        activating = false;
-                    }
-                    EventKind::Disconnected => {
-                        activating = false;
-                        active = false;
-                    }
-                    EventKind::RouteLost if active => {
-                        // A route can disappear immediately after activation.
-                        // Ignore withdrawals followed by teardown instead.
-                        if self.inputs.history.events.iter().any(|e| {
-                            e.interface == d.device.interface
-                                && e.monotonic_us >= event.monotonic_us
-                                && e.monotonic_us - event.monotonic_us < 5_000_000
-                                && matches!(e.kind, EventKind::Disconnected | EventKind::Activating)
-                        }) {
-                            continue;
-                        }
-                        if last_loss.is_none_or(|at| event.monotonic_us.saturating_sub(at) > 5_000_000) {
-                            losses.push(event.at_ms);
-                            last_loss = Some(event.monotonic_us);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if losses.len() > 6 {
-                losses.drain(0..losses.len() - 6);
-            }
-        }
+        let mut losses = routes::journal(self);
         // A private record can add context. Keep the system diagnosis,
         // finding ID and any action identical in the privileged helper.
         let recurring = losses.len() >= 2;
@@ -728,7 +679,27 @@ fn diagnose(mut scan: Observation, inputs: Readings) -> Health {
         }
     }
     problems.sort_by_key(|p| (!p.current, p.action.is_none(), p.confidence != Confidence::Confirmed));
-    Health { primary: scan.primary_device.take(), devices: scan.devices, order: inputs.order, problems, connectivity: scan.connectivity, complex: scan.complex, available: true }
+    Health {
+        primary: scan.primary_device.take(),
+        devices: scan.devices,
+        order: inputs.order,
+        problems,
+        connectivity: scan.connectivity,
+        complex: scan.complex,
+        external_tunnels_only: scan.external_tunnels_only,
+        available: true,
+    }
+}
+
+/// A second history request can arrive while another worker is still
+/// reading. Defer repair in that interval. Older systems without readable
+/// history still have NetworkManager's current link and lease evidence.
+pub(super) fn for_route_repair(scan: Observation) -> Option<Health> {
+    let inputs = evidence::read(&scan);
+    if inputs.history.coverage == Coverage::Partial && inputs.history.events.is_empty() {
+        return None;
+    }
+    Some(diagnose(scan, inputs))
 }
 
 pub(super) fn inspect(scan: &mut Observation) -> Health {
@@ -745,6 +716,7 @@ pub(super) fn inspect_watched(scan: &mut Observation, routes: &mut RouteWatch) -
         connectivity: scan.connectivity,
         complex: scan.complex,
         split_dns: scan.split_dns,
+        external_tunnels_only: scan.external_tunnels_only,
         ..Observation::default()
     };
     diagnose(view, inputs)

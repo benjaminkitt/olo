@@ -48,6 +48,14 @@ impl Profile {
             return Ok(dir);
         }
         let dir = runtime.join(format!("ot-{}", self.key));
+        if fits(&dir) {
+            return Ok(dir);
+        }
+        // A personal app nests a second profile for Rex. Retain the
+        // full 96 bits of the profile key in a shorter directory name.
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        let digest = blake3::hash(self.root.as_os_str().as_encoded_bytes());
+        let dir = runtime.join(URL_SAFE_NO_PAD.encode(&digest.as_bytes()[..12]));
         ensure!(fits(&dir), "Choose a shorter runtime directory for local sockets.");
         Ok(dir)
     }
@@ -144,6 +152,12 @@ mod tests {
         let short = p.socket_directory(Path::new("/var/tmp/otalk-sessions.01/check-12345678/run")).unwrap();
         assert!(short.ends_with(format!("ot-{}", p.key)));
         assert!(short.join(format!("offers-{}", p.key)).as_os_str().len() <= 107);
+        let nested = PathBuf::from(format!("/{}", "r".repeat(57)));
+        let tight = p.socket_directory(&nested).unwrap();
+        assert!(tight.starts_with(&nested));
+        assert_eq!(tight.join(format!("offers-{}", p.key)).as_os_str().len(), 107);
+        let other = Profile { root: p.root.join("rex-tools"), key: "b".repeat(24) };
+        assert_ne!(other.socket_directory(&nested).unwrap(), tight);
         assert!(p.socket_directory(&runtime.join("long-directory-name")).is_err());
     }
 

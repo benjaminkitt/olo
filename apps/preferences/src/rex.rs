@@ -138,13 +138,15 @@ pub fn show(st: &mut State, name: &str) -> Option<Page> {
     match name {
         "Connection" => st.open(0),
         "Permissions" => st.open(1),
-        "add-host" => crate::rex_windows::open_add_host(),
-        "add-saved-host" => crate::rex_windows::open_saved_host(),
-        "move" => crate::rex_windows::open_move(None),
-        "repos" => crate::rex_windows::open_repos(),
-        "repos:add" => crate::rex_windows::open_repo_form(None),
+        "add-host" => crate::rex_windows::open_add_host(st.owner),
+        "add-saved-host" => crate::rex_windows::open_saved_host(st.owner),
+        "move" => crate::rex_windows::open_move(st.owner, None),
+        "repos" => {
+            crate::rex_windows::open_repos(st.owner);
+        }
+        "repos:add" => crate::rex_windows::open_repo_link(st.owner, None),
         _ => match name.strip_prefix("repos:edit:").map(str::parse::<usize>) {
-            Some(Ok(at)) => crate::rex_windows::open_repo_form(Some(at)),
+            Some(Ok(at)) => crate::rex_windows::open_repo_link(st.owner, Some(at)),
             Some(Err(_)) => return None,
             None => return show_host(st, name),
         },
@@ -152,12 +154,30 @@ pub fn show(st: &mut State, name: &str) -> Option<Page> {
     Some(Page::Hosts)
 }
 
-fn show_host(st: &mut State, name: &str) -> Option<Page> {
+/// A plain section or an invalid destination still raises Preferences.
+pub(crate) fn opens_window(name: &str) -> bool {
+    matches!(name, "add-host" | "add-saved-host" | "move" | "repos" | "repos:add")
+        || name.strip_prefix("repos:edit:").is_some_and(|n| n.parse::<usize>().is_ok())
+        || host_section(name).is_some_and(|(id, tab)| !matches!(id, "" | "local") && tab.is_some_and(host_window))
+}
+
+fn host_window(tab: &str) -> bool {
+    matches!(tab, "server" | "server-update" | "account" | "move" | "carry" | "backup-restore")
+}
+
+fn host_section(name: &str) -> Option<(&str, Option<&str>)> {
     let rest = name.strip_prefix("host:")?;
-    // Host Permissions appends its page name to the entire saved ID.
-    // Other host commands keep their original first separator.
-    let parts = rest.rsplit_once(':').filter(|(_, tab)| tab.trim().eq_ignore_ascii_case("permissions")).or_else(|| rest.split_once(':'));
-    let (id, tab) = parts.map_or((rest, None), |(id, tab)| (id, Some(tab.trim())));
+    // IDs may contain colons. Only the final, recognized section is a
+    // route. New launchers append “connection” when opening the host itself.
+    let parts = rest.rsplit_once(':').filter(|(_, tab)| {
+        let tab = tab.trim();
+        matches!(tab, "connection" | "settings") || host_window(tab) || tab.eq_ignore_ascii_case("permissions") || olo_rex_panels::records::tab_named(tab).is_some()
+    });
+    Some(parts.map_or((rest, None), |(id, tab)| (id, Some(tab.trim()))))
+}
+
+fn show_host(st: &mut State, name: &str) -> Option<Page> {
+    let (id, tab) = host_section(name)?;
     st.connection_only = false;
     st.selected = if id.is_empty() || id == "local" { Selection::Local } else { Selection::Host(id.to_owned()) };
     // (Its server is looked after from the page's Rex tab: shown behind
@@ -168,16 +188,16 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
         Some("server-update") => (Some("rex"), Some(true)),
         Some("backup-restore") => {
             if let Selection::Host(id) = &st.selected {
-                crate::rex_windows::open_backup_restore(id);
+                crate::rex_windows::open_backup_restore(st.owner, id);
             }
             (Some("backups"), None)
         }
         Some(window @ ("account" | "carry" | "move")) => {
             if let Selection::Host(id) = &st.selected {
                 match window {
-                    "account" => crate::rex_windows::open_account(id),
-                    "carry" => crate::rex_windows::open_carry(id),
-                    _ => crate::rex_windows::open_move(Some(id)),
+                    "account" => crate::rex_windows::open_account(st.owner, id),
+                    "carry" => crate::rex_windows::open_carry(st.owner, id),
+                    _ => crate::rex_windows::open_move(st.owner, Some(id)),
                 }
             }
             (None, None)
@@ -191,7 +211,7 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
     };
     st.open(section);
     if let (Some(update), Selection::Host(id)) = (server, &st.selected) {
-        crate::rex_server::open(id, update);
+        crate::rex_server::open(st.owner, id, update);
     }
     Some(Page::Hosts)
 }
@@ -271,6 +291,8 @@ impl Selection {
 }
 
 pub struct State {
+    // Links can request a dialog before the panel gets keyboard focus.
+    owner: Option<olo_kit::WindowId>,
     pub detail: Option<usize>,
     message: Option<Child<olo_kit::widgets::TextField>>,
     scroll: olo_kit::ScrollHandle,
@@ -293,6 +315,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            owner: None,
             detail: None,
             message: None,
             scroll: olo_kit::ScrollHandle::new(),
@@ -312,8 +335,12 @@ impl Default for State {
 }
 
 impl State {
+    pub fn in_window(id: olo_kit::WindowId) -> Self {
+        Self { owner: Some(id), ..Self::default() }
+    }
+
     pub fn inspector(&mut self, hosts: &[RexHost]) -> Option<(usize, String, usize)> {
-        let at = self.detail?;
+        let mut at = self.detail?;
         let (name, count) = match &self.selected {
             Selection::Local => (words::tr("This computer").to_owned(), 2),
             Selection::Host(id) => {
@@ -327,7 +354,13 @@ impl State {
                 if self.connection_only {
                     return Some((0, label.clone(), 1));
                 }
-                crate::rex_live::show_host(Some(id), self.live.tab_wanted.take().as_deref());
+                if crate::rex_live::show_host(Some(id), self.live.tab_wanted.take().as_deref()) {
+                    self.live.reset_host();
+                    if at >= 2 {
+                        at = 0;
+                        self.detail = Some(at);
+                    }
+                }
                 let known = crate::rex_live::has_page(id);
                 (label.clone(), if known { SECTIONS.len() } else { 2 })
             }
@@ -646,6 +679,49 @@ fn results(hosts: &[RexHost], live: olo_rex_manage::Hosts, query: &str) -> Vec<H
     rows
 }
 
+fn revert_hosts(v: &mut PanelView, cx: &mut olo_kit::Cx<PanelView>) {
+    let page = panel::Page::Rex(Page::Hosts);
+    let mut state = prefs();
+    let Some(current) = state.settings.as_ref().map(|s| &s.rex) else { return };
+    let opened = &v.opened.rex;
+    let retained: HashSet<_> = opened.hosts.iter().filter(|h| h.moved_to.is_none()).map(|h| (h.id.as_str(), h.endpoint.trim())).collect();
+    if !current.hosts.iter().any(|h| h.moved_to.is_none() && !retained.contains(&(h.id.as_str(), h.endpoint.trim()))) {
+        state.edit_as("", "Revert", |s| page.reset(s, &v.opened, false));
+        cx.notify();
+        return;
+    }
+    // Another Rex client can edit these records while the question is
+    // open. Check both lists and their permissions again before Revert.
+    let before = (current.hosts.clone(), current.local);
+    let restore = (opened.hosts.clone(), opened.local);
+    drop(state);
+    let question = format!(
+        "{}\n\n{}",
+        words::tr("Restore the host list and permissions from when you opened this panel?"),
+        words::tr(
+            "Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync."
+        )
+    );
+    let owner = cx.doer();
+    olo_kit::widgets::alert::open_protected_alert_over(cx.window_id(), "Revert", "warning", &question, &["Revert", "Cancel"], move |answer| {
+        if answer != Some(0) {
+            return;
+        }
+        let (before, restore) = (before.clone(), restore.clone());
+        owner.run(move |v, cx| {
+            if v.page() != page || !matches!(&v.state, panel::State::Rex(st) if st.detail.is_none()) || v.opened.rex.hosts != restore.0 || v.opened.rex.local != restore.1 {
+                return;
+            }
+            prefs().edit_as("", "Revert", |s| {
+                if s.rex.hosts == before.0 && s.rex.local == before.1 {
+                    page.reset(s, &v.opened, false);
+                }
+            });
+            cx.notify();
+        });
+    });
+}
+
 fn host_list(ui: &mut Ui, st: &mut State) {
     if st.search.is_none() {
         let search = search_field(ui.cx, "Find a host…");
@@ -741,7 +817,7 @@ fn host_list(ui: &mut Ui, st: &mut State) {
     }));
     let add = ui.on_click_view(|v, cx| {
         if crate::rex_live::there() {
-            crate::rex_windows::open_add_host();
+            crate::rex_windows::open_add_host(Some(cx.window_id()));
         } else if let panel::State::Rex(st) = &mut v.state {
             prefs().edit_as("", words::tr("Add Host"), |s| st.selected = add_host(&mut s.rex.hosts));
             st.focus_name = true;
@@ -750,15 +826,43 @@ fn host_list(ui: &mut Ui, st: &mut State) {
         }
     });
     let remove = ui.on_click_view(|v, cx| {
-        if let panel::State::Rex(st) = &mut v.state {
-            prefs().edit_as("", words::tr("Remove Host"), |s| st.selected.remove(&mut s.rex.hosts));
-            cx.notify();
-        }
+        let panel::State::Rex(st) = &mut v.state else { return };
+        let Selection::Host(id) = &st.selected else { return };
+        // Offline copies can outlast the OTalk setting. Only the profile
+        // that shared the entries can confirm that the host paused access.
+        let Some(record) = prefs().settings.as_ref().and_then(|s| s.rex.hosts.iter().find(|h| h.id == *id)).cloned() else { return };
+        let label = if record.label.trim().is_empty() { words::tr("New host") } else { record.label.trim() };
+        let address = match saved_address(&record.endpoint) {
+            olo_rex_panels::setup::Address::Ssh(_) | olo_rex_panels::setup::Address::Other => record.endpoint.trim(),
+            _ => record.id.as_str(),
+        };
+        let question = olo_kit::tr!(
+            "Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.",
+            label,
+            address
+        );
+        let owner = cx.doer();
+        olo_kit::widgets::alert::open_protected_alert_over(cx.window_id(), "Remove Host", "warning", &question, &["Remove Host", "Cancel"], move |answer| {
+            if answer != Some(0) {
+                return;
+            }
+            let expected = record.clone();
+            owner.run(move |v, cx| {
+                let panel::State::Rex(st) = &mut v.state else { return };
+                if st.selected != Selection::Host(expected.id.clone()) {
+                    return;
+                }
+                prefs().edit_as("", words::tr("Remove Host"), |s| {
+                    let mut matches = s.rex.hosts.iter().filter(|h| h.id == expected.id);
+                    if matches.next() == Some(&expected) && matches.next().is_none() {
+                        st.selected.remove(&mut s.rex.hosts);
+                    }
+                });
+                cx.notify();
+            });
+        });
     });
-    let revert = ui.on_click_view(|v, cx| {
-        panel::Page::Rex(Page::Hosts).reset_pressed("Revert", &v.opened);
-        cx.notify();
-    });
+    let revert = ui.on_click_view(revert_hosts);
     let open = ui.on_click_view(|v, cx| {
         if let panel::State::Rex(st) = &mut v.state {
             st.open(0);
@@ -977,6 +1081,23 @@ mod tests {
     }
 
     #[test]
+    fn scoped_host_tabs_preserve_the_complete_saved_id() {
+        use olo_rex_manage::{Profile, host_tab};
+        let mut state = State::default();
+        for host in ["team:west", "team:settings", "team:server-update", "team:account", "team:ports:permissions"] {
+            for (tab, expected) in [(None, 0), (Some("settings"), 0), (Some("permissions"), 1), (Some("files"), 4), (Some("backups"), 7)] {
+                let target = Profile::Otalk(0x987654321abcdef0);
+                let args = target.preferences_args("rex", Some(&host_tab(host, tab)));
+                let (profile, panel) = Profile::preferences_request(&args).unwrap();
+                assert_eq!(profile, target);
+                assert_eq!(show(&mut state, &panel[2]), Some(Page::Hosts));
+                assert_eq!(state.selected, Selection::Host(host.into()));
+                assert_eq!(state.detail, Some(expected));
+            }
+        }
+    }
+
+    #[test]
     fn a_host_asked_for_is_chosen_on_hosts() {
         let mut st = State::default();
         assert_eq!((show(&mut st, "host:far"), &st.selected), (Some(Page::Hosts), &Selection::Host("far".into())));
@@ -989,6 +1110,8 @@ mod tests {
             assert_eq!(st.selected, Selection::Host("far".into()));
         }
         assert_eq!((show(&mut st, "host:local"), &st.selected), (Some(Page::Hosts), &Selection::Local));
+        assert_eq!(show(&mut st, "host:local:settings"), Some(Page::Hosts));
+        assert_eq!((&st.selected, st.detail), (&Selection::Local, Some(0)));
         assert_eq!((show(&mut st, "Agents"), &st.selected), (None, &Selection::Local));
     }
 

@@ -900,7 +900,26 @@ impl ArmadaApp {
         // narrower than they and it, one box under the other. Not counted, the foot ran 7
         // points under the page in a quarter of the screen.)
         let (line, fault, mend) = self.pool_line();
-        let line_room = if inner_w < 480.0 { said_height(&line, inner_w) } else { 0.0 };
+        let failed = self.pool_pane.failed.is_some();
+        let ring = if failed && self.page_default() { olo_kit::widgets::DEFAULT_RING } else { 0. };
+        // Width is measured on one line. A multiline reply shows its
+        // final reason, with the full diagnostic in the tip and label.
+        let summary = (failed && line.contains(['\n', '\r'])).then(|| format!("… {}", install_reason(&line)));
+        let shown = summary.as_deref().unwrap_or(&line);
+        let (buttons_w, inline_w) = if failed {
+            let buttons = olo_kit::widgets::button_width("Try Again", false) + olo_kit::widgets::button_width(self.pool_button(), false) + 2. * (m::SPACING + ring);
+            let text = f32::from(style::text_width(shown.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+            (buttons, buttons + text + 1.)
+        } else {
+            (0., 0.)
+        };
+        let line_room = if failed && (inner_w < 480. || inner_w < inline_w) {
+            said_height(shown, inner_w).min((2. * style::SMALL_SIZE * style::LINE_HEIGHT).ceil() + m::TIGHT)
+        } else if inner_w < 480. {
+            said_height(&line, inner_w)
+        } else {
+            0.
+        };
         // (And the skills' row under the program's controls: its button, and beside it how
         // they stand and what Olo does with them, a paragraph where a language's sentence is
         // longer than the row; where the table can't be wide, the stand alone in its two
@@ -932,7 +951,8 @@ impl ArmadaApp {
         let mode_said = mode_fault.as_ref().map(|(said, _)| said.clone());
         let faults_under = |width: f32| fault_room(&program_fault, width) + fault_room(&mode_said, width) + fault_room(&skills_fault, width) + fault_room(&quota, width);
         let page_h = avail_h;
-        let avail_h = page_h - faults_under(inner_w) - fault_room(&account_fault, inner_w) - line_room - skills_room(inner_w);
+        let free = page_h - faults_under(inner_w) - fault_room(&account_fault, inner_w) - skills_room(inner_w);
+        let avail_h = free - line_room;
         // (A tile too short for both tables keeps the programs': the pool has its own window.)
         let short = avail_h < 330.0;
         // (One too short for the two boxes one under the other has them side by side
@@ -951,7 +971,12 @@ impl ArmadaApp {
         // one under the other. The faults' sentences are what a person must read: they stay.)
         let column_w = inner_w - GUTTER - ((inner_w - GUTTER) * 0.4).floor();
         let beside = managed.is_none() && squat && inner_w >= 760.0 && page_h - faults_under(column_w) >= least_programs;
-        let programs_only = !beside && (avail_h < 200.0 || (squat && inner_w >= 760.0));
+        // Keep Try Again wherever it was available. In a short tile,
+        // move the error above it only if two program rows still fit.
+        let room_before_error = if failed && inner_w >= 480. { free } else { avail_h };
+        let programs_only = !beside && (room_before_error < 200.0 || (squat && inner_w >= 760.0));
+        let pool_controls = m::SPACING + m::LABEL_ROW + m::TIGHT + m::CONTROL_HEIGHT;
+        let keep_inline = failed && inner_w >= 480. && avail_h < least_programs + pool_controls;
         let pool_w = if beside { ((inner_w - GUTTER) * 0.4).floor() } else { inner_w };
         let programs_w = if beside { inner_w - GUTTER - pool_w } else { inner_w };
         // Keep two whole programs above the controls and warnings. Give up the
@@ -1257,7 +1282,10 @@ impl ArmadaApp {
             // needs under this section, heading and table.)
             let section_h = if back { m::CONTROL_HEIGHT } else { m::LABEL_ROW } + m::TIGHT + olo_kit::widgets::list_height(PROGRAMS.len(), row_height, true);
             let tall_from = self.account_page_tall_from(cli, inner_w, section_h);
-            let tall = page_h >= tall_from;
+            let mut skills_fault = skills_fault;
+            let mut failed = skills_fault.take_if(|_| details.is_some_and(|s| s.version.is_none() && s.operation.as_ref().is_some_and(|op| op.step == Step::Failed)));
+            let extra = fault_room(&failed, inner_w).min((2. * style::SMALL_SIZE * style::LINE_HEIGHT).ceil() + m::TIGHT);
+            let tall = page_h >= tall_from + extra;
             if !tall {
                 // A one-row table can show Claude while the controls still belong to Codex.
                 let names = PROGRAMS.iter().map(|c| SharedString::from(c.display_name())).collect::<Vec<_>>();
@@ -1265,19 +1293,39 @@ impl ArmadaApp {
                 let menu = MenuField::new("account-program", names, selected)
                     .opener(&self.pool_pane.program_menu)
                     .on_change(cx.msg_with(|i: &usize| provider_accounts::event(provider_accounts::Event::Program(*i))));
-                let menu = if inner_w >= 460. {
-                    let mode = olo_kit::tr!("{} signs in with:", cli.display_name());
-                    menu.label("Program:").divider(olo_kit::widgets::divider_for(&[&mode]))
+                // Keep one account row above its footer. Where another
+                // line would cost that row, use the space beside Program.
+                let least = 3. * m::CONTROL_HEIGHT + m::LABEL_ROW + 4. * m::TIGHT + olo_kit::widgets::list_height(1, m::LIST_ROW, false);
+                if page_h < least + extra
+                    && let Some(error) = failed.take()
+                {
+                    let menu = menu.name("Program:");
+                    let room = inner_w - menu.natural_width() - m::TIGHT - if back { m::CONTROL_HEIGHT + m::TIGHT } else { 0. };
+                    let line = install_error(error, room, 1, warning_ink_on(p.panel_background, &p), "program-install-error");
+                    title = title.child(menu).child(div().flex_1().min_w_0().child(line));
                 } else {
-                    menu.name("Program:")
-                };
-                section = section.child(title.child(menu));
+                    let menu = if inner_w >= 460. {
+                        let mode = olo_kit::tr!("{} signs in with:", cli.display_name());
+                        menu.label("Program:").divider(olo_kit::widgets::divider_for(&[&mode]))
+                    } else {
+                        menu.name("Program:")
+                    };
+                    title = title.child(menu);
+                }
+                section = section.child(title);
             } else {
                 let count = olo_kit::words::count(PROGRAMS.len() as u64, "1 program", "{n} programs");
                 section = section.child(title.child(div().flex_1().min_w_0().child(Self::table_heading("Agent Programs", count))));
                 let height = olo_kit::widgets::list_height(PROGRAMS.len(), row_height, true);
                 section = section.child(div().h(px(height)).w_full().child(programs));
             }
+            let page_h = if let Some(error) = failed {
+                let line = install_error(error, inner_w, 2, warning_ink_on(p.panel_background, &p), "program-install-error");
+                section = section.child(line);
+                page_h - extra
+            } else {
+                page_h
+            };
             // (The section's other rows, where the page has their height over what its tall
             // form needs: each a plain `StringView`, a control's height, under a gap.)
             let lines = [&skills_fault, &quota].into_iter().flatten().count() as f32;
@@ -1352,19 +1400,23 @@ impl ArmadaApp {
         }
 
         // ---- Token Manager ----
-        let line_view = if fault { StringView::new(line).small(true).color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { StringView::new(line).small(true).dim(true) };
-        // (How it stands, beside its buttons; over them where the box is too narrow for
-        // both on a line: "Running · no…" was all that was left of it.)
-        // (Not in a short tile where the boxes are one under the other: a line more of the
-        // pool's would take the programs' list under its two rows.)
-        let stacked = pool_w < 480.0 && (beside || !squat);
+        let stacked = (pool_w < 480. && (beside || !squat || failed)) || (pool_w < inline_w && (beside || !keep_inline));
+        let ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.5));
+        let status = if failed {
+            let (width, rows) = if stacked { (pool_w, 2) } else { (pool_w - buttons_w, 1) };
+            install_error(line, width, rows, ink, "pool-install-error")
+        } else {
+            let view = StringView::new(line).small(true);
+            let view = if fault { view.color(ink) } else { view.dim(true) };
+            if stacked { view.wrap(true).into_element() } else { view.cut_words(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW).into_element() }
+        };
         let mut pool_head = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full();
-        let mut pool_said: Option<StringView> = None;
+        let mut pool_said = None;
         if stacked {
             pool_head = pool_head.justify_end();
-            pool_said = Some(line_view.wrap(true));
+            pool_said = Some(status);
         } else {
-            pool_head = pool_head.child(div().flex_1().min_w_0().child(line_view.cut_words(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW)));
+            pool_head = pool_head.child(div().flex_1().min_w_0().child(status));
         }
         if let Some(label) = mend {
             let action = match label {
@@ -1495,7 +1547,7 @@ impl ArmadaApp {
                     + m::TIGHT
                     + 2.0
                     + m::CONTROL_HEIGHT)
-                - (m::LABEL_ROW + m::TIGHT + m::CONTROL_HEIGHT + m::TIGHT)
+                - (m::LABEL_ROW + m::TIGHT + m::CONTROL_HEIGHT + ring + m::TIGHT)
                 - m::CONTROL_HEIGHT
                 - 2.0 * m::SECTION;
             let listed: Element = if self.pool.accounts.is_empty() {
@@ -1518,7 +1570,7 @@ impl ArmadaApp {
             } else {
                 accounts.into_element()
             };
-            pool_box = pool_box.flex_1().min_h_0().child(div().flex_1().min_h(px(olo_kit::widgets::list_height(2, m::LIST_ROW, true))).w_full().flex().flex_col().child(listed));
+            pool_box = pool_box.flex_1().min_h_0().child(div().mt(px(ring)).flex_1().min_h(px(olo_kit::widgets::list_height(2, m::LIST_ROW, true))).w_full().flex().flex_col().child(listed));
             // (The selected account's fault, said under its table as a program's is.)
             if let Some(said) = account_fault {
                 pool_box = pool_box.child(div().w_full().flex_shrink_0().child(warning_line(said)));
@@ -1555,6 +1607,30 @@ impl ArmadaApp {
         }
         page.into_element()
     }
+}
+
+fn install_reason(text: &str) -> &str {
+    text.trim_end().rsplit(['\n', '\r']).next().unwrap_or_default().trim_start()
+}
+
+/// When a host sends more than fits, keep the final lines with the reason.
+/// The tip and the accessible label still carry the complete diagnostic.
+fn install_error(text: String, width: f32, rows: usize, ink: Hsla, id: &'static str) -> Element {
+    let view = |s: String| StringView::new(s).small(true).color(ink);
+    let fit = |line: StringView| if rows == 1 { line.cut_words(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW) } else { line.lines(rows) };
+    let full = view(text.clone());
+    if !text.contains(['\n', '\r']) && full.lines_at(width) <= rows {
+        return fit(full).into_element();
+    }
+    let reason = install_reason(&text);
+    let font = style::ui_font(FontWeight::NORMAL);
+    let room = width - f32::from(style::text_width("… ", style::SMALL_SIZE, font.clone())).ceil() - 1.;
+    let mut wrapper = olo_kit::text_system().line_wrapper(font, px(style::SMALL_SIZE));
+    let (previous, last) = wrapper.wrap_line(&[olo_kit::LineFragment::text(reason)], px(room.max(1.))).fold((0, 0), |(_, last), b| (last, b.ix));
+    let start = if rows == 1 { last } else { previous };
+    let last = fit(view(format!("… {}", reason[start..].trim_start()))).unlabelled();
+    let label = div().w_full().agent("Label", text.clone()).agent_clickable(false).child(last);
+    olo_kit::tip::on(label.into_element(), id, text)
 }
 
 /// The busy mark of a program's skills row, across and high.
@@ -1764,6 +1840,48 @@ mod tests {
                 assert_eq!(shown, action == Some(label), "{label} on {answer}");
             }
         }
+    }
+
+    #[test]
+    fn providers_show_the_install_error_and_keep_try_again_in_reach() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        let reason = "cat: write error: No space left on device";
+        let message = olo_kit::tr!("Token Manager couldn’t be put there: {}", reason);
+        let error = message.clone();
+        let window = open_window(WindowOptions::new("Olo Agent Armada", 1254., 752.), move |cx| {
+            let shown = Shown { providers: vec![program(CliKind::Pi, true, None, SkillsStand::Current)], agents: vec![], pool: PoolStatus::default(), skills_refused: None };
+            let mut app = on_providers(shown, cx);
+            app.program_list.select_row(3);
+            app.pool_pane.change = Some(PoolChange::Install);
+            app.pool_pane.ended(Err(error));
+            app
+        });
+        let retry = olo_kit::words::tr("Try Again");
+        for (width, height) in [(1254., 752.), (530., 357.), (618., 356.), (346., 700.), (1254., 223.)] {
+            let (nodes, _) = drawn_sized(&window, width, height, move |nodes| nodes.iter().any(|n| n.name.as_deref() == Some(retry)));
+            let label = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref() == Some(&message)).expect("the full installation error");
+            let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(retry)).unwrap();
+            assert!(!label.offscreen && !label.clickable && !button.offscreen && button.enabled && button.clickable && button.y + button.height <= height);
+            // The label already exposed the whole message when the drawing stopped at “write…”.
+            let cut = lint::drawn(&window, move |cx| cx.cut_texts().iter().any(|(_, text)| text.contains(reason)));
+            assert!(!cut, "the host's reason is cut at {width} × {height}");
+            if width == 530. || width == 618. {
+                assert!(label.y + label.height <= button.y, "the message needs the row above Try Again");
+            }
+        }
+        let long = format!("{}\nNo space left on device", "A host diagnostic. ".repeat(20));
+        let failure = long.clone();
+        ask(&window, move |app, cx| {
+            app.pool_pane.ended(Err(failure));
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 530., 357., |nodes| nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("A host diagnostic"))));
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some(&long) && !n.clickable && !n.offscreen));
+        assert!(lint::drawn(&window, olo_kit::review::drawn_text).iter().any(|t| t.label.ends_with("No space left on device")));
+        window.close();
     }
 
     #[test]

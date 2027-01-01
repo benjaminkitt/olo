@@ -34,7 +34,6 @@ void Connection::view_install_backing_stores(u64 view, u64 page_id, Vector<i32> 
     auto front = ids.first();
     if (target.stores.install(move(ids), move(images)).is_error()) {
         async_release_backing_store(page_id, front);
-        async_view_set_presents_from_cpu_memory(view, true);
         send_event("fallback"sv, view);
         return;
     }
@@ -49,7 +48,6 @@ void Connection::view_add_backing_stores(u64 view, Vector<i32> ids, Vector<Gfx::
     if (!page.has_value())
         return;
     if (ids.size() != images.size() || page.value()->stores.add(move(ids), move(images)).is_error()) {
-        async_view_set_presents_from_cpu_memory(view, true);
         send_event("fallback"sv, view);
     }
 }
@@ -150,7 +148,6 @@ void Connection::publish(u64 view, i32 id, Gfx::IntRect damage)
         MUST(planes.append(move(p)));
         files.append(fd);
     };
-#ifdef USE_VULKAN_DMABUF_IMAGES
     if (auto const* dma = image.linux_dmabuf_handle()) {
         event.set("fourcc"sv, dma->drm_format);
         event.set("modifier"sv, dma->modifier);
@@ -163,9 +160,7 @@ void Connection::publish(u64 view, i32 id, Gfx::IntRect damage)
             }
             plane(dma->objects[p.object_index].fd(), p.offset, p.pitch);
         }
-    } else
-#endif
-    if (auto bitmap = image.bitmap_if_present()) {
+    } else if (auto bitmap = image.bitmap_if_present(); !m_engine.options.modifier_count && bitmap) {
         if (!bitmap->anonymous_buffer().is_valid() || bitmap->anonymous_buffer().validate_backing_size().is_error()) {
             m_engine.loop.quit(5);
             return;
@@ -176,7 +171,6 @@ void Connection::publish(u64 view, i32 id, Gfx::IntRect damage)
         plane(bitmap->anonymous_buffer().fd(), 0, bitmap->pitch());
     }
     if (files.is_empty()) {
-        async_view_set_presents_from_cpu_memory(view, true);
         send_event("fallback"sv, view);
         return;
     }

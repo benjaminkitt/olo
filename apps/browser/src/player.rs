@@ -10,6 +10,13 @@ use olo_kit::{
 };
 use std::{cell::Cell, sync::Arc};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Stop,
+    Return,
+    GpuFailure,
+}
+
 pub struct Handle {
     view: u64,
     window: WindowHandle<Player>,
@@ -31,14 +38,14 @@ impl Browser {
     pub fn pop_out(&mut self, index: usize, view: u64, width: i32, height: i32, cx: &mut Cx<Self>) {
         let owner = self.tabs[index].id;
         let run = self.tabs[index].run;
-        if self.selected != index || !self.showing_page() || !cx.is_window_active() || self.profile.agent {
+        let id = Identity { window: next_id(), ..owner };
+        if self.selected != index || !self.showing_page() || !cx.is_window_active() || self.profile.agent || self.profile.gpu_stop.lock().unwrap().affects(&self.tabs[index]) {
             let _ = self.profile.send(run, Some(owner), view, next_id(), Action::PipEnd { keep_playing: true });
             return;
         }
         let owner_view = self.tab().view;
         let origin = self.tab().origin();
         let profile = self.profile.clone();
-        let id = Identity { window: next_id(), ..owner };
         let (width, height) = player_size(width, height);
         let title = if profile.private { tr("Video (Private)") } else { tr("Picture in Picture") };
         let options = WindowOptions::new(title, width, height).min_size(300., 166.).floating();
@@ -55,7 +62,7 @@ impl Browser {
                 view,
                 bound: false,
                 ended: false,
-                keep_playing: false,
+                end: End::Stop,
                 pressed: false,
                 surface: next_id(),
                 measured: Cell::new(None),
@@ -69,7 +76,7 @@ impl Browser {
         cx.invalidate();
     }
 
-    pub fn player_done(&mut self, owner: Identity, view: u64, return_to_tab: bool, cx: &mut Cx<Self>) {
+    pub fn player_done(&mut self, owner: Identity, view: u64, end: End, cx: &mut Cx<Self>) {
         let Some(index) = self
             .tabs
             .iter()
@@ -78,9 +85,13 @@ impl Browser {
             return;
         };
         self.tabs[index].player.take();
-        if return_to_tab {
+        if end != End::Stop {
             self.select(index, cx);
             cx.activate_window();
+        }
+        if end == End::GpuFailure && self.tabs[index].error.is_none() {
+            let message = tr("Browser couldn’t display the video on the GPU. The video returned to its tab.");
+            let _ = olo_kit::widgets::open_alert(cx, "Browser", "warning", message, &["OK"], |_, _| {});
         }
         self.reschedule(cx);
         cx.invalidate();
@@ -104,10 +115,20 @@ struct Player {
     shown: bool,
     pressed: bool,
     ended: bool,
-    keep_playing: bool,
+    end: End,
 }
 
 impl Player {
+    fn lost_gpu(&self) -> bool {
+        let stop = *self.profile.gpu_stop.lock().unwrap();
+        stop.run == self.run && self.id.window < stop.before
+    }
+
+    fn gpu_failed(&mut self, cx: &mut Cx<Self>) {
+        self.end = End::GpuFailure;
+        cx.close_window();
+    }
+
     fn send(&self, action: Action) -> bool {
         self.profile.send(self.run, Some(if self.bound { self.id } else { self.owner }), self.view, next_id(), action).is_ok()
     }
@@ -133,9 +154,13 @@ impl Player {
     }
 
     fn resize(&mut self, viewport: Viewport, cx: &mut Cx<Self>) {
+        // A player opening in another window can miss the broadcast.
+        if !self.bound && self.lost_gpu() {
+            return self.gpu_failed(cx);
+        }
         if self.viewport != Some(viewport) {
             if self.profile.watch.reserve(self.id, viewport, false).is_err() {
-                self.keep_playing = true;
+                self.end = End::Return;
                 return cx.close_window();
             }
             self.viewport = Some(viewport);
@@ -156,7 +181,7 @@ impl View for Player {
         match message {
             Msg::Theme(_) => cx.invalidate(),
             Msg::Geometry(_, viewport) => self.resize(viewport, cx),
-            Msg::Event(_, event) if event.id == Some(self.id) && event.view == self.view => match event.change {
+            Msg::Event(run, event) if run == self.run && event.id == Some(self.id) && event.view == self.view => match event.change {
                 Change::PipSize { width, height } => {
                     let (w, h) = player_size(width, height);
                     cx.resize_window(size(px(w), px(h)));
@@ -166,6 +191,7 @@ impl View for Player {
                     cx.close_window();
                 }
                 Change::Clear => self.clear_surface(cx),
+                Change::Fallback => self.gpu_failed(cx),
                 Change::ViewWebContentCrashed => cx.close_window(),
                 _ => {}
             },
@@ -179,11 +205,12 @@ impl View for Player {
             Msg::Rejected(id, view, memory, viewport) if id == self.id && view == self.view && self.viewport == Some(viewport) => {
                 self.clear_surface(cx);
                 if memory == ExternalMemory::DmaBuf {
-                    self.send(Action::Fallback);
+                    self.gpu_failed(cx);
                 } else {
                     cx.close_window();
                 }
             }
+            Msg::GpuStopped(run) if run == self.run && self.lost_gpu() => self.gpu_failed(cx),
             // The profile tells every player when any engine run ends. Ignore other runs.
             Msg::Lost(run, _) if run == self.run => {
                 self.ended = true;
@@ -198,7 +225,7 @@ impl View for Player {
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         match command {
-            "return-video" => self.keep_playing = true,
+            "return-video" => self.end = End::Return,
             "stop-video" | "close" => {}
             _ => return false,
         }
@@ -222,11 +249,11 @@ impl View for Player {
     fn window_closing(&mut self, cx: &mut Cx<Self>) {
         cx.set_external_buffer(self.surface, None);
         if !self.ended {
-            self.send(Action::PipEnd { keep_playing: self.keep_playing });
+            self.send(Action::PipEnd { keep_playing: self.end != End::Stop });
         }
         self.profile.unregister_player(self.id.window);
         self.profile.watch.publish(self.id.window, &[]);
-        app(AppEvent::PlayerDone(self.owner, self.view, self.keep_playing));
+        app(AppEvent::PlayerDone(self.owner, self.view, self.end));
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {

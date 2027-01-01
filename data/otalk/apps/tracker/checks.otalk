@@ -21,3 +21,43 @@ check tracker.navigator "Hide the Navigator and ignore unrecognized commands." {
     given layout = changed(changed(Layout(mode: "columns"), "navigator-off"), "delete")
     expect screen.text("folder") == "Column View"
 }
+
+check tracker.options "Keep one view across launches and choose the navigator controls separately." {
+    given layout = Layout(mode: "mini")
+    click("keep-view")
+    click("compact-nav")
+    expect !screen.has("forward")
+    expect screen.has("location")
+    restart()
+    expect screen.text("folder") == "Mini Icon View with Navigator"
+    expect screen.checked("keep-view")
+    expect !screen.has("forward")
+    click("compact-nav")
+    expect screen.has("forward")
+    expect screen.count("items") == 1
+}
+
+check tracker.options "Keep the Navigator hidden if I hide it while the view is pinned." {
+    given fixedMode = "mini"
+    given layout = changed(Layout(mode: "mini"), "navigator-off")
+    expect screen.text("folder") == "Mini Icon View"
+    click("compact-nav")
+    expect screen.text("folder") == "Mini Icon View"
+    click("keep-view")
+    expect screen.text("folder") == "Mini Icon View"
+}
+
+check tracker.status "Free space gives way to the item count in a narrow tile." {
+    resize(780, 480)
+    expect screen.has("space")
+    click("show-space")
+    expect !screen.has("space")
+    click("show-space")
+    click("count-selected")
+    resize(336, 240)
+    expect screen.has("count")
+    expect !screen.has("space")
+    resize(780, 480)
+    expect screen.has("space")
+    expect !screen.checked("count-selected")
+}

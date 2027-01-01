@@ -28,10 +28,13 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
+use wayland_protocols::wp::tablet::zv2::client::{zwp_tablet_manager_v2::ZwpTabletManagerV2, zwp_tablet_seat_v2 as pen_seat, zwp_tablet_tool_v2 as pen_tool, zwp_tablet_v2::ZwpTabletV2};
+use wayland_protocols::xdg::activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1::XdgActivationV1};
 use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
 };
+use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
@@ -147,10 +150,13 @@ struct Client {
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    dialogs: Option<XdgWmDialogV1>,
     layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     inhibits: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     virtual_keyboards: Option<ZwpVirtualKeyboardManagerV1>,
     seat: Option<wl_seat::WlSeat>,
+    tablets: Option<(wl_registry::WlRegistry, u32)>,
+    pen: Vec<Pen>,
     wants_touch: bool,
     frame: bool,
     manager: Option<ZxdgDecorationManagerV1>,
@@ -167,6 +173,9 @@ struct Client {
     swiping: Option<(u32, f64)>,
     swipes: Vec<(u32, f64, bool)>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
+    activation_global: Option<(wl_registry::WlRegistry, u32)>,
+    activation_token: Option<String>,
+    key_press: Option<u32>,
     command_global: Option<(wl_registry::WlRegistry, u32)>,
     pending_command: Option<(wl_surface::WlSurface, u32, u32, bool, bool)>,
     command_focus: Option<wl_surface::WlSurface>,
@@ -187,7 +196,7 @@ struct Client {
     layer_closes: usize,
     layer_frames: usize,
     layer_hidden: bool,
-    layer_buffer_sent: bool,
+    layer_size: Option<(u32, u32)>,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -233,6 +242,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
             c.outputs.remove(&name);
         } else if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
+                "xdg_activation_v1" => c.activation_global = Some((registry.clone(), name)),
                 "olo_key_cancel_v1" => c.command_global = Some((registry.clone(), name)),
                 "ext_session_lock_manager_v1" => c.locker = Some(registry.bind(name, 1, qh, ())),
                 "wl_output" => {
@@ -245,6 +255,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_subcompositor" => c.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_dialog_v1" => c.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => c.layers = Some(registry.bind(name, version.min(4), qh, ())),
                 "zwp_keyboard_shortcuts_inhibit_manager_v1" => c.inhibits = Some(registry.bind(name, 1, qh, ())),
                 "zwp_virtual_keyboard_manager_v1" => c.virtual_keyboards = Some(registry.bind(name, 1, qh, ())),
@@ -252,6 +263,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "org_kde_kwin_server_decoration_manager" => c.kde = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
+                "zwp_tablet_manager_v2" => c.tablets = Some((registry.clone(), name)),
                 "zwp_pointer_gestures_v1" => c.gestures = Some(registry.bind(name, 1, qh, ())),
                 "wl_data_device_manager" => c.data = Some(registry.bind(name, version.min(3), qh, ())),
                 _ => {}
@@ -318,6 +330,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
                 c.command_focus = None;
             }
             wl_keyboard::Event::Key { serial, key, state, .. } => {
+                if state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed) {
+                    c.key_press = Some(serial);
+                }
                 if let Some((surface, expected, code, control, shift)) = c.pending_command.take() {
                     assert_eq!(c.command_focus.as_ref(), Some(&surface));
                     assert_eq!((serial, key), (expected, code));
@@ -330,6 +345,42 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => c.modifiers.push(mods_depressed),
             _ => {}
         }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Pen {
+    Enter,
+    Leave,
+    Pressure(u32),
+    Down,
+    Up,
+    Frame,
+}
+
+delegate_noop!(Client: ignore ZwpTabletManagerV2);
+delegate_noop!(Client: ignore ZwpTabletV2);
+
+impl Dispatch<pen_seat::ZwpTabletSeatV2, ()> for Client {
+    fn event(_: &mut Self, _: &pen_seat::ZwpTabletSeatV2, _: pen_seat::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+
+    event_created_child!(Client, pen_seat::ZwpTabletSeatV2, [
+        pen_seat::EVT_TABLET_ADDED_OPCODE => (ZwpTabletV2, ()),
+        pen_seat::EVT_TOOL_ADDED_OPCODE => (pen_tool::ZwpTabletToolV2, ()),
+    ]);
+}
+
+impl Dispatch<pen_tool::ZwpTabletToolV2, ()> for Client {
+    fn event(c: &mut Self, _: &pen_tool::ZwpTabletToolV2, event: pen_tool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        c.pen.push(match event {
+            pen_tool::Event::ProximityIn { .. } => Pen::Enter,
+            pen_tool::Event::ProximityOut => Pen::Leave,
+            pen_tool::Event::Pressure { pressure } => Pen::Pressure(pressure),
+            pen_tool::Event::Down { .. } => Pen::Down,
+            pen_tool::Event::Up => Pen::Up,
+            pen_tool::Event::Frame { .. } => Pen::Frame,
+            _ => return,
+        });
     }
 }
 
@@ -401,6 +452,17 @@ impl Dispatch<wl_callback::WlCallback, LayerFrame> for Client {
     }
 }
 
+delegate_noop!(Client: ignore XdgActivationV1);
+
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for Client {
+    fn event(c: &mut Self, request: &xdg_activation_token_v1::XdgActivationTokenV1, event: xdg_activation_token_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            c.activation_token = Some(token);
+            request.destroy();
+        }
+    }
+}
+
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
     fn event(_: &mut Self, shell: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let xdg_wm_base::Event::Ping { serial } = event {
@@ -455,11 +517,13 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
             let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
             surface.attach(Some(&buffer), 0, 0);
             surface.commit();
-            c.layer_buffer_sent = true;
+            c.layer_size = Some((width, height));
         }
     }
 }
 
+delegate_noop!(Client: ignore XdgWmDialogV1);
+delegate_noop!(Client: ignore XdgDialogV1);
 delegate_noop!(Client: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(Client: ignore OrgKdeKwinServerDecorationManager);
@@ -673,6 +737,55 @@ fn releasing_a_kde_frame_keeps_only_the_frame_xdg_still_asks_for() {
 }
 
 #[test]
+fn a_menu_press_can_raise_its_panel_once_as_the_popup_closes() {
+    isolated("input_handler::touch_input_tests::a_menu_press_can_raise_its_panel_once_as_the_popup_closes", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let owner = rig.state.all_windows().pop().unwrap();
+        let qh = app.queue.handle();
+        let (registry, name) = app.client.activation_global.as_ref().unwrap();
+        let activation: XdgActivationV1 = registry.bind(*name, 1, &qh, ());
+
+        // An existing panel on the same Wayland connection as the workspace.
+        let panel = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let xdg = app.client.shell.as_ref().unwrap().get_xdg_surface(&panel, &qh, panel.clone());
+        let top = xdg.get_toplevel(&qh, ());
+        top.set_app_id(owner.app_id());
+        panel.commit();
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        rig.state.focus_window(&owner);
+        let menu = app.open_menu(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&menu.surface));
+        rig.state.press_physical(&[57]); // Space
+        app.sync(&mut rig);
+
+        let serial = app.client.key_press.expect("Space reached the popup");
+        let workspace = app._surface.clone();
+        let mut token = |target: &wl_surface::WlSurface| {
+            let request = activation.get_activation_token(&qh, ());
+            request.set_serial(serial, app.client.seat.as_ref().unwrap());
+            request.set_surface(target);
+            request.commit();
+            app.sync(&mut rig);
+            app.client.activation_token.take().unwrap()
+        };
+        let first = token(&panel);
+        let second = token(&workspace);
+
+        // One flush puts the activation between popup destruction and
+        // the idle callback that returns the keyboard to the workspace.
+        menu.destroy();
+        activation.activate(first, &panel);
+        app.sync(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&panel), "the panel should get the keyboard");
+        activation.activate(second, &workspace);
+        app.sync(&mut rig);
+        assert_eq!(app.client.command_focus.as_ref(), Some(&panel), "a second token spent the same Space press");
+    });
+}
+
+#[test]
 fn minimizing_windows_leaves_only_a_visible_windows_menu_grab() {
     isolated("input_handler::touch_input_tests::minimizing_windows_leaves_only_a_visible_windows_menu_grab", || {
         let mut rig = Rig::start();
@@ -832,12 +945,22 @@ impl Window {
 
     /// Leave the window where app_server placed it, including on reload.
     fn mapped(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> (Self, crate::shell::WindowElement) {
+        Self::map_client(rig, n, state, Client { wants_touch, frame, ..Client::default() }, None)
+    }
+
+    /// Draw at each requested size from the first configure and keep the restored position.
+    pub(super) fn returning(rig: &mut Rig, n: i32, fullscreen: Option<&str>) -> (Self, crate::shell::WindowElement) {
+        let client = Client { frame: fullscreen.is_none(), follows: true, ..Client::default() };
+        Self::map_client(rig, n, ClientState::default(), client, fullscreen)
+    }
+
+    fn map_client(rig: &mut Rig, n: i32, state: ClientState, mut client: Client, fullscreen: Option<&str>) -> (Self, crate::shell::WindowElement) {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
-        let mut client = Client { wants_touch, frame, ..Client::default() };
+        let (wants_touch, frame) = (client.wants_touch, client.frame);
         let _registry = connection.display().get_registry(&qh, ());
         Self::roundtrip(rig, &connection, &mut queue, &mut client);
         Self::roundtrip(rig, &connection, &mut queue, &mut client);
@@ -851,6 +974,10 @@ impl Window {
         }
         let app_id = format!("olo.test.touch-{n}");
         toplevel.set_app_id(app_id.clone());
+        if let Some(name) = fullscreen {
+            let output = client.outputs.values().find(|o| o.name == name).unwrap();
+            toplevel.set_fullscreen(Some(&output.wl));
+        }
         surface.commit();
         let mut window = Self { connection, queue, client, _surface: surface, _xdg: xdg, _toplevel: toplevel };
         let deadline = Instant::now() + HANG_GUARD;
@@ -1332,15 +1459,14 @@ impl KeyboardLayer {
     fn open_with_keyboard(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
         let mut bar = Self::before_first_buffer(rig, namespace, keyboard);
         let deadline = Instant::now() + HANG_GUARD;
-        // The first commit registers the layer. Its configure tells
-        // this client what to draw. Wait for the server to handle
-        // the buffer commit before the test sends a key.
-        while !bar.client.layer_buffer_sent {
+        while bar.client.layer_size.is_none() {
             bar.sync(rig);
-            assert!(Instant::now() < deadline, "waiting for the layer's first configure");
+            assert!(Instant::now() < deadline, "waiting for the first buffer of {namespace}");
         }
+        // Configure queued the buffer after the preceding sync request.
+        // Wait for app_server to process that commit before sending keys.
         bar.sync(rig);
-        assert!(layer_shows(rig, namespace), "{namespace} did not map its first buffer");
+        assert!(layer_shows(rig, namespace), "{namespace} left the display before its first frame");
         bar
     }
 
@@ -1351,8 +1477,12 @@ impl KeyboardLayer {
     }
 
     fn uncommitted(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
+        Self::uncommitted_as(rig, namespace, keyboard, zwlr_layer_shell_v1::Layer::Overlay, ClientState::default())
+    }
+
+    fn uncommitted_as(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity, level: zwlr_layer_shell_v1::Layer, state: ClientState) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
-        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
@@ -1360,7 +1490,7 @@ impl KeyboardLayer {
         let _registry = connection.display().get_registry(&qh, ());
         Window::roundtrip(rig, &connection, &mut queue, &mut client);
         let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
-        let layer = client.layers.as_ref().expect("the server's layer shell").get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Overlay, namespace.into(), &qh, surface.clone());
+        let layer = client.layers.as_ref().expect("the server's layer shell").get_layer_surface(&surface, None, level, namespace.into(), &qh, surface.clone());
         use zwlr_layer_surface_v1::Anchor;
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         layer.set_keyboard_interactivity(keyboard);
@@ -1376,6 +1506,264 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+/// A pen can stay over a drawing while Screenshot opens and closes.
+/// Its next stroke belongs to the surface showing when the tip lands.
+#[test]
+fn a_stationary_pen_does_not_draw_through_the_region_picker() {
+    fn listen(client: &mut Client, qh: &QueueHandle<Client>) -> pen_seat::ZwpTabletSeatV2 {
+        assert!(client.pointer.is_some(), "also listen for stray pointer clicks");
+        let (registry, name) = client.tablets.take().unwrap();
+        let manager: ZwpTabletManagerV2 = registry.bind(name, 1, qh, ());
+        manager.get_tablet_seat(client.seat.as_ref().unwrap(), qh, ())
+    }
+
+    fn check(client_first: bool) {
+        use super::places_ask_tests::pen;
+        use crate::input_thread::test_device;
+        use smithay::backend::input::TabletToolCapabilities;
+
+        let mut rig = Rig::start();
+        rig.detach("DSI-2");
+        let mut page = Window::on_panel(&mut rig, 0, false);
+        let bind = |rig: &mut Rig, page: &mut Window| {
+            let seat = listen(&mut page.client, &page.queue.handle());
+            page.sync(rig);
+            seat
+        };
+        let early = client_first.then(|| bind(&mut rig, &mut page));
+
+        let device = test_device(3, "tablet", DeviceCapability::TabletTool);
+        let sample = |down, pressure| {
+            let mut event = pen(&device, down);
+            event.data.tool.capabilities = TabletToolCapabilities::PRESSURE;
+            event.data.axes[1] = (pressure, true);
+            event
+        };
+        let seat = rig.state.seat.tablet_seat();
+        let dh = rig.state.display_handle.clone();
+        let tablet = seat.add_wp_tablet(&dh, &TabletDescriptor::from(&device));
+        let tool = seat.add_wp_tool(&mut rig.state, &dh, &sample(false, 0.).data.tool);
+        let location = (f64::from(WIDTH / 2), f64::from(HEIGHT / 2)).into();
+        let under = rig.state.surface_under(location);
+        let time = InputTime::now();
+        tool.proximity_in(&mut rig.state, under, tablet, &tablet::tool::ProximityInEvent { location, axis: None, serial: SCOUNTER.next_serial(), time });
+        tool.frame(&mut rig.state, time);
+        let _seat = early.unwrap_or_else(|| bind(&mut rig, &mut page));
+        page.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut page.client.pen), [Pen::Enter, Pen::Frame]);
+
+        let mut tip = |rig: &mut Rig, down, pressure| {
+            rig.state.on_tablet_tool_tip::<Threaded>(sample(down, pressure));
+            page.sync(rig);
+            assert!(page.client.buttons.is_empty(), "the pen also clicked the drawing through wl_pointer");
+            std::mem::take(&mut page.client.pen)
+        };
+        let mut picker = KeyboardLayer::open(&mut rig, "screenshot-region");
+        // Observe the other end of the handoff too. The first pressure
+        // belongs to the picker, in the frame that starts its stroke.
+        let _picker_seat = listen(&mut picker.client, &picker.queue.handle());
+        picker.sync(&mut rig);
+        let full = u32::from(u16::MAX);
+        assert_eq!(tip(&mut rig, true, 1.), [Pen::Leave, Pen::Frame]);
+        picker.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut picker.client.pen), [Pen::Enter, Pen::Pressure(full), Pen::Down, Pen::Frame]);
+        assert!(tip(&mut rig, false, 0.).is_empty());
+        picker.sync(&mut rig);
+        assert_eq!(picker.client.pen, [Pen::Pressure(0), Pen::Up, Pen::Frame]);
+        assert!(picker.client.buttons.is_empty(), "the pen also clicked the picker through wl_pointer");
+        picker.layer.destroy();
+        picker._surface.destroy();
+        picker.sync(&mut rig);
+
+        // Opening the picker during the next stroke must leave its lift
+        // with the drawing window.
+        assert_eq!(tip(&mut rig, true, 0.5), [Pen::Enter, Pen::Pressure(full / 2), Pen::Down, Pen::Frame]);
+        let _picker = KeyboardLayer::open(&mut rig, "screenshot-region");
+        assert_eq!(tip(&mut rig, false, 0.), [Pen::Pressure(0), Pen::Up, Pen::Frame]);
+    }
+
+    isolated("input_handler::touch_input_tests::a_stationary_pen_does_not_draw_through_the_region_picker", || {
+        check(true); // The app asks for pen input before the pen arrives.
+        check(false); // The pen is already over the app when it asks.
+    });
+}
+
+#[test]
+fn closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted() {
+    isolated("input_handler::touch_input_tests::closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted", || {
+        use olo_protocol::SyntheticEvent::{Button, Move};
+        use zwlr_layer_shell_v1::Layer;
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Case {
+            Close,
+            Unmap,
+            OtherIcon,
+            ChangedId,
+            Folder,
+            SameName,
+            OtherClient,
+            Released,
+            Removed,
+            SwitchedBack,
+        }
+        use Case::*;
+        for case in [Close, Unmap, OtherIcon, ChangedId, Folder, SameName, OtherClient, Released, Removed, SwitchedBack] {
+            let mut rig = Rig::start();
+            let state = ClientState { ours: (case != SameName).into(), ..ClientState::default() };
+            let mut desktop = KeyboardLayer::uncommitted_as(&mut rig, "desktop", Keyboard::OnDemand, Layer::Background, state);
+            let qh = desktop.queue.handle();
+            desktop.client.keyboard = Some(desktop.client.seat.as_ref().unwrap().get_keyboard(&qh, ()));
+            desktop._surface.commit();
+            desktop.sync(&mut rig);
+            desktop.sync(&mut rig);
+            let mut editor = Window::framed(&mut rig, 1);
+            let typing = rig.state.focused_window().unwrap().id();
+            let click = |rig: &mut Rig, x, y| {
+                for event in [Move { x, y }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }] {
+                    assert!(rig.state.synthetic_input(event));
+                }
+            };
+            click(&mut rig, 24.0, 80.0);
+            desktop.sync(&mut rig);
+            assert_eq!(desktop.client.command_focus.as_ref(), Some(&desktop._surface));
+
+            // A different connection of the same program can use the same app ID.
+            let mut other = (case == OtherClient).then(|| {
+                let state = ClientState { ours: true.into(), ..ClientState::default() };
+                let mut peer = KeyboardLayer::uncommitted_as(&mut rig, "desktop", Keyboard::OnDemand, Layer::Background, state);
+                peer.client.keyboard = Some(peer.client.seat.as_ref().unwrap().get_keyboard(&peer.queue.handle(), ()));
+                peer
+            });
+            let owner = other.as_mut().unwrap_or(&mut desktop);
+            let qh = owner.queue.handle();
+            let surface = owner.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            surface.set_buffer_scale(2); // Leave the desktop visible around the alert.
+            let xdg = owner.client.shell.as_ref().unwrap().get_xdg_surface(&surface, &qh, surface.clone());
+            let top = xdg.get_toplevel(&qh, ());
+            top.set_app_id("olo.tracker".into());
+            let dialog = owner.client.dialogs.as_ref().unwrap().get_xdg_dialog(&top, &qh, ());
+            if case != Folder {
+                dialog.set_modal();
+            }
+            surface.commit();
+            owner.sync(&mut rig);
+            owner.sync(&mut rig);
+            assert_eq!(owner.client.command_focus.as_ref(), Some(&surface));
+            match case {
+                OtherIcon => {
+                    click(&mut rig, 24.0, 160.0);
+                    owner.sync(&mut rig);
+                    assert_eq!(owner.client.command_focus.as_ref(), Some(&owner._surface));
+                    click(&mut rig, f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+                    owner.sync(&mut rig);
+                    assert_eq!(owner.client.command_focus.as_ref(), Some(&surface));
+                }
+                SwitchedBack => {
+                    let alert = rig.state.focused_window().unwrap().id();
+                    rig.request_ok(Request::Activate { id: typing });
+                    assert_eq!(rig.state.focused_window().unwrap().id(), typing);
+                    rig.request_ok(Request::Activate { id: alert });
+                    assert_eq!(rig.state.focused_window().unwrap().id(), alert);
+                }
+                Released => owner.set_keyboard(&mut rig, Keyboard::None),
+                Removed => {
+                    owner.layer.destroy();
+                    owner._surface.destroy();
+                    owner.sync(&mut rig);
+                }
+                Unmap | ChangedId => {
+                    if case == ChangedId {
+                        top.set_app_id("olo.test.other".into());
+                    }
+                    owner.client.stopped = true;
+                    surface.attach(None, 0, 0);
+                    surface.commit();
+                    owner.sync(&mut rig);
+                    if case == Unmap {
+                        assert_eq!(owner.client.command_focus.as_ref(), Some(&owner._surface));
+                    } else {
+                        assert_eq!(owner.client.command_focus, None);
+                    }
+                }
+                _ => {}
+            }
+            dialog.destroy();
+            top.destroy();
+            xdg.destroy();
+            surface.destroy();
+            owner.sync(&mut rig);
+            // F2 on the new selection, or X in the retry field, without another click.
+            let key = if case == OtherIcon { 60 } else { 45 };
+            rig.state.press_physical(&[key]);
+            desktop.sync(&mut rig);
+            let keys = vec![(key, true), (key, false)];
+            let expected = if matches!(case, Close | Unmap | OtherIcon) { (keys, vec![]) } else { (vec![], keys) };
+            assert_eq!((desktop.client.strokes, editor.take_strokes(&mut rig)), expected, "{case:?}");
+        }
+    });
+}
+
+#[test]
+fn a_drag_stays_with_the_overlay_but_new_clicks_follow_the_visible_input_regions() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    isolated("input_handler::touch_input_tests::a_drag_stays_with_the_overlay_but_new_clicks_follow_the_visible_input_regions", || {
+        let mut rig = Rig::start();
+        let display = rig.panels[0].name();
+        // Give each surface its own pointer connection. Deskbar's client
+        // has its window on the other display.
+        let mut desk = Window::on_panel(&mut rig, 1, false);
+        let _bar = desk.open_deskbar(&mut rig, &display);
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let button = |pressed| Button { button: BTN_LEFT, pressed };
+        let at = |x| Move { x, y: 100. };
+        let click = |rig: &mut Rig, x| {
+            for event in [at(x), button(true), button(false)] {
+                assert!(rig.state.synthetic_input(event));
+            }
+        };
+        let right = f64::from(WIDTH - 50);
+        click(&mut rig, right);
+        assert_eq!(desk.take_buttons(&mut rig), [Pressed, Released]);
+
+        app.go_fullscreen(&mut rig);
+        app.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &rig.panels[0]).is_some());
+        let mut camera = KeyboardLayer::open_with_keyboard(&mut rig, "screenshot-camera", zwlr_layer_surface_v1::KeyboardInteractivity::None);
+        // Only the left half takes camera drags. The full-screen app
+        // accepts input everywhere except the last 100 points.
+        for (client, queue, surface, width) in [(&camera.client, &camera.queue, &camera._surface, WIDTH / 2), (&app.client, &app.queue, &app._surface, WIDTH - 100)] {
+            let region = client.compositor.as_ref().unwrap().create_region(&queue.handle(), ());
+            region.add(0, 0, width, HEIGHT);
+            surface.set_input_region(Some(&region));
+            region.destroy();
+            surface.commit();
+        }
+        camera.sync(&mut rig);
+        app.sync(&mut rig);
+
+        for event in [at(120.), button(true), at(380.), button(false)] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        camera.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut camera.client.buttons), [Pressed, Released]);
+        assert!(camera.client.pointer_path.contains(&("move", 380., 100.)));
+        assert!(app.take_buttons(&mut rig).is_empty());
+
+        click(&mut rig, 380.);
+        assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+        // Neither visible surface accepts this point. Deskbar is hidden.
+        click(&mut rig, right);
+        camera.sync(&mut rig);
+        assert!(camera.client.buttons.is_empty());
+        assert!(app.take_buttons(&mut rig).is_empty());
+        assert!(desk.take_buttons(&mut rig).is_empty());
+    });
 }
 
 #[test]
@@ -2531,6 +2919,128 @@ fn clients_see_the_last_point_of_a_scaled_display() {
     });
 }
 
+fn open_picker(rig: &mut Rig) -> (Window, wl_surface::WlSurface) {
+    use zwlr_layer_surface_v1::Anchor;
+    let mut app = Window::framed(rig, 0);
+    let qh = app.queue.handle();
+    let output = &app.client.outputs.values().find(|o| o.name == "DP-1").unwrap().wl;
+    let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(output), zwlr_layer_shell_v1::Layer::Overlay, "screenshot-region".into(), &qh, surface.clone());
+    layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    rig.until("the picker was never configured", |rig| {
+        app.sync(rig);
+        app.client.layer_size.is_some()
+    });
+    app.sync(rig);
+    (app, surface)
+}
+
+#[test]
+fn a_full_layer_covers_the_last_pixel_after_scaling_and_rotation() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    isolated("input_handler::touch_input_tests::a_full_layer_covers_the_last_pixel_after_scaling_and_rotation", || {
+        let mut rig = Rig::start();
+        let panel = rig.attach_sized("DP-1", 3436, 1406);
+        let peer = rig.attach("DP-2");
+        let (mut app, _surface) = open_picker(&mut rig);
+        let click = |rig: &mut Rig, app: &mut Window| {
+            for pressed in [true, false] {
+                assert!(rig.state.synthetic_input(Button { button: 0x110, pressed }));
+            }
+            app.take_buttons(rig)
+        };
+        // At 175% the nearest whole point would leave both edges bare.
+        // At 125% the pointer can reach a fraction beyond the last pixel.
+        for (scale, rotation, pixels, points) in
+            [(1.75, 0, (3436, 1406), (1964, 804)), (1.25, 0, (3436, 1406), (2749, 1125)), (1.75, 90, (1406, 3436), (804, 1964)), (2., 0, (3436, 1406), (1718, 703))]
+        {
+            app.client.layer_size = None;
+            rig.state.configure_output("DP-1", olo_protocol::OutputConfig { scale: Some(scale), rotation: Some(rotation), ..Default::default() }).unwrap();
+            rig.until("the picker did not resize", |rig| {
+                app.sync(rig);
+                app.client.layer_size.is_some()
+            });
+            app.sync(&mut rig);
+            assert_eq!(app.client.layer_size, Some(points));
+            let screen = rig.state.space.output_geometry(&panel).unwrap();
+            let seam = screen.loc.x + screen.size.w;
+            rig.state.space.map_output(&peer, (seam, screen.loc.y));
+            let x = f64::from(seam) - 1. / 256.;
+            let y = f64::from(screen.loc.y + screen.size.h) - 1. / 256.;
+            app.client.pointer_path.clear();
+            assert!(rig.state.synthetic_input(Move { x, y }));
+            app.sync(&mut rig);
+            let &(_, u, v) = app.client.pointer_path.last().expect("the picker missed the corner");
+            assert_eq!(((u * scale).floor() as i32, (v * scale).floor() as i32), (pixels.0 - 1, pixels.1 - 1));
+            assert_eq!(click(&mut rig, &mut app), [Pressed, Released]);
+
+            let adjacent = rig.state.space.output_geometry(&peer).unwrap();
+            let y = f64::from(screen.loc.y) + f64::from(screen.size.h.min(adjacent.size.h)) / 2.;
+            assert!(rig.state.synthetic_input(Move { x: f64::from(seam), y }));
+            assert_eq!(rig.ask(&Request::PointerDisplay).0, Reply::Display { name: Some("DP-2".into()) });
+            assert!(click(&mut rig, &mut app).is_empty(), "the picker got a click on the next display");
+        }
+    });
+}
+
+#[test]
+fn a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    isolated("input_handler::touch_input_tests::a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display", || {
+        let mut rig = Rig::start();
+        // Like a 3440 × 1440 display, with two more rows to test both axes.
+        let panel = rig.attach_sized("DP-1", 3440, 1442);
+        rig.state.configure_output("DP-1", olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() }).unwrap();
+        let peer = rig.attach("DP-2");
+        let screen = rig.state.space.output_geometry(&panel).unwrap();
+        assert_eq!((screen.size.w, screen.size.h), (2294, 962));
+        rig.state.space.map_output(&peer, (screen.loc.x + screen.size.w, screen.loc.y));
+        let at = |x: f64, y: f64| (x + f64::from(screen.loc.x), y + f64::from(screen.loc.y));
+
+        let (mut app, surface) = open_picker(&mut rig);
+        let qh = app.queue.handle();
+        for (x, y) in [(2293.25, 400.), (200., 961.25), (2293.75, 961.75)] {
+            app.client.pointer_path.clear();
+            let (global_x, global_y) = at(x, y);
+            assert!(rig.state.synthetic_input(Move { x: global_x, y: global_y }));
+            app.sync(&mut rig);
+            let &(_, u, v) = app.client.pointer_path.last().expect("the picker missed its edge");
+            assert_eq!((u.floor(), v.floor()), (x.min(2292.), y.min(960.)));
+            let (x, y) = at(240., 360.);
+            for e in [Button { button: 0x110, pressed: true }, Move { x, y }, Button { button: 0x110, pressed: false }] {
+                assert!(rig.state.synthetic_input(e));
+            }
+            assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+        }
+
+        let input = app.client.compositor.as_ref().unwrap().create_region(&qh, ());
+        input.add(0, 0, 2293, 961);
+        input.subtract(2292, 400, 1, 20);
+        surface.set_input_region(Some(&input));
+        input.destroy();
+        surface.commit();
+        app.sync(&mut rig);
+        assert!(rig.state.surface_under(at(2293.25, 410.).into()).is_none(), "input hole");
+        assert!(rig.state.surface_under(at(2293.25, 440.).into()).is_some(), "visible edge");
+        // The neighboring panel can have fewer logical rows at its own scale.
+        let adjacent = rig.state.space.output_geometry(&peer).unwrap();
+        let shared_y = f64::from(screen.size.h.min(adjacent.size.h)) / 2.;
+        assert!(rig.state.surface_under(at(2293.75, shared_y).into()).is_some(), "picker up to the seam");
+        let (x, y) = at(2294., shared_y);
+        assert!(adjacent.to_f64().contains((x, y)), "the seam must meet DP-2");
+        assert!(rig.state.surface_under((x, y).into()).is_none(), "neighboring display");
+        assert!(rig.state.synthetic_input(Move { x, y }));
+        assert_eq!(rig.ask(&Request::PointerDisplay).0, Reply::Display { name: Some("DP-2".into()) });
+    });
+}
+
 #[test]
 fn clients_learn_where_a_display_moves_to() {
     isolated("input_handler::touch_input_tests::clients_learn_where_a_display_moves_to", || {
@@ -2884,6 +3394,90 @@ fn a_delayed_unmap_keeps_a_newer_request_for_full_screen() {
             outcomes.push((told, shown, cleared));
         }
         assert_eq!(outcomes, [(true, true, true); 2], "the app and its display should agree before and after an ordinary unmap");
+    });
+}
+
+/// Screenshot's region picker and the palette are Overlay surfaces that
+/// take the keyboard. Under a full-screen window they still took it, but
+/// nobody saw them and the clicks went to the window.
+#[test]
+fn an_overlay_surface_shows_and_takes_clicks_over_a_full_screen_window() {
+    isolated("input_handler::touch_input_tests::an_overlay_surface_shows_and_takes_clicks_over_a_full_screen_window", || {
+        use crate::focus::{KeyboardFocusTarget, WaylandFocus};
+        use olo_protocol::SyntheticEvent::{Button, Move};
+        use smithay::{
+            backend::renderer::{
+                Color32F,
+                element::{Element, Id},
+                pixman::PixmanRenderer,
+            },
+            reexports::wayland_server::protocol::wl_surface::WlSurface,
+        };
+        use zwlr_layer_shell_v1::Layer;
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+
+        let mut rig = Rig::start();
+        let panel = rig.panels[0].clone();
+        let mut film = Window::on_panel(&mut rig, 0, false);
+        let full = rig.state.all_windows().pop().unwrap();
+        film.go_fullscreen(&mut rig);
+        film.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        assert_eq!(crate::shell::shown_fullscreen(&rig.state.space, &panel).as_ref(), Some(&full));
+
+        let middle = (f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        // What is drawn in front in the middle of the display, and what
+        // the pointer finds there.
+        let mut front = |rig: &Rig, surface: &WlSurface| {
+            let (drawn, _) = crate::render::output_elements(&panel, &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+            let top = drawn.iter().find(|e| e.geometry(1.0.into()).contains((WIDTH / 2, HEIGHT / 2))).map(|e| e.id().clone());
+            let under = rig.state.surface_under(middle.into());
+            (top == Some(Id::from_wayland_resource(surface)), matches!(under, Some((PointerFocusTarget::WlSurface(s), _)) if s == *surface))
+        };
+        let layer = |rig: &Rig, namespace: &str| layer_map_for_output(&rig.panels[0]).layers().find(|l| l.namespace() == namespace).unwrap().wl_surface().clone();
+        let page = full.wl_surface().unwrap().into_owned();
+        assert_eq!(front(&rig, &page), (true, true));
+
+        // Deskbar's layer stays under a film.
+        let mut bar = KeyboardLayer::uncommitted_as(&mut rig, "test-bar", Keyboard::None, Layer::Top, ClientState::default());
+        bar._surface.commit();
+        bar.sync(&mut rig);
+        bar.sync(&mut rig);
+        assert!(layer_shows(&rig, "test-bar"));
+        assert_eq!(front(&rig, &page), (true, true), "the Top layer came over the full-screen window");
+
+        // A recording's controls show on the screen and not in the
+        // recording, over a film as over any window.
+        let mut controls = KeyboardLayer::open_with_keyboard(&mut rig, olo_protocol::recording::CONTROLS_NAMESPACE, Keyboard::None);
+        let stop = layer(&rig, olo_protocol::recording::CONTROLS_NAMESPACE);
+        assert_eq!(front(&rig, &stop), (true, true), "(drawn in front, under the pointer)");
+        let mut recorder = PixmanRenderer::new().unwrap();
+        let (recorded, _, _) = crate::render::capture_elements(&mut recorder, &rig.panels[0], &rig.state.space, Vec::new(), None, Color32F::BLACK, false, None, true);
+        let has = |surface: &WlSurface| recorded.iter().any(|e| *e.id() == Id::from_wayland_resource(surface));
+        assert!(has(&page) && !has(&stop), "the recording has the film: {}, its controls: {}", has(&page), has(&stop));
+        drop(recorded);
+        controls.layer.destroy();
+        controls._surface.destroy();
+        controls.sync(&mut rig);
+
+        let mut picking = KeyboardLayer::open(&mut rig, "test-picker");
+        let picker = layer(&rig, "test-picker");
+        assert_eq!(front(&rig, &picker), (true, true), "(drawn in front, under the pointer)");
+        film.sync(&mut rig);
+        film.client.buttons.clear();
+        for event in [Move { x: middle.0, y: middle.1 }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        picking.sync(&mut rig);
+        film.sync(&mut rig);
+        assert_eq!((picking.client.buttons.len(), film.client.buttons.len()), (2, 0), "a click on the picker: what the picker and the window under it heard");
+        let typing = rig.state.seat.get_keyboard().unwrap().current_focus();
+        assert!(
+            matches!(&typing, Some(KeyboardFocusTarget::LayerSurface(l)) if l.wl_surface() == &picker),
+            "a click on the picker gave the keyboard to {:?}",
+            typing.and_then(|t| t.wl_surface().map(|s| s.into_owned()))
+        );
     });
 }
 

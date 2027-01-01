@@ -1499,7 +1499,7 @@ impl<R: Reach> Task<R> {
             Act::Rename(id, name) => Ask::Rename { id: id.clone(), name: name.clone() },
             Act::Remove(id) => change_account(AccountChange::Remove { id: id.clone() }),
             Act::Enable(id, on) => Ask::Enable { id: id.clone(), on: *on },
-            Act::Redeem(id) => Ask::Redeem { id: id.clone(), credit: None },
+            Act::Redeem { id, credit } => Ask::Redeem { id: id.clone(), credit: Some(credit.clone()) },
             Act::Refresh(_) => Ask::Refresh,
             Act::NeverCredits(on) => Ask::NeverCredits { on: *on },
             Act::Client(provider, on) => Ask::Client { provider: *provider, on: *on },
@@ -1614,7 +1614,7 @@ impl<R: Reach> Task<R> {
                 }
             }
             (Act::Remove(_), Ok(v)) => self.note(olo_kit::tr!("{} left Token Manager.", v["name"].as_str().unwrap_or_default()).to_string(), false),
-            (Act::Redeem(id), Ok(_)) => self.note(olo_kit::tr!("{}’s quota was reset.", name_of(&id)).to_string(), false),
+            (Act::Redeem { id, .. }, Ok(_)) => self.note(olo_kit::tr!("{}’s quota was reset.", name_of(&id)).to_string(), false),
             (Act::Client(p, on), Ok(_)) => {
                 let said = if on { olo_kit::tr!("{} uses Token Manager from its next request.", p.client()) } else { olo_kit::tr!("{} is back to its own sign-in from its next request.", p.client()) };
                 self.note(said.to_string(), false);

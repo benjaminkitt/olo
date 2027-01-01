@@ -25,4 +25,5 @@ zstd = "0.14"
 libc = "0.2"
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

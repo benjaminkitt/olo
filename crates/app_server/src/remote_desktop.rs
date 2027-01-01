@@ -653,6 +653,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         let was = self.remote_desktop.phase;
+        if was == Phase::Off {
+            self.finish_local_display_trials();
+        }
         self.remote_desktop.phase = Phase::On;
         self.remote_desktop.entered = false;
         if let Some(token) = self.remote_desktop.hold.take() {

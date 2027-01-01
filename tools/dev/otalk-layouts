@@ -15,9 +15,21 @@ import time
 
 helper = Path(__file__).with_name("otalk")
 otalk = runpy.run_path(str(helper if helper.is_file() else Path.cwd() / "tools/dev/otalk"))
+# Switch a native editor in a wide window and check the same choice
+# after its toolbar folds into a menu. Leave files and devices alone.
+WORKSPACES = {
+    "draw": ("Drawing tool", "Rectangle", "Ellipse"),
+    "recorder": ("Waveform scale", "Full scale", "Fit peaks"),
+    "tables": ("Show", "Values", "Formulas"),
+    "compare": ("Compare", "Files", "Folders"),
+    "databases": ("View", "Browse", "Schema"),
+    "fontbook": ("View", "Specimen", "Glyphs"),
+    "paint": ("Tool", "Brush", "Pixel"),
+}
 DEMOS = ("mixer", "departures", "quiz", "convert", "diskusage", "tracker", "activity", "calculator", "screenshot",
-         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex")
-GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex")
+         "pantry", "fieldbook", "sam", "clatter", "upkeep", "rex", "rdp", *WORKSPACES)
+GERMAN = ("hours", "billing", "pantry", "fieldbook", "roster", "quiz", "mixer", "clatter", "upkeep", "calculator", "screenshot", "rex", "rdp", *WORKSPACES)
+ALL_LANGUAGES = ("calculator", "screenshot", "rex", *WORKSPACES)
 APPS = ("hours", "billing", "notebook", "planner", "availability", "starter", "roster", *DEMOS)
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
@@ -55,6 +67,9 @@ FIELD_COUNTS = {
     "fieldbook-over": 1000, "fieldbook-blur": 1000, "fieldbook-original": 4, "fieldbook-corrected": 4,
 }
 RECIPES = ("Lemon couscous", "Chickpea salad", "Mint yogurt dip", "Spiced pita chips", "Garlic hummus", "Honey yogurt")
+RDP_FIELDS = {"Computer": "studio.example.invalid:3390", "Username": "alex"}
+RDP_SAMPLE = "sample-only"
+RDP_RESOLUTIONS = ("1280 × 800", "1600 × 900", "1920 × 1080")
 
 
 # The same date and shifts in every language make selection and focus
@@ -161,15 +176,16 @@ def options():
     parser.add_argument("--theme", choices=THEMES, default="light")
     parser.add_argument("--scale", type=float, choices=SCALES, default=1)
     parser.add_argument("--matrix", action="store_true", help="use all three themes at all five scales")
-    parser.add_argument("--language", choices=("en", "de"), default="en",
-                        help="German checks cover " + ", ".join(GERMAN))
+    parser.add_argument("--language", choices=("en", "de", "es", "fr", "hi", "it", "ja", "ko", "nl", "pt-BR", "ru", "zh-Hans", "zh-Hant"), default="en",
+                        help="German checks cover " + ", ".join(GERMAN) + ". Other translations cover " + ", ".join(ALL_LANGUAGES))
     parser.add_argument("--size", type=dimensions, default="840x560", help="content size in points for the picture")
     parser.add_argument("--screen", type=dimensions, default="2560x1600", help="desktop size in pixels")
     parser.add_argument("--tiles", action="store_true", help="also review the six ui-lint tiling layouts")
-    parser.add_argument("--small", action="store_true", help="also review 330x207 and 408x204 points")
+    parser.add_argument("--small", action="store_true",
+                        help="also review 330x207 and 408x204 points, or 360x220 and 408x220 for apps with a larger minimum")
     parser.add_argument("--all-sizes", action="store_true", help="save a picture at every size, including tiles")
     args = parser.parse_args()
-    available = GERMAN if args.language == "de" else APPS
+    available = {"en": APPS, "de": GERMAN}.get(args.language, ALL_LANGUAGES)
     args.apps = list(dict.fromkeys(args.apps)) or available
     if set(args.apps) - set(available):
         parser.error("Choose from " + ", ".join(available) + f" for --language {args.language}.")
@@ -206,8 +222,9 @@ def captions(app, language):
         "pantry": ("Decrease {}", "Increase {}"),
         "fieldbook": ("Decrease {}", "Increase {}", "Calendar for {}"),
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
-        "calculator": ("Undo", "Redo", "Copy", "Paste"),
-        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Canceled",
+        "calculator": ("Undo", "Redo", "Copy", "Paste", "Change App", "Can’t divide by zero"),
+        "rdp": (*RDP_FIELDS, "Password", "Connect"),
+        "screenshot": ("Take a screenshot?", "Record…", "New Screenshot", "Save", "Copy", "Copy to Clipboard", "Canceled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
     }
     if app in native:
@@ -628,7 +645,7 @@ def calculator_display_errors(nodes, content, text, state, opening):
         return
     expected, lines = {
         "calculator": ("42", ["6×7 ="]),
-        "calculator-error": ("7/0", ["7/0", "Can’t divide by zero"]),
+        "calculator-error": ("7/0", ["7/0", text("Can’t divide by zero")]),
         "calculator-recovered": ("7", ["7/1 ="]),
         "calculator-scientific": ("0.5", ["sin(30) ="]),
         "calculator-compact": ("512", ["2^3^2 ="]),
@@ -693,8 +710,16 @@ def screenshot_fit_errors(nodes, content, text):
     top = min(n["y"] for n in actions)
     if any(n["y"] > top + 1 for n in actions):
         yield "The opening size should let the action buttons share a row."
+    # A separate caption describes the current capture. Older layouts put
+    # this inside the preview, with the buttons directly under the form.
+    form = find("Group", "Screenshot settings")
+    edge = form["y"] + form["height"] if form else folder["y"] + folder["height"]
+    caption = next((n for n in nodes if n["role"] == "Label" and visible(n, content)
+                    and edge <= n["y"] < top and abs(n["x"] + n["width"] / 2 - content["width"] / 2) <= 1), None)
+    if caption and not 8 <= top - caption["y"] - caption["height"] <= folder["height"]:
+        yield "The capture caption should have a clear gap above the action row."
     # Allow the ordinary stack gap and a two-line filename warning.
-    gap = top - folder["y"] - folder["height"]
+    gap = (caption["y"] if caption else top) - folder["y"] - folder["height"]
     if gap < 8 or gap > 2.5 * folder["height"]:
         yield f"Unexpected space below the destination at the opening size ({gap:g} points)."
 
@@ -706,7 +731,8 @@ def screenshot_errors(nodes, content, text, state, opening=False):
     problem = SHOT_NAMES[state][2] if state in SHOT_NAMES else None
     if opening and not visible(named("Label", "Canceled"), content):
         yield "The canceled capture should show its status in the desktop language."
-    for name, enabled in (("Copy to Clipboard", not opening), ("Save", not opening and not problem)):
+    copy = "Copy" if named("Button", "Copy") else "Copy to Clipboard"
+    for name, enabled in ((copy, not opening), ("Save", not opening and not problem)):
         button = named("Button", name)
         if not visible(button, content) or button["enabled"] != enabled or bool(button.get("clickable")) != enabled:
             yield f"Expected {name} to be visible and {'enabled' if enabled else 'disabled'}."
@@ -967,7 +993,7 @@ def upkeep_errors(state, nodes, area, text):
     if editing:
         duplicate = state in ("upkeep-duplicate", "upkeep-edit")
         invalid = state == "upkeep-invalid"
-        name = {"upkeep-duplicate": DUPLICATE_JOB.strip(), "upkeep-edit": "Dryer vent"}.get(state, "Guest towels")
+        name = {"upkeep-duplicate": DUPLICATE_JOB, "upkeep-edit": "Dryer vent"}.get(state, "Guest towels")
         if find("TextInput", "Job").get("value") != name:
             yield f"Keep “{name}” in the job editor."
         errors = [n.get("name") for n in nodes if n["role"] == "Error" and visible(n, area)]
@@ -1036,7 +1062,17 @@ def check_controls(app, nodes, content, text, *, opening=False):
             yield f"Cannot reach the {name} editor."
         elif not opening and (editor.get("value") != ("Ferry" if app == "notebook-search" else DRAFT) or not editor.get("focused")):
             yield f"The {name} editor lost the draft or keyboard focus."
-    if app == "clatter":
+    if app in WORKSPACES:
+        name, first, next_choice = WORKSPACES[app]
+        current = text(first if opening else next_choice)
+        if control(nodes, "ComboBox", text(name)):
+            yield from require("ComboBox", name)
+            yield from value(text(name), current, "ComboBox")
+        else:
+            segment = control(nodes, "Segment", current)
+            if not visible(segment, content) or not pressed(segment):
+                yield f"Expected {text(name)} to show “{current}”."
+    elif app == "clatter":
         yield from require("Button", "Play", "Rhythm")
         yield from value(text("Tempo"), text("Medium"), "ComboBox")
         yield from clatter_errors(nodes, content, text, opening)
@@ -1065,6 +1101,17 @@ def check_controls(app, nodes, content, text, *, opening=False):
     elif app == "billing":
         yield from labels("Project", "Rate (¢/h)", "Draft minutes", "Draft total")
         yield from require("TextInput", "Hourly rate")
+        if content["width"] >= 720 and content["height"] - 26 < 245:
+            # A button inside the list can be partly clipped even when
+            # its layout bounds are inside the window. Check the row.
+            invoices = control(nodes, "Button", text("Invoices"))
+            for role, label in (("Button", "Previous"), ("Label", "Week of"), ("Button", "Next")):
+                if not visible(invoices, content) or not any(
+                    n["role"] == role and n.get("name") == text(label) and visible(n, content)
+                    and invoices["y"] <= n["y"] + n["height"] / 2 <= invoices["y"] + invoices["height"]
+                    for n in nodes
+                ):
+                    yield f"Keep “{text(label)}” in the same toolbar as “{text('Invoices')}”."
         if opening:
             if not any(n["role"] == "CheckBox" and n["enabled"] and visible(n, content) for n in nodes):
                 yield "Billing should show an unbilled charge."
@@ -1363,6 +1410,33 @@ def check_controls(app, nodes, content, text, *, opening=False):
     elif app == "rex":
         if not any(n["role"] == "Terminal" and visible(n, content) for n in nodes):
             yield "The workspace has no visible terminal."
+    elif app in ("rdp", "rdp-empty"):
+        empty = opening or app == "rdp-empty"
+        yield from require("TextInput", *RDP_FIELDS)
+        yield from require("PasswordInput", "Password")
+        secret = control(nodes, "PasswordInput", text("Password")) or {}
+        if secret.get("value") is not None or secret.get("detail") is not None or RDP_SAMPLE in json.dumps(nodes):
+            yield "The password field must never report its contents or length."
+        if empty:
+            for field in RDP_FIELDS:
+                if (control(nodes, "TextInput", text(field)) or {}).get("value"):
+                    yield f"Remote Desktop opened with “{text(field)}” already filled in."
+            if not any(n["role"] == "Button" and n.get("name") == text("Connect")
+                       and not n["enabled"] and visible(n, content) for n in nodes):
+                yield "Connect should be visible and disabled until the form is complete."
+        else:
+            for field, draft in RDP_FIELDS.items():
+                yield from value(text(field), draft, "TextInput")
+            yield from require("Button", "Connect")
+        yield from require("ComboBox", "Resolution")
+        yield from value(text("Resolution"), text(RDP_RESOLUTIONS[0 if empty else -1]), "ComboBox")
+        mode = text("Fit to window" if empty else "Actual pixels")
+        if control(nodes, "ComboBox", text("Scale")):
+            yield from value(text("Scale"), mode, "ComboBox")
+        else:
+            yield from require("Segment", "Fit to window", "Actual pixels")
+            if not pressed(control(nodes, "Segment", mode)):
+                yield f"Remote Desktop should have “{mode}” selected."
     elif app == "upkeep" or app.startswith("upkeep-"):
         yield from upkeep_errors(app, nodes, content, text)
     elif app.startswith("calculator"):
@@ -1568,6 +1642,40 @@ class Layouts(otalk["Session"]):
             n["role"] == role and n.get("name") == name and n.get("value") == expected
             and visible(n, w["content"]) for n in tree))
 
+    def choose_popup(self, label, choice, expected=None):
+        self.activate(label, "ComboBox")
+        target = self.text(choice)
+        # The popup may open under the pointer with a row already highlighted.
+        for _ in range(32):
+            trees = self.menu(tree_after_input=True).get("trees", [])
+            items = [n for tree in trees for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+            names = [n.get("name") for n in items]
+            if target not in names or expected is not None and names != expected:
+                raise RuntimeError(f"Unexpected choices for {label}: {names}")
+            if items[names.index(target)].get("selected"):
+                self.kit("key", 57)  # Space chooses the highlighted item.
+                return self.reading(label, target, "ComboBox")
+            self.kit("key", 108)  # Down wraps to the first item.
+        raise RuntimeError(f"Cannot choose {target} in the {label} menu.")
+
+    def rdp(self, mode):
+        self.settled("840x560", mode, self.scale)
+        for field, draft in RDP_FIELDS.items():
+            self.activate(field, "TextInput")
+            self.ipc("insert_text", text=draft)
+            self.reading(field, draft, "TextInput")
+
+        _, nodes = self.choose_popup("Resolution", RDP_RESOLUTIONS[-1], list(map(self.text, RDP_RESOLUTIONS)))
+        if control(nodes, "Button", self.text("Connect")):
+            raise RuntimeError("Connect became available without a password.")
+
+        # Connect must react to the sample without exposing it in the tree.
+        self.activate("Password", "PasswordInput")
+        self.ipc("insert_text", text=RDP_SAMPLE)
+        self.wait_for("Connect to become available", lambda w, n: control(n, "Button", self.text("Connect")))
+        self.activate("Actual pixels", "Segment")
+        self.wait_for("Actual pixels", lambda w, n: pressed(control(n, "Segment", self.text("Actual pixels"))))
+
     def pantry(self, mode, capture):
         # Buy the berries before adding a serving. The list should reopen
         # the row for the missing half cup, even after another dish uses yogurt.
@@ -1616,8 +1724,9 @@ class Layouts(otalk["Session"]):
             self.activate(name, "TextInput")
             self.kit("key", 29, 30)  # Ctrl+A
             self.ipc("insert_text", text=value)
-            # The public tree trims the ends but keeps spaces inside the name.
-            self.reading(name, value.strip(), "TextInput")
+            # The editor keeps every space while the duplicate check
+            # compares normalized names.
+            self.reading(name, value, "TextInput")
             if name == "Job":
                 # The field echoes keystrokes before validation can move the
                 # controls below it. Wait for the application's reply.
@@ -1830,7 +1939,7 @@ class Layouts(otalk["Session"]):
 
         def question():
             return next((w for w in self.windows() if w["focused"] and not w.get("settling")
-                         and w.get("surface") and w["title"] == "Take a screenshot?"), None)
+                         and w.get("surface") and w["title"] == self.text("Take a screenshot?")), None)
 
         until = time.monotonic() + 20
         while not (window := question()):
@@ -1921,7 +2030,9 @@ class Layouts(otalk["Session"]):
         for state, (name, image_type, problem) in SHOT_NAMES.items():
             self.settled("840x560", mode, self.scale)
             if state in ("screenshot-long", "screenshot-restored"):
-                choose(image_type, 17 if state == "screenshot-long" else 25)  # W or P
+                # The translated name can start with “Image”. End selects
+                # WebP and Home selects PNG. Check the highlighted row first.
+                choose(image_type, 107 if state == "screenshot-long" else 102)
             else:
                 self.activate("Name", "TextInput")
                 self.kit("key", 29, 30)
@@ -2040,7 +2151,7 @@ class Layouts(otalk["Session"]):
                 while time.monotonic() < until:
                     for tree in self.menu(tree=True):
                         items = [i for i in tree["nodes"] if i["role"] == "MenuItem"]
-                        if tree["title"] == "DeskCalc" and any(
+                        if tree["title"] == self.text("DeskCalc") and any(
                                 i.get("name") == label and i["enabled"] and (not selected or i.get("selected"))
                                 for i in items) and self.menu(window_picture=tree["surface"]).get("ready"):
                             return tree, items
@@ -2049,7 +2160,7 @@ class Layouts(otalk["Session"]):
 
             tree, items = popup()
             names = ["Undo", "Redo", "Copy", "Paste", "Basic Keypad", "Scientific Keypad",
-                     "No Keypad", "Radians", "Degrees"]
+                     "No Keypad", "Radians", "Degrees", "Change App"]
             if ([i["name"] for i in items] != list(map(self.text, names)) or
                     [i["name"] for i in items if i.get("checked")] != [self.text(keypad), self.text(angle)]
                     or not items[0]["enabled"] or not items[2]["enabled"]):
@@ -2097,7 +2208,7 @@ class Layouts(otalk["Session"]):
         read("7/0")
         self.kit("key", 28)
         self.wait_for("division by zero", lambda w, n: any(
-            i.get("name") == "Can’t divide by zero" and visible(i, w["content"]) for i in n))
+            i.get("name") == self.text("Can’t divide by zero") and visible(i, w["content"]) for i in n))
         record("calculator-error")
         self.kit("key", 107)  # End dismisses the error without clearing the line.
         self.wait_for("the expression", lambda w, n: not any(i["role"] == "Label" for i in n))
@@ -2338,6 +2449,14 @@ class Layouts(otalk["Session"]):
             self.wait_for("the edited draft", lambda w, n: (control(n, "TextInput", name) or {}).get("value") == DRAFT
                           and (app != "hours" or control(n, "Button", self.text("Save Entry"))))
             self.kit("key", 29, 30)
+        elif app in WORKSPACES:
+            name, _, choice = WORKSPACES[app]
+            _, toolbar = self.settled("1060x620", mode, self.scale)
+            if control(toolbar, "ComboBox", self.text(name)):
+                self.choose_popup(name, choice)
+            else:
+                self.activate(choice, "Segment")
+                self.wait_for(choice, lambda w, n: pressed(control(n, "Segment", self.text(choice))))
         elif app == "billing":
             click(next((n for n in nodes if n["role"] == "CheckBox" and n.get("name", "").startswith("Bill ")
                         and n["enabled"] and not n.get("offscreen")), None))
@@ -2411,7 +2530,7 @@ class Layouts(otalk["Session"]):
         name = f"{mode}-{scale:g}-{layout}"
         if app in ("diskusage-inside", "diskusage-picker"):
             name = app.removeprefix("diskusage-") + "-" + name
-        if app.startswith(("calculator-", "fieldbook-", "pantry-", "roster-", "screenshot-", "tracker-", "upkeep-")):
+        if app.startswith(("calculator-", "fieldbook-", "pantry-", "rdp-", "roster-", "screenshot-", "tracker-", "upkeep-")):
             name = app.split("-", 1)[1] + "-" + name
         if app == "activity-range":
             name = "range-" + name
@@ -2515,6 +2634,11 @@ class Layouts(otalk["Session"]):
                 return any(n["role"] == "CheckBox" for n in nodes)
             if app == "rex":
                 return any(n["role"] == "Terminal" for n in nodes)
+            if app == "rdp":
+                return control(nodes, "TextInput", self.text("Computer"))
+            if app in WORKSPACES:
+                name, first, _ = WORKSPACES[app]
+                return control(nodes, "Segment", self.text(first)) or control(nodes, "ComboBox", self.text(name))
             if app in DEMOS:
                 role, name = {"mixer": ("CheckBox", "Mute"), "departures": ("Button", "Last"),
                               "quiz": ("Button", "Reveal"), "convert": ("Button", "Swap"),
@@ -2539,7 +2663,9 @@ class Layouts(otalk["Session"]):
         layouts = ["360x560", "480x560", "720x560", "840x560"]
         if args.small:
             layouts.extend(("330x207", "408x204"))
-        if app in ("activity", "diskusage", "rex"):
+            if app == "billing":
+                layouts.append("720x226")
+        if app in ("activity", "diskusage", "rex", "rdp", *WORKSPACES):
             layouts = ["360x220" if layout == "330x207" else "408x220" if layout == "408x204" else layout for layout in layouts]
         layouts = list(dict.fromkeys((*layouts, native, requested)))
         if args.tiles:
@@ -2570,6 +2696,10 @@ class Layouts(otalk["Session"]):
             return
         if app == "pantry":
             self.pantry(modes[-1], capture_cases)
+        elif app == "rdp":
+            if args.matrix or args.small:
+                capture_cases("rdp-empty", ["360x220" if args.small else native])
+            self.rdp(modes[-1])
         elif app == "fieldbook":
             self.fieldbook(capture_cases, modes[0])
         else:

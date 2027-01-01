@@ -15,6 +15,8 @@ pub struct Family {
     pub dns: Vec<String>,
     /// True only for a reported default route in the main table.
     pub default: Option<bool>,
+    /// True when the complete route list is known to be empty.
+    pub routes_empty: bool,
     pub metric: Option<u32>,
     pub never_default: Option<bool>,
     pub ignore_auto_routes: Option<bool>,
@@ -26,6 +28,8 @@ pub struct Family {
     pub dhcp: Option<bool>,
     pub lease_address: Option<String>,
     pub lease_router: Option<String>,
+    /// A list of routers cannot identify a particular lost default.
+    pub multiple_lease_routers: bool,
     /// Expiration in Unix seconds, only if the lease states an absolute time.
     pub expiry: Option<i64>,
     pub addresses_known: bool,
@@ -57,6 +61,13 @@ pub struct ObservedDevice {
     pub last_scan: Option<i64>,
 }
 
+impl ObservedDevice {
+    /// A link can need sign-in even when another adapter has Internet access.
+    pub fn behind_portal(&self) -> bool {
+        [self.v4.connectivity, self.v6.connectivity].contains(&Some(CONNECTIVITY_PORTAL))
+    }
+}
+
 /// NetworkManager may assign the old device and profile paths to a different
 /// dock. Only restore an edit on the same adapter and saved connection.
 #[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -82,36 +93,92 @@ impl WiredProfile {
         Some(Self { mac, uuid })
     }
 
-    /// Use the same checks in the calling account and after an administrator
-    /// prompt. Keep every request on the NetworkManager instance we checked.
+    /// An earlier Preferences supplied the adapter identity without its original settings.
     pub fn apply(&self, device: &str, profile: &str, ipv4: &Addressing) -> Result<()> {
-        let changed = || zbus::Error::Failure(WIRED_CHANGED.into());
-        let c = conn()?;
-        let now = read(c)?;
-        if Self::find(&now.devices, device, profile).as_ref() != Some(self) {
+        apply_wired(device, profile, Some(self), None, ipv4)
+    }
+}
+
+/// Repeat the same checks after an administrator prompt as in Preferences.
+/// The saved values the person actually edited are required on the wire.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct WiredEdit {
+    pub device: String,
+    pub profile: String,
+    pub owner: String,
+    pub identity: Option<WiredProfile>,
+    pub before: Addressing,
+    pub ipv4: Addressing,
+}
+
+impl WiredEdit {
+    pub fn apply(&self) -> Result<()> {
+        apply_wired(&self.device, &self.profile, self.identity.as_ref(), Some((&self.owner, &self.before)), &self.ipv4)
+    }
+}
+
+fn apply_wired(device: &str, profile: &str, identity: Option<&WiredProfile>, original: Option<(&str, &Addressing)>, ipv4: &Addressing) -> Result<()> {
+    let changed = || zbus::Error::Failure(WIRED_CHANGED.into());
+    let c = conn()?;
+    let now = read(c)?;
+    let owner = now.owner.ok_or_else(changed)?;
+    if original.is_some_and(|(was, _)| was != owner) {
+        return Err(zbus::Error::Failure(MANAGER_CHANGED.into()));
+    }
+    let d = now.devices.iter().find(|d| d.device.path == device && d.device.kind == Kind::Ethernet).ok_or_else(changed)?;
+    if WiredProfile::find(&now.devices, device, profile).as_ref() != identity || d.active.is_some() && d.profile.as_deref() != Some(profile) {
+        return Err(changed());
+    }
+    let wire = Wire { c, owner, end: Instant::now() + bus::ANSWER };
+    let mut args = Props::new();
+    // Where NetworkManager exposes the saved connection's version, keep
+    // Update2 from racing another editor after the last GetSettings.
+    let storage = original.map(|_| wire.all(profile, CONNECTION)).transpose()?;
+    if let Some(version) = storage.as_ref().and_then(|info| field::<u64>(info, "VersionId")).filter(|v| *v != 0) {
+        args.insert("version-id".into(), owned(Value::from(version))?);
+    }
+    let mut saved: Settings = wire.call(profile, CONNECTION, "GetSettings", &())?;
+    let connection = saved.get("connection").ok_or_else(changed)?;
+    let uuid = text(connection, "uuid").ok_or_else(changed)?;
+    let before = addressing_of(&saved);
+    if text(connection, "type").as_deref() != Some("802-3-ethernet")
+        || d.uuid.as_ref().is_some_and(|id| id != &uuid)
+        || identity.is_some_and(|id| id.uuid != uuid)
+        || original.is_some_and(|(_, was)| before != *was)
+    {
+        return Err(changed());
+    }
+    check_aliases(&saved, || storage.or_else(|| wire.all(profile, CONNECTION).ok()))?;
+    write_addressing(&mut saved, &before, ipv4)?;
+    let check = || {
+        let link = wire.all(device, DEVICE)?;
+        let active = field::<OwnedObjectPath>(&link, "ActiveConnection").ok_or_else(changed)?;
+        if active.as_str() != d.active.as_deref().unwrap_or("/") || wire.name_owner()? != wire.owner {
             return Err(changed());
         }
-        let active = now.devices.iter().find(|d| d.device.path == device).and_then(|d| d.active.as_deref()).ok_or_else(changed)?;
-        let wire = Wire { c, owner: now.owner.ok_or_else(changed)?, end: Instant::now() + bus::ANSWER };
-        let mut saved: Settings = wire.call(profile, CONNECTION, "GetSettings", &())?;
-        let connection = saved.get("connection").ok_or_else(changed)?;
-        if text(connection, "uuid").as_ref() != Some(&self.uuid) || text(connection, "type").as_deref() != Some("802-3-ethernet") {
-            return Err(changed());
-        }
-        set_addressing_in(&mut saved, ipv4)?;
-        let check = || {
+        if let Some(id) = identity {
             let hardware = wire.all(device, WIRED)?;
-            let link = wire.all(device, DEVICE)?;
-            if !mac(&hardware, "PermHwAddress").is_some_and(|m| m.eq_ignore_ascii_case(&self.mac)) || object(&link, "ActiveConnection").as_deref() != Some(active) {
+            if !mac(&hardware, "PermHwAddress").is_some_and(|m| m.eq_ignore_ascii_case(&id.mac)) {
                 return Err(changed());
             }
-            Ok(())
-        };
+        }
+        if d.active.is_none() {
+            // A disconnected adapter can still edit its first available
+            // profile. It has no live connection to reapply.
+            let choices = field::<Vec<OwnedObjectPath>>(&link, "AvailableConnections").ok_or_else(changed)?;
+            if choices.first().map(|path| path.as_str()) != Some(profile) {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    };
+    check()?;
+    let _: Props = wire.call(profile, CONNECTION, "Update2", &(saved, 1u32, args))?;
+    if d.active.is_some() {
         check()?;
-        let _: Props = wire.call(profile, CONNECTION, "Update2", &(saved, 1u32, Props::new()))?;
-        check()?;
-        wire.call(device, DEVICE, "Reapply", &(Settings::new(), 0u64, 0u32))
+        wire.call::<_, ()>(device, DEVICE, "Reapply", &(Settings::new(), 0u64, 0u32))?;
     }
+    Ok(())
 }
 
 /// A worker snapshot. `primary` is the active connection's object path.
@@ -126,6 +193,7 @@ pub struct Observation {
     pub primary_device: Option<String>,
     pub connectivity: Option<u32>,
     pub split_dns: Option<bool>,
+    pub external_tunnels_only: bool,
     pub complex: bool,
     pub paths: Vec<String>,
     pub wireless_enabled: Option<bool>,
@@ -294,16 +362,30 @@ impl Wire<'_> {
             ..Observation::default()
         };
         let mut actives = HashMap::new();
+        let mut tunnels = HashSet::new();
         if let Some(paths) = field::<Vec<OwnedObjectPath>>(&root, "ActiveConnections") {
             for path in paths {
                 let active = self.all(path.as_str(), ACTIVE).unwrap_or_default();
                 o.paths.push(path.to_string());
-                o.complex |= complex_active(&active);
+                // Only an external TUN without a default can be independent
+                // of Ethernet. Verify its device before allowing that exception.
+                if text(&active, "Type").as_deref() == Some("tun")
+                    && field::<u32>(&active, "State") == Some(2)
+                    && field::<u32>(&active, "StateFlags").is_some_and(|flags| flags & EXTERNAL != 0)
+                    && ["Vpn", "Default", "Default6"].iter().all(|key| field::<bool>(&active, key) == Some(false))
+                    && object(&active, "Controller").is_none()
+                    && object(&active, "Master").is_none()
+                {
+                    tunnels.insert(path.to_string());
+                } else {
+                    o.complex |= complex_active(&active);
+                }
                 actives.insert(path.to_string(), active);
             }
         } else {
             o.complex = true;
         }
+        let has_tunnels = !tunnels.is_empty();
         let mut portals = HashMap::new();
         for path in devices {
             let p = path.as_str();
@@ -328,7 +410,16 @@ impl Wire<'_> {
             }
             let device = self.device(p, &props, source, aps, &mut o.paths, &mut portals);
             if device.device.kind != Kind::Other || device.active.is_some() {
-                o.complex |= device.active.is_some() && device.physical == Some(false);
+                if let Some(path) = &device.active
+                    && device.physical == Some(false)
+                {
+                    o.complex |= !tunnels.remove(path)
+                        || device.device.kind != Kind::Other
+                        || !device.device.connected()
+                        || !source.is_some_and(|s| active_device(s, p, Kind::Other))
+                        || device.v4.addresses.is_empty()
+                        || [&device.v4, &device.v6].iter().any(|f| !f.addresses_known || !f.routes_empty || !f.gateway_known || f.gateway.is_some());
+                }
                 o.devices.push(device);
             }
         }
@@ -344,6 +435,8 @@ impl Wire<'_> {
                 o.complex = true;
             }
         }
+        o.external_tunnels_only = has_tunnels && !o.complex && tunnels.is_empty();
+        o.complex |= has_tunnels;
         o.split_dns = split_dns(&root, self.all(DNS_PATH, DNS).ok().as_ref());
         o.links = links(&o, &portals, text(&root, "ConnectivityCheckUri"));
         if let Some(path) = o.links.wifi_device.as_ref().map(|d| &d.path)
@@ -459,6 +552,7 @@ impl Wire<'_> {
         let Some(path) = field::<OwnedObjectPath>(device, if v6 { "Ip6Config" } else { "Ip4Config" }) else { return family };
         if path.as_str() == "/" {
             family.default = Some(false);
+            family.routes_empty = true;
             family.addresses_known = true;
             family.gateway_known = true;
             family.dns_known = true;
@@ -483,6 +577,7 @@ impl Wire<'_> {
             family.gateway_known = value.is_empty() || family.gateway.is_some();
         }
         if let Some(rows) = take::<Rows>(&mut ip, "RouteData") {
+            family.routes_empty = rows.is_empty();
             read_routes(&mut family, &rows, v6);
         }
         if let Some(rows) = take::<Rows>(&mut ip, "NameserverData") {
@@ -511,7 +606,10 @@ impl Wire<'_> {
         let mut reply = self.all(path.as_str(), if v6 { DHCP6 } else { DHCP4 }).ok()?;
         let options = take::<Props>(&mut reply, "Options")?;
         family.lease_address = address(&options, if v6 { "ip6_address" } else { "ip_address" }, v6).map(|a| a.to_string());
-        family.lease_router = text(&options, "routers").and_then(|s| s.split_ascii_whitespace().find_map(|s| ip_address(s, v6))).map(|a| a.to_string());
+        if let Some(routers) = text(&options, "routers") {
+            family.multiple_lease_routers = routers.split_ascii_whitespace().nth(1).is_some();
+            family.lease_router = routers.split_ascii_whitespace().find_map(|s| ip_address(s, v6)).map(|a| a.to_string());
+        }
         family.expiry = positive_seconds(&options, "expiry");
         if family.lease_address.is_some() || family.expiry.is_some() || positive_seconds(&options, "dhcp_lease_time").is_some() {
             family.dhcp = Some(true);
@@ -792,7 +890,7 @@ fn links(o: &Observation, portals: &HashMap<String, String>, check: Option<Strin
         ..Links::default()
     };
     if o.connectivity == Some(CONNECTIVITY_PORTAL) {
-        let behind = |d: &&ObservedDevice| d.device.kind != Kind::Other && d.device.connected() && (d.v4.connectivity == Some(CONNECTIVITY_PORTAL) || d.v6.connectivity == Some(CONNECTIVITY_PORTAL));
+        let behind = |d: &&ObservedDevice| d.device.kind != Kind::Other && d.device.connected() && d.behind_portal();
         if let Some(link) = primary.filter(behind).or_else(|| o.devices.iter().find(behind)).or(primary.filter(|d| d.device.kind != Kind::Other)) {
             let d = &link.device;
             let named = portals.get(&d.path);

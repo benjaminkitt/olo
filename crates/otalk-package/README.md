@@ -56,7 +56,10 @@ App IDs and layer IDs start with a lowercase letter and have up to 48
 lowercase letters, digits and hyphens. Profile metadata uses dot-prefixed
 names. The registry reserves `backups`, `records` and `registry`.
 An app's title, icon, catalog and location may change without moving its
-records. Give a copy a new app ID. A local layer copy also gets a new ID
+records. Give a copy a new app ID and a different name after `app` in
+`app.otalk`. Other apps use that name to call its offers. Two enabled
+apps in one profile can share a title if their declarations differ.
+A local layer copy also gets a new ID
 and starts at version 1. Renaming a layer keeps its ID. Even after removal,
 the profile remembers which origin held the ID. A different origin needs
 a new ID so it cannot inherit the previous layer's private data.

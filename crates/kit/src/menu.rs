@@ -135,6 +135,7 @@ pub struct Menu {
     /// before its triangle ([`Menu::detail`]): why it can't be opened.
     pub detail: Option<SharedString>,
     opener: Option<Opener>,
+    command_profile: Option<&'static str>,
     /// When requested, the lines of each note, laid out once as the menu opens.
     note_lines: Option<Vec<Vec<SharedString>>>,
     pub(crate) disabled: bool,
@@ -309,6 +310,12 @@ impl Action {
 impl Menu {
     pub fn new(title: impl Into<SharedString>) -> Menu {
         Menu { title: crate::words::ellipsis(crate::words::of(title)), ..Menu::default() }
+    }
+
+    /// For a standalone popup, choose the native app whose shortcuts
+    /// [`resolve`] should use. For a bar, use [`with_command_profile`].
+    pub fn set_command_profile(&mut self, owner: &'static str) {
+        self.command_profile = Some(owner);
     }
 
     /// Give the submenu itself a command. Handle it with
@@ -812,16 +819,31 @@ impl Menu {
     }
 }
 
+/// Use the named app's shortcuts for this bar. A host with several
+/// native views calls this when it builds the focused view's menus.
+/// For two-step shortcuts, enable local chords at startup with
+/// [`keys::use_command_profile`] as well.
+pub fn with_command_profile(mut menus: Vec<Menu>, owner: &'static str) -> Vec<Menu> {
+    if let Some(first) = menus.first_mut() {
+        first.set_command_profile(owner);
+    }
+    menus
+}
+
+pub(crate) fn command_profile(menus: &[Menu]) -> Option<&'static str> {
+    menus.first()?.command_profile
+}
+
 /// Gives `menus`' items the keys their commands have in the keyboard
 /// profile, as the platform writes them; a terminal-style window's
 /// (`raw`) as it presses them. Every app's keys (Copy, Close) go to items
 /// the app gave keys; the app's own in the profile go to its items
 /// whether or not it did. The menu bar does this to its menus.
 pub fn resolve(menus: &mut [Menu], raw: bool) {
-    fn walk(items: &mut [MenuItem], raw: bool) {
+    fn walk(items: &mut [MenuItem], raw: bool, owner: Option<&'static str>) {
         for item in items {
             match item {
-                MenuItem::Action(a) => match olo_kit_base::keys::known(crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
+                MenuItem::Action(a) => match olo_kit_base::keys::known_for(owner, crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
                     // Both steps appear in the label. Only single keys
                     // belong in the bar's ordinary shortcut lookup.
                     Some(known) if known.own || a.keyed_as.is_some() || a.shortcut.is_some() => {
@@ -841,20 +863,21 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
                 },
                 MenuItem::Submenu(m) => {
                     if let Some(o) = &mut m.opener {
-                        let known = olo_kit_base::keys::known(o.command, raw);
+                        let known = olo_kit_base::keys::known_for(owner, o.command, raw);
                         o.extra_control = known.as_ref().is_some_and(|binding| binding.extra_control);
                         let keys = known.and_then(|binding| binding.keys);
                         o.shortcut = keys.as_ref().and_then(|(s, _)| *s);
                         o.keys = keys.map(|(_, label)| label.into());
                     }
-                    walk(&mut m.items, raw);
+                    walk(&mut m.items, raw, owner);
                 }
                 MenuItem::Separator => {}
             }
         }
     }
+    let owner = command_profile(menus);
     for m in menus {
-        walk(&mut m.items, raw);
+        walk(&mut m.items, raw, owner);
     }
 }
 
@@ -1212,22 +1235,30 @@ pub fn popup_over(cx: &mut WindowCx, menu: Menu, field: Bounds<Pixels>, current:
     // (The chosen item's words on the field's: its label stands
     // `LABEL_LIFT` over its row's middle, the field's on its own.)
     let pitch = Pitch::at(olo_interface::scale_factor());
-    let dy = pitch.pad_points() + pitch.offset(&menu, current) + pitch.item_points() / 2.0 - LABEL_LIFT - f32::from(field.size.height) / 2.0;
+    let center = pitch.pad_points() + pitch.offset(&menu, current) + pitch.item_points() / 2.0 - LABEL_LIFT;
+    let dy = center - f32::from(field.size.height) / 2.0;
+    // The field and the item each snap their own baseline to a device pixel.
+    let caps = style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0;
+    let baseline = |y: f32| ((y + caps) * pitch.scale).round();
+    let top = baseline(f32::from(field.center().y)) - baseline(center);
     // (Its words over the field's: the chosen item's on the field's own,
     // as far left as its check column, and as much wider, so the field is
     // still covered to its right end. At the field's left edge, the words
     // stood a check mark's width right of the field's: both looks at Rex's
     // Agent sessions row.)
     let dx = (POPUP_BORDER + columns(&menu).1 - olo_kit_base::metrics::TEXT_INSET).max(0.0).round();
-    let place = Place {
-        anchor: field,
-        corner: Corner::TopLeft,
-        offset: point(px(-dx), px(-dy.round())),
-        min_width: (f32::from(field.size.width) + dx).round(),
-        least: None,
-        selected: Some(current),
-        lit: None,
-    };
+    // Wayland takes the whole part of the anchor. Keep the field as
+    // the anchor for clicks and put the menu on the nearest point.
+    let field_x = f32::from(field.left());
+    let left = field_x.round() - dx;
+    let right = f32::from(field.right());
+    let mut min_width = (right - left).round();
+    // The compositor rounds the position and the buffer width to
+    // device pixels separately. Cover the field through its last pixel.
+    if (left * pitch.scale).round() + (min_width * pitch.scale).round() < (right * pitch.scale).round() {
+        min_width += 1.0;
+    }
+    let place = Place { anchor: field, corner: Corner::TopLeft, offset: point(px(left - field_x.trunc()), px(-dy.round())), min_width, least: None, selected: Some((current, top)), lit: None };
     open_first(cx, menu, place, Rc::new(on_choose), None)
 }
 
@@ -1401,8 +1432,9 @@ struct Place {
     min_width: f32,
     /// How narrow it may be ([`MIN_WIDTH`] where None).
     least: Option<f32>,
-    /// The item lying over what it opened from, lit ([`popup_over`]).
-    selected: Option<usize>,
+    /// The item over its field and the menu top that aligns their
+    /// baselines, in device pixels relative to the parent.
+    selected: Option<(usize, f32)>,
     /// The item lit as it opens, in a menu hung from what it opened
     /// from ([`popup_hung`]).
     lit: Option<usize>,
@@ -1561,12 +1593,24 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     };
     let content = pitch.offset(&menu, menu.items.len());
     let mut scroll = 0.0;
+    let (selected, field_top) = selected.unzip();
+    let mut field_lift = None;
     if h < full_h
         && let Some(i) = selected
     {
         let view = h - 2.0 * pad - 2.0 * ARROW_HEIGHT;
         scroll = (pitch.offset(&menu, i) - (view - item) / 2.0).clamp(0.0, (content - (h - 2.0 * pad)).max(0.0));
         offset.y += px(scroll);
+    } else if let Some(top) = field_top {
+        // Wayland places the popup in whole points. At 1.5× a baseline
+        // can fall between two such positions. Move the captions and
+        // their marks together by the remaining pixel, leaving hits alone.
+        let y = (top / scale).round();
+        offset.y = px(y - f32::from(anchor.top()).trunc());
+        let missed = (y * scale).round() - top;
+        if missed != 0.0 {
+            field_lift = Some((scale, LABEL_LIFT + missed / scale));
+        }
     }
     // (A hung menu stays where it hangs: its lit item is scrolled into
     // view once it knows its height, `reveal`.)
@@ -1584,10 +1628,11 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             Parent::Menu { popup, bar_root } => (Some(popup), bar_root),
             Parent::Standalone => (None, None),
         };
-        let ends = ScrollEnds::new(&menu, pitch, h, counts);
+        let ends = ScrollEnds::new(&menu, pitch, h, counts, field_lift);
         let mut popup = MenuPopup {
             menu,
             selected,
+            field_lift,
             on_choose,
             kept: None,
             typing: TypeSelect::default(),
@@ -1617,6 +1662,8 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
 pub struct MenuPopup {
     menu: Menu,
     selected: Option<usize>,
+    /// A field's adjusted label lift applies only at its opening scale.
+    field_lift: Option<(f32, f32)>,
     on_choose: OnChoose,
     /// What gets an item that stays, where this menu stays open for it
     /// ([`popup_hung`]).
@@ -1687,6 +1734,7 @@ fn counts(menu: &Menu) -> (usize, usize) {
 #[derive(Clone, Copy)]
 struct ScrollEnds {
     pitch: Pitch,
+    lift: f32,
     max_scroll: f32,
     bottom: f32,
     first_bottom: f32,
@@ -1694,8 +1742,9 @@ struct ScrollEnds {
 }
 
 impl ScrollEnds {
-    fn new(menu: &Menu, mut pitch: Pitch, height: f32, counts: (usize, usize)) -> Self {
+    fn new(menu: &Menu, mut pitch: Pitch, height: f32, counts: (usize, usize), field_lift: Option<(f32, f32)>) -> Self {
         let scale = pitch.scale;
+        let lift = field_lift.filter(|(s, _)| *s == scale).map_or(LABEL_LIFT, |(_, lift)| lift);
         let pixels = (height * scale).round();
         let content = (content_of(counts, &pitch) * scale).round();
         // A popup keeps its height across a scale change. If rounding
@@ -1708,7 +1757,7 @@ impl ScrollEnds {
         let bottom = pixels - pitch.pad;
         let room = bottom - pitch.pad;
         let max_scroll = (content - room).max(0.0) / scale;
-        let mut ends = Self { pitch, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
+        let mut ends = Self { pitch, lift, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
         if max_scroll > 0.0 {
             let budget = room - (ARROW_HEIGHT * scale).round();
             ends.first_bottom = (pitch.pad + pitch.whole_rows(menu.rows(), budget)) / scale;
@@ -2077,12 +2126,15 @@ impl MenuPopup {
 
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         match e.keystroke.key.as_str() {
-            "down" => {
-                self.selected = self.step(1);
-                self.reveal();
-            }
-            "up" => {
-                self.selected = self.step(-1);
+            key @ ("down" | "up" | "home" | "end") => {
+                self.typing = TypeSelect::default();
+                if matches!(key, "home" | "end") {
+                    self.selected = None;
+                }
+                self.selected = self.step(if matches!(key, "down" | "home") { 1 } else { -1 });
+                if self.sub.as_ref().is_some_and(|(i, _)| Some(*i) != self.selected) {
+                    self.close_sub(cx);
+                }
                 self.reveal();
             }
             "right" => {
@@ -2191,11 +2243,11 @@ impl MenuPopup {
             // Keep the last page at the bottom. A separator can grow by
             // a pixel and put a scroll arrow over the final choice.
             let at_bottom = self.max_scroll() > 0.0 && self.item_edges().1 == self.ends.get().bottom;
-            let ends = ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts);
+            let ends = ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts, self.field_lift);
             self.scroll.set(if at_bottom { ends.max_scroll } else { self.scrolled().min(ends.max_scroll) });
             self.ends.set(ends);
         }
-        let pitch = self.pitch();
+        let ScrollEnds { pitch, lift, .. } = self.ends.get();
         let menu = &self.menu;
         let selected = self.selected;
         let open = self.sub.map(|(i, _)| i);
@@ -2253,10 +2305,8 @@ impl MenuPopup {
                         style::c(p.menu_item_text)
                     }
                 };
-                // Its words stand `LABEL_LIFT` over the row's middle; its
-                // mark, icon and triangle on their capitals' middle, where
-                // `style::label` puts it on the pixels.
-                let cy = row.center().y - px(LABEL_LIFT);
+                // The mark, icon and triangle follow the capitals.
+                let cy = row.center().y - px(lift);
                 let caps = style::baseline_at(g, cy, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
                 let mark_x = row.left() + px(CHECK_MIDDLE);
                 match item {
@@ -2314,7 +2364,7 @@ impl MenuPopup {
                             style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
                         } else {
                             for (line, text) in lines.iter().enumerate() {
-                                let y = row.top() + px((line as f32 + 0.5) * pitch.item_points() - LABEL_LIFT);
+                                let y = row.top() + px((line as f32 + 0.5) * pitch.item_points() - lift);
                                 style::label(g, row.left() + px(text_left), y, style::Align::Left, text.clone(), size, font.clone(), ink);
                             }
                         }
@@ -2837,8 +2887,7 @@ impl MenuBar {
         let titles = bar_titles(&menus);
         let pinned = cx.window_state::<BarPinned>().0;
         let (looper, window) = (cx.looper().handle(), cx.window_id());
-        let bar = cx.window_state::<Bar>();
-        bar.menus = menus;
+        let bar = replace_bar(cx, menus);
         // (Pinned, the frame draws the bar from the titles it last drew:
         // other titles, or none, are told it, or the old Edit opened the
         // new View by its place: Astra's and Neon's reviews, 2026-11-28.
@@ -2880,6 +2929,17 @@ struct MenusCurrent {
 /// ago (Terminal's Copy, by a selection just made), asking for the
 /// window's body isn't soon enough on a busy computer: say the menus
 /// first, then look. The bar's titles are as they were.
+// If focus changed hosts between two presses, a command in the new bar
+// may have the same name but act on a different object.
+fn replace_bar<'a>(cx: &'a mut WindowCx, menus: Vec<Menu>) -> &'a mut Bar {
+    if command_profile(&cx.window_state::<Bar>().menus) != command_profile(&menus) {
+        crate::chord::cancel(cx);
+    }
+    let bar = cx.window_state::<Bar>();
+    bar.menus = menus;
+    bar
+}
+
 /// The bar's menus brought up to date, where its window says them on
 /// demand ([`MenuBar::of`]): before a key is looked up in them, one
 /// opens, or they're told to the palette or an agent.
@@ -2888,9 +2948,9 @@ fn menus_now(cx: &mut WindowCx) -> MenusCurrent {
     let bar = cx.window_state::<Bar>();
     // (A view that makes no bar any more: none, its keys not taken.)
     if !bar.menus.is_empty() && !bar.here() {
-        bar.menus.clear();
-        bar.now = None;
+        replace_bar(cx, Vec::new()).now = None;
     }
+    let bar = cx.window_state::<Bar>();
     // (Never while one of the window's views is in use: they're as last
     // said then. A view's menus may read the very view whose handler
     // asks, taken out of the window while it runs, and reading it ended
@@ -2909,8 +2969,7 @@ fn menus_now(cx: &mut WindowCx) -> MenusCurrent {
         current.bar = true;
         resolve(&mut menus, raw);
         let pinned = cx.window_state::<BarPinned>().0;
-        let bar = cx.window_state::<Bar>();
-        bar.menus = menus;
+        let bar = replace_bar(cx, menus);
         // (Other titles while pinned: the frame draws them.)
         if pinned && bar.drawn_otherwise() {
             cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::BarChanged);
@@ -2941,9 +3000,8 @@ pub(crate) fn bar_is_current(cx: &mut WindowCx) -> bool {
 
 pub fn menus_beginning(cx: &mut WindowCx, mut menus: Vec<Menu>) {
     let pinned = cx.window_state::<BarPinned>().0;
-    let bar = cx.window_state::<Bar>();
-    resolve(&mut menus, bar.raw);
-    bar.menus = menus;
+    resolve(&mut menus, cx.window_state::<Bar>().raw);
+    let bar = replace_bar(cx, menus);
     // (Other titles while pinned: the frame draws them.)
     if pinned && bar.drawn_otherwise() {
         cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::BarChanged);
@@ -3115,12 +3173,10 @@ pub(crate) fn bar_menus(cx: &mut WindowCx) -> Vec<Menu> {
 pub(crate) fn window_menus(cx: &mut WindowCx) -> Vec<Menu> {
     let current = menus_now(cx);
     let bar = cx.window_state::<Bar>();
-    if bar.menus.is_empty() {
-        return cx.window_state::<Offered>().0.clone();
-    }
-    let mut menus = bar.menus.clone();
-    if current.bar
-        && bar.context.is_some()
+    let has_context = bar.context.is_some();
+    let (mut menus, current) = if bar.menus.is_empty() { (cx.window_state::<Offered>().0.clone(), current.offered) } else { (bar.menus.clone(), current.bar) };
+    if current
+        && has_context
         && let Some(extra) = context_now(cx)
     {
         menus.extend(extra);
@@ -3161,8 +3217,8 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
     context.known.contains(command).then_some(if extra.is_some() { InvocationResult::Disabled } else { InvocationResult::MenusUnavailable })
 }
 
-/// Call after making the window's [`MenuBar`] in [`View::body`]. The
-/// palette and agents can choose these commands through [`View::command`].
+/// Call after building a [`MenuBar`] or calling [`offer`] in [`View::body`].
+/// The palette and agents can choose these commands through [`View::command`].
 /// Their titles and shortcuts stay out of the bar.
 ///
 /// Use command names distinct from the bar's. The window asks for the
@@ -3172,13 +3228,19 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
 pub fn offer_context<V: View>(view: &mut V, cx: &mut Cx<V>, menus: impl Fn(&mut V, &mut Cx<V>) -> Vec<Menu> + 'static) {
     let said = menus(view, cx);
     let ask = cx.asks(move |v: &mut V, _: &(), cx: &mut Cx<V>| menus(v, cx));
-    let context = cx.window_state::<Bar>().context.get_or_insert_default();
+    let bar = cx.window_state::<Bar>();
+    let on_bar = bar.here();
+    let context = bar.context.get_or_insert_default();
+    context.on_bar = on_bar;
     context.remember(&said);
     context.now = Some(Rc::new(move |cx| ask(&(), cx)));
 }
 
 #[derive(Default)]
 struct ContextMenus {
+    // A former bar can leave its callbacks in this window. Its commands
+    // stop being available as soon as the bar leaves the view hierarchy.
+    on_bar: bool,
     now: Option<MenusNow>,
     // The kit still passes unlisted commands to the app. Keep the
     // names so a removed item can't become an unlisted command.
@@ -3211,10 +3273,11 @@ fn context_now(cx: &mut WindowCx) -> Option<Vec<Menu>> {
         return None;
     }
     let bar = cx.window_state::<Bar>();
-    if !bar.here() {
+    let context = bar.context.as_ref()?;
+    if context.on_bar != bar.here() {
         return None;
     }
-    let now = bar.context.as_ref()?.now.clone()?;
+    let now = context.now.clone()?;
     let menus = now(cx)?;
     let context = cx.window_state::<Bar>().context.as_mut()?;
     context.remember(&menus);
@@ -3230,7 +3293,7 @@ fn context_now(cx: &mut WindowCx) -> Option<Vec<Menu>> {
 /// nothing in Tracker's Quick Look, Ben, 2026-11-16).
 pub fn set_menus(cx: &mut WindowCx, mut menus: Vec<Menu>) {
     resolve(&mut menus, false);
-    *cx.window_state::<Offered>() = Offered(menus, None);
+    replace_offer(cx, Offered(menus, None));
 }
 
 /// [`set_menus`], the menus said from the window's view now and again
@@ -3250,7 +3313,17 @@ pub fn offer<V: olo_interface::View>(view: &mut V, cx: &mut olo_interface::Cx<V>
 /// stay as last said), as [`MenuBar::asked`].
 pub fn offer_asked(cx: &mut WindowCx, mut said: Vec<Menu>, now: impl Fn(&mut WindowCx) -> Option<Vec<Menu>> + 'static) {
     resolve(&mut said, olo_kit_base::keys::terminal_app());
-    *cx.window_state::<Offered>() = Offered(said, Some(Rc::new(now)));
+    replace_offer(cx, Offered(said, Some(Rc::new(now))));
+}
+
+fn replace_offer(cx: &mut WindowCx, menus: Offered) {
+    if let Some(context) = &mut cx.window_state::<Bar>().context
+        && !context.on_bar
+    {
+        // Keep the known command names to reject a stale invocation.
+        context.now = None;
+    }
+    *cx.window_state::<Offered>() = menus;
 }
 
 /// What a window offers without a bar ([`set_menus`]), and how to ask
@@ -3807,6 +3880,37 @@ mod tests {
         assert_eq!(seen(&first, |doc| doc.calls), 1);
         first.close();
         second.close();
+    }
+
+    #[test]
+    fn a_barless_window_publishes_its_own_change_menu_and_withdraws_stale_commands() {
+        use olo_kit_base::commands::InvocationResult::{Disabled, MenusUnavailable};
+        struct Keypad(bool);
+        impl View for Keypad {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                offer(self, cx, |_, _| vec![Menu::new("DeskCalc").item("Degrees", "degrees")]);
+                offer_context(self, cx, |v, _| if v.0 { vec![Menu::new("Source").item("Ask for a Change…", "otalk-ask")] } else { Vec::new() });
+                div()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let win = crate::open_window(crate::WindowOptions::new("DeskCalc", 320., 220.), |_| Keypad(true));
+        crate::lint::drawn(&win, |_| {});
+        asked(&win, |cx| {
+            assert!(bar_menus(cx).is_empty());
+            let entries = window_menus(cx).iter().flat_map(|m| m.entries("test").entries).collect::<Vec<_>>();
+            assert_eq!(entries.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["degrees", "otalk-ask"]);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), None);
+        });
+        seen(&win, |v| v.0 = false);
+        asked(&win, |cx| {
+            assert_eq!(window_menus(cx).len(), 1);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), Some(Disabled));
+            set_menus(cx, vec![]);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), Some(MenusUnavailable));
+        });
+        win.close();
     }
 
     #[test]
@@ -4778,6 +4882,43 @@ mod tests {
         window.close();
     }
 
+    #[test]
+    fn the_chosen_item_covers_its_field_after_a_scale_change() {
+        struct Form;
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                // The SSH Key field in Edit Host.
+                div().size_full().pl(px(123.)).pt(px(110.)).child(crate::widgets::MenuField::new("key", vec!["Sample key".into()], 0).name("key").width(471.))
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Fields", 624., 160.), |_| Form);
+        let text = |cx: &mut WindowCx| crate::review::drawn_text(cx).into_iter().find(|line| line.label == "Sample key").unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            asked(&window, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&window, "the field scale", move |_, cx| cx.scale_factor() == scale);
+            let (over, _) = field(&window, "key");
+            let label = crate::lint::drawn(&window, text);
+            click(&window, over.center());
+            let ((anchor, _, offset), menu) = in_menu(&window, |popup, cx| (popup.put, LocalWindow::<MenuPopup>::of(cx).handle(cx))).expect("the field opened");
+            asked(&menu, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&menu, "the menu scale", move |_, cx| cx.scale_factor() == scale);
+            // Apply the integer coordinates the popup sends to Wayland.
+            let x = ((f32::from(anchor.left()).trunc() + f32::from(offset.x).round()) * scale).round();
+            let width = crate::lint::drawn(&menu, |cx| f32::from(cx.viewport_size().width));
+            let past = x + (width * scale).round() - (f32::from(over.right()) * scale).round();
+            assert!((0.0..=1.0).contains(&past), "menu past the field by {past} pixels at {scale}×");
+            let y = ((f32::from(anchor.top()).trunc() + f32::from(offset.y).round()) * scale).round();
+            let choice = crate::lint::drawn(&menu, text);
+            assert_eq!(x + (choice.left * scale).round(), (label.left * scale).round(), "choice moved sideways at {scale}×");
+            assert_eq!(y + (choice.baseline * scale).round(), (label.baseline * scale).round(), "choice moved vertically at {scale}×");
+            press(&window, &["escape"]);
+        }
+        window.close();
+    }
+
     /// A field asked to open below hangs its menu under itself, as wide
     /// as it is at the least, with its choice lit; the same field left as
     /// it is lays the choice over itself, as every form's does. Its
@@ -4922,10 +5063,17 @@ mod tests {
 
             // What can't be chosen is never gone to: an item that's off, a
             // heading, a note.
-            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
+            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close").separator().item("Quit", "quit").note("Pending")));
             press(&window, &["p"]);
             assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
-            in_menu(&window, |menu, cx| menu.close(cx));
+            press(&window, &["end"]);
+            assert_eq!(lit(&window).as_deref(), Some("Quit"));
+            press(&window, &["home"]);
+            assert_eq!(lit(&window).as_deref(), Some("Close"));
+            assert!(chose().is_empty());
+            press(&window, &["enter"]);
+            assert_eq!(chose(), ["close"]);
+            assert!(gone(&window));
 
             // A space inside a name being typed is part of the name.
             assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));

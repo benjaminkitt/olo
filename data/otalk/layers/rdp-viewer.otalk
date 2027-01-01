@@ -1,0 +1,37 @@
+// @layer {"id":"rdp-viewer","name":"Compact viewer","app":"rdp","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
+// @add viewer-mode
+keep compactViewer = false "Use a compact view-only display for presentations"
+// @after display-menu-end
+        Line()
+        Button("Compact Viewer", id: "viewer-mode", selected: compactViewer, disabled: active,
+            press: () => compactViewer = !compactViewer) for line rdp.viewer
+// @extend display-plan
+fn displayPlan(viewer: Bool, above: Bool, dimensions: Bool, tips: Bool) -> DisplayPlan for lines rdp.layout, rdp.viewer {
+    if compactViewer {
+        DisplayPlan(viewer: true, barFirst: true, dimensions: false, tips: false, preset: true)
+    } else {
+        base(viewer, above, dimensions, tips)
+    }
+}
+// @spec
+- Compact Viewer moves Disconnect above the picture and blocks remote input. Turning it off restores the previous display choices. {rdp.viewer}
+// @checks
+check rdp.viewer "Return from a presentation without changing the original settings." {
+    resize(920, 648)
+    expect screen.has("viewer-mode")
+    click("viewer-mode")
+    expect screen.checked("view-only")
+    expect screen.checked("bar-top")
+    expect !screen.has("secure-keys")
+    expect !screen.has("remote-size")
+    expect !screen.has("sign-in-tips")
+    expect screen.has("disconnect")
+    restart()
+    expect screen.checked("viewer-mode")
+    click("viewer-mode")
+    expect !screen.checked("view-only")
+    expect !screen.checked("bar-top")
+    expect screen.has("secure-keys")
+    expect screen.has("remote-size")
+    expect screen.has("sign-in-tips")
+}

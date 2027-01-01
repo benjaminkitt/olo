@@ -1998,7 +1998,7 @@ fn the_field_is_for_what_is_asked() {
             (field.role.clone(), field.name.clone().unwrap_or_default(), field.value.clone(), said)
         };
         let (mut greeter, _daemon) = at_the_login_screen();
-        let field_for = |name: &str, value: &str, said: bool| ("TextInput".to_owned(), name.to_owned(), (!value.is_empty()).then(|| value.to_owned()), said);
+        let field_for = |name: &str, value: &str, said: bool| ("TextInput".to_owned(), name.to_owned(), Some(value.to_owned()), said);
         let secret = |name: &str, said: bool| ("PasswordInput".to_owned(), name.to_owned(), None, said);
         greeter.heard(prompt(PromptKind::Secret, "Password: "));
         let password = greeter.shown();

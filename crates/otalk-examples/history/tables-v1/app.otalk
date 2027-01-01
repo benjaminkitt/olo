@@ -1,0 +1,31 @@
+app Tables {
+    title "Tables (otalk)"
+    icon "spreadsheet"
+    width 904
+    height 596
+
+    keep showFormulas = false "Show the formulas entered in cells"
+
+    view for lines tables.display, tables.edit {
+        let mode = if showFormulas { "formulas" } else { "values" }
+        Panel(density: .compact) {
+            displayOptions()
+            SheetEditor(mode, id: "sheet", name: "Spreadsheet", value: mode,
+                change: next => showFormulas = next == "formulas")
+        }
+    }
+}
+
+// @id display-options
+view displayOptions() for lines tables.display, tables.edit {
+    Toolbar {
+        Choices(["Values", "Formulas"], if showFormulas { 1 } else { 0 },
+            name: "Show", id: "display", presentation: if window.roomy { .auto } else { .menu },
+            change: i => showFormulas = i == 1)
+        if window.roomy {
+            Text(if showFormulas { "Select a cell to see its result below." } else { "Start a formula with =, as in =SUM(A1:A4)." },
+                id: "hint", align: .end)
+        }
+    }
+}
+// @end

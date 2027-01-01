@@ -1,0 +1,12 @@
+{
+  "compact-nav.label": "精簡導覽列",
+  "count-selected.label": "顯示所選項目數量",
+  "edit-inline.label": "在位址列編輯位置",
+  "folder.name": "檔案夾",
+  "keep-view.label": "保留此檢視方式",
+  "layout-menu.label": "佈局",
+  "show-inspection.label": "顯示檢查工具",
+  "show-space.label": "顯示可用空間",
+  "spec.tracker.options": "「保留此檢視方式」會在下次開啟時沿用目前的檢視方式。「精簡導覽列」會隱藏「前進」按鈕。這兩個選項都在「佈局」中。",
+  "spec.tracker.status": "在「佈局」中可選擇顯示所選項目數量和可用空間。平鋪的視窗較窄時，仍會顯示項目數量。"
+}

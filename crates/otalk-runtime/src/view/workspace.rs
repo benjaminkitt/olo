@@ -16,6 +16,36 @@ struct Layout {
 }
 
 impl Node {
+    /// A form next to an editor can scroll as a unit. A second document
+    /// needs the pane's full height for its own grid or canvas instead.
+    pub fn native_inspector(&self) -> Option<&Node> {
+        fn document(n: &Node) -> bool {
+            !away(n) && (n.kind == "DocumentModel" || n.children.iter().any(document))
+        }
+        self.editor_side_pane().filter(|pane| !document(pane))
+    }
+
+    // Both kinds of companion yield to the primary pane in a narrow tile.
+    fn editor_side_pane(&self) -> Option<&Node> {
+        if self.kind != "Workspace"
+            || !self.children.iter().any(|pane| {
+                pane.kind == "Pane"
+                    && kind(pane) == "document"
+                    && pane.children.iter().any(|editor| {
+                        let kind = if editor.kind == "DocumentModel" {
+                            editor.props.get("provider").and_then(J::as_str).and_then(otalk_lang::library::document_kind).unwrap_or_default()
+                        } else {
+                            &editor.kind
+                        };
+                        editor.props.get("mode").and_then(J::as_str).is_some_and(|mode| otalk_lang::library::workspace_mode(kind, mode))
+                    })
+            })
+        {
+            return None;
+        }
+        self.children.iter().find(|pane| pane.kind == "Pane" && kind(pane) == "inspector")
+    }
+
     /// A tile can shrink before the worker publishes a new view. Apply the
     /// pane policy immediately to what was already visible. Only the worker
     /// can bring back a hidden control and its callbacks.
@@ -60,6 +90,11 @@ impl Layout {
             }
         }
         if !layout.wide {
+            // A native editor owns the unsaved document, keyboard and
+            // menus. Keep that pane in place when only one pane fits.
+            if workspace.editor_side_pane().is_some() {
+                layout.inspector = false;
+            }
             if layout.navigator {
                 layout.list = false;
                 layout.detail = false;

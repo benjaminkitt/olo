@@ -92,6 +92,21 @@ struct Routes {
     active: Option<u64>,
 }
 
+/// GPU recovery can keep the same engine run. Remember which views
+/// were already open and which child views Hub had offered by then.
+#[derive(Clone, Copy, Default)]
+pub struct GpuStop {
+    pub run: u64,
+    pub before: u64,
+    pub last_child: u64,
+}
+
+impl GpuStop {
+    pub fn affects(self, tab: &crate::Tab) -> bool {
+        tab.on(self.run) && (tab.open_request < self.before || tab.adopting_view.is_some_and(|token| token <= self.last_child))
+    }
+}
+
 pub struct Profile {
     pub folder: Arc<Folder>,
     pub number: u64,
@@ -101,6 +116,7 @@ pub struct Profile {
     pub store: Option<Store>,
     pub recent: crate::passwords::Recent,
     pub hub: AtomicU32,
+    pub gpu_stop: Mutex<GpuStop>,
     pub high_resolution: AtomicBool,
     pub agent: bool,
     #[cfg(any(debug_assertions, feature = "development"))]
@@ -151,8 +167,8 @@ fn leave<E>(routes: &Mutex<Routes>, engine: &Mutex<Option<Running<E>>>, transfer
 
 pub struct Presentation {
     pub viewport: Viewport,
-    pub frame: ExternalFrame,
     pub memory: ExternalMemory,
+    pub frame: ExternalFrame,
     #[cfg(any(debug_assertions, feature = "development"))]
     pub ticket: Option<crate::trace::Ticket>,
 }
@@ -223,6 +239,7 @@ impl Profile {
             recent: Default::default(),
             transfers: Transfers::new(number, reports),
             hub: AtomicU32::new(0),
+            gpu_stop: Mutex::default(),
             high_resolution: AtomicBool::new(false),
             engine: Mutex::default(),
             routes,
@@ -273,30 +290,39 @@ impl Profile {
 
     /// Opens a view for `id` with the action `open` makes for the engine
     /// run it will be on, starting the engine when none runs. Returns
-    /// that run's number, which the view's later commands name.
-    pub fn open(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>, id: Identity, request: u64, open: impl FnOnce(u64) -> Action) -> io::Result<u64> {
+    /// the run and request numbers. Allocate the request under the engine
+    /// lock to order Open and the GPU stop together.
+    pub fn open(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>, id: Identity, open: impl FnOnce(u64) -> Action) -> io::Result<(u64, u64)> {
         if id.profile != self.number {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        seat(&self.engine, || self.start(check), |run| Command { id: Some(id), view: 0, request, action: open(run) })
+        let mut request = 0;
+        let run = seat(
+            &self.engine,
+            || self.start(check),
+            |run| {
+                request = next_id();
+                Command { id: Some(id), view: 0, request, action: open(run) }
+            },
+        )?;
+        Ok((run, request))
     }
 
-    fn launch(&self, root: PathBuf, dark: bool) -> Launch {
+    fn launch(&self, root: PathBuf, dark: bool, layouts: olo_kit::ExternalLayouts) -> io::Result<Launch> {
         // The first profile can exist before the desktop sends its settings.
         // Tabs wait for that answer before starting a worker.
         let backend = preferences::backend();
-        let olo_kit::ExternalLayouts { mut modifiers, mut gpu, bitmap_only } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
-        // A list from an unnamed device cannot establish that the engine
-        // would render on the compositor's GPU.
-        // Ladybird still probes Vulkan on a software launch. Keep the
-        // device for the driver's filter even when it cannot read XR24.
-        if bitmap_only || gpu.is_none() || (backend != Backend::Ladybird && modifiers.is_empty()) {
-            gpu = None;
-            modifiers.clear();
+        let olo_kit::ExternalLayouts { mut modifiers, gpu, bitmap_only } = layouts;
+        // Only a bitmap-only compositor can take a software request.
+        // A failed query or a GPU without XR24 cannot authorize one.
+        // Chromium also needs the device number from linux-dmabuf v4.
+        let software = bitmap_only && (self.agent || std::env::var("OLO_HEADLESS_RENDERER").as_deref() == Ok("software"));
+        if !software && (modifiers.is_empty() || backend == Backend::Chromium && gpu.is_none()) {
+            return Err(io::Error::other(gpu_start_error()));
         }
-        // The desktop's favourites come first.
+        // The desktop's favorites come first.
         modifiers.truncate(olo_browser_engine::MAX_MODIFIERS);
-        Launch {
+        Ok(Launch {
             backend,
             root,
             // The engine allocates a fresh directory for each private run.
@@ -307,17 +333,18 @@ impl Profile {
             spelling: !self.private && !self.agent,
             dark,
             language: olo_kit::words::current().code.to_owned(),
-            software: Some(modifiers.is_empty()),
+            software: Some(software),
             modifiers,
             gpu,
-        }
+        })
     }
 
     // Called with the engine's lock held.
     fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
         let root = engine_directory().map_err(|error| io::Error::new(error.kind(), verification_error(error)))?;
         let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
-        let options = self.launch(root, theme.dark);
+        let layouts = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
+        let options = self.launch(root, theme.dark, layouts)?;
         let generation = next_id();
         let mut receiver = Receiver {
             _folder: self.folder.clone(),
@@ -328,8 +355,10 @@ impl Profile {
             generation,
             buffers: HashMap::new(),
             members: Vec::new(),
-            gpu: options.gpu,
+            compositor_gpu: options.gpu,
             modifiers: options.modifiers.clone(),
+            gpu: false,
+            last_child: 0,
         };
         let watch = self.watch.clone();
         let engine = Engine::start(options, check, move |pid| watch.attach(pid), move |event| receiver.receive(event))?;
@@ -387,8 +416,10 @@ struct Receiver {
     owner: Weak<Profile>,
     generation: u64,
     members: Vec<olo_browser_engine::Member>,
-    gpu: Option<u64>,
+    compositor_gpu: Option<u64>,
     modifiers: Vec<u64>,
+    gpu: bool,
+    last_child: u64,
     buffers: HashMap<(u64, i32), u64>,
 }
 
@@ -432,6 +463,10 @@ fn other_browser(profile: &std::path::Path) -> Option<i32> {
     (born(worker).ok()?? == worker_id && born(hub).ok()?? == hub_id).then_some(browser)
 }
 
+fn gpu_start_error() -> &'static str {
+    tr("Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.")
+}
+
 fn verification_error(error: io::Error) -> String {
     if error.kind() == io::ErrorKind::NotFound { tr("Reinstall Browser to restore the missing engine.").to_owned() } else { crate::about::failed_verification(preferences::backend()) }
 }
@@ -442,12 +477,45 @@ impl Receiver {
         true
     }
 
-    fn receive(&mut self, event: Event) -> bool {
+    fn receive(&mut self, mut event: Event) -> bool {
         let Some(owner) = self.owner.upgrade() else { return false };
         {
             let mut running = owner.engine.lock().unwrap();
             if running.as_ref().is_none_or(|r| r.generation != self.generation) {
                 return false;
+            }
+            match event.change {
+                Change::GpuUnsupported => {
+                    let message = match preferences::backend() {
+                        Backend::Ladybird => tr("This Ladybird build lacks GPU support. Update Olo to use Browser."),
+                        Backend::Chromium => gpu_start_error(),
+                    };
+                    event.change = Change::Lost(Failure::Other(io::Error::other(message)));
+                }
+                Change::Ready { gpu: false, .. } if !self.modifiers.is_empty() => {
+                    event.change = Change::Lost(Failure::Other(io::Error::other(gpu_start_error())));
+                }
+                Change::AppGpuPaintingChanged { gpu_painting_enabled } => {
+                    if !self.modifiers.is_empty() && self.gpu != gpu_painting_enabled {
+                        self.gpu = gpu_painting_enabled;
+                        if !self.gpu {
+                            // Keep the failure after another tab restarts painting.
+                            *owner.gpu_stop.lock().unwrap() = GpuStop { run: self.generation, before: next_id(), last_child: self.last_child };
+                            drop(running);
+                            owner.broadcast(|| Msg::GpuStopped(self.generation));
+                        }
+                    }
+                    return true;
+                }
+                Change::Related { token, url: None, .. } => {
+                    // Related.inc numbers the offers in order. A child
+                    // can wait for a window while its compositor dies.
+                    self.last_child = token;
+                    if !self.gpu && !self.modifiers.is_empty() {
+                        owner.gpu_stop.lock().unwrap().last_child = token;
+                    }
+                }
+                _ => {}
             }
             if let Change::Lost(failure) = event.change {
                 // The run ends under the lock that begins the next one, and its downloads
@@ -483,15 +551,11 @@ impl Receiver {
                 owner.broadcast(|| Msg::Lost(self.generation, error.clone()));
                 return false;
             }
-            if let Change::AppGpuPaintingChanged { .. } = event.change {
-                // A worker can report acceleration and still deliver
-                // bitmaps. The window reports the frames it receives.
-                return true;
-            }
-            if let Change::Ready { hub, .. } = event.change {
+            if let Change::Ready { hub, gpu } = event.change {
                 // Kept under the lock, so an ended run's late word cannot follow the next
                 // run's.
                 owner.hub.store(hub, Ordering::Release);
+                self.gpu = gpu;
                 drop(running);
                 owner.broadcast(|| Msg::Ready);
                 return true;
@@ -581,6 +645,12 @@ impl Receiver {
             return true;
         }
         if let (Some(id), Change::Frame(frame)) = (id, &change) {
+            // An engine can switch a single view to bitmaps without a
+            // compositor restart or a separate fallback event.
+            if !self.modifiers.is_empty() && (frame.fourcc.is_none() || !self.gpu) {
+                route.send(Msg::Event(self.generation, Box::new(Event { id: Some(id), view, change: Change::Fallback })));
+                return true;
+            }
             let memory = if frame.fourcc.is_some() { ExternalMemory::DmaBuf } else { ExternalMemory::Bitmap };
             let Change::Frame(frame) = change else { unreachable!() };
             let viewport = Viewport { width: frame.width, height: frame.height, scale: frame.scale };
@@ -647,7 +717,7 @@ impl Receiver {
             }
             route.send(Msg::Rejected(id, view, memory, viewport));
         });
-        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?.for_compositor(self.gpu);
+        let frame = ExternalFrame::checked(buffer, memory, [frame.width, frame.height], frame.damage, reject)?.for_compositor(self.compositor_gpu);
         #[cfg(any(debug_assertions, feature = "development"))]
         let frame = match ticket {
             Some(ticket) => frame.on_submit(move |_| ticket.mark("submitted")).on_presentation(move |outcome| ticket.presentation(outcome)),
@@ -655,8 +725,8 @@ impl Receiver {
         };
         Ok(Presentation {
             viewport,
-            frame,
             memory,
+            frame,
             #[cfg(any(debug_assertions, feature = "development"))]
             ticket,
         })
@@ -682,7 +752,13 @@ mod tests {
         let mut settings = olo_protocol::Settings::default();
         settings.browser.engine = Some(Engine::Chromium);
         preferences::received(Some(settings.clone()));
-        let first = opened.with(|browser, _| browser.profile.launch("/engine".into(), false));
+        // The headless window has no compositor. Give its launches the
+        // same hardware offer before and after the preference changes.
+        fn desktop() -> olo_kit::ExternalLayouts {
+            olo_kit::ExternalLayouts { gpu: Some(1), modifiers: vec![0], bitmap_only: false }
+        }
+        let first = opened.with(|browser, _| browser.profile.launch("/engine".into(), false, desktop()).unwrap());
+        assert_eq!(first.software, Some(false));
         assert_eq!(first.backend, Backend::Chromium);
         assert_eq!(first.profile, olo_xdg::data_dir().join("Browser/Chromium"));
 
@@ -690,7 +766,7 @@ mod tests {
         preferences::received(Some(settings));
         let (restart, private) = opened.with(|browser, _| {
             let private = Profile::new(true, browser.profile.folder.clone(), &mut Writers::default(), Arc::default(), Arc::default());
-            (browser.profile.launch("/engine".into(), false), private.launch("/engine".into(), false))
+            (browser.profile.launch("/engine".into(), false, desktop()).unwrap(), private.launch("/engine".into(), false, desktop()).unwrap())
         });
         assert_eq!((restart.backend, restart.profile), (Backend::Chromium, first.profile));
         assert_eq!(private.backend, Backend::Chromium);

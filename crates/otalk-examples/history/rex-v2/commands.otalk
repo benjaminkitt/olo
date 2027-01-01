@@ -1,0 +1,119 @@
+// The first section opens with the editor. A section can combine command
+// groups and individual command IDs without copying the bindings.
+record CommandSection { heading: Text, include: List<Text> }
+
+// @id command-sections
+fn commandSections() -> List<CommandSection> for line rex.commands {
+    [
+        CommandSection(heading: "All Commands", include: ["all"]),
+        CommandSection(heading: "My Changes", include: ["custom"]),
+        CommandSection(heading: "With Shortcuts", include: ["bound"]),
+        CommandSection(heading: "Without Shortcuts", include: ["unbound"]),
+        CommandSection(heading: "Sessions and Tabs", include: ["Session", "Tab", "Window"]),
+        CommandSection(heading: "Panes and Layers", include: ["Pane", "Layers"]),
+        CommandSection(heading: "Terminal", include: ["Terminal", "Edit", "Keys", "Keymap"]),
+        CommandSection(heading: "Hosts", include: ["Host", "Network", "client.permissions"]),
+        CommandSection(heading: "Server Commands", include: ["server"])
+    ]
+}
+// @end
+
+// @id command-browser
+view workspaceCommands() for line rex.commands {
+    CommandBrowser(title: "Olo Rex Client Commands and Shortcuts", palette: "Olo Rex Client Command Palette",
+        hint: "Find a command, shortcut or source…",
+        command: "Command", shortcut: "Shortcut", source: "Source", arguments: "Arguments", empty: "No matching commands") {
+        for section in commandSections() {
+            CommandCategory(section.heading, filter: section.include.join(with: "|"))
+        }
+        palettePages()
+        CommandTool("Record", action: "shortcut.record")
+        CommandTool("Append Key", action: "shortcut.append")
+        CommandTool("Add Shortcut", action: "shortcut.add")
+        CommandTool("Next Problem", action: "shortcut.problems")
+        CommandTool("Copy Configuration Path", action: "shortcut.copy_path")
+        CommandTool("Copy Shortcuts as Lua", action: "shortcut.copy_lua")
+        CommandTool("Reset All Shortcuts", action: "shortcut.reset_all")
+        CommandTool("Reload", action: "reload")
+        CommandTool("Reset", action: "reset")
+        CommandTool("Remove", action: "remove")
+        CommandTool("Edit Shortcut…", action: "edit")
+        CommandTool("Run", action: "run")
+        CommandTool("Save", action: "save")
+    }
+}
+// @end
+
+// @id palette-pages
+view palettePages() for line rex.commands {
+    CommandPage("Workspace", id: "workspaces", name: "Workspace commands", hint: "Find a session, tab or pane action…",
+        keywords: ["switch", "go to", "sessions", "tabs", "panes", "windows"]) {
+        for group in commandSections() {
+            if group.include.contains("Session") || group.include.contains("Pane") {
+                let page = if group.include.contains("Session") { "cmd-sessions" } else { "cmd-panes" }
+                CommandPage(group.heading, id: page, groups: group.include) {
+                    if group.include.contains("Session") {
+                        CommandPage("Sessions on This Host", id: "active-sessions", groups: ["sessions"],
+                            hint: "Find a session…", empty: "No sessions match on this host.")
+                        CommandPage("Tabs on This Host", id: "active-tabs", groups: ["tabs"],
+                            hint: "Find a tab or its session…", empty: "No tabs match on this host.")
+                    }
+                }
+            }
+        }
+        CommandItem("Switch sessions", command: "session.switch")
+        CommandItem("Go to a pane", command: "pane.go_to")
+        CommandItem("New session on another host", command: "session.new.on_host")
+        CommandItem("Show recent activity", command: "client.sidebar.activity.toggle")
+    }
+    CommandPage("Terminal", id: "terminal-actions", groups: ["Terminal", "Edit", "Files"],
+        keywords: ["directory", "copy", "paste", "path", "folder", "file"]) {
+        CommandItem("Change folder", command: "pane.go_to_directory")
+        CommandItem("Insert a path", command: "pane.insert_path")
+    }
+    CommandPage("Hosts and Devices", id: "connections", groups: ["Host", "Network"],
+        keywords: ["ssh", "server", "pairing", "forward"]) {
+        CommandPage("Port Forwards", id: "forwards", hint: "Find a port action…") {
+            CommandItem("Create a port forward", command: "client.host.forward_port")
+            CommandItem("Stop a port forward", command: "client.host.close_port_forward")
+        }
+        CommandItem("Choose a host", command: "client.host.switch")
+        CommandItem("Pair a device", command: "client.pair_device")
+        CommandItem("Review permissions and devices", command: "client.permissions")
+    }
+    CommandPage("Preferences", id: "choices", keywords: ["settings", "interface", "theme", "font", "notifications"]) {
+        CommandPage("Appearance", id: "looks", groups: ["View", "Interface", "Themes"],
+            keywords: ["color", "size", "font", "theme", "style"])
+        CommandPage("Activity", id: "activity", groups: ["Activity", "Notifications"],
+            keywords: ["bell", "alerts", "sounds", "unread", "mute", "priority"]) {
+            CommandItem("Show activity", command: "client.sidebar.activity.toggle")
+            CommandItem("Group activity by priority", command: "client.sidebar.activity.by_priority")
+            CommandItem("Group activity by session", command: "client.sidebar.activity.by_session")
+            CommandItem("Mute or unmute this tab", command: "client.tab.mute")
+            CommandItem("Mark this pane read or unread", command: "client.tab.unread")
+        }
+        CommandPage("All Settings", id: "settings", groups: ["settings"], hint: "Find a setting…")
+        CommandItem("Open Preferences", command: "client.settings")
+    }
+    CommandPage("Keyboard", id: "keys", groups: ["Keys", "Keymap"], keywords: ["bindings", "chords", "sequences", "modes"]) {
+        CommandPage("Keyboard Modes", id: "key-modes", groups: ["modes"],
+            hint: "Find a mode…", empty: "No keyboard modes match this search.")
+        CommandPage("My Changes", id: "edited-keys", groups: ["custom"], empty: "No custom commands match this search.")
+        CommandPage("With Shortcuts", id: "assigned-keys", groups: ["bound"])
+        CommandItem("Edit a shortcut", command: "client.shortcuts.edit")
+    }
+    CommandPage("Setup and Support", id: "setup-tools", keywords: ["update", "version", "diagnostics", "agents"]) {
+        CommandPage("Updates", id: "updates", keywords: ["check", "install", "version"]) {
+            CommandItem("Show update status", command: "client.update.status")
+            CommandItem("Check for updates", command: "client.update.check")
+            CommandItem("Review an installation", command: "client.update.install")
+        }
+        CommandItem("Open setup", command: "client.onboarding")
+        CommandItem("Set up coding agents", command: "client.agents.setup")
+        CommandItem("Open diagnostics", command: "client.diagnostics")
+        CommandItem("Copy version details", command: "client.version.copy")
+    }
+    CommandPage("Server Commands", id: "scripts", groups: ["server"], keywords: ["lua", "scripts"],
+        empty: "No server commands match this search.")
+}
+// @end

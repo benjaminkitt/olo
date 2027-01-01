@@ -192,3 +192,116 @@ fn the_buttons_below_a_confirmation_must_fit_the_view_depth_limit() {
     let error = runtime(&app.replace("inside(61)", "inside(62)"), "").render(420., 320.).unwrap_err();
     assert!(error.limit && error.say.contains("control limit"), "{error}");
 }
+
+#[test]
+fn a_saved_check_can_move_the_vault_link_and_reject_an_invalid_edge() {
+    let source = r#"app Sidebar {
+        state edge = ""
+        view for line work.rows {
+            Button("Move", id:"move", press:()=>edge="top")
+            TerminalLayout(navigation:"sessions") {
+                RexVault {
+                    if edge.is_empty { VaultLink() } else { VaultLink(position:edge) }
+                    VaultEntries()
+                    VaultStatus()
+                }
+            }
+        }
+    }"#;
+    let checks = r#"check work.rows "Move the vault link" {
+        expect screen.names("VaultLink") == ["bottom"]
+        click("move")
+        expect screen.names("VaultLink") == ["top"]
+    }"#;
+    runtime(source, checks).run_check(0).unwrap();
+    let error = runtime(&source.replace("top", "middle"), checks).run_check(0).unwrap_err();
+    assert!(error.say.contains("VaultLink") && error.say.contains("bottom"), "{error}");
+}
+
+#[test]
+fn a_saved_check_reads_vault_tabs_in_order_and_rejects_unavailable_pages() {
+    let source = r#"app Cabinet {
+        state tabs = false
+        view for line work.rows {
+            Button("Show tabs", id:"show", press:()=>tabs=true)
+            TerminalLayout(navigation:"sessions") {
+                RexVault {
+                    VaultLink()
+                    if tabs { VaultNavigation(pages:["hosts", "history", "entries", "access"]) }
+                    VaultEntries()
+                    VaultTools { VaultAction("access"); VaultAction("hosts"); VaultAction("history") }
+                    VaultStatus()
+                }
+            }
+        }
+    }"#;
+    let checks = r#"check work.rows "Show the host tab first" {
+        expect screen.names("VaultPage").count == 0
+        click("show")
+        expect screen.names("VaultPage") == ["hosts", "history", "entries", "access"]
+        expect screen.names("VaultAction") == ["access", "hosts", "history"]
+    }"#;
+    runtime(source, checks).run_check(0).unwrap();
+    let swapped = source.replace(r#""history", "entries""#, r#""entries", "history""#);
+    let error = runtime(&swapped, checks).run_check(0).unwrap_err();
+    assert!(error.say.contains("index 1") && !error.say.contains("entries") && !error.say.contains("history"), "{error}");
+    for (before, after, reason) in [
+        (r#""entries", "#, "", "entries"),
+        (r#""history", "#, r#""access", "#, "once"),
+        (r#""history", "#, r#""share", "#, "VaultNavigation"),
+        (r#"VaultAction("hosts")"#, r#"VaultAction("sync")"#, "hosts"),
+        (r#"VaultAction("access")"#, r#"VaultAction("access", hidden:true)"#, "visible"),
+        ("VaultTools {", "VaultTools(away:true) {", "visible"),
+        ("if tabs {", r#"if tabs { VaultNavigation(["entries"]);"#, "one VaultNavigation"),
+    ] {
+        let error = runtime(&source.replace(before, after), checks).run_check(0).unwrap_err();
+        assert!(error.say.contains(reason), "{after} {error}");
+    }
+}
+
+#[test]
+fn personal_vault_tabs_stay_local() {
+    let source = r#"app Cabinet {
+        view for line work.rows {
+            VaultModel(id:"work") {
+                VaultNavigation(["history", "entries"])
+                VaultTools { VaultAction("history") }
+                VaultEntries()
+                VaultStatus()
+            }
+        }
+    }"#;
+    let checks = r#"check work.rows "Personal vault tabs" {
+        expect screen.names("VaultPage") == ["history", "entries"]
+    }"#;
+    runtime(source, checks).run_check(0).unwrap();
+    for page in ["access", "hosts"] {
+        let error = runtime(&source.replace(r#""history","#, &format!(r#""{page}","#)), checks).run_check(0).unwrap_err();
+        assert!(error.say.contains("VaultModel"), "{page} {error}");
+    }
+}
+
+#[test]
+fn saved_checks_validate_vault_actions_after_navigation() {
+    let source = r#"app Notebook {
+        state command = "new"
+        view for line work.rows {
+            Button("More", id:"more", press:()=>command="next")
+            VaultModel(id:"work") {
+                VaultEntries()
+                VaultTools { VaultAction("history"); VaultAction(command) }
+                VaultStatus()
+            }
+        }
+    }"#;
+    let checks = r#"check work.rows "Switch to the second set of commands" {
+        expect screen.names("VaultAction") == ["history", "new"]
+        click("more")
+        expect screen.has("work")
+    }"#;
+    runtime(&source.replace("next", "edit"), checks).run_check(0).unwrap();
+    for (action, reason) in [("share", "VaultModel"), ("sleep", "VaultModel"), ("passwords", "PasswordPicker"), ("history", "once")] {
+        let error = runtime(&source.replace("next", action), checks).run_check(0).unwrap_err();
+        assert!(error.say.contains(reason), "{action} {error}");
+    }
+}

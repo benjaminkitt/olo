@@ -26,17 +26,6 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Tracker rename on rclone drives (#350).** A rename can fail
-  with “Invalid argument” when the drive cannot protect another
-  file with the new name. In a private test, the same error
-  appeared for a free name, an existing file and a dangling link.
-  Keep the typed name and explain the failure.
-
-- **Draft for the next release notes.** If you use Olo’s BBRv3
-  module, open Olo Doctor and choose “Update It” under “Update the
-  BBRv3 service”. Then restart the computer to load the new module.
-  Earlier builds leaked 256 bytes per outgoing TCP connection.
-
 - **Browser (issue #56).** Build all required first-release functionality
   on top of the approved Ladybird design, including polished native Olo
   Passwords integration (field-anchored suggestions, right-click Passwords
@@ -18131,8 +18120,12 @@ spaces when another filter changes. Four tests, each failing on main
      slow even though my desktop display itself uses intel and cpu is
      fine. root cause and fix"). app_server spent 200 to 700 ms in
      `look (whole)` even though each timed part finished quickly.
-     Time both paths that can submit a DRM frame, `queue_frame`
-     and `frame_submitted`, alongside the input thread. Running
+     Both DRM calls that can submit a frame now have their own
+     timings (`0775e966b`). In a Fedora guest with a software
+     renderer, two repaints recorded nine calls each to
+     `queue_frame` and `frame_submitted`. Earlier results omitted
+     both. These are counts from the guest. The physical stall
+     remains unexplained. Running
      the NVIDIA card at 100% for 90 seconds by itself did not
      reproduce the stall.
      The optional input thread used to replay the whole pointer
@@ -19435,6 +19428,9 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] During a private Remote Desktop test, Lock required a
     password while the device was connected. After disconnect,
     Lock asked the simulated fingerprint reader to listen again.
+    A second remote connection while the first reader was stopping
+    exposed an extra enrollment query. The canceled listener now
+    skips that query (`2bb2a6730`).
   - [ ] Confirm that a physical reader completes a local scan
     after a remote session ends.
 - **BBRv3 and release VM checks.** Check the `in_ack_event`
@@ -20079,28 +20075,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **Activity Monitor (request 240).** Give Programs Using the Network
   a fixed height and a scrollbar so Connections stays put. Allow
   multiple selections and the existing Kill action in both tables.
-- **Armada tests.** Check whether the automatic answer counts and
-  German Host Wizard coverage reports recur after the Antigravity
-  and socket fixes. Keep the live layout checks in both languages.
 - **Pull request #55, one frame per display (WS1, P3).** Reviewed the
   revised tab groups on December 16. A shared stack number can hide
   the front window on another display. Asked the contributor to keep
   each display's selection independent. Check two displays when the
   revision arrives.
-- **Two tiles cut at 3024 × 1890 (UI-LINT-3024, P3)**: an outside
-  contributor's pre-push lint found, in apps their change didn't touch,
-  Armada's Screens window with its scroll bar 4 points past the window's
-  foot in a quarter tile, and Weather's Next 7 Days with two lines 2
-  points apart in a vertical half and third. Confirm with
-  `tools/dev/ui-lint --dev --tiles --screen 3024x1890` and fix both.
-  Reproduced at 3024 × 1890 at 2×: in a quarter, Armada's Screens view
-  leaves its History, Stats and Vault Passwords tabs 12 points tall and
-  blank; in German in a vertical third at 1.5×, its footer's last button
-  ends 2.7 points past the list. Weather's half wasn't reproduced (its
-  demo has no fixed clock). Both fixes went to main in `fdc58ac24`.
-  Sweep of 2026-12-17: Armada's blank quarter and German footer are
-  fixed (`8c704144f`). Left: Weather's tile, which did not reproduce;
-  check it with the same forecast time.
 - **Check for Ghostty's ARM library in a clean release candidate
   (PREPUSH-AARCH64, P3).** The former push hook's checkout lacked
   `vendor/ghostty-vt/lib/aarch64-linux-gnu/libghostty-vt.a`. Git ignored
@@ -20132,11 +20111,6 @@ spaces when another filter changes. Four tests, each failing on main
   existing row at once: Preferences offers Show widgets in rows with a
   preview, and a new list starts with it on. Ben approved the row
   design. The author of #71 has the pictures and review.
-- **German ui-lint flags the Agent Screens icon in Armada's Activity and
-  Fleet in a horizontal third (P3)**: `tools/dev/ui-lint --dev --tiles`
-  in German marks the same icon in both, 21 points high in a 94 point
-  band, with no errors. Find what it marks, and fix the icon or the
-  lint.
 - **Account Pool comparison.** Compare model, quota and reset time
   with Antigravity on the same computer when a live comparison is
   available. Retain checks for existing status settings and creating
@@ -20164,6 +20138,8 @@ spaces when another filter changes. Four tests, each failing on main
   speaker can leave the marker and silence the login sound.
   Without a boot marker, check the session marker and whether
   Notifications found a sound server and an unmuted output at login.
+  A private server that started during the first attempt reproduced
+  a separate login failure, fixed in `4bf5a41ef`.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -21800,19 +21776,6 @@ spaces when another filter changes. Four tests, each failing on main
     the selected background. The reviewed red measured 3.40:1 in light
     mode and 3.29:1 in dark mode.
   - *Left out of what landed, by the lead's look:* Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-- **When to start an approval countdown in Rex and Terminal.**
-  Both wait for the text of an incomplete numbered choice. The
-  November 29 reviewers cited the Claude Code captures under
-  `/var/tmp/olo-hs/wave2-patches/box-identity/`.
-  - Start when Yes and No are complete. A footer is optional. Wait
-    for an unfinished numbered choice to finish drawing. Leave the
-    question to the person if the selection or the answer list
-    changes, or if the pane accepts input from a person. Connecting
-    or reading leaves the timer alone.
-  - Should an edit showing only a filename or a trust prompt
-    with no folder path count down? Both do today.
-  - The agents service also needs the input signal described in
-    “Auto Approve and input from another Rex client” below.
 - **README and website figures still to review.** The November 29
   review kept five figures and set 28 aside for staging, framing or
   sample data changes. Check the sample people and computer names
@@ -21845,10 +21808,23 @@ spaces when another filter changes. Four tests, each failing on main
     service while it is recovering that reset. Once the provider
     confirms the grant is gone, the older reply cannot replace a
     fresh reading. Tests cover all four orders of send and reply.
+    A grant missing from a paused or incomplete report now stays
+    pending after restart. A retry also checks whether the provider
+    already deducted the credit (`a89dcc9bc`).
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
-    (Astra R3 1 and 10). The test with nine grants rearranges
-    four limits and exercises one scope.
+    (Astra R3 1 and 10). The private regression uses nine
+    different scopes from four limits. It also verifies that
+    a late reset cannot move the cutoff backward.
+  - **Activity at handover.** A request recorded since the last
+    minute save could disappear from Activity when the next copy
+    took over. The worker now finishes earlier writes and saves
+    through the final snapshot. Tests for `02de40be9` count each
+    request once across a handover or a failed start. With
+    `8d4e5dbf7`, the first direct-use notice for the day also
+    reaches the next copy before it opens the vault. Stopping
+    that copy before the next minute now preserves the counts
+    delivered through the pipe (`9c3ad54db`).
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -21891,7 +21867,6 @@ spaces when another filter changes. Four tests, each failing on main
       without quota bars or daily usage, and leave room for the name
       in a narrow tile. Offer Sign In only if that action helps.
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
-  - Recognize minimal single-slash `file:/` scheme in `crates/kit/src/links.rs:142` and `crates/preview/src/kit/rich.rs:584` (#12; deferred while Wave 1A owns `crates/kit`).
 
 - **Tracker remote Quick Look, inline address bar & Column View Up non-critical / pre-existing follow-ups (Round 2 reviews `astra-66fdde3372`, `agy-shots-r2`, `opus-shots-r2`, 2026-11-28, and `tracker-r2-followups` R2 `astra-e6418af15b`, `agyrev-7cc2aa2cb4`, 2026-11-29; reviewers' words):**
   - ~~*Bounded single-slot inline address resolver + pending indicator (`apps/tracker/src/folder.rs:647`, Astra R2 #4)*~~ — **Done (2026-11-29)**.
@@ -21982,13 +21957,18 @@ spaces when another filter changes. Four tests, each failing on main
 - **Agents service follow-ups from the Update 11 reviews.**
   - **Rex launch receipts.** A command too large for Rex never
     enters its send queue. That refusal no longer blocks recovery
-    of the next launch (`8708b4541`). When both replies were lost in the
-    private check, the service recovered one start from the creating
+    of the next launch (`8708b4541`). If a retry expires before
+    it leaves the local queue, the original refusal still counts
+    (`2d92dffbd`). When both replies were lost in the private
+    check, the service recovered one start from the creating
     client’s ID, the new window and the matching session revision.
     A disconnect, missing ownership evidence or overlapping starts
     can still leave a tab unclaimed. Ask Rex for a way to look up
-    the result by the original request ID. A matching title cannot
-    identify that request.
+    the result by the original creation key. The two attempts
+    have separate request IDs. A matching title cannot identify
+    that start. Private checks on Rex 1.1.0-preview.4 and snapshots
+    3927 and 3930 found no creation key in the events or the tab
+    list after the original command disconnected.
   - **Approval arrows.** A visible reversal stops approval. Decide
     whether to wait for each move to appear when a program redraws
     only once for several arrows. That program can hide a backward
@@ -22011,7 +21991,9 @@ spaces when another filter changes. Four tests, each failing on main
   checks the visible draft again before Return (`710fd4c39`).
   During a partial redraw, new and cached status replies keep
   the same confirmed draft while the key hints remain visible.
-  Compare those cases with a real report after removing private text.
+  A quoted prompt inside a draft no longer hides the offer above
+  it (`2d92dffbd`). Compare these cases with a real report after
+  removing private text.
 
 - **Rex server limits in Host settings.** The described Apply and
   Put Back problems have fixes (`7e8e71d46`, `10f7c586c`,
@@ -22024,10 +22006,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **Auto Approve and input from another Rex client.** Two authorized
   Olo desktops can stop the same question. The agents service also
   knows when its own input was accepted (`0523f0e38`, `4333c32f7`).
-  In a private Rex 1.0.1 check on API 31, another client checking the
-  size looked the same to an observer as sending an Up key the program
-  did not echo. API 35 groups keys but gives no notice to an observer.
-  The same gap remains in the documented APIs through 75.
+  In four private Rex sessions a connection, a size check and one
+  accepted key with echo off produced the same four global events
+  and two session events. A recorder in the test pane confirmed the
+  key arrived. This held on 1.0.1, 1.1.0-preview.4 and both snapshots
+  3927 and 3930 (API 31, 69 and 75).
   Rex needs to report accepted input per pane without its contents
   and reject an automatic Return if input arrived after the last
   check. Connecting or reading must leave the timer alone.
@@ -22480,11 +22463,13 @@ spaces when another filter changes. Four tests, each failing on main
      In a private DRM guest, app_server reported an unusable EGL
      renderer at startup and exited with status 1 without panicking.
      In a test with two simulated display controllers, removing
-     one left their shared renderer available. Check an adapter
-     that borrows the primary GPU if that GPU leaves. Try a wake, a
-     pending screenshot and input on a remaining display.
-     (f) Prepare the driver report for Ben to send. A low-priority
-     queue can wait for seconds even when the firmware is working.
+     one left their shared renderer available. When a simulated
+     primary GPU disappeared, a USB display’s pending screenshot
+     ended and another display still accepted input. Check wake
+     and removal with physical adapters too.
+     (f) The [Intel xe report](reports/xe-queue-timeouts.md) is
+     ready for Ben to review. It covers the November 20 resets and
+     the separate queue delay measurement. Nothing has been sent.
      (g) If another program's low-priority queue can still cause a
      reset, review a kernel patch with Astra at maximum effort, as
      Ben requested.
@@ -22675,13 +22660,10 @@ spaces when another filter changes. Four tests, each failing on main
     real bursts; and Doctor and Preferences saying which of the two a
     session has, and a kernel too old for any (TUNING.md has the
     list).
-    Left besides: a shell's output that changes
-    nothing to see (a title alone) still wakes its window's threads
-    (0.1% of a processor for a spinner: small); programs on other
-    desktops (agent screens, test sessions) wake for writes in the
-    runtime folder's `olo-state` while their own file there isn't
-    yet (a watch of a path that isn't follows its folder: 56 wake-ups
-    a second each during the storm, none at rest);
+    Repeated shell titles and update reports on other desktops
+    have separate checks below. Atomic saves can still wake the
+    shared watch thread. It filters unrelated filenames before it
+    tells the window.
   - from the looks: a "Check for Updates" button in the box's "not
     checked yet" state; Olo Doctor's cards with nothing to press
     start their label where a mark would be (a gap at their left)
@@ -22828,10 +22810,28 @@ spaces when another filter changes. Four tests, each failing on main
   In Preferences ▸ Performance, “Background programs give up
   their memory first” applies to eligible background programs in
   the desktop group, including compilers and linkers.
-  **Remaining checks.** On Ben’s computer, verify that external
-  apps start in their own scopes and that logout leaves no processes
-  behind. Compare matched builds with the option off and on,
-  including key-to-frame latency in app_server's `Request::Timings`.
+  **Launches from Terminal.** On a private bus the final target
+  in a batch and the only target in a one-file launch both missed
+  their scope requests. The launcher could exit before its worker
+  started. In a Fedora 44 login, both earlier launches stayed
+  in the session’s group. With `4bfc0990d`, the handler entered
+  its own scope, which disappeared after a normal exit and
+  again at logout. Without a user bus the handler still ran.
+  **Two other launch commands.** In a private test, Screenshot’s
+  Open action missed all three requests for scopes. Token Manager’s
+  browser launcher missed five. With `76d238fac`, all eight reached
+  the manager. In a Fedora guest, an app opened from Screenshot
+  left its scope after normal exit and after logout.
+  **Matched jobs.** Two Fedora trials put the same 64 MiB of work
+  through Supervisor. With grouping off, the job and its child
+  stayed in `desk`. With it on, the first 24 MiB stayed charged
+  to `desk`, the next 24 MiB went to `bg` and the child started in
+  `bg`. Supervisor returned both processes on exit and left other
+  jobs alone. Neither trial reached the memory limit.
+  **Remaining checks.** Repeat with real builds on the affected
+  computer. Compare the option off and on, check the application
+  scopes and logout, and measure key-to-frame latency with
+  app_server’s `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
   and Clippy, with 7 GB charged to `bg`. See “Background builds
@@ -23151,12 +23151,14 @@ spaces when another filter changes. Four tests, each failing on main
     With a stand-in for an older host, a failed start restored
     the old service file and program link. A retry installed the
     current version.
-  - **Upstream Rex client selection.** Rex 1.0.1 (API 31) listed
-    one connected app and two lost apps in a private session.
-    `rex do` counted all three and reported an ambiguous target.
-    Recheck when Rex changes its default selection. An explicit
-    `-C` with the connected client's ID worked. Olo's bridge
-    selected that client on its own.
+  - **Upstream Rex client selection.** In a private session one
+    app was connected and two had lost their connections. During
+    the reconnect interval, `rex do` counted all three and reported
+    an ambiguous target even with a session ID. This happened in
+    1.0.1, 1.1.0-preview.4 and both 1.1.0 snapshots 3927 and 3930
+    (API 31, 69 and 75). Both `-C` and `REX_CLIENT` selected the
+    connected app by ID. Olo's bridge selected it on its own.
+    Recheck when Rex changes its default selection.
 - **Every agent feature, with Antigravity's TUI too** (Ben,
   2026-11-23: "make sure that keep it going and auto approve and any
   and all other agent features for both terminal and olo rex work
@@ -31820,6 +31822,365 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Building Browser from a fresh Chromium archive (`ffd28a327`).**~~
+  The SDK builder restores a missing or blank Clang revision after
+  verifying the bundled compiler and its package. This change follows
+  the January 1 tag. The release used the previous verified SDK.
+
+- ~~**[Olo v2027.01.01](https://github.com/benmyles/olo/releases/tag/v2027.01.01) (`b07429125`).**~~
+  The release notes explain when to update the
+  BBRv3 service in Olo Doctor and restart the computer. The December 13
+  desktop upgraded directly with an unsaved document open. The publisher
+  verified all 22 downloads on GitHub. The hardware checks remain
+  open in [#241](https://github.com/benmyles/olo/issues/241) and
+  [#224](https://github.com/benmyles/olo/issues/224).
+  [Preparing a release](HACKING.md#preparing-a-release) covers the
+  publisher's archive review and the checks to run before upload.
+
+- ~~**Restoring unsaved documents (`3b671e978`).**~~ StyledEdit
+  keeps the latest text if the display disconnects while the app
+  is still opening its windows.
+- ~~**Upgrading an open desktop (`87bdf23d0`, `0e5a86a7c`).**~~
+  Main and Stack keeps the original tiles when apps disconnect
+  before the desktop restarts. Tracker waits for the new display
+  before restoring its folders.
+- ~~**Window placement (`87bdf23d0`).**~~ Switching from Scrolling
+  to Standard brings offscreen columns back at a usable width.
+  A full-screen app gets the size of the display it requested.
+- ~~**Mounted drives and desktop names (`043021035`, `32c806df0`).**~~
+  In [#350](https://github.com/benmyles/olo/issues/350), the drive
+  couldn’t protect the destination of a rename. Tracker now offers
+  Rename Anyway, checks both names again and asks on Undo and Redo
+  when the drive can’t identify the original. A long name stays
+  clear of the next desktop icon. A warning waits for the icon’s
+  artwork before aligning it with the title.
+- ~~**Ethernet (`989b7e948`, `48bd9d2b8`).**~~ Doctor tracks a
+  missing route on the adapter that lost it and checks the active
+  profile before repairing it. Network keeps secondary addresses and
+  labels, and refuses to save a profile that would lose a label.
+- ~~**Touch ID (`161028e1a`, `57f1ca273`).**~~ The reader tells Touch ID whether
+  to ask for a swipe or a tap. The count appears when the reader
+  is ready. The German prompt uses the right case for the finger name.
+  Only the confirmation can remove that fingerprint while it’s open.
+- ~~**Saved logins (`11f81e214`, `043021035`).**~~ OTalk apps can
+  ask Passwords to sign in to a remote desktop, a database or a
+  saved SSH host. Apps Allowed updates its title on a language change.
+  Databases clears the typed password when the account, database or
+  server changes. Tracker can use the password saved for the archive
+  it’s creating.
+- ~~**Token Manager (`565c745b1`).**~~ The failure count starts
+  over at midnight. Confirming a reset can’t spend a different credit.
+- ~~**Terminal (`db1b2b7c4`).**~~ Output from a program started
+  with `-e` can’t send a new tab to an unrelated folder.
+- ~~**User’s Guide (`305903a8e`).**~~ On a narrow screen the
+  OTalk command wraps between arguments.
+- ~~**Build setup (`dad4d922c`).**~~ Fedora and Arch setup include
+  CMake for Sound Recorder. The Fedora release test machine uses
+  the same list.
+
+- ~~**Fingerprint prompts (`55f4ebb91`).**~~ Cancel releases a
+  scan that was still starting. Lock clears a retry message when the
+  reader stops. Lock, Passwords and Touch ID show the instructions
+  in the selected language.
+- ~~**Kache's store warning (`493966a50`).**~~ The widget and
+  Store card now count the same bytes against the limit. Kache
+  follows new build records when you move the store.
+- ~~**Voice and Token Manager in narrow windows (`63acdf5d6`,
+  `fccea30ef`).**~~ Voice makes room for the final heading in
+  French and keeps the recording result in view. Token Manager
+  shortens its warning heading when another warning shares the row.
+  Point at the heading to read it in full.
+- ~~**Uploads to a full host disk (#357, contributed in PR #358,
+  `7c0a3fd37`).**~~ Armada reads the host's message even if the
+  command stopped before accepting the whole upload. Without an exit
+  status the write still fails. Providers keeps the reason for an
+  installation failure in view alongside the retry action, including
+  in narrow windows (`0b233083f`).
+- ~~**Screenshot at the edges of a display (#354, `b55727453`).**~~
+  The selection covers the last physical pixel at fractional scales.
+  Dragging a preset moves it. Return takes the selected frame even
+  if the keyboard is on another display. A change of scale preserves
+  the crop. Removing the selected display cancels the picture.
+  A late picture cannot cover another display with the same name.
+- ~~**Try Voice Processing (#353, `0859d1f1f`).**~~ A silent take,
+  lost microphone, stalled stream and failed setting each have their
+  own explanation. Playback uses only the available recordings. A
+  microphone change leaves the comparison available without applying
+  it to another input. Short tiles keep the warning and controls.
+- ~~**Display previews and saved settings (`654da18b8`).**~~ A
+  queued edit follows the same connection to the same monitor.
+  A refresh rate change cannot undo another resolution. The last
+  confirmed mode and HDR choice survive a reload during a preview.
+  Keep and Revert respect a newer choice, including an identical
+  setting selected again.
+- ~~**Phone after a reconnect (`113c8f25d`).**~~ The full message
+  replaces its preview. Reused IDs from another database stay
+  separate. Conflicting group details cancel stale replies and
+  cannot turn a later private message into a group.
+- ~~**Auto Approve in Rex and Terminal (`0b97109eb`).**~~ Yes and No
+  can start the timer without a footer. A numbered choice still
+  missing its text keeps the timer off. Changing a wrapped answer
+  or moving to an extra trust choice and back stops the countdown.
+  Reading the pane or connecting leaves it alone.
+- ~~**Token Manager warnings and Activity (`3f26e3f29`,
+  `9c3ad54db`).**~~ Compact warnings keep the port number and
+  the full explanation stays available on hover. Reload restores
+  keyboard focus on the same tab. Stopping the service writes the
+  last minute's changes, including a request from the previous copy.
+- ~~**Kache build counts (`8848e1981`).**~~ If a build finishes
+  while Kache reads its log, Kache refreshes again. Project rankings
+  and the daily totals from `--print` include incremental builds.
+- ~~**AirPods after reconnecting (`44c8a95b5`).**~~ Delayed
+  callbacks leave the new microphone alone. Changes to the default
+  device, volume or Conversation Awareness take precedence over an
+  earlier automatic adjustment.
+- ~~**The sound server starts after login (`4bf5a41ef`).**~~
+  Notifications can wait for its first connection and speaker in
+  one startup attempt. The chime checks the current output and
+  restores its level only if the same server and speaker still
+  have the temporary volume.
+- ~~**Input timing and cursor position (`ea04043de`,
+  `b0a54860d`).**~~ Reports arriving out of order start a new
+  motion path. The click timer excludes finger rest and no longer
+  blames a frame that ended before the click. Remote Desktop sends
+  a changed click point even when the picture stays the same.
+- ~~**The fingerprint reader on a second remote connection
+  (`2bb2a6730`).**~~ A listener canceled while an earlier scan
+  stops leaves the reader free for the next local scan.
+- ~~**Startup checks (`d41657a0e`, `316adfd9f`).**~~ A
+  missing watchdog no longer signals a desktop stall. With an empty
+  `XDG_DATA_HOME`, Browser checks its normal data folder for a
+  graphics driver choice (#241).
+
+- ~~**Screenshot and full-screen windows (#354, contributed in pull
+  request #355, `1880b6df9`).**~~ The picker now receives drags over a
+  full-screen window. The palette and emoji picker also appear there.
+  Menus and their child surfaces take priority over covered windows.
+  Clicks through a transparent hole stay away from hidden panels.
+  A pen that was already hovering starts its next stroke on the
+  visible surface. Registering it before or after the app connects
+  uses the same lock order (`c7397fce3`).
+- ~~**Lens and Flip with two displays (`1880b6df9`, `c7397fce3`).**~~ Only the
+  source display gets the desktop picture. A newly connected screen
+  stays black until the saver covers it. Replacing a display under
+  the same name does not give it the old picture or restart the
+  lock delay.
+- ~~**Voice model files (contributed in pull request #352,
+  `00bc35323`).**~~ A build with a Git LFS pointer in place of either
+  noise model now stops and explains how to fetch it.
+- ~~**Token Manager after a lost reply (`a89dcc9bc`).**~~ Confirmation of
+  earlier use leaves newer refusals in place. A stale or incomplete
+  list cannot settle the request. A grant already debited in the
+  refreshed balance keeps its remaining credits.
+- ~~**A replacement desktop socket (`583991c35`).**~~ The old server
+  keeps the original file open until cleanup. Reusing the old
+  name for a new socket or a symbolic link leaves it in place.
+- ~~**Reopening a graphics display (`2189a4012`).**~~ The last owner
+  could close a display after another thread had reopened it.
+  The display now stays open until both owners release it. A test
+  makes a new graphics context current after the older handle
+  goes away.
+
+- ~~**Token Manager in a short tile (`bebd1c003`).**~~
+  A stopped gateway left the account list and graph with less room
+  than their headings needed. The tabs now use the space left below
+  the warning. Service keeps its switches and footer in reach. Long
+  host names stay inside the panel. Opening on a shorter display
+  keeps the saved width. On narrow screens the button tips keep
+  the full action names and Service shows the connection failure.
+  When the buttons would leave too little room for the port
+  number, they sit one above the other.
+- ~~**Kept Core service settings (`377869240`).**~~ Doctor and
+  Preferences leave changes made by hand alone. If an older Olo
+  file lists different processors, a separate Update button
+  lets you replace it. Undo waits until Doctor can verify the file
+  again and skips unrelated settings. Olo leaves thread counts to
+  Ollama and llama.cpp. The slowdown in [#351](https://github.com/benmyles/olo/issues/351)
+  is still unexplained.
+
+- ~~**Viewer’s window size (`5ab095e98`).**~~ Leaving PDF
+  Presentation restores the original dimensions, even after a
+  display scale change. Done in the video editor gives back the
+  space used by the timeline unless you resized the window. If you
+  switch modes while tiled, Viewer waits until Restore finishes
+  before deciding which size to use. Next File no longer saves the
+  old slide width for a picture.
+- ~~**Fitted dialogs (`75c449a38`).**~~ Changing scale could
+  make an unchanged Calendar editor two points taller or add
+  a scroll bar when the contents already fit. Keep the original
+  width when a shorter display needs a height change. Get Info
+  follows the same rule.
+
+- ~~**Direct connections in Activity (`8d4e5dbf7`).**~~ A notice
+  about a request sent outside Token Manager can arrive during an
+  upgrade. It appears on the next copy without adding to the token
+  count or waiting for a password.
+- ~~**The Chrome window picker (`82a2cae00`).**~~ A new third
+  column could show only four points of a 164-point preview after
+  a failed pick. The dialog fits the refreshed list and keeps the
+  selected window if it is still there.
+- ~~**DeskCalc keys (`4b923eb8a`).**~~ After 14 × 3 =, typing 7
+  starts a new sum. An operator continues from 42. Clicking π
+  enters the number. The display keeps focus after a click and
+  switching keypads preserves the width.
+- ~~**Dates inside TAR and ZIP files (`cb85262fb`).**~~
+  Tracker reads early dates from PAX and NTFS records, uses the
+  same time on extraction and writes dates that other readers can
+  use. Extracting a selected hard link also keeps the source time.
+- ~~**Tracker’s column preview (`365056335`).**~~ A narrow
+  preview keeps the date and time together, including AM or PM.
+  Stacked fields leave space between one value and the next label.
+- ~~**Opening a screenshot or sign-in page (`76d238fac`).**~~
+  Both launchers now give systemd time to accept the request before
+  they exit. A missing manager still leaves the app running.
+
+- ~~**Launching an app from Terminal (`4bfc0990d`).**~~
+  `olo-open` gives systemd time to accept the last request in
+  a batch. A single request has the same protection. The command
+  returns while the app is open. Two slow requests shared one
+  two-second wait. The desktop continues to open files without
+  waiting for systemd.
+- ~~**Calendar and To-Do dates (`56ed95dad`).**~~ Correcting
+  an end date clears the warning without a second Save. Both
+  date warnings, five field names and the hint for an open-ended
+  series follow the desktop language. Editing an imported event or
+  task keeps an unknown creation date blank. Undo restored all
+  five original task files byte for byte.
+- ~~**Token Manager’s Activity totals (`02de40be9`).**~~
+  The last minute survives a handover. The legend and graph
+  count the same minutes. `--status --json` includes up to a day
+  of activity. In the demo the last hour included 17 Claude Code
+  requests and five Codex requests, one of which failed.
+- ~~**File dates before 1970 (`3a25123fb`).**~~ Tracker, Rex,
+  Armada and archive windows keep early dates. A file changed
+  one nanosecond before 1970 showed December 31, 1969 in UTC.
+  Moving a Rex link stops if its timestamps are invalid.
+- ~~**Terminal selections and custom tabs (`0d44fbfe5`).**~~
+  Dragging back into the second cell of 東 highlights the whole
+  character. All 29 clipboard checks matched. At 3,600 K, the
+  title and Close mark on the blue test tab reached contrast
+  ratios of 4.86:1 and 3.16:1.
+- ~~**Layout tests in another language (`92f2da135`).**~~
+  The Kit language test can no longer switch the catalog while
+  another test measures its text.
+
+- ~~**Tracker renames and Undo (`db997425b`).**~~ A refused rename
+  leaves the attempted name selected. Leaving Edit Name alone keeps
+  spaces and line breaks. Undo and Redo check which file is there,
+  keep earlier steps while a job runs and follow a move between
+  drives. Private checks included a replacement with the same name,
+  a partially emptied Trash and two nested moves between drives.
+  All 46 Rex cases passed. Get Info uses the desktop language and
+  marks a missing date with a dash.
+- ~~**Rex replies and questions (`2d92dffbd`).**~~ A retry that
+  expires in the local queue keeps the first refusal. A quoted
+  prompt no longer hides a feedback question. Changing the last
+  line of a wrapped answer stops Auto Approve.
+- ~~**Terminal tabs (`998e6a33f`, `470d231f3`).**~~ The window title
+  follows the active tab even when neither shell prints anything.
+  Repeating a title 108 times no longer redraws the pane. Custom
+  backgrounds get a legible title and Close mark. The display
+  filter still needs the separate check above.
+- ~~**Update reports and Kache settings (`1fb441f4e`,
+  `a30eec751`).**~~ About and Armada follow the update report for
+  their installation. Doctor points to Clean when idle on Kache’s
+  Store tab. Saving the settings shows one restart reminder.
+- ~~**Display diagnostics (`0775e966b`, `5eb21a22f`).**~~ Both
+  ways of submitting a DRM frame now have timings in the compositor.
+  The private Fedora checks passed all six pixel comparisons.
+  The hardware stall still needs a trace on the affected computer.
+
+- ~~**Copy, extraction and Rex file details for Tracker Undo
+  (`75c4c9784`, `bebcd7e1b`).**~~ Files and Archive can now tell
+  Tracker which items they put in place, even when another program
+  takes a name before the worker finishes. A test moved the first
+  folder aside during extraction and filled both names. The worker
+  identified the original folder and the second file under its
+  numbered name. Both replacements kept their contents.
+  Rex now returns a creation time with a file’s details when the
+  drive supplies one. Ten private calls checked a file, a folder,
+  a working link and a dangling link. Each link reported its own
+  time. Directory listings kept the previous fields. The Tracker
+  checks above still need both the history and the window changes.
+
+- ~~**Renaming on a mounted drive (#350, `b95aecbc7`, `bceae787f`).**~~
+  Tracker explains why it stopped when the drive can’t prevent an
+  overwrite. It leaves the name selected for correction. Return
+  tries again. Clicking away from the refused name keeps the file
+  as it was. A local rclone 1.76.1 mount in an offline Fedora 44
+  guest refused even a free name. The original file, an occupied
+  name and a dangling link stayed intact. A normal local rename
+  and Undo both worked. The test used no cloud account.
+- ~~**Two warnings during Edit Name (`84383afe4`, `bceae787f`).**~~
+  Slow local drives no longer hold up Tracker. A warning gives the
+  keyboard back to the desktop unless you chose another window or
+  workspace. In both completion orders, two warnings left a third
+  name editable in a folder and on the desktop. Only the later
+  deliberate switch submitted it. All 19 private cases and 120
+  layout checks passed, including German name collisions.
+- ~~**Local document links (`2b1c356dc`).**~~ Viewer and Quick Look
+  open explicit `file:/` and `file:///` links at the same absolute
+  path, including spaces written as `%20`. Relative paths still
+  start beside the document. The Kit continues to leave file
+  addresses in ordinary prose as plain text.
+- ~~**Preview descriptions (`8b308e70b`, `2b1c356dc`).**~~ Quick
+  Look gives document counts, page numbers, album covers and audio
+  rates in the window’s language. An MPEG-4 recording says “audio”
+  once. The German notice that only the beginning of a long file is
+  shown now fits when the preview opens. A later resize stays put.
+  All 114 captions matched. Across 180 workbook views, the layout
+  review used the actual sheet strip and the tabs stayed in place.
+
+- ~~**New Folder and Select (`b95aecbc7`).**~~ The editor in
+  Save As and Armada’s folder picker lines up with its row at 150%.
+  Five scales in English and German covered all three looks. If a
+  folder changes names while Select waits for its contents, the
+  panel keeps the selected subfolder. An empty or failed read at
+  the old name can no longer leave Select waiting or choose the
+  parent instead. When the drive can’t prevent a replacement, the
+  file panel explains the risk and keeps the name editable.
+- ~~**Go to File or Folder (`8b308e70b`).**~~ The completion hint
+  and the message for a missing Rex host use the window’s language.
+  At 360 × 200 points, Cancel and Go stay visible beside a long path.
+  Hover over the shortened message to read the whole name.
+- ~~**Agent Screens in German (`5f1c1e020`).**~~ The layout check
+  compares the alert icon with the title. Wrapping the explanation
+  caused 60 false warnings in Activity and Fleet. All 120 views
+  kept the same pixels in Agent Screens, and a deliberately shifted
+  icon still failed the check. With the Host Wizard in front, the
+  first pass reported the covered controls. After Cancel the check
+  reached Agent Screens and returned to Agent in both languages.
+
+- ~~**Undo after a partial repair (`43b763950`).**~~ Doctor shows
+  the failed step beside the change it made. Check Again keeps
+  the error with the matching entry in Fixed. If Undo fails,
+  Try Again retries Undo. The German panel now leaves 6 points
+  between a wrapped result and its explanation in a narrow tile.
+  When a replacement power mode service fails to start, Doctor
+  checks the files before restoring the previous working copy.
+- ~~**Kache settings and restart errors (`25433032d`, `3c83e3b97`,
+  `43b763950`).**~~ Changing the index mode preserves the other
+  settings. Kache refuses to overwrite unreadable settings.
+  Doctor checks the file again before Fix and Undo. A Btrfs index
+  rewrite waits for Kache to stop and only restarts a service
+  that was running. Undo stays available if the restart fails.
+  The demo keeps the selected mode after Refresh. Private checks
+  covered 36 command-line cases and 130 window states.
+- ~~**Menus at fractional scales (`8005d71ee`).**~~ The open menu
+  covers the whole field. Its selected label and checkmark stayed
+  aligned in all 30 keyboard and pointer openings we checked.
+- ~~**Scrolling past clipped text (`5b8fe5de6`).**~~ In Viewer
+  and Quick Look, scrolling clears the old tip. Moving the pointer
+  or pressing Command shows the text under it. The line numbers
+  stayed fixed through 60 pairs of pictures at five scales.
+- ~~**Two tiles at 3024 × 1890 (UI-LINT-3024, `8c704144f`).**~~
+  Armada’s Screens tabs and German footer fit. The reported
+  2-point gap in Weather’s Next 7 Days did not recur in 60 checks
+  at the original screen size. We tested vertical halves and
+  thirds at two forecast hours, in all three looks at five scales.
+  Reopen the Weather report with the forecast time and the two
+  line positions if it returns.
 
 - ~~**Resizing a Rex pane during Auto Approve (`cb3c40c2f`).**~~
   When the same file path wraps differently, the countdown keeps

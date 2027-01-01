@@ -83,10 +83,13 @@ fn a_live_count_reports_invalid_input_and_recovers_to_the_previous_number() {
             fill("Birds", with: "1000")
             expect screen.text("Saved") == "-1"
             expect screen.text("Birds") == "1000"
+            expect !screen.enabled("Increase Birds")
+            expect !screen.enabled("Decrease Birds")
             fill("Birds", with: "00")
             type("4")
             expect screen.text("Birds") == "004"
             expect screen.number("Birds") == 4
+            expect screen.enabled("Increase Birds")
             click("Increase Birds")
             expect screen.text("Birds") == "5"
             expect screen.text("Saved") == "5"

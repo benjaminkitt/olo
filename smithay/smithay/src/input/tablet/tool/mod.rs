@@ -987,6 +987,9 @@ impl<D: TabletSeatHandler + 'static> TabletToolInternal<D> {
                     time: event.time,
                 },
             );
+            // Two surfaces in one client share a tool. Finish the old
+            // surface's release before proximity_in starts the next frame.
+            self.frame(data, seat, descriptor, event.time);
             self.proximity_in(
                 data,
                 seat,

@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Рисунок",
+  "snap.label": "Привязка к сетке",
+  "tool.name": "Инструмент рисования",
+  "tool.options.0": "Выбрать",
+  "tool.options.1": "Прямоугольник",
+  "tool.options.2": "Эллипс",
+  "tool.options.3": "Ромб",
+  "tool.options.4": "Линия",
+  "tool.options.5": "Стрелка",
+  "tool.options.6": "Текст"
+}

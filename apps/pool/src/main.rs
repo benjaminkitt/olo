@@ -451,14 +451,16 @@ fn opener() -> std::process::ExitCode {
         }
     }
     let mut status = 0;
+    let mut scopes = olo_xdg::scope::Pending::default();
     for url in o.urls {
-        if let Err(e) = olo_xdg::open::open(&olo_xdg::open::Target::Url(url.clone())) {
+        if let Err(e) = olo_xdg::open::open_activated_in(&olo_xdg::open::Target::Url(url.clone()), |_| None, Some(&mut scopes)) {
             // (Its scheme and host alone: what follows is the sign-in's
             // own, its `state` and the account it's for.)
             eprintln!("xdg-open (Token Manager’s): {}: {e}", olo_token_pool::import::shown(&url));
             status = 4;
         }
     }
+    scopes.finish();
     std::process::ExitCode::from(status)
 }
 

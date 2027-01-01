@@ -708,21 +708,29 @@ impl Entry {
     /// the move (a file put there between the two is replaced, and
     /// nothing can tell: that window is the file system's).
     pub fn replace(&self, draft: Draft<'_>, asked: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
-        self.replace_checked(draft, Expected::File(asked), calls)
+        self.replace_checked(draft, Expected::File(asked), calls, true)
+    }
+
+    /// Keep the sealed draft private throughout a checked replacement.
+    /// A snapshot from an older release may have wider permissions.
+    pub(crate) fn replace_private(&self, draft: Draft<'_>, asked: &Identity) -> Result<Saved, Refused> {
+        self.replace_checked(draft, Expected::File(asked), &System, false)
     }
 
     /// Replace the link itself only while it still leads to the file read.
     /// Open the entry with [`Entry::leaf`] to keep the link's own name.
     pub fn replace_link(&self, draft: Draft<'_>, link: &Identity, file: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
-        self.replace_checked(draft, Expected::Link { link, file }, calls)
+        self.replace_checked(draft, Expected::Link { link, file }, calls, true)
     }
 
-    fn replace_checked(&self, mut draft: Draft<'_>, asked: Expected<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
+    fn replace_checked(&self, mut draft: Draft<'_>, asked: Expected<'_>, calls: &dyn Calls, inherit_mode: bool) -> Result<Saved, Refused> {
         let holds = |name: &OsStr| self.mode_of(name, asked).is_ok_and(|mode| mode.is_some());
         calls.before(Step::Put);
         self.in_its_folder()?;
         self.unchanged(&mut draft)?;
-        self.follow_mode(&mut draft, Some(asked), calls)?;
+        if inherit_mode {
+            self.follow_mode(&mut draft, Some(asked), calls)?;
+        }
         match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
             Ok(()) => {}
             // (Nothing is under the name now: asked again, as a new name.)
@@ -730,7 +738,9 @@ impl Entry {
             Err(e) if unsupported(&e) => {
                 // (The mode first, as its sync can take a while: nothing
                 // that waits comes between the last look and the move.)
-                self.follow_mode(&mut draft, Some(asked), calls)?;
+                if inherit_mode {
+                    self.follow_mode(&mut draft, Some(asked), calls)?;
+                }
                 self.in_its_folder()?;
                 self.unchanged(&mut draft)?;
                 if !holds(&self.name) {

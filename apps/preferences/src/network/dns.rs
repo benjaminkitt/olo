@@ -74,10 +74,9 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         };
         servers.update(cx, |f, cx| f.set_text(text, cx));
     };
-    ui.settings_section("For Every Link", |ui| {
-        // (One column from the widest as shown: French's "Domaines de
-        // recherche :" put its field 28 points past the others'.)
-        let divider = DIVIDER.max(crate::form::divider_for(&["Use:", "DNS servers:", "Search domains:"]));
+    // Align each link's current servers with the fields above them.
+    let divider = DIVIDER.max(crate::form::divider_for(&["Use:", "DNS servers:", "Search domains:"]));
+    ui.field_section("For Every Link", |ui| {
         ui.add(MenuField::new("dns-resolver", names, chosen).label("Use:").divider(divider).on_change(pick));
         ui.add(TextControl::new(ui.cx, &st.dns.servers).label("DNS servers:").divider(divider));
         ui.add(TextControl::new(ui.cx, &st.dns.searches).label("Search domains:").divider(divider));
@@ -100,9 +99,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         .map(|d| (format!("{}:", d.interface), if applied.servers.is_empty() { if d.dns.is_empty() { "—".to_owned() } else { d.dns.join(", ") } } else { applied.servers.join(", ") }))
         .collect();
     if !asked.is_empty() {
-        ui.label("Asked now:");
-        let rows: Vec<(&str, String)> = asked.iter().map(|(a, b)| (a.as_str(), b.clone())).collect();
-        super::rows(ui, DIVIDER, &rows);
+        ui.field_section("DNS Servers by Connection", |ui| super::detail_rows(ui, divider, asked));
     }
     ui.note("Applying asks for an administrator’s password once while this window is open.");
     ui.add(div().flex_1());

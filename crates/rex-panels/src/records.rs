@@ -225,7 +225,7 @@ pub enum SkillFor {
     /// The host's helper puts its copy and its note, and none that can
     /// is there (Olo's typing helper is off, or older than the command).
     NeedsHelper,
-    /// A skill of this name that isn't Olo's is where it would go: left.
+    /// The helper leaves this skill or its containing folder to its owner.
     Theirs,
     /// The host's person turned the agents' notes off there
     /// (`~/.config/olo/agent-context.off`).
@@ -321,6 +321,8 @@ pub struct PageAction<T, A> {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestoreTarget {
     pub host: String,
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub host_instance_id: u64,
     pub snapshot: Option<String>,
     pub dir: String,
     pub question: Option<String>,
@@ -349,6 +351,8 @@ pub struct RestoreConfirm {
 #[serde(default)]
 pub struct HostBackupRestorePage {
     pub host_key: String,
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub host_instance_id: u64,
     pub host_name: String,
     pub home: String,
     pub snapshots: Vec<olo_protocol::diskbackup::SnapshotInfo>,
@@ -363,7 +367,13 @@ pub struct HostBackupRestorePage {
 
 impl HostBackupRestorePage {
     pub fn target(&self) -> RestoreTarget {
-        RestoreTarget { host: self.host_key.clone(), snapshot: self.selected_snapshot.clone(), dir: self.dir.clone(), question: self.confirm_replace.as_ref().map(|plan| plan.question.clone()) }
+        RestoreTarget {
+            host: self.host_key.clone(),
+            host_instance_id: self.host_instance_id,
+            snapshot: self.selected_snapshot.clone(),
+            dir: self.dir.clone(),
+            question: self.confirm_replace.as_ref().map(|plan| plan.question.clone()),
+        }
     }
 }
 
@@ -606,6 +616,9 @@ pub struct Shown {
     /// Where an agent's screen opens there is being changed (to the
     /// host's own, `true`): shown as chosen until the host has answered.
     pub screens_default: Option<bool>,
+    /// Only this installation can be cancelled from the displayed page.
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub screen_operation: u64,
     /// A failed default choice and the host's explanation. Retrying
     /// this choice must never install a bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -730,6 +743,11 @@ pub struct Managed {
 }
 
 impl Managed {
+    /// Only an empty key list from Olo's own agent offers Open Passwords.
+    pub fn passwords_target(&self) -> Option<&SshTarget> {
+        matches!(&self.stage, Stage::RootKey { keys, olo_agent: true, .. } if keys.is_empty()).then_some(&self.target)
+    }
+
     /// A change running on the host has its own SSH channel. Its progress
     /// and any failure still belong to that host after Rex disconnects.
     pub fn shows_tweak_result(&self) -> bool {
@@ -827,6 +845,9 @@ impl ScreensThere {
 pub struct HostPage {
     pub shown: Shown,
     pub stands: HostStands,
+    /// Preferences can bind changes to this host instance.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bound_controls: bool,
     /// Its Rex server and the machine's own settings can be looked
     /// after from here as root: a host reached over SSH as an account.
     pub managed: bool,

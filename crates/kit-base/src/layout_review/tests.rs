@@ -86,6 +86,30 @@ fn a_disabled_button_may_contain_an_icon_but_must_not_cover_its_neighbour() {
 }
 
 #[test]
+fn a_leading_alert_icon_lines_up_with_the_title_above_the_actions() {
+    let band = Rect::from_min_size(pos2(369.0, 32.0), 760.0, 93.5);
+    let part = |role: &str, rect| Control { role: role.into(), rect, clip: band, name: String::new(), clickable: role == "Button", element: None };
+    let controls = vec![
+        part("Alert", band),
+        part("Label", Rect::from_min_size(pos2(427.0, 42.0), 690.0, 16.5)),
+        part("Label", Rect::from_min_size(pos2(427.0, 64.5), 690.0, 14.0)),
+        part("Button", Rect::from_min_size(pos2(990.0, 86.5), 124.0, 24.0)),
+    ];
+    let icon = |top| Icon { rect: Rect::from_min_size(pos2(383.0, top), 32.0, 32.0), texture: Some([64, 64]), whole: true };
+    let mut parts = Parts { controls, icons: vec![icon(42.0)], whole_covers: vec![band], ..Parts::default() };
+    let off = |p: &Parts| review(p, 1254.0, 226.0, 2.0).iter().any(|f| f.kind == "off-centre");
+    assert!(!off(&parts));
+    parts.icons[0] = icon(44.0);
+    assert!(off(&parts), "the icon is two points below the title");
+    parts.icons[0] = icon(42.0);
+    parts.controls[0].role = "Row".into();
+    assert!(off(&parts), "an ordinary row still centers its icon");
+    parts.controls[0].role = "Alert".into();
+    parts.whole_covers.push(Rect::from_min_size(pos2(379.0, 38.0), 40.0, 48.0));
+    assert!(off(&parts), "the icon has its own band inside the alert");
+}
+
+#[test]
 fn findings_keep_the_words_as_drawn() {
     let name = "सहेजें";
     let save = button(name, 20.0, "[save]");
@@ -163,6 +187,23 @@ fn words_squeezed_into_their_band_are_found() {
     let mut cells = on(11.0, 12.0);
     cells.grids = vec![Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 300.0))];
     assert_eq!(found(&cells, 2.0).len(), 1);
+}
+
+#[test]
+fn a_whole_icon_is_measured_against_its_full_row_in_a_short_list() {
+    let view = Rect::from_min_size(pos2(20., 20.), 180., 80.);
+    let row = |top| Control { rect: Rect::from_min_size(pos2(20., top), 180., 42.), clip: view, role: "Row".into(), name: "Item".into(), clickable: true, element: None };
+    let icon = |top| Icon { rect: Rect::from_min_size(pos2(28., top), 32., 32.), texture: None, whole: true };
+    let mut p = Parts { controls: vec![row(20.), row(62.)], icons: vec![icon(25.), icon(67.)], whole_covers: vec![Rect::from_min_size(view.min, 194., 80.)], scrolls: vec![view], ..Parts::default() };
+    let found = |p: &Parts| review(p, 400., 300., 1.).into_iter().filter(|f| f.kind == "off-centre").map(|f| (f.y, f.height)).collect::<Vec<_>>();
+    assert!(found(&p).is_empty());
+    // The bottom four points are clipped. Centering in the visible
+    // part puts the second icon two points too high.
+    p.icons[1] = icon(65.);
+    assert_eq!(found(&p), [(62., 42.)]);
+    p.icons[1] = icon(67.);
+    p.whole_covers.push(Rect::from_min_size(pos2(25., 62.), 38., 38.));
+    assert_eq!(found(&p), [(62., 38.)], "the button face inside the row still counts");
 }
 
 /// Two characters on one key, one over the other, are centred on it
@@ -394,6 +435,25 @@ fn what_scrolls_lines_up_with_nothing_outside_it() {
     assert_eq!(found(&p), 0, "in a scroll view");
     let p = Parts { controls: vec![pages, triangle], ..Parts::default() };
     assert_eq!(found(&p), 1, "both outside one");
+}
+
+#[test]
+fn a_scroll_arrow_below_the_preview_belongs_to_the_window() {
+    let pane = Rect::from_min_size(pos2(60., 58.), 260., 472.);
+    let mut arrow = button("Scroll Right", 306., "[forward]");
+    arrow.rect = Rect::from_min_size(pos2(306., 530.), 14., 14.);
+    arrow.clip = Rect::from_min_size(Pos2::ZERO, 320., 560.);
+    let mut p = Parts { controls: vec![arrow], containers: vec![pane], ..Parts::default() };
+    let overflow = |p: &Parts| review(p, 320., 560., 1.).into_iter().any(|f| f.kind == "overflow");
+    assert!(!overflow(&p));
+    assert_eq!(overflow_depth(&p, 1.), 0.);
+
+    p.containers[0].max.y += 1.;
+    assert!(overflow(&p), "the button starts inside the preview and runs out");
+    p.containers[0] = pane;
+    p.holders.push((0, 2, 3));
+    p.control_lineages.push((0, vec![4, 2]));
+    assert_eq!(overflow_depth(&p, 1.), 14., "a child of the pane starts below its last row");
 }
 
 /// A mark in a list's row half scrolled out of its bottom isn't an

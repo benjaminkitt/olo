@@ -10,6 +10,7 @@ pub(crate) fn home() -> PathBuf {
 
 /// The account's entry in the system's accounts: its name, home and
 /// login shell.
+#[cfg(feature = "move")]
 pub(crate) fn account(uid: u32) -> (String, String, String) {
     // SAFETY: getpwuid_r with buffers of ours.
     unsafe {

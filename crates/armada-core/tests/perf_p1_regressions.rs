@@ -137,7 +137,7 @@ fn sqlite_indexes_and_unfinished_jobs_and_audit_purge() {
         stmt.query_map([], |r| r.get::<_, String>(3)).unwrap().filter_map(Result::ok).collect::<Vec<_>>().join(" | ")
     };
 
-    let jobs_plan = plan_of("SELECT record_json FROM jobs WHERE json_extract(record_json, '$.status') IN ('queued', 'running')");
+    let jobs_plan = plan_of(include_str!("../src/db/unfinished_jobs.sql"));
     assert!(jobs_plan.contains("idx_jobs_not_ended"), "unfinished jobs should use idx_jobs_not_ended: {jobs_plan}");
 
     let inbox_plan =

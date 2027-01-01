@@ -45,17 +45,29 @@
 //! its screens, the machine's settings), and `server`, a host's Rex
 //! server looked after as root. Which host each is of is asked
 //! ([`Do::ShowHost`], [`Do::ShowServer`]); the page is `null` while it
-//! is of none. They are drawn in Preferences by the crate both programs
-//! build with (`olo-rex-panels`, whose `records` documents every field:
-//! `HostPage`, `Managed`), and what their buttons ask is that crate's
-//! too ([`Do::Host`]: a `HostDo`; [`Do::Server`]: a `ServerAsk`), as it
-//! is written:
+//! is of none. Both programs use `olo-rex-panels` to draw `HostPage` and
+//! `Managed`. Their buttons send a `HostDo` or a `HostRequest` through
+//! [`Do::Host`] and a `ServerAsk` through [`Do::Server`].
 //!
 //! ```json
 //! {"do":{"id":3,"what":{"show_host":{"host":"3f2a…","tab":"screens"}}}}
 //! {"do":{"id":4,"what":{"host":"check"}}}
-//! {"do":{"id":5,"what":{"host":{"change":["skill","install"]}}}}
+//! {"do":{"id":5,"what":{"host":{"host_key":"3f2a…","host_instance_id":17,"action":{"change":["skill","install"]}}}}}
 //! ```
+//!
+//! When the host page sets `bound_controls`, copy `shown.key` and
+//! `shown.host_instance_id` into each install, update, removal or screen
+//! setting request. To cancel an installation also copy the nonzero
+//! `shown.screen_operation` beside `host_instance_id`. Older servers
+//! accept the action alone.
+//!
+//! Rex can bind an older client's action only to the first instance
+//! of one unambiguous host and Cancel to the first installation it saw.
+//! If the target has changed, Rex refuses the request. A client viewing
+//! that page also receives `{"host":{"requires_bound_controls":true}}`.
+//! Hide the controls until the user selects a host again. Selection
+//! returns the page without clearing the connection's target history.
+//! Never retry automatically. Other pages and clients stay connected.
 //!
 //! A host's page is the app's for as long as some connection shows it:
 //! when the last one stops (it shows other pages, or ends), the app lets
@@ -74,12 +86,14 @@
 //! - `carry`: this computer's agent settings against that host's, item
 //!   by item (`carry::Shown`: the items and their previews, never the
 //!   files). [`Do::ShowCarry`] chooses the host. [`Do::Carry`] sends the
-//!   host key and a `CarryAsk`, as in
-//!   `{"target":"3f2a…","action":{"tab":1}}`.
+//!   host key as `target`, the page’s `host_instance_id`, and a `CarryAsk`,
+//!   as in `{"target":"3f2a…","host_instance_id":17,"action":{"tab":1}}`.
+//!   Older clients without an instance follow the same rule as Account.
 //! - `backup_restore` (since protocol 4) shows a host's snapshots and
 //!   the files in one folder. [`Do::ShowBackupRestore`] chooses the
 //!   host. [`Do::BackupRestore`] sends `target` beside `action`. Copy
-//!   `host_key` to `target.host`, `selected_snapshot` to `target.snapshot`
+//!   `host_key` to `target.host`, `host_instance_id` to `target.host_instance_id`,
+//!   `selected_snapshot` to `target.snapshot`
 //!   and `dir` to `target.dir`. Set `target.question` to
 //!   `confirm_replace.question` if an alert is pending, otherwise null.
 //!   A later question about the same files has a different identifier.
@@ -99,15 +113,19 @@
 //! ```json
 //! {"show":["hosts","account"]}
 //! {"do":{"id":6,"what":{"show_account":{"host":"3f2a…"}}}}
-//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","action":"check"}}}}}
-//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","items":[{"step":"codex"},"skill"]}}}}}
-//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…"}}}}}
+//! {"do":{"id":7,"what":{"account":{"on_host":{"host":"3f2a…","host_instance_id":17,"action":"check"}}}}}
+//! {"do":{"id":8,"what":{"account":{"run_on":{"host":"3f2a…","host_instance_id":17,"items":[{"step":"codex"},"skill"]}}}}}
+//! {"do":{"id":9,"what":{"repos":{"clone_on":{"host":"3f2a…","host_instance_id":17}}}}}
 //! ```
 //!
-//! Rex checks that the Account window still has the requested host
-//! before acting. Older clients omit the key in `run`, `clone` and
-//! other account actions such as `"stop"`. Rex accepts them only when
-//! the connection has identified one account and it is still selected.
+//! Copy `shown.host_instance_id` from the account page into `run_on`,
+//! `clone_on` and `on_host` alongside `host`. A new connection to the
+//! same host keeps its instance. Changing the destination replaces it.
+//! Older requests without this field are bound to the first instance
+//! of that key seen on the management connection. A request without
+//! a key also requires that the connection has shown only one account.
+//! After replacement, an older client must reconnect and select the
+//! host again. Rex checks the selection before applying any action.
 //! Older Agent Settings and Restore requests also use the single host
 //! their connection identified. Rex refuses an answer that could refer
 //! to two outstanding Restore alerts. A current client always includes
@@ -132,6 +150,8 @@ use serde::{Deserialize, Serialize};
 
 mod otalk;
 pub use otalk::{Otalk, choose_otalk_agent, choose_otalk_agent_at};
+mod profile;
+pub use profile::{Profile, host_tab};
 
 /// The protocol's number, said in `hello`. Counted up when a client
 /// built for the one before could no longer make sense of a page, or
@@ -220,8 +240,8 @@ pub enum Tell {
     Ports(Ports),
     Access(Access),
     Diagnostics(Diagnostics),
-    /// The `host` page: `olo-rex-panels`' `HostPage`, or null while it
-    /// is of no host (none asked for, or the host is gone).
+    /// The `host` page is a `HostPage`, null when no host is open, or
+    /// `{"requires_bound_controls":true}` after an ambiguous older request.
     Host(serde_json::Value),
     /// The `server` page: `olo-rex-panels`' `Managed`, or null.
     Server(serde_json::Value),
@@ -511,8 +531,7 @@ pub enum Do {
         host: Option<String>,
         tab: Option<String>,
     },
-    /// What a button of the `host` page asks: a `HostDo` of
-    /// `olo-rex-panels`, as it is written.
+    /// A `HostDo` or a `HostRequest` for controls bound to a host and job.
     Host(serde_json::Value),
     /// The host whose Rex server the `server` page is of from now
     /// (`update`: gone straight to the question of updating it, once it
@@ -536,7 +555,7 @@ pub enum Do {
     ShowCarry {
         host: Option<String>,
     },
-    /// Agent Settings sends a `PageAction<String, CarryAsk>` from `olo-rex-panels`.
+    /// Agent Settings sends a `CarryAction` from `olo-rex-panels`.
     Carry(serde_json::Value),
     /// What the `repos` page asks: a `ReposAsk` of `olo-rex-panels`.
     Repos(serde_json::Value),
@@ -578,6 +597,10 @@ impl Client {
     /// [`Client::connect`], to the socket at `path`.
     pub fn connect_at(path: &std::path::Path, heard: impl Fn(Tell) + Send + 'static, gone: impl FnOnce() + Send + 'static) -> Option<Client> {
         let stream = UnixStream::connect(path).ok()?;
+        #[cfg(target_os = "linux")]
+        if rustix::net::sockopt::socket_peercred(&stream).ok()?.uid != rustix::process::geteuid() {
+            return None;
+        }
         let reading = stream.try_clone().ok()?;
         std::thread::Builder::new()
             .name("rex-manage".into())

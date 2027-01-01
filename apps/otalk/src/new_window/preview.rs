@@ -263,22 +263,50 @@ impl NewApp {
         let button = |text: &'static str| Button::new(text).height(height);
         let row = || div().flex().flex_row().items_center().gap(px(GAP)).flex_shrink_0();
         let title = self.stage.as_ref().map(|stage| single_line(&format!("{} · {}", stage.name, stage.text.lines().next().unwrap_or_default()))).unwrap_or_default();
-        let header = row()
-            .child(div().flex_1().min_w_0().child(StringView::new(title).bold(true).height(height).cut_words(true)))
-            .child(button("Edit").min_width(0.).enabled(!installing).on_click(cx.msg_with(|_| Msg::Edit)));
+        let mut header = row().child(div().flex_1().min_w_0().child(StringView::new(title).bold(true).height(height).cut_words(true)));
         let mut top = row().child(StringView::new("Preview").bold(true).height(height));
-        if !busy && (self.live.outdated || self.error) {
-            let reason = if self.live.outdated {
-                "Outdated"
-            } else if self.live.frame.is_none() {
-                "Failed"
-            } else {
-                "Review failed"
+        let restart = button("Restart").enabled(!busy).on_click(cx.msg_with(|_| Msg::Check));
+        let reason = if busy || !(self.live.outdated || self.error) {
+            None
+        } else if self.live.outdated {
+            Some("Out of date")
+        } else if self.live.frame.is_none() {
+            Some("Failed")
+        } else {
+            Some("Review failed")
+        };
+        // The old sample stays interactive until the replacement is presented.
+        // Keep its menu beside Preview, away from the host's Restart button.
+        let mut warning_above = false;
+        if visible
+            && !installing
+            && let Some(frame) = self.live.frame.as_ref().filter(|frame| !frame.failed)
+        {
+            let width = self.workspace.as_ref().map_or_else(|| f32::from(cx.viewport_size().width) - 2. * m::SPACING, |w| w.companion_width(cx));
+            let measure = |label: &'static str, weight| {
+                let w = f32::from(style::text_width(olo_kit::words::of(label), style::PLAIN_SIZE, style::ui_font(weight)));
+                w.ceil().max((w * cx.scale_factor()).ceil() / cx.scale_factor())
             };
-            let p = theme::palette();
-            top = top.child(StringView::new(reason).height(height).color(style::failure_ink(&p, p.panel_background)));
+            let room = (width - measure("Preview", olo_kit::FontWeight::BOLD) - restart.natural_width() - 3. * GAP).max(0.);
+            let beside = room - reason.map_or(0., |text| measure(text, olo_kit::FontWeight::NORMAL));
+            let tight = beside < m::BUTTON_MIN_WIDTH;
+            if let Some(commands) = frame.pane.commands("builder-commands", if tight { room } else { beside }, cx) {
+                top = top.child(commands);
+                warning_above = tight;
+            }
         }
-        top = top.child(div().flex_1()).child(button("Restart").enabled(!busy).on_click(cx.msg_with(|_| Msg::Check)));
+        let mut status = div().flex_1().min_w_0();
+        if let Some(reason) = reason {
+            let p = theme::palette();
+            let label = StringView::new(reason).height(height).color(style::failure_ink(&p, p.panel_background));
+            if warning_above {
+                header = header.child(label);
+            } else {
+                status = status.child(label.cut_words(true));
+            }
+        }
+        let header = header.child(button("Edit").min_width(0.).enabled(!installing).on_click(cx.msg_with(|_| Msg::Edit)));
+        top = top.child(status).child(restart);
         let mut panel = div().flex().flex_col().flex_1().min_h_0().min_w_0().gap(px(m::TIGHT)).child(top);
         if let Some((next, _)) = &self.live.opening {
             panel = panel.child(next.pane.preparing(self.live.frame.as_ref().map(|old| &old.pane)));
@@ -352,10 +380,13 @@ mod tests {
         window
     }
 
-    fn add_one(window: &WindowHandle<NewApp>, expected: &'static str) {
-        let add = lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Add one")).unwrap();
-        let at = olo_kit::point(px(add.x + add.width * 0.5), px(add.y + add.height * 0.5));
-        lint::drawn(window, move |cx| cx.headless_click(at));
+    fn click(window: &WindowHandle<NewApp>, label: &str) {
+        let button = lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.enabled && !n.offscreen).unwrap();
+        let at = olo_kit::point(px(button.x + button.width * 0.5), px(button.y + button.height * 0.5));
+        lint::drawn(window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).expect("the preview took the click");
+    }
+
+    fn count(window: &WindowHandle<NewApp>, expected: &'static str) {
         lint::until_drawn(window, "the edited preview", move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("total") && n.value.as_deref() == Some(expected)));
     }
 
@@ -365,17 +396,26 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let owner = Profile::new(Some(&temp.path().join("owner")))?;
         let stage = new_app::create(&owner, "Booklets", "Count booklets.")?;
+        let path = stage.root.join("source/app.otalk");
+        let source = std::fs::read_to_string(&path)?;
+        let menu = source.replace(
+            "    view {",
+            r#"    view {
+        Commands("Booklets") {
+            Button("Count another", id: "count-another", press: () => increment())
+        }"#,
+        );
+        profile::replace(&path, menu.as_bytes())?;
         let editor = Profile::new(Some(&stage.root))?;
         new_app::submit(&editor, &stage.id)?;
         let window = open_review(owner.clone(), &stage.id);
-        add_one(&window, "1");
+        click(&window, "Add one");
+        count(&window, "1");
         let previous = on(&window, |app, cx| {
             app.message(Msg::Edit, cx);
             app.live.frame.as_ref().unwrap().serial
         });
 
-        let path = stage.root.join("source/app.otalk");
-        let source = std::fs::read_to_string(&path)?;
         let (prefix, body) = source.split_once("    view {").unwrap();
         let body = body.strip_suffix("    }\n}\n").unwrap();
         let wide = format!("{prefix}    view {{\n        if window.width > 500 {{{body}        }}\n    }}\n}}\n");
@@ -402,7 +442,12 @@ mod tests {
             assert_eq!(app.live.frame.as_ref().map(|f| f.serial), Some(previous));
             true
         });
-        add_one(&window, "2");
+        // Only the previous preview has this menu. A choice must reach its
+        // existing counter without approving the failed replacement.
+        click(&window, "Booklets");
+        assert!(lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "otalk:count-another")));
+        count(&window, "2");
+        assert!(on(&window, |app, cx| app.approval(cx).is_none()));
         window.close();
         Ok(())
     }

@@ -586,12 +586,12 @@ pub fn dropped_into_with_job(
             return Ok(Vec::new());
         }
         let saved = if let Some(name) = olo_kit::dropped::named_file(&drop.mime) {
-            Some(fs::save_new(&dest, &name, &drop.data))
+            Some(fs::save_new_recorded(&dest, &name, &drop.data))
         } else if let Some((url, title)) = (drop.mime == "text/x-moz-url").then(|| olo_kit_base::files::moz_url(&drop.data)).flatten() {
-            Some(fs::link_clipping(&dest, &url, &title))
+            Some(fs::link_clipping_recorded(&dest, &url, &title))
         } else {
             let text = String::from_utf8_lossy(&drop.data).into_owned();
-            (!text.trim().is_empty()).then(|| fs::clipping(&dest, &text))
+            (!text.trim().is_empty()).then(|| fs::clipping_recorded(&dest, &text))
         };
         return match saved {
             Some(Ok(p)) => {
@@ -637,7 +637,7 @@ pub fn dropped_into_with_job(
                         let mut made = Vec::new();
                         for p in &paths {
                             match fs::link_into(p, &dest) {
-                                Ok(l) => made.push(l),
+                                Ok(link) => made.push(fs::recorded_link(link)),
                                 Err(e) => {
                                     let _ = open_app_alert("Tracker", "about", &olo_kit::tr!("Couldn’t create a link: {}", e), &["OK"], |_| {});
                                     break;

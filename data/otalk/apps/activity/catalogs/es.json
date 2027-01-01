@@ -1,0 +1,17 @@
+{
+  "actions.label": "Mostrar acciones de procesos",
+  "all-readings.label": "Todas las mediciones",
+  "browser.name": "Actividad",
+  "busiest.label": "Mostrar procesos más activos",
+  "captions.label": "Mostrar descripciones",
+  "compute.label": "CPU y memoria",
+  "cores.label": "Mostrar núcleos de CPU",
+  "defaults.label": "Restablecer distribución",
+  "filters.label": "Mostrar filtros de procesos",
+  "io.label": "Red y unidades",
+  "layout-menu.label": "Distribución",
+  "legends.label": "Mostrar leyendas",
+  "navigation.label": "Mostrar navegación",
+  "show-pulse.label": "Gráficos de red y CPU",
+  "spec.activity.layout": "En «Distribución», elige las mediciones de «Vista general» y los controles que aparecen junto a la lista de procesos. «Restablecer distribución» recupera las opciones originales."
+}

@@ -39,7 +39,7 @@ use crate::{
     FolderAsk, JobKind, SavedFolder, ViewMode, WinInfo, ask, columns,
     fs::{self, Entry},
     items::{self, DropTarget, Look, Rename, Spring},
-    model::{Loader, Order, Pane, PendingSelection, SortKey},
+    model::{Loader, Order, Pane, PendingSelection, RexListing, SortKey},
     watch,
 };
 
@@ -66,6 +66,9 @@ enum NavBtn {
     Forward,
     Up,
     Refresh,
+    Home,
+    QuickLook,
+    Info,
 }
 
 /// Delay before showing a pending spinner for a slow inline address submission
@@ -334,6 +337,8 @@ impl Drop for PathResolver {
     }
 }
 
+static NEXT_RENAME: AtomicU64 = AtomicU64::new(1);
+
 /// What a folder window is told: by its workers, by the app, by itself
 /// later.
 pub enum FolderMsg {
@@ -375,6 +380,26 @@ pub enum FolderMsg {
     Reload(bool),
     /// These, selected (as their listing brings them in).
     Select(Vec<PathBuf>),
+    /// Files returned by a completed Rex Undo or Redo.
+    ReloadPutBack {
+        hidden: bool,
+        items: Vec<(PathBuf, PutBackIdentity)>,
+    },
+    /// Follow the renamed item if the window still shows that selection.
+    Renamed {
+        attempt: u64,
+        old: PathBuf,
+        new: PathBuf,
+        fuse: Option<Box<fs::FuseFile>>,
+    },
+    /// Tracker is opening a rename warning or has closed it.
+    RenameWarning(bool),
+    /// The user dismissed Tracker’s alert for this rename.
+    RetryRename {
+        attempt: u64,
+        path: PathBuf,
+        typed: String,
+    },
     /// A Rex file link must check this source again, even for an open folder.
     RevealFrom {
         folder: PathBuf,
@@ -475,18 +500,41 @@ const PANE_NEVER: &[&str] = &[
 type ContextCommand = Rc<dyn Fn(&mut FolderWin, &str, &mut Cx<FolderWin>)>;
 
 /// A file and a folder can have the same path in successive listings.
-/// Some hosts also supply a device and file number.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A device and file number from Rex belong to one connection.
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct EntryIdentity {
     directory: bool,
     link: bool,
     kind: fs::Kind,
     ident: Option<(u64, u64)>,
+    endpoint: Option<Arc<str>>,
 }
 
 impl From<&Entry> for EntryIdentity {
     fn from(e: &Entry) -> Self {
-        Self { directory: e.is_dir, link: e.is_link, kind: e.kind, ident: e.ident }
+        Self { directory: e.is_dir, link: e.is_link, kind: e.kind, ident: e.ident, endpoint: e.shown.rex_endpoint().cloned() }
+    }
+}
+
+/// Rex supplied these fields when Tracker verified the move.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PutBackIdentity {
+    pub endpoint: Arc<str>,
+    pub file: (u64, u64),
+    pub changed: Option<(i64, u32)>,
+}
+
+impl std::fmt::Debug for PutBackIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("PutBackIdentity")
+    }
+}
+
+impl PutBackIdentity {
+    pub(super) fn matches(&self, entry: &Entry) -> bool {
+        // Older listings can lack the change time. Only a time recorded
+        // after the move is comparable because rename changes it.
+        entry.shown.rex_endpoint() == Some(&self.endpoint) && entry.ident == Some(self.file) && self.changed.zip(entry.shown.rex_changed()).is_none_or(|(a, b)| a == b)
     }
 }
 
@@ -502,7 +550,11 @@ pub struct SavedIdentity {
 
 impl SavedIdentity {
     fn of(entry: &Entry) -> Option<Self> {
-        let EntryIdentity { directory, link, kind, ident } = EntryIdentity::from(entry);
+        // Rex file numbers belong to one host connection.
+        if fs::RexPath::is_rex(&entry.path) {
+            return None;
+        }
+        let EntryIdentity { directory, link, kind, ident, .. } = EntryIdentity::from(entry);
         Some(Self { directory, link, kind: kind.name().to_owned(), ident: ident? })
     }
 
@@ -534,6 +586,7 @@ pub struct FolderWin {
     pub error: Option<String>,
     /// The item whose name is being edited in place.
     pub editing: Option<Rename>,
+    pub(super) rename_warning: bool,
     edit_row: Option<usize>,
     // Leave the view where the person scrolled until the next edit.
     pub(super) name_changed: bool,
@@ -704,6 +757,7 @@ impl FolderWin {
             dirty: false,
             error: None,
             editing: None,
+            rename_warning: false,
             edit_row: None,
             name_changed: false,
             pending_edit: None,
@@ -836,15 +890,19 @@ impl FolderWin {
             .item("Icon View", c("view-icons"))
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", c("view-mini"))
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", c("view-list"))
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", c("view-columns"))
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Show Hidden Files", c("hidden"))
             .checked(self.hidden)
@@ -1198,12 +1256,16 @@ impl FolderWin {
     /// path well, pre-filled with the current location (selected for quick
     /// replacement or editing).
     pub(crate) fn begin_path_edit(&mut self, cx: &mut Cx<Self>) {
+        if self.hosted.is_some() && !self.can_edit_location() {
+            return;
+        }
         self.pending_edit = None;
         self.path_edit_gen = self.path_edit_gen.wrapping_add(1);
         self.path_resolver.cancel_active();
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_rename(cx);
         }
+        self.cancel_rename_reply();
         if let Some(pe) = &mut self.path_edit {
             pe.error = None;
             pe.pending = false;
@@ -1434,17 +1496,127 @@ impl FolderWin {
         let _ = open_alert(cx, "Tracker", "warning", &message, &["OK"], |_, _| {});
     }
 
+    // A click, navigation or a focus change can end editing without
+    // an explicit Return. Dismiss an unchanged rejected name quietly.
+    pub(super) fn leave_rename(&mut self, cx: &mut Cx<Self>) {
+        let commit = self.editing.as_ref().is_some_and(|r| !r.retry_unchanged(cx));
+        self.end_rename(commit, cx);
+    }
+
     /// Ends editing a name: renamed to what's in the field (`commit`), or
     /// left as it was.
     pub fn end_rename(&mut self, commit: bool, cx: &mut Cx<Self>) {
         let Some(r) = self.editing.take() else { return };
         if commit && !r.target_changed() {
-            let name = r.text(cx);
-            ask(FolderAsk::Rename { win: Some(self.id), path: r.path, name });
+            let rex = fs::RexPath::is_rex(&r.path);
+            if !rex && fs::is_remote(&r.path) {
+                let name = r.text(cx);
+                ask(FolderAsk::Rename { win: Some(self.id), path: r.path, name });
+            } else if let Some(name) = r.changed_text(cx) {
+                let attempt = NEXT_RENAME.fetch_add(1, Ordering::Relaxed);
+                let typed = name.trim();
+                let (entries, list) = self.current();
+                if let Some(entry) = list.single().and_then(|row| entries.get(row))
+                    && entry.path == r.path
+                    && (rex || r.ident.is_some() && r.ident == entry.ident)
+                {
+                    let dir = self.current_dir();
+                    let ident = entry.ident;
+                    let rex = rex.then(|| {
+                        Box::new(RexListing {
+                            generation: self.active_pane().map_or(self.root_generation, |p| p.generation),
+                            endpoint: entry.shown.rex_endpoint().cloned(),
+                            changed: entry.shown.rex_changed(),
+                            link: entry.is_link,
+                            directory: entry.is_dir,
+                            checking: false,
+                        })
+                    });
+                    self.pending_select.retain(|(d, _)| *d != dir);
+                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, rex, new: None, fuse: None }));
+                }
+                if rex {
+                    crate::holder().rename_remote(self.id, r.path, name, attempt);
+                } else {
+                    let expected = r.ident.filter(|&(_, ino)| ino != 0);
+                    crate::holder().rename_listed(self.id, r.path, name, attempt, expected, r.edits_label);
+                }
+            }
         }
         // The keyboard back to the view.
         self.focus_after_edit = true;
         cx.invalidate();
+    }
+
+    // A watch can remove the old row before the worker answers.
+    // Only a matching, still pending edit may select or reopen a name.
+    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>, retry: Option<&str>, fuse: Option<Box<fs::FuseFile>>) -> bool {
+        let Some(i) = self.pending_select.iter().position(|(_, request)| matches!(request, PendingSelection::Rename { attempt: sent, old: path, new: None, .. } if *sent == attempt && path == old))
+        else {
+            return false;
+        };
+        let (dir, PendingSelection::Rename { old, typed, ident, mut rex, .. }) = self.pending_select.remove(i) else { unreachable!() };
+        if self.editing.is_some() || self.pending_edit.is_some() || self.path_edit.is_some() || dir != self.current_dir() {
+            return false;
+        }
+        let (entries, list) = self.current();
+        let still_selected = list.selected.len() == 1 && list.selected.first().and_then(|&i| entries.get(i)).is_some_and(|e| e.path == old && e.ident == ident);
+        if let Some(source) = rex.as_mut() {
+            let (generation, loading) = self.active_pane().map_or((self.root_generation, self.loading), |p| (p.generation, p.loading));
+            let Some(entry) = list.single().and_then(|row| entries.get(row)) else { return false };
+            if !still_selected
+                || loading
+                || source.generation != generation
+                || self.remote_state != Some(crate::remote::HostState::Connected)
+                || entry.shown.rex_endpoint() != source.endpoint.as_ref()
+                || entry.is_link != source.link
+                || entry.is_dir != source.directory
+            {
+                return false;
+            }
+            if let Some(new) = &new {
+                if source.checking || fs::parent_of(new).as_ref() != Some(&dir) {
+                    return false;
+                }
+            } else if ident.is_none()
+                || source.endpoint.as_ref().is_none_or(|id| id.is_empty() || id.contains("|unverified"))
+                || source.changed.is_none()
+                || source.changed != entry.shown.rex_changed()
+            {
+                // A refused rename leaves ctime alone. A different file
+                // can reuse the same name and inode before the reply.
+                return false;
+            } else if let Some(retry) = retry {
+                // The host could have replaced the file while the warning
+                // was open. Check the same column once after dismissal.
+                if source.checking {
+                    return false;
+                }
+                let Some(column) = self.column_of(&dir) else { return false };
+                self.request(column.checked_sub(1));
+                source.generation = self.generation;
+                source.checking = true;
+                self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed: retry.to_owned(), ident, rex, new: None, fuse: None }));
+                return false;
+            }
+        }
+        let removed = new.is_some() && list.selected.is_empty() && (new.as_ref() == Some(&old) || !entries.iter().any(|e| e.path == old));
+        if !still_selected && !removed {
+            return false;
+        }
+        if new.is_some() {
+            let Some(k) = self.column_of(&dir) else { return false };
+            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, rex, new, fuse }));
+            self.select_pending(k, false);
+        }
+        true
+    }
+
+    fn retry_name(&mut self, path: &Path, typed: String, cx: &mut Cx<Self>) {
+        self.edit_name(path, cx);
+        if let Some(r) = self.editing.as_mut().filter(|r| r.path == path) {
+            r.retry(typed, cx);
+        }
     }
 
     // A delayed click and an open name field belong to the item in the
@@ -1543,15 +1715,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Get Info", "info")
             .key("i");
@@ -1683,15 +1859,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .submenu(
                 Menu::new("Sort By")
@@ -1709,6 +1889,7 @@ impl FolderWin {
             )
             .item("Show Navigator", "navigator")
             .checked(self.navigator_visible())
+            .enabled(self.has_navigator())
             .item("Show Hidden Files", "hidden")
             .checked(self.hidden)
             .separator()
@@ -1817,15 +1998,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .keyed_as("files:view-icons")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .keyed_as("files:view-mini")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .keyed_as("files:view-list")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator();
         if in_trash { menu.item("Empty Trash…", "empty-trash").enabled(olo_kit::tracker::can_empty_trash()) } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
     }
@@ -1840,15 +2025,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .keyed_as("files:view-icons")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .keyed_as("files:view-mini")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .keyed_as("files:view-list")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Show Hidden Files", "hidden")
             .keyed_as("files:hidden")
@@ -1866,7 +2055,10 @@ impl FolderWin {
             (_, true) => self.item_menu(can_paste),
             (_, false) => self.background_menu(can_paste),
         };
-        if self.pane.is_some() {
+        if self.hosted.is_some() {
+            menu.set_command_profile("olo.tracker");
+            menu::resolve(std::slice::from_mut(&mut menu), false);
+        } else if self.pane.is_some() {
             menu::resolve(std::slice::from_mut(&mut menu), olo_kit_base::keys::terminal_app());
         }
         let me = cx.view_ref();
@@ -2018,7 +2210,7 @@ impl FolderWin {
             },
         };
         let Some(to) = to else { return k.key_char.is_some() };
-        self.cancel_restored_selection();
+        self.cancel_old_selection();
         self.list.move_to(to, extend);
         self.reveal_icon(to, 0.0, cx);
         cx.invalidate();
@@ -2144,10 +2336,10 @@ impl FolderWin {
     // ---- the icon views ----------------------------------------------------
 
     fn icon_press(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
-        self.cancel_restored_selection();
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_rename(cx);
         }
+        self.cancel_old_selection();
         self.end_path_edit(cx);
         self.focus.focus(cx);
         let pos = e.position;
@@ -2500,13 +2692,13 @@ impl FolderWin {
         .row_key(|f: &FolderWin, row| f.entries.get(row).map_or(0, |e| style::key((dated_row_key(e), f.editing.as_ref().is_some_and(|r| r.path == e.path)))))
         .type_select(move |_, i| names.get(i).cloned().unwrap_or_default())
         .on_select(cx.listener(|f: &mut FolderWin, _: &(), cx| {
-            f.cancel_restored_selection();
+            f.cancel_old_selection();
             let s = f.list_model.state().clone();
             f.list.selected = s.selected;
             f.list.anchor = s.anchor;
             f.list.cursor = s.cursor;
             if f.editing.is_some() {
-                f.end_rename(true, cx);
+                f.leave_rename(cx);
             }
             f.end_path_edit(cx);
             cx.invalidate();
@@ -2538,7 +2730,7 @@ impl FolderWin {
         // (Past its rows, the folder's own menu, as on an icon view's background.)
         .on_context_past_rows(cx.listener(|f: &mut FolderWin, at: &Point<Pixels>, cx| {
             f.end_path_edit(cx);
-            f.cancel_restored_selection();
+            f.cancel_old_selection();
             f.list.selected.clear();
             f.context_menu(false, *at, cx);
             cx.invalidate();
@@ -2574,7 +2766,8 @@ impl FolderWin {
     /// shafted arrows, a sunken path well 6 pt to their right (clickable to edit
     /// inline, with a quiet host prefix inside the well on remote `rex://`
     /// folders), and a Refresh button 6 pt past the well.
-    fn navigator_bar(&self, cx: &mut Cx<Self>) -> Element {
+    fn navigator_bar(&self, cx: &mut Cx<Self>) -> Option<Element> {
+        let controls = self.folder_layout().find("FolderNavigator")?;
         let loc = self.location();
         let remote = fs::rex_path(&loc);
         let can_back = self.can_go(-1);
@@ -2676,6 +2869,15 @@ impl FolderWin {
                             g.paint_path(path, ink);
                         }
                     }
+                    NavBtn::Home | NavBtn::Info | NavBtn::QuickLook => {
+                        let icon = match btn {
+                            NavBtn::Home => "home",
+                            NavBtn::Info => "info",
+                            _ => "page-view",
+                        };
+                        let glyph = style::snap_centred(g, point(b.center().x + off, b.center().y + off), 16., 16.);
+                        olo_kit::icons::paint_faded(g, glyph, icon, if enabled { 1. } else { 0.45 });
+                    }
                     NavBtn::Refresh => {
                         // 300° clockwise arc opening at top-right (2 o'clock → 12 o'clock),
                         // with the exact same open chevron head as ← → ↑ at 12 o'clock
@@ -2730,7 +2932,13 @@ impl FolderWin {
                 MouseButton::Left,
                 cx.listener(move |f: &mut FolderWin, _: &MouseUpEvent, cx| {
                     if f.nav_press.take() == Some(btn) && enabled {
-                        f.run(cmd, cx);
+                        if f.hosted.is_some() {
+                            if !f.otalk_command(cmd, cx) {
+                                cx.invalidate();
+                            }
+                        } else {
+                            f.run(cmd, cx);
+                        }
                     } else {
                         cx.invalidate();
                     }
@@ -2739,166 +2947,180 @@ impl FolderWin {
             olo_kit::tip::on(el, format!("nav-{cmd}"), tip)
         };
 
-        let shown_path = fs::shown_place(&loc);
-        let path_well: Element = if let Some(pe) = &self.path_edit {
-            let scale = cx.scale_factor();
-            let line_pt = style::line_pixels(scale) / scale;
-            let bevel_inset = 2.0 * line_pt;
-            let has_error = pe.error.is_some();
-            let mut inner = div().absolute().inset(px(bevel_inset)).flex().flex_row().items_center();
-            if let Some(host) = &pe.remote_host {
-                let regular = style::ui_font(FontWeight::NORMAL);
-                let est_well_w = (f32::from(cx.viewport_size().width) - 148.0).max(120.0);
-                let max_prefix_w = (est_well_w * 0.40).min(HOST_MAX_W);
-                let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
-                let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host.clone()), style::SMALL_SIZE, &regular, px(max_host_w));
-                let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, regular));
-                let chip_w = (((HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).max(24.0) + line_pt) * scale).round() / scale;
-                let chip = canvas(move |g, b| {
-                    let p = theme::palette();
-                    let line = style::hairline(g);
-                    let div_x = style::snap_coord(g, b.right() - line);
-                    let baseline = style::snap_coord(g, b.center().y + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
-                    paint_remote_host_chip(g, Bounds::from_corners(b.origin, point(div_x, b.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
-                })
-                .flex_shrink_0()
-                .w(px(chip_w))
-                .h_full();
-                inner = inner.child(chip);
-            }
-            // `.pt(px(1.0))` shifts TextField's center down by 0.5 pt so the 14 pt
-            // selection highlight sits symmetrically (1 pt above / 1 pt below) inside
-            // the 16 pt cavity and matches display-mode text with zero vertical shift.
-            inner = inner.child(div().flex_1().min_w_0().h_full().pt(px(1.0)).pl(px(NAV_TEXT_PAD_L)).pr(px(if pe.pending_shown { 2.0 } else { 5.0 })).child(&pe.field));
-            if pe.pending_shown {
-                let started = pe.pending_since.unwrap_or_else(Instant::now);
-                let spinner = canvas(move |g, b| {
-                    let phase = (started.elapsed().as_secs_f32() * 7.5) % std::f32::consts::TAU;
-                    g.paint_again_within(PATH_SPINNER_TICK.as_secs_f64());
-                    let p = theme::palette();
-                    let dark = p.mode == olo_theme::ThemeMode::Dark;
-                    let ink = style::c(if dark { olo_theme::rgb(0x8C, 0x9D, 0xB3) } else { olo_theme::rgb(0x5E, 0x6E, 0x84) });
-                    let scale = g.scale_factor();
-                    let sw = px((1.4 * scale).round().max(1.0) / scale);
-                    let c = b.center();
-                    let r = 4.0_f32;
-                    let mut arc = PathBuilder::stroke(sw);
-                    let steps = 18;
-                    for s in 0..=steps {
-                        let a = phase + (s as f32 / steps as f32) * 1.5 * std::f32::consts::PI;
-                        let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
-                        if s == 0 {
-                            arc.move_to(pt);
-                        } else {
-                            arc.line_to(pt);
+        let mut location = controls.find("FolderLocation").map(|part| {
+            let editable = part.flag("editable");
+            let shown_path = fs::shown_place(&loc);
+            let path_well: Element = if let Some(pe) = &self.path_edit {
+                let scale = cx.scale_factor();
+                let line_pt = style::line_pixels(scale) / scale;
+                let bevel_inset = 2.0 * line_pt;
+                let has_error = pe.error.is_some();
+                let mut inner = div().absolute().inset(px(bevel_inset)).flex().flex_row().items_center();
+                if let Some(host) = &pe.remote_host {
+                    let regular = style::ui_font(FontWeight::NORMAL);
+                    let est_well_w = (f32::from(cx.viewport_size().width) - 148.0).max(120.0);
+                    let max_prefix_w = (est_well_w * 0.40).min(HOST_MAX_W);
+                    let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
+                    let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host.clone()), style::SMALL_SIZE, &regular, px(max_host_w));
+                    let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, regular));
+                    let chip_w = (((HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).max(24.0) + line_pt) * scale).round() / scale;
+                    let chip = canvas(move |g, b| {
+                        let p = theme::palette();
+                        let line = style::hairline(g);
+                        let div_x = style::snap_coord(g, b.right() - line);
+                        let baseline = style::snap_coord(g, b.center().y + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
+                        paint_remote_host_chip(g, Bounds::from_corners(b.origin, point(div_x, b.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
+                    })
+                    .flex_shrink_0()
+                    .w(px(chip_w))
+                    .h_full();
+                    inner = inner.child(chip);
+                }
+                // `.pt(px(1.0))` shifts TextField's center down by 0.5 pt so the 14 pt
+                // selection highlight sits symmetrically (1 pt above / 1 pt below) inside
+                // the 16 pt cavity and matches display-mode text with zero vertical shift.
+                inner = inner.child(div().flex_1().min_w_0().h_full().pt(px(1.0)).pl(px(NAV_TEXT_PAD_L)).pr(px(if pe.pending_shown { 2.0 } else { 5.0 })).child(&pe.field));
+                if pe.pending_shown {
+                    let started = pe.pending_since.unwrap_or_else(Instant::now);
+                    let spinner = canvas(move |g, b| {
+                        let phase = (started.elapsed().as_secs_f32() * 7.5) % std::f32::consts::TAU;
+                        g.paint_again_within(PATH_SPINNER_TICK.as_secs_f64());
+                        let p = theme::palette();
+                        let dark = p.mode == olo_theme::ThemeMode::Dark;
+                        let ink = style::c(if dark { olo_theme::rgb(0x8C, 0x9D, 0xB3) } else { olo_theme::rgb(0x5E, 0x6E, 0x84) });
+                        let scale = g.scale_factor();
+                        let sw = px((1.4 * scale).round().max(1.0) / scale);
+                        let c = b.center();
+                        let r = 4.0_f32;
+                        let mut arc = PathBuilder::stroke(sw);
+                        let steps = 18;
+                        for s in 0..=steps {
+                            let a = phase + (s as f32 / steps as f32) * 1.5 * std::f32::consts::PI;
+                            let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
+                            if s == 0 {
+                                arc.move_to(pt);
+                            } else {
+                                arc.line_to(pt);
+                            }
                         }
-                    }
-                    if let Ok(path) = arc.build() {
-                        g.paint_path(path, ink);
-                    }
-                })
-                .flex_shrink_0()
-                .w(px(16.0))
-                .h_full();
-                inner = inner.child(spinner);
-            }
-            let field_ref = pe.field.downgrade();
-            olo_kit::control_canvas(move |g, b, state| {
-                let p = theme::palette();
-                style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.document_background));
-                if has_error {
-                    let d = style::snap(g, b);
-                    let w = style::hairline(g);
-                    style::bevel(g, d, style::tint(p.panel_background, 1.147), style::c(p.shine));
-                    let inner_b = Bounds::from_corners(point(d.origin.x + w, d.origin.y + w), point(d.right() - w, d.bottom() - w));
-                    style::frame_rect(g, inner_b, style::c(p.failure));
-                } else {
-                    style::sunken(g, b, &p, state.focused);
+                        if let Ok(path) = arc.build() {
+                            g.paint_path(path, ink);
+                        }
+                    })
+                    .flex_shrink_0()
+                    .w(px(16.0))
+                    .h_full();
+                    inner = inner.child(spinner);
                 }
-            })
-            .paint_key(has_error as u64)
-            .relative()
-            .w_full()
-            .h(px(NAV_BTN_H))
-            .keeps_focus()
-            .focus_within()
-            .on_mouse_down(MouseButton::Left, move |_, cx| {
-                field_ref.focus(cx);
-            })
-            .on_focus_changed(cx.listener(|f: &mut FolderWin, has: &bool, cx| {
-                if !*has {
-                    f.end_path_edit_from_blur(cx);
-                }
-            }))
-            .child(inner)
-            .into_any_element()
-        } else {
-            let path_tip: SharedString = match &remote {
-                Some(rex) => {
-                    let status = if is_connecting {
-                        olo_kit::words::tr("Connecting…")
-                    } else if is_disconnected {
-                        olo_kit::words::tr("Not connected")
-                    } else {
-                        olo_kit::words::tr("Connected")
-                    };
-                    format!("{} · {} · {}", self.host_shown(rex), status, olo_kit::words::tr("Click to edit location")).into()
-                }
-                None => "Click to edit location".into(),
-            };
-            let host_shown = remote.as_ref().map(|rex| self.host_shown(rex)).unwrap_or_default();
-            let hosted = self.hosted.is_some();
-            olo_kit::tip::on(
-                canvas(move |g, b| {
+                let field_ref = pe.field.downgrade();
+                olo_kit::control_canvas(move |g, b, state| {
                     let p = theme::palette();
-                    let line = style::hairline(g);
-                    style::fill_rect(g, b, style::c(p.document_background));
-                    // Inside the 2-hairline BeOS sunken bevel.
-                    let cavity = Bounds::from_corners(point(b.left() + line * 2.0, b.top() + line * 2.0), point(b.right() - line * 2.0, b.bottom() - line * 2.0));
-                    let font = style::ui_font(FontWeight::NORMAL);
-                    let cy = cavity.center().y;
-                    // Matches edit-mode TextField baseline (shifted +0.5 pt) for zero vertical shift on click.
-                    let baseline = style::snap_coord(g, cy + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
-                    let doc_ink =
-                        if is_disconnected { style::c(olo_theme::readable(mix(p.document_text, p.document_background, 0.40), p.document_background, 4.8)) } else { style::c(p.document_text) };
-                    if let Some(rex) = &remote {
-                        let max_prefix_w = (f32::from(cavity.size.width) * 0.40).min(HOST_MAX_W);
-                        let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
-                        let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host_shown.clone()), style::SMALL_SIZE, &font, px(max_host_w));
-                        let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, font.clone()));
-                        let badge_w = (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).min(f32::from(cavity.size.width) - 24.0).max(24.0);
-                        let div_x = style::snap_coord(g, cavity.left() + px(badge_w));
-                        paint_remote_host_chip(g, Bounds::from_corners(cavity.origin, point(div_x, cavity.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
-
-                        let path_x = div_x + line + px(NAV_TEXT_PAD_L);
-                        let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
-                        paint_path_tail(g, path_x, baseline, &rex.path, style::SMALL_SIZE, font, doc_ink, avail);
-                    } else if hosted {
-                        embedded::paint_location(g, cavity, baseline, &shown_path, font, doc_ink);
+                    style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.document_background));
+                    if has_error {
+                        let d = style::snap(g, b);
+                        let w = style::hairline(g);
+                        style::bevel(g, d, style::tint(p.panel_background, 1.147), style::c(p.shine));
+                        let inner_b = Bounds::from_corners(point(d.origin.x + w, d.origin.y + w), point(d.right() - w, d.bottom() - w));
+                        style::frame_rect(g, inner_b, style::c(p.failure));
                     } else {
-                        let path_x = cavity.left() + px(NAV_TEXT_PAD_L);
-                        let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
-                        paint_path_tail(g, path_x, baseline, &shown_path, style::SMALL_SIZE, font, doc_ink, avail);
+                        style::sunken(g, b, &p, state.focused);
                     }
-                    style::sunken(g, b, &p, false);
-                    olo_kit::agent::record(
-                        g,
-                        olo_kit::agent::Node { role: "Button", name: Some(format!("Path: {shown_path}").into()), bounds: b, enabled: true, clickable: true, ..Default::default() },
-                    );
                 })
+                .paint_key(has_error as u64)
+                .relative()
                 .w_full()
                 .h(px(NAV_BTN_H))
-                .cursor(CursorStyle::IBeam)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| {
-                        f.begin_path_edit(cx);
-                    }),
-                ),
-                "nav-path",
-                path_tip,
-            )
-        };
+                .keeps_focus()
+                .focus_within()
+                .on_mouse_down(MouseButton::Left, move |_, cx| {
+                    field_ref.focus(cx);
+                })
+                .on_focus_changed(cx.listener(|f: &mut FolderWin, has: &bool, cx| {
+                    if !*has {
+                        f.end_path_edit_from_blur(cx);
+                    }
+                }))
+                .child(inner)
+                .into_any_element()
+            } else {
+                let path_tip: SharedString = match &remote {
+                    _ if !editable => shown_path.clone().into(),
+                    Some(rex) => {
+                        let status = if is_connecting {
+                            olo_kit::words::tr("Connecting…")
+                        } else if is_disconnected {
+                            olo_kit::words::tr("Not connected")
+                        } else {
+                            olo_kit::words::tr("Connected")
+                        };
+                        format!("{} · {} · {}", self.host_shown(rex), status, olo_kit::words::tr("Click to edit location")).into()
+                    }
+                    None => "Click to edit location".into(),
+                };
+                let host_shown = remote.as_ref().map(|rex| self.host_shown(rex)).unwrap_or_default();
+                let hosted = self.hosted.is_some();
+                olo_kit::tip::on(
+                    canvas(move |g, b| {
+                        let p = theme::palette();
+                        let line = style::hairline(g);
+                        style::fill_rect(g, b, style::c(p.document_background));
+                        // Inside the 2-hairline BeOS sunken bevel.
+                        let cavity = Bounds::from_corners(point(b.left() + line * 2.0, b.top() + line * 2.0), point(b.right() - line * 2.0, b.bottom() - line * 2.0));
+                        let font = style::ui_font(FontWeight::NORMAL);
+                        let cy = cavity.center().y;
+                        // Matches edit-mode TextField baseline (shifted +0.5 pt) for zero vertical shift on click.
+                        let baseline = style::snap_coord(g, cy + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
+                        let doc_ink =
+                            if is_disconnected { style::c(olo_theme::readable(mix(p.document_text, p.document_background, 0.40), p.document_background, 4.8)) } else { style::c(p.document_text) };
+                        if let Some(rex) = &remote {
+                            let max_prefix_w = (f32::from(cavity.size.width) * 0.40).min(HOST_MAX_W);
+                            let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
+                            let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host_shown.clone()), style::SMALL_SIZE, &font, px(max_host_w));
+                            let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, font.clone()));
+                            let badge_w = (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).min(f32::from(cavity.size.width) - 24.0).max(24.0);
+                            let div_x = style::snap_coord(g, cavity.left() + px(badge_w));
+                            paint_remote_host_chip(g, Bounds::from_corners(cavity.origin, point(div_x, cavity.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
+
+                            let path_x = div_x + line + px(NAV_TEXT_PAD_L);
+                            let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
+                            paint_path_tail(g, path_x, baseline, &rex.path, style::SMALL_SIZE, font, doc_ink, avail);
+                        } else if hosted {
+                            embedded::paint_location(g, cavity, baseline, &shown_path, font, doc_ink);
+                        } else {
+                            let path_x = cavity.left() + px(NAV_TEXT_PAD_L);
+                            let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
+                            paint_path_tail(g, path_x, baseline, &shown_path, style::SMALL_SIZE, font, doc_ink, avail);
+                        }
+                        style::sunken(g, b, &p, false);
+                        olo_kit::agent::record(
+                            g,
+                            olo_kit::agent::Node {
+                                role: if editable { "Button" } else { "Label" },
+                                name: Some(format!("Path: {shown_path}").into()),
+                                bounds: b,
+                                enabled: true,
+                                clickable: editable,
+                                ..Default::default()
+                            },
+                        );
+                    })
+                    .w_full()
+                    .h(px(NAV_BTN_H))
+                    .cursor(if editable { CursorStyle::IBeam } else { CursorStyle::Arrow })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |f: &mut FolderWin, _: &MouseDownEvent, cx| {
+                            if editable {
+                                f.begin_path_edit(cx);
+                            }
+                        }),
+                    ),
+                    "nav-path",
+                    path_tip,
+                )
+            };
+            div().flex_1().min_w_0().child(path_well)
+        });
 
         let bg = canvas(|g, b| {
             let p = theme::palette();
@@ -2909,31 +3131,33 @@ impl FolderWin {
         .absolute()
         .inset_0();
 
-        div()
-            .relative()
-            .w_full()
-            .h(px(NAV_HEIGHT))
-            .px(px(m::CELL_INSET))
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(bg)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(m::TIGHT))
-                    .flex_shrink_0()
-                    .child(nav_button(NavBtn::Back, "Back", "Back", can_back, "back", cx))
-                    .child(nav_button(NavBtn::Forward, "Forward", "Forward", can_fwd, "forward", cx))
-                    .child(nav_button(NavBtn::Up, "Up", "Open Parent", can_up, "parent", cx)),
-            )
-            .child(div().w(px(6.0)).flex_shrink_0())
-            .child(div().flex_1().min_w_0().child(path_well))
-            .child(div().w(px(6.0)).flex_shrink_0())
-            .child(nav_button(NavBtn::Refresh, "Refresh", "Refresh", can_refresh, "reload", cx))
-            .into_any_element()
+        // A leading picture shares the file icons' left edge. The
+        // surrounding button extends half its extra width to each side.
+        let inset = if controls.children.first().is_some_and(|p| matches!(p.kind.as_str(), "FolderHome" | "FolderInfo" | "FolderQuickLook")) {
+            m::SPACING - (NAV_BTN_W - items::MINI) / 2.
+        } else {
+            m::CELL_INSET
+        };
+        let mut row = div().relative().w_full().h(px(NAV_HEIGHT)).px(px(inset)).flex().flex_row().items_center().gap(px(m::TIGHT)).child(bg);
+        let selected = !self.current().1.selected.is_empty() && self.path_edit.is_none();
+        for control in &controls.children {
+            let item = match control.kind.as_str() {
+                "FolderBack" => nav_button(NavBtn::Back, "Back", "Back", can_back, "back", cx),
+                "FolderForward" => nav_button(NavBtn::Forward, "Forward", "Forward", can_fwd, "forward", cx),
+                "FolderUp" => nav_button(NavBtn::Up, "Up", "Open Parent", can_up, "parent", cx),
+                "FolderHome" => nav_button(NavBtn::Home, "Home", "Home", true, "go-home", cx),
+                "FolderRefresh" => nav_button(NavBtn::Refresh, "Refresh", "Refresh", can_refresh, "reload", cx),
+                "FolderQuickLook" => nav_button(NavBtn::QuickLook, "Quick Look", "Quick Look", selected, "quick-look", cx),
+                "FolderInfo" => nav_button(NavBtn::Info, "Get Info", "Get Info", true, "info", cx),
+                "FolderLocation" => {
+                    let Some(well) = location.take() else { continue };
+                    well
+                }
+                _ => continue,
+            };
+            row = row.child(item);
+        }
+        Some(row)
     }
 
     /// Designed empty/error state shown inside the document canvas when a remote
@@ -3043,14 +3267,19 @@ impl FolderWin {
             .into_any_element()
     }
 
-    /// The bar along the bottom: the count on the left, free space on the
-    /// right (BeOS put the count beside the scroll bar). A scroll bar and
+    /// The status row normally shows the count on the left and free space
+    /// on the right. A layer can reverse them or omit either. A scroll bar and
     /// its etched edge tall: the small text's line under the edge (as
     /// tall as a bar, it ran a line past the window's bottom). The edge
     /// is two lines of device pixels, so what's under it is the scroll
     /// bar's height at every scale (at 1.5× it was a pixel taller), and
     /// it's that the text is centred in.
     fn count_bar(&self, cx: &WindowCx) -> Element {
+        let layout = self.folder_layout().find("FolderStatus");
+        let count_part = layout.and_then(|p| p.find("FolderCount"));
+        let show_selected = count_part.is_some_and(|p| p.flag("selection"));
+        let show_free = layout.is_some_and(|p| p.find("FolderFreeSpace").is_some());
+        let free_first = layout.and_then(|p| p.children.first()).is_some_and(|p| p.kind == "FolderFreeSpace");
         let (entries, list) = self.current();
         let omitted = self.active_pane().map_or(self.omitted_names, |p| p.omitted_names);
         let n = entries.len();
@@ -3082,8 +3311,10 @@ impl FolderWin {
                 olo_kit::tr!("Loading… {}", items(found))
             };
             (label, true, false)
+        } else if count_part.is_none() {
+            (String::new(), false, false)
         } else {
-            let text = match (n, list.selected.len()) {
+            let text = match (n, if show_selected { list.selected.len() } else { 0 }) {
                 (n, 0) => items(n as u64),
                 (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
@@ -3094,7 +3325,7 @@ impl FolderWin {
                 (text, false, false)
             }
         };
-        let free = if self.error.is_some() || error_count { None } else { self.free_space() };
+        let free = if !show_free || self.error.is_some() || error_count { None } else { self.free_space() };
         let free = free.map(|bytes| olo_kit::tr!("{} free", fs::format_size(bytes))).unwrap_or_default();
         let status = [(count.into(), None), (free.into(), Some(0))];
         // (The list view's own sunken frame edges it: an etched edge
@@ -3117,9 +3348,14 @@ impl FolderWin {
             // Readable secondary ink (>= 4.8:1 in both light and dark modes).
             let quiet_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
             let err_ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.8));
-            let avail = (b.size.width - px(2.0 * m::CELL_INSET)).max(px(0.0));
+            let left = b.left() + px(m::CELL_INSET);
+            let right = b.right() - px(m::CELL_INSET);
+            let avail = (right - left).max(px(0.));
             let mut parts = style::status_parts(&status, px(m::SPACING), avail);
-            if let Some(count) = parts.next() {
+            // A layout may show free space alone. Empty parts are omitted.
+            let count = if status[0].0.is_empty() { None } else { parts.next() };
+            let free = parts.next();
+            if let Some(count) = count {
                 let ink = if error_count {
                     err_ink
                 } else if muted_count {
@@ -3127,12 +3363,13 @@ impl FolderWin {
                 } else {
                     style::c(p.panel_text)
                 };
-                // In line with the list's first column (its icons) above.
-                let at = style::label_fit(g, b.left() + px(m::CELL_INSET), cy, Align::Left, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail);
+                let (x, align) = if free_first && free.is_some() { (right, Align::Right) } else { (left, Align::Left) };
+                let at = style::label_fit(g, x, cy, align, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(count.clone(), at));
             }
-            if let Some(text) = parts.next() {
-                let at = style::label(g, b.right() - px(m::CELL_INSET), cy, Align::Right, text.clone(), style::SMALL_SIZE, font, quiet_ink);
+            if let Some(text) = free {
+                let (x, align) = if free_first { (left, Align::Left) } else { (right, Align::Right) };
+                let at = style::label(g, x, cy, align, text.clone(), style::SMALL_SIZE, font, quiet_ink);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(text.clone(), at));
             }
         })
@@ -3326,6 +3563,9 @@ impl FolderWin {
 
     /// A command from the menus, a context menu, a key, an agent.
     pub fn run(&mut self, cmd: &str, cx: &mut Cx<Self>) {
+        if self.fixed_view() && matches!(cmd, "view-list" | "view-icons" | "view-mini" | "view-columns") {
+            return;
+        }
         if cmd == "empty-trash" && !olo_kit::tracker::can_empty_trash() {
             return;
         }
@@ -3490,9 +3730,9 @@ impl FolderWin {
                         to.send(FolderMsg::Created { dir: dir_clone, result });
                     });
                 } else {
-                    match fs::new_folder(&dir) {
-                        Ok(p) => {
-                            ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![p.clone()]));
+                    match fs::new_folder_recorded(&dir) {
+                        Ok((p, metadata)) => {
+                            ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![(p.clone(), metadata)]));
                             self.add_entry(&p);
                             self.edit_name(&p, cx);
                         }
@@ -3567,7 +3807,7 @@ impl FolderWin {
             }
             "link" => {
                 if !fs::is_remote(&dir) {
-                    let made: Vec<PathBuf> = selected.iter().filter_map(|p| fs::make_link(p).ok()).collect();
+                    let made: Vec<_> = selected.iter().filter_map(|p| fs::make_link(p).ok()).map(fs::recorded_link).collect();
                     ask(FolderAsk::Made(if made.len() == 1 { "Create Link" } else { "Create Links" }.into(), made));
                     ask(FolderAsk::ReloadAll);
                 }
@@ -3704,7 +3944,7 @@ impl FolderWin {
                 return;
             }
             "edit-location" => {
-                if self.navigator_visible() {
+                if self.can_edit_location() {
                     self.begin_path_edit(cx);
                 } else {
                     ask(FolderAsk::GoTo(self.location()));
@@ -3796,18 +4036,18 @@ impl FolderWin {
             return Ok(());
         }
         let saved = if let Some(kind) = mime.strip_prefix("image/") {
-            fs::pasted_picture(dir, kind, &data)
+            fs::pasted_picture_recorded(dir, kind, &data)
         } else if mime.starts_with("text/") || mime == "UTF8_STRING" {
             let text = String::from_utf8_lossy(&data);
             if text.trim().is_empty() {
                 return Ok(());
             }
-            fs::clipping(dir, &text)
+            fs::clipping_recorded(dir, &text)
         } else {
             return Ok(());
         };
-        let path = saved.map_err(|e| olo_kit::tr!("Couldn’t paste: {}", e))?;
-        ask(FolderAsk::Made("Paste".into(), vec![path]));
+        let item = saved.map_err(|e| olo_kit::tr!("Couldn’t paste: {}", e))?;
+        ask(FolderAsk::Made("Paste".into(), vec![item]));
         ask(FolderAsk::ReloadAll);
         Ok(())
     }
@@ -3940,11 +4180,18 @@ pub fn dated_row_key(e: &Entry) -> u64 {
     style::key((row_key(e), olo_kit_base::files::time_format()))
 }
 
+// The Find window and the current folder use the same file shortcuts
+// even when a different native view supplies the host's default keys.
+pub(crate) fn folder_shortcut(command: &str) -> Option<olo_kit_base::keys::Shortcut> {
+    let owner = crate::holder().hosted().then_some("olo.tracker");
+    olo_kit_base::keys::known_for(owner, command, false)?.keys?.0
+}
+
 /// Delete and F2 trash and rename in a view as well as the menus' keys,
 /// unless they are the menus' keys for it already (Windows'), which would
 /// do it twice.
 pub fn plain_extra(command: &str, key: &str) -> bool {
-    olo_kit_base::keys::shortcut(command).is_none_or(|s| !(s.key == olo_kit::keys::evdev(key) && !s.command && !s.alt && !s.shift))
+    folder_shortcut(command).is_none_or(|s| !(s.key == olo_kit::keys::evdev(key) && !s.command && !s.alt && !s.shift))
 }
 
 impl View for FolderWin {
@@ -3954,6 +4201,17 @@ impl View for FolderWin {
         match message {
             FolderMsg::Listed { path, generation, result, free_bytes, host_state, resolved } => {
                 self.listed(&path, generation, result, free_bytes, host_state, resolved);
+                if fs::RexPath::is_rex(&path)
+                    && let Some((attempt, old, typed)) = self.pending_select.iter().find_map(|(_, pending)| match pending {
+                        PendingSelection::Rename { attempt, old, typed, rex: Some(source), new: None, .. } if source.checking && source.generation == generation => {
+                            Some((*attempt, old.clone(), typed.clone()))
+                        }
+                        _ => None,
+                    })
+                    && self.rename_reply(attempt, &old, None, None, None)
+                {
+                    self.retry_name(&old, typed, cx);
+                }
             }
             FolderMsg::FreeSpace { path, generation, seq, free_bytes } => {
                 if let Some(s) = seq {
@@ -3979,7 +4237,7 @@ impl View for FolderWin {
                 Ok((p, entry)) => {
                     // (In a pane, a step its app's Undo takes back.)
                     if self.pane.is_some() {
-                        ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![p.clone()]));
+                        ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![(p.clone(), None)]));
                     }
                     if self.current_dir() == dir {
                         if let Some(e) = entry {
@@ -4045,29 +4303,32 @@ impl View for FolderWin {
                 }
                 self.apply(&changes, cx);
             }
-            FolderMsg::Reload(hidden) => {
+            FolderMsg::Reload(hidden) | FolderMsg::ReloadPutBack { hidden, .. } => {
                 let hidden_changed = hidden != self.hidden;
                 self.reload(hidden);
+                if let FolderMsg::ReloadPutBack { items, .. } = message {
+                    self.select_put_back(items);
+                }
                 if hidden_changed && self.path_edit.as_ref().is_some_and(|pe| pe.pending) {
                     self.commit_path_edit(cx);
                 }
             }
             FolderMsg::Select(paths) => self.select_paths(&paths),
+            FolderMsg::RenameWarning(opening) => {
+                self.rename_warning = opening && self.editing.is_some();
+                return;
+            }
+            FolderMsg::Renamed { attempt, old, new, fuse } => {
+                self.rename_reply(attempt, &old, Some(new), None, fuse);
+            }
             FolderMsg::RevealFrom { folder, host, files } => {
                 if self.path == folder {
                     self.request_from(None, Some((host, files)));
                 }
             }
-            FolderMsg::EditNameAgain(path, typed) => {
-                self.edit_name(&path, cx);
-                if let Some(r) = self.editing.as_ref().filter(|r| r.path == path) {
-                    r.field.update(cx, |f, cx| {
-                        let all = 0..typed.len();
-                        f.set_text(typed, cx);
-                        f.set_selection(all, cx);
-                    });
-                }
-            }
+            FolderMsg::RetryRename { attempt, path, ref typed } if !self.rename_reply(attempt, &path, None, Some(typed), None) => return,
+            FolderMsg::EditNameAgain(path, _) if !fs::is_remote(&path) || fs::RexPath::is_rex(&path) => return,
+            FolderMsg::RetryRename { path, typed, .. } | FolderMsg::EditNameAgain(path, typed) => self.retry_name(&path, typed, cx),
             FolderMsg::Leftovers(left) => crate::say_leftovers(cx, left),
             FolderMsg::CameFrom(from) => self.came_from(from),
             FolderMsg::GoTo(path) => self.go_to(path, None, cx),
@@ -4120,9 +4381,11 @@ impl View for FolderWin {
     }
 
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
-        // (A name being edited is taken when the person goes elsewhere.)
-        if !active && self.editing.is_some() {
-            self.end_rename(true, cx);
+        // Focus can return briefly between two warnings. Each warning
+        // can interrupt an edit once, even if it has already closed
+        // by the time this window handles its focus events.
+        if !active && !std::mem::take(&mut self.rename_warning) && self.editing.is_some() {
+            self.leave_rename(cx);
         }
     }
 
@@ -4233,7 +4496,7 @@ impl View for FolderWin {
                 cx.set_window_title(fs::display_name(&loc));
             }
         }
-        if !self.navigator_visible() && self.path_edit.is_some() {
+        if self.path_edit.is_some() && !self.can_edit_location() {
             self.end_path_edit(cx);
         }
         // The keyboard: an edited name's or address bar's field has it
@@ -4257,7 +4520,7 @@ impl View for FolderWin {
         self.poll_while_loading(cx);
         self.tell_app();
         let bar = (self.pane.is_none() && self.hosted.is_none()).then(|| MenuBar::of(self, cx, |v, cx| v.menus(cx, crate::can_paste(), &crate::places(), &crate::undo_names())));
-        let nav = self.navigator_visible().then(|| self.navigator_bar(cx));
+        let mut nav = if self.navigator_visible() { self.navigator_bar(cx) } else { None };
         let body: Element = match (&self.error, self.view) {
             (Some(err), _) => self.error_view(err, cx),
             (None, ViewMode::List) => self.list_view(cx),
@@ -4278,15 +4541,31 @@ impl View for FolderWin {
         if self.view != ViewMode::List && self.path_edit.is_some() {
             root = root.tab_stop();
         }
-        root.on_key_down(cx.listener(|f: &mut FolderWin, e: &KeyDownEvent, cx| f.key_down(e, cx)))
+        root = root
+            .on_key_down(cx.listener(|f: &mut FolderWin, e: &KeyDownEvent, cx| f.key_down(e, cx)))
             // The mouse's back and forward buttons.
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.go(-1, cx)))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.go(1, cx)))
-            .children(bar)
-            .children(nav)
-            .child(div().flex_1().min_h_0().relative().flex().flex_col().on_mouse_down(MouseButton::Left, cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.end_path_edit(cx))).child(body))
-            .child(self.count_bar(cx))
-            .into_any_element()
+            .children(bar);
+        let mut items =
+            Some(div().flex_1().min_h_0().relative().flex().flex_col().on_mouse_down(MouseButton::Left, cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.end_path_edit(cx))).child(body));
+        let mut has_status = false;
+        for part in &self.folder_layout().children {
+            match part.kind.as_str() {
+                "FolderNavigator" => root = root.children(nav.take()),
+                "FolderItems" => root = root.children(items.take()),
+                "FolderStatus" if !has_status && !part.children.is_empty() => {
+                    has_status = true;
+                    root = root.child(self.count_bar(cx));
+                }
+                _ => {}
+            }
+        }
+        // An incomplete layout cannot hide a path error or a pending lookup.
+        if !has_status && self.path_edit.as_ref().is_some_and(|edit| edit.error.is_some() || edit.pending_shown) {
+            root = root.child(self.count_bar(cx));
+        }
+        root.into_any_element()
     }
 }
 
@@ -4984,25 +5263,7 @@ mod tests {
         for n in [1, 1023, 1023 * 1024 + 900 * 1024 / 1000, 1023 * 1024 * 1024 + 1000 * 1024, 999 << 40] {
             fits(&format_size(n), 1);
         }
-        let kinds = [
-            Kind::Folder,
-            Kind::Text,
-            Kind::Image,
-            Kind::Audio,
-            Kind::Video,
-            Kind::Archive,
-            Kind::Pdf,
-            Kind::Application,
-            Kind::Executable,
-            Kind::Document,
-            Kind::WordDocument,
-            Kind::RichText,
-            Kind::OpenDocumentText,
-            Kind::Spreadsheet,
-            Kind::Presentation,
-            Kind::Font,
-            Kind::SettingsBackup,
-        ];
+        let kinds = Kind::ALL;
         for kind in kinds.iter().map(|k| k.name()).chain(["Broken Link", "Downloading", "Downloading, 99%"]) {
             fits(kind, 3);
         }
@@ -5321,6 +5582,312 @@ mod tests {
                 },
             );
             assert!(receive.try_recv().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_slow_rename_leaves_a_new_selection_and_name_field_alone() {
+        use super::{FolderMsg, FolderWin, fs};
+        use olo_kit::{Cx, View as _};
+
+        crate::test_language::in_language("en", || {
+            crate::holder::asked::record();
+            let scratch = crate::test_dir::new("tracker-rename-");
+            let root = scratch.path().to_owned();
+            let (old, new, other) = (root.join("Report"), root.join("Summary.txt"), root.join("Letter"));
+            std::fs::write(&old, "Draft").unwrap();
+            std::fs::write(&other, "Letter").unwrap();
+            let original = fs::entry(&old).unwrap();
+            let letter = fs::entry(&other).unwrap();
+            std::fs::rename(&old, &new).unwrap();
+            let renamed = fs::entry(&new).unwrap();
+            std::fs::write(&old, "Replacement").unwrap();
+            let replacement = fs::entry(&old).unwrap();
+            let built = root.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), crate::ViewMode::List, false, cx),
+                move |view, cx| {
+                    let listing = |view: &mut FolderWin, file: &fs::Entry| {
+                        view.listed(&root, view.root_generation, Ok(vec![file.clone(), letter.clone()]), None, None, None);
+                    };
+                    let submit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>| {
+                        listing(view, &original);
+                        view.edit_name(&old, cx);
+                        view.editing.as_ref().unwrap().field.update(cx, |field, cx| field.set_text("Summary.txt", cx));
+                        view.end_rename(true, cx);
+                        // Another file already has this path on disk.
+                        let edit = crate::holder::asked::take_edit(&old).unwrap();
+                        assert_eq!(edit.expected, original.ident);
+                        assert_ne!(edit.expected, replacement.ident);
+                        edit.attempt
+                    };
+                    let success = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone(), fuse: None };
+                    let refused = |attempt| FolderMsg::RetryRename { attempt, path: old.clone(), typed: "Summary.txt".into() };
+
+                    let mut spaced = original.clone();
+                    spaced.name = " Report ".into();
+                    spaced.path = root.join(&spaced.name);
+                    listing(view, &spaced);
+                    view.edit_name(&spaced.path, cx);
+                    view.end_rename(true, cx);
+                    assert!(crate::holder::asked::take_rename(&spaced.path).is_none());
+
+                    // The watch and the reply can arrive in either order.
+                    let sent = submit(view, cx);
+                    listing(view, &renamed);
+                    view.message(success(sent), cx);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    listing(view, &renamed);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    // The new name hasn't appeared yet. A later choice wins.
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    let direction = if view.entries[0].path == old { 1 } else { -1 };
+                    view.step_selection(direction).unwrap();
+                    listing(view, &renamed);
+                    assert_eq!(view.selected_paths(), [other.clone()]);
+                    let sent = submit(view, cx);
+                    view.run("select-all", cx);
+                    view.run("invert", cx);
+                    listing(view, &renamed);
+                    view.message(success(sent), cx);
+                    assert!(view.selected_paths().is_empty());
+
+                    // A later file with the new name is a different item.
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    let mut different = replacement.clone();
+                    different.path = new.clone();
+                    different.name = renamed.name.clone();
+                    listing(view, &different);
+                    assert!(view.selected_paths().is_empty());
+
+                    // rclone can change a regular file's number between a
+                    // successful rename and the first listing of its new name.
+                    let observed = fs::FuseFile::after_rename(std::fs::symlink_metadata(&new).unwrap());
+                    let mounted = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone(), fuse: Some(observed.clone()) };
+                    let mut listed = renamed.clone();
+                    listed.shown.created = None;
+                    listed.ident.as_mut().unwrap().1 ^= 1 << 63;
+                    let sent = submit(view, cx);
+                    listing(view, &listed);
+                    view.message(mounted(sent), cx);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    listing(view, &listed);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    let direction = if view.entries[0].path == old { 1 } else { -1 };
+                    view.step_selection(direction).unwrap();
+                    listing(view, &listed);
+                    assert_eq!(view.selected_paths(), [other.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    let mut changed = listed.clone();
+                    changed.size += 1;
+                    listing(view, &changed);
+                    assert!(view.selected_paths().is_empty());
+                    // A later refresh must not revive the old request.
+                    listing(view, &listed);
+                    assert!(view.selected_paths().is_empty());
+
+                    // Only the same edit can reopen after the alert.
+                    let sent = submit(view, cx);
+                    view.message(refused(sent), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().text(cx), "Summary.txt");
+                    view.end_rename(false, cx);
+                    let sent = submit(view, cx);
+                    view.edit_name(&other, cx);
+                    view.message(refused(sent), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().path, other);
+                    view.end_rename(false, cx);
+                    view.select_paths(std::slice::from_ref(&old));
+                    view.message(refused(sent), cx);
+                    assert!(view.editing.is_none());
+                    let sent = submit(view, cx);
+                    listing(view, &replacement);
+                    view.message(refused(sent), cx);
+                    assert!(view.editing.is_none());
+                    send.send(()).unwrap();
+                },
+            );
+            receive.try_recv().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_rename_alert_preserves_a_newer_label_and_only_its_own_reply_reopens_it() {
+        use super::{FolderMsg, FolderWin, fs};
+        use crate::holder::asked;
+        use olo_kit::{Cx, View as _};
+        use olo_xdg::launcher;
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let dir = crate::test_dir::new("tracker-label-");
+            let root = dir.path().to_owned();
+            let path = root.join("notes.desktop");
+            std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Diary\nExec=/bin/true\n").unwrap();
+            let permissions = launcher::Permissions::from_entries(&[launcher::read(&path).unwrap()], &root.join("permissions"));
+            let mut entry = fs::entry(&path).unwrap();
+            entry.launcher = crate::launchers::read(&path, &std::sync::OnceLock::from(permissions));
+            let built = root.clone();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), crate::ViewMode::List, false, cx),
+                move |view, cx| {
+                    view.listed(&root, view.root_generation, Ok(vec![entry]), None, None, None);
+                    let edit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>, typed: &str| {
+                        view.edit_name(&path, cx);
+                        let field = view.editing.as_ref().unwrap();
+                        assert_eq!(field.text(cx), "Diary");
+                        field.field.update(cx, |f, cx| f.set_text(typed, cx));
+                    };
+                    let submit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>| {
+                        edit(view, cx, "Plans");
+                        view.end_rename(true, cx);
+                        asked::take_rename(&path).unwrap().1
+                    };
+                    let refuse = |attempt| FolderMsg::RetryRename { attempt, path: path.clone(), typed: "Plans".into() };
+
+                    // This launcher shows its trusted label. Leaving
+                    // that label alone must not submit a file rename.
+                    view.edit_name(&path, cx);
+                    view.end_rename(true, cx);
+                    assert!(asked::take_rename(&path).is_none());
+
+                    let first = submit(view, cx);
+                    edit(view, cx, "Frid");
+                    view.message(FolderMsg::RenameWarning(true), cx);
+                    view.window_activated(false, cx);
+                    assert!(asked::take_rename(&path).is_none());
+                    view.message(refuse(first), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().text(cx), "Frid");
+                    // Focus returned. A normal blur still submits, even
+                    // if the alert is open in another window.
+                    view.window_activated(true, cx);
+                    view.window_activated(false, cx);
+                    assert_eq!(asked::take_rename(&path).unwrap().0, "Frid");
+                    view.message(FolderMsg::RenameWarning(false), cx);
+
+                    // The two attempts have identical paths and labels.
+                    // Neither an older success nor a refusal may take
+                    // the more recent edit's place.
+                    for success in [false, true] {
+                        let earlier = submit(view, cx);
+                        let later = submit(view, cx);
+                        let reply = if success { FolderMsg::Renamed { attempt: earlier, old: path.clone(), new: path.clone(), fuse: None } } else { refuse(earlier) };
+                        view.message(reply, cx);
+                        assert!(view.editing.is_none());
+                        view.message(refuse(later), cx);
+                        assert_eq!(view.editing.as_ref().unwrap().text(cx), "Plans");
+                        view.end_rename(false, cx);
+                        assert!(asked::take_rename(&path).is_none());
+                    }
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn only_return_retries_an_unchanged_refused_name() {
+        use super::{FolderMsg, FolderWin, ViewMode};
+        use crate::holder::asked;
+        use olo_kit::{View as _, lint};
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let _lint = lint::Lint::new();
+            let dir = crate::test_dir::new("refused-name-");
+            let old = dir.path().join("Draft.txt");
+            std::fs::write(&old, "Draft").unwrap();
+            std::fs::write(dir.path().join("Taken.txt"), "Keep").unwrap();
+            let root = dir.path().to_owned();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 620., 380.), move |cx| FolderWin::new(1, root, ViewMode::List, false, cx));
+            lint::until_drawn(&window, "both files", |view, _| !view.loading && view.entries.len() == 2);
+            const ATTEMPT: &str = "  Taken.txt  ";
+            let refused = || {
+                let path = old.clone();
+                window.update(move |view, cx| {
+                    view.edit_name(&path, cx);
+                    view.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(ATTEMPT, cx));
+                    view.end_rename(true, cx);
+                    let (typed, attempt) = asked::take_rename(&path).unwrap();
+                    view.message(FolderMsg::RetryRename { path, typed, attempt }, cx);
+                });
+                lint::until_drawn(&window, "the rejected name", |view, cx| view.editing.as_ref().is_some_and(|edit| edit.field.is_focused(cx) && edit.text(cx) == ATTEMPT));
+            };
+            let key = |key: &'static str| {
+                lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                lint::settle(&window);
+            };
+            let blur = || {
+                window.update(|view, cx| view.window_activated(false, cx));
+                lint::settle(&window);
+                asked::take_rename(&old).map(|(name, _)| name)
+            };
+
+            refused();
+            lint::drawn(&window, |cx| {
+                let row = cx.agent_nodes().into_iter().find(|n| n.role == "Row" && n.selected == Some(false)).unwrap();
+                cx.headless_click(row.bounds.center())
+            })
+            .recv_timeout(lint::DRAWN_GUARD)
+            .unwrap();
+            lint::settle(&window);
+            assert!(lint::drawn(&window, |cx| cx.agent_nodes().iter().all(|n| n.role != "TextInput")));
+            assert!(asked::take_rename(&old).is_none());
+
+            refused();
+            assert_eq!(blur(), None);
+            refused();
+            key("enter");
+            assert_eq!(asked::take_rename(&old).unwrap().0, ATTEMPT);
+            refused();
+            key("p->p");
+
+            // Both warnings have closed by the time the folder can
+            // handle their focus events. The second opened before the
+            // keyboard returned from the first.
+            let queued = window.clone();
+            lint::drawn(&window, move |_| {
+                let messages = queued.messenger();
+                let warning = |open| assert!(messages.send(FolderMsg::RenameWarning(open)));
+                let focus = |active| queued.update(move |view, cx| view.window_activated(active, cx));
+                warning(true);
+                focus(false);
+                warning(false);
+                warning(true);
+                focus(true);
+                focus(false);
+                warning(false);
+                focus(true);
+            });
+            assert!(lint::drawn(&window, |cx| cx.agent_nodes().iter().any(|n| n.role == "TextInput" && n.value.as_ref().is_some_and(|v| v.as_str() == "p"))));
+            assert!(asked::take_rename(&old).is_none());
+
+            // A warning that never took focus must not prevent the
+            // next switch to another app from saving the new name.
+            let messages = window.messenger();
+            assert!(messages.send(FolderMsg::RenameWarning(true)));
+            assert!(messages.send(FolderMsg::RenameWarning(false)));
+            assert_eq!(blur().as_deref(), Some("p"));
+            window.close();
         });
     }
 

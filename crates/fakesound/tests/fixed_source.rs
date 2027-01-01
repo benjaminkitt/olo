@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_system::recording::{Capture, RATE};
+use olo_system::recording::{Capture, CaptureStart, RATE, Recording};
 
 /// One guard for the case, including startup and both children.
 const HANG_GUARD: Duration = Duration::from_secs(75);
@@ -141,6 +141,21 @@ fn a_fixed_microphone_stays_or_is_lost_and_never_swapped() {
         let mut server = Server(BufReader::new(UnixStream::from(pipe)));
         server.until(|l| l.starts_with("fakesound: listening"));
         if let Ok(fault) = std::env::var("RECORD_FAULT") {
+            if fault == "FAKESOUND_HOLD_DELETE" {
+                held_delete(server);
+                return;
+            }
+            if fault == "FAKESOUND_HOLD_LATENCY" {
+                // Cancel the first stream only once the server has
+                // accepted it and is holding its confirmation.
+                let start = CaptureStart::default();
+                std::thread::scope(|scope| {
+                    let opening = scope.spawn(|| Recording::start_with(&start, Some("fake-mic-2")).err());
+                    server.until(|l| l.contains("holding latency for client"));
+                    start.cancel();
+                    assert_eq!(opening.join().unwrap().as_deref(), Some("microphone startup canceled"));
+                });
+            }
             let (answer, heard) = record("fake-mic");
             let reason = answer.err().expect("an unconfirmed microphone started");
             match fault.as_str() {
@@ -156,7 +171,7 @@ fn a_fixed_microphone_stays_or_is_lost_and_never_swapped() {
     }
 
     let deadline = Instant::now() + HANG_GUARD;
-    for fault in [None, Some("FAKESOUND_REFUSE_LATENCY"), Some("FAKESOUND_HOLD_LATENCY"), Some("FAKESOUND_WRONG_SOURCE")] {
+    for fault in [None, Some("FAKESOUND_REFUSE_LATENCY"), Some("FAKESOUND_HOLD_LATENCY"), Some("FAKESOUND_WRONG_SOURCE"), Some("FAKESOUND_HOLD_DELETE")] {
         run_case(deadline, fault);
     }
 }
@@ -195,7 +210,67 @@ fn run_case(deadline: Instant, fault: Option<&str>) {
     assert!(test_child::wait(&mut server.0, deadline).success());
 }
 
+fn wait_for_take(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !done() {
+        assert!(Instant::now() < deadline, "waiting for the recording to respond");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A missing stop reply must not spoil a complete six-second take.
+/// Losing the microphone before stopping still invalidates the take.
+fn held_delete(mut server: Server) {
+    const SAMPLES: usize = RATE as usize * 6;
+    let take = Recording::start(Some("fake-mic-2")).unwrap();
+    wait_for_take(|| take.len() >= SAMPLES);
+    let samples = take.finish_checked().expect("a complete take");
+    server.until(|l| l.contains("holding delete"));
+    assert!(samples.len() >= SAMPLES);
+    second_mic(&samples[..SAMPLES], "after a missing stop reply");
+
+    let take = Recording::start(Some("fake-mic")).unwrap();
+    wait_for_take(|| take.len() >= WINDOW);
+    server.tell("force-move fake-mic-2");
+    server.until(|l| l.contains("moved from fake-mic to fake-mic-2"));
+    assert_eq!(take.finish_checked().unwrap_err(), "the sound server moved the recording to another microphone");
+    server.until(|l| l.contains("holding delete"));
+
+    let take = Recording::start(Some("fake-mic")).unwrap();
+    wait_for_take(|| take.len() >= WINDOW);
+    server.stop();
+    wait_for_take(|| take.interrupted());
+    assert_eq!(take.finish_checked().unwrap_err(), "the sound server stopped");
+}
+
+/// Try Voice Processing waits for a whole take. A stream ended as it
+/// opens will never fill it. A move partway through must discard it.
+fn voice_trials(server: &mut Server) {
+    server.tell("kill-next fake-mic-2");
+    server.until(|l| l.contains("the next record stream of fake-mic-2 will be ended"));
+    assert_eq!(Recording::start(Some("fake-mic-2")).err().as_deref(), Some("the microphone was disconnected"));
+    server.until(|l| l.contains("ended straight after its reply"));
+
+    // A later Stop on an accepted take must keep what came in.
+    let start = CaptureStart::default();
+    let take = Recording::start_with(&start, Some("fake-mic-2")).unwrap();
+    wait_for_take(|| take.len() >= WINDOW * 2);
+    start.cancel();
+    let samples = take.finish_checked().unwrap();
+    assert!(samples.len() >= WINDOW * 2);
+    second_mic(&samples, "another take after the failure");
+
+    let take = Recording::start(None).unwrap();
+    wait_for_take(|| take.len() >= WINDOW);
+    server.tell("force-move fake-mic-2");
+    server.until(|l| l.contains("moved from fake-mic to fake-mic-2"));
+    wait_for_take(|| take.interrupted());
+    assert_eq!(take.finish_checked().unwrap_err(), "the sound server moved the recording to another microphone");
+}
+
 fn exercise(mut server: Server) {
+    voice_trials(&mut server);
+
     // A microphone the server doesn't have fails, and nothing else is
     // recorded in its place.
     let (missing, _) = record("no-such-mic");

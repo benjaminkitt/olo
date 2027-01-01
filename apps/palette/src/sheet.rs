@@ -161,7 +161,7 @@ pub fn groups(profile: &KeyboardProfile, menus: Option<&commands::Menus>, front:
         for e in menus.entries.iter().filter(|e| e.keys.is_some()) {
             // (The colon as the language sets it: "環境設定：編集".)
             let title = olo_kit::tr!("{}: {}", app, e.path.first().map_or("", String::as_str));
-            let row = Row::written(e.label.trim_end_matches('…'), e.keys.clone().unwrap_or_default(), profile);
+            let row = Row::written(olo_kit::words::command_name(&e.label), e.keys.clone().unwrap_or_default(), profile);
             match out.iter_mut().find(|g: &&mut Group| g.title == title) {
                 Some(g) if !g.rows.contains(&row) => g.rows.push(row),
                 Some(_) => {}
@@ -496,11 +496,11 @@ mod tests {
     #[test]
     fn otalk_shortcuts_disappear_from_an_open_sheet_including_panel_keys() {
         let profile = KeyboardProfile::default();
-        let entry = |command: &str| commands::Entry { path: vec!["File".into()], label: "New App…".into(), command: command.into(), keys: Some("⌘N".into()), enabled: true, checked: false };
+        let entry = |command: &str| commands::Entry { path: vec!["File".into()], label: "Neue App …".into(), command: command.into(), keys: Some("⌘N".into()), enabled: true, checked: false };
         for (app, command) in [("olo.otalk.0123456789abcdef01234567", "otalk:new"), ("olo.otalk.new-app", "new"), ("olo.deskbar", "otalk-new-app")] {
             let mut menus = commands::Menus { app_id: app.into(), entries: vec![entry(command)], ..Default::default() };
             let cards = |menus: &commands::Menus| groups(&profile, Some(menus), Some(app), &[]);
-            assert_eq!(cards(&menus)[0].rows[0].title, "New App");
+            assert_eq!(cards(&menus)[0].rows[0].title, "Neue App");
             assert!(crate::sources::remove_otalk_commands(&mut menus));
             assert_eq!(cards(&menus), groups(&profile, None, None, &[]));
         }

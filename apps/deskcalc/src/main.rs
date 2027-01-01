@@ -63,6 +63,11 @@ const LINE_TOP: f32 = 21.5;
 const LINE_H: f32 = 28.0;
 const ERROR_SIZE: f32 = 15.0;
 
+/// A digit, decimal point, π or opening parenthesis starts a new sum.
+fn starts_value(ch: char) -> bool {
+    ch.is_ascii_digit() || matches!(ch, '.' | 'π' | '(')
+}
+
 /// Whether a key moves in the line (to put an expression right): it
 /// puts an error away, showing the line again.
 fn dismisses_error(key: &str) -> bool {
@@ -195,6 +200,9 @@ impl DeskCalc {
         field.focus(cx);
         // What was left showing last time counts as a result.
         let shows_result = !settings.expression.is_empty();
+        if shows_result {
+            field.update(cx, |f, _| f.replace_next_typed(Some(starts_value)));
+        }
         let worked = settings.worked.clone().filter(|_| shows_result);
         DeskCalc { settings, path, field, error: None, worked, shows_result, recall: None, flash: None }
     }
@@ -218,14 +226,20 @@ impl DeskCalc {
     /// Shows `text` in the display, the caret at its end.
     fn show(&mut self, text: String, cx: &mut Cx<Self>) {
         self.settings.expression = text.clone();
-        self.field.update(cx, |f, cx| f.set_text(text, cx));
+        self.field.update(cx, |f, cx| {
+            f.set_text(text, cx);
+            f.replace_next_typed(None);
+        });
     }
 
     /// The line made `text` as a step Undo takes back (a key pressed,
     /// Clear, a result), as typing in it is.
     fn put(&mut self, text: String, cx: &mut Cx<Self>) {
         self.settings.expression = text.clone();
-        self.field.update(cx, |f, cx| f.replace_all(&text, cx));
+        self.field.update(cx, |f, cx| {
+            f.replace_all(&text, cx);
+            f.replace_next_typed(self.shows_result.then_some(starts_value));
+        });
     }
 
     fn field_event(&mut self, event: &TextFieldEvent, cx: &mut Cx<Self>) {
@@ -235,11 +249,6 @@ impl DeskCalc {
                     && let Some(k) = key_for(ch)
                 {
                     self.flash_key(k, cx);
-                }
-                // Typing a digit over a result starts a new expression.
-                let starts = typed.chars().next().is_some_and(|ch| ch.is_ascii_digit() || ch == '.' || ch == '(');
-                if self.shows_result && starts {
-                    self.put(typed.to_string(), cx);
                 }
                 self.shows_result = false;
                 self.error = None;
@@ -264,6 +273,16 @@ impl DeskCalc {
         cx.invalidate();
     }
 
+    /// Moving the caret or selecting part of a result means the next digit edits that line.
+    fn edit_display(&mut self, cx: &mut Cx<Self>) {
+        if self.shows_result {
+            self.field.update(cx, |f, _| f.replace_next_typed(None));
+        }
+        if self.error.take().is_some() {
+            cx.invalidate();
+        }
+    }
+
     fn flash_key(&mut self, key: &'static str, cx: &mut Cx<Self>) {
         self.flash = Some((key, Instant::now()));
         cx.after(FLASH, Msg::Flashed);
@@ -282,8 +301,8 @@ impl DeskCalc {
                 let over = self.settings.history.len().saturating_sub(HISTORY);
                 self.settings.history.drain(..over);
                 self.worked = Some(text);
-                self.put(expr::format(v), cx);
                 self.shows_result = true;
+                self.put(expr::format(v), cx);
                 self.error = None;
             }
             Err(e) => {
@@ -299,9 +318,8 @@ impl DeskCalc {
     /// A keypad key.
     fn press(&mut self, key: &str, cx: &mut Cx<Self>) {
         let mut e = self.settings.expression.clone();
-        let starts_number = key.chars().next().is_some_and(|ch| ch.is_ascii_digit() || ch == '.' || ch == 'π' || ch == '(')
-            || matches!(key, "ln" | "log" | "exp" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "sqrt" | "cbrt" | "ceil" | "floor");
-        if self.shows_result && starts_number {
+        let function = matches!(key, "ln" | "log" | "exp" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "sqrt" | "cbrt" | "ceil" | "floor");
+        if self.shows_result && (function || key.starts_with(starts_value)) {
             e.clear();
         }
         self.shows_result = false;
@@ -313,7 +331,7 @@ impl DeskCalc {
                 e.pop();
             }
             "E" => e.push('E'),
-            k if k.len() > 1 && k.chars().all(char::is_alphabetic) => {
+            k if function => {
                 e.push_str(k);
                 e.push('(');
             }
@@ -437,7 +455,7 @@ impl View for DeskCalc {
         if keypad != self.settings.keypad {
             self.settings.keypad = keypad;
             let (_, h) = keypad.size();
-            let width = cx.viewport_size().width;
+            let width = cx.whole_point_window_size().width;
             cx.resize_window(size(width, px(h)));
             self.store();
             cx.invalidate();
@@ -502,17 +520,14 @@ impl View for DeskCalc {
             .h(px(DISPLAY_H))
             .child(well)
             .child(if error.is_some() { line.opacity(0.0) } else { line })
-            .on_mouse_down(
-                olo_kit::MouseButton::Left,
-                cx.listener(|c: &mut DeskCalc, _: &olo_kit::MouseDownEvent, cx| {
-                    if c.error.take().is_some() {
-                        cx.invalidate();
-                    }
-                }),
-            )
-            .capture_key_down(cx.listener(|c: &mut DeskCalc, e: &olo_kit::KeyDownEvent, cx| {
-                if dismisses_error(&e.keystroke.key) && c.error.take().is_some() {
-                    cx.invalidate();
+            .on_window_mouse_down(cx.listener(|c: &mut DeskCalc, e: &MouseDownEvent, cx| {
+                if e.button == MouseButton::Left && cx.listener_bounds().contains(&e.position) {
+                    c.edit_display(cx);
+                }
+            }))
+            .capture_key_down(cx.listener(|c: &mut DeskCalc, e: &KeyDownEvent, cx| {
+                if dismisses_error(&e.keystroke.key) {
+                    c.edit_display(cx);
                 }
             }));
 
@@ -541,8 +556,8 @@ impl View for DeskCalc {
         div()
             .size_full()
             .relative()
-            // (The field keeps the keyboard; these keys reach this from
-            // it.)
+            // A keypad press leaves the keyboard in the expression field.
+            .keeps_focus()
             .on_key_down(cx.listener(|this: &mut Self, e: &KeyDownEvent, cx| {
                 if e.keystroke.modifiers.modified() {
                     return;
@@ -633,6 +648,87 @@ mod test_language;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_keypads_keeps_the_window_width_at_fractional_scales() {
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        let (w, h) = Keypad::Basic.size();
+        let window = olo_kit::open_window(WindowOptions::new("DeskCalc", w, h).floating(), |cx| DeskCalc::new(cx, (Settings::default(), None)));
+        for (width, scale, command, keypad) in [(w, 1.25, "keypad-scientific", Keypad::Scientific), (219.0, 1.75, "keypad-compact", Keypad::Compact)] {
+            // The headless display takes the size as given. Supply the
+            // viewport Wayland reports after rounding to device pixels.
+            let viewport = (width * scale).round() / scale;
+            window.with(move |cx| cx.resize_window(size(px(viewport), px(h))));
+            lint::settle(&window);
+            assert!(lint::drawn(&window, move |cx| cx.command(command)));
+            lint::settle(&window);
+            assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), size(px(width), px(keypad.size().1)), "{command} at {scale}×");
+        }
+        window.close();
+    }
+
+    #[test]
+    fn keypad_and_keyboard_share_the_display_history_and_undo() {
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        let (w, h) = Keypad::Scientific.size();
+        let window = olo_kit::open_window(WindowOptions::new("DeskCalc", w, h), |cx| DeskCalc::new(cx, (Settings { keypad: Keypad::Scientific, ..Settings::default() }, None)));
+        let click = |name: &'static str| {
+            lint::drawn(&window, move |cx| {
+                cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == name)).map(|n| cx.headless_click(n.bounds.center()))
+            })
+            .unwrap_or_else(|| panic!("missing keypad button {name}"))
+            .recv_timeout(lint::DRAWN_GUARD)
+            .unwrap();
+        };
+        let key = |key: &'static str| lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let type_text = |text: &'static str| lint::drawn(&window, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+        let expect = |text: &str| {
+            let (focused, display) = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput").map(|n| (n.focused, n.value))).unwrap();
+            assert!(focused, "the expression lost keyboard focus at {text:?}");
+            assert_eq!(display.as_ref().map_or("", |s| s.as_str()), text);
+        };
+
+        type_text("14*3");
+        key("enter");
+        expect("42");
+        for (input, answer) in [("7->7", "7"), ("ctrl-z", "42"), ("ctrl-y", "7")] {
+            key(input);
+            expect(answer);
+        }
+        click("C");
+        expect("");
+        type_text("5+1");
+        click("=");
+        expect("6");
+        key("7->7");
+        expect("7");
+        click("3");
+        for (input, answer) in [("up", "5+1"), ("up", "14*3"), ("down", "5+1"), ("down", "")] {
+            key(input);
+            expect(answer);
+        }
+        click("4");
+        key("escape");
+        expect("");
+        type_text("14*3");
+        key("enter");
+        type_text("+2");
+        key("enter");
+        expect("44");
+        key("shift-left");
+        key("7->7");
+        expect("47");
+        click("C");
+        click("π");
+        expect("π");
+        click("=");
+        expect("3.14159265358979");
+        window.close();
+    }
 
     #[test]
     fn the_display_keeps_the_expression_and_explains_the_error_in_german() {

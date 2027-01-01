@@ -117,7 +117,6 @@ struct Saved {
 pub enum Msg {
     /// Kache's records changed: look again (soon, if a look is going on).
     Changed,
-    Look,
     Read(Box<data::Snapshot>),
     /// The service after a restart, start or stop (or why not).
     Service(Result<olo_system::systemd::UserUnit, String>),
@@ -130,7 +129,7 @@ enum Work {
     Stop,
     Restart,
     CleanUp,
-    RewriteIndex,
+    RewriteIndex(bool),
 }
 
 impl Work {
@@ -141,20 +140,31 @@ impl Work {
             Self::Stop => tr("Stopping kache…"),
             Self::Restart => tr("Restarting kache…"),
             Self::CleanUp => tr("Cleaning up the store…"),
-            Self::RewriteIndex => tr("Rewriting index.db…"),
+            Self::RewriteIndex(_) => tr("Rewriting index.db…"),
         }
     }
+}
+
+const RESTART_HINT: &str = "Saved settings take effect when kache restarts.";
+const DEMO_SAVED: &str = "Saved (demo). Restart kache to use these settings.";
+
+enum Note {
+    Saved(&'static str),
+    Message(String, bool),
 }
 
 struct Kache {
     section: Section,
     snap: Rc<data::Snapshot>,
+    /// Keep this window's simulated rewrite when the sample data refreshes.
+    demo_index: Option<data::IndexFile>,
     /// A look going on, and another wanted after it.
     looking: bool,
     again: bool,
+    next_look: Option<olo_kit::TimerId>,
     /// What's being done (a restart, a clean-up), and the last word.
     doing: Option<Work>,
-    note: Option<(String, bool)>,
+    note: Option<Note>,
     /// Each stepped setting's steps (`data::steps`) and the one chosen;
     /// each switch's state.
     steps: Vec<Vec<(Option<String>, String)>>,
@@ -170,7 +180,7 @@ struct Kache {
     status_scroll: olo_kit::ScrollHandle,
     settings_tab: usize,
     settings_scroll: olo_kit::ScrollHandle,
-    _watch: Option<olo_kit::watch::Watch>,
+    watch: Option<std::sync::Arc<olo_kit::watch::Watch>>,
 }
 
 impl Kache {
@@ -182,25 +192,24 @@ impl Kache {
             data::SETTINGS.iter().zip(&values).map(|(s, v)| if s.kind.is_switch() { Vec::new() } else { data::steps(s, v.as_deref(), processors) }).collect();
         let chosen = data::SETTINGS.iter().zip(&values).zip(&steps).map(|((s, v), st)| data::step_of(st, v.as_deref(), s.kind == data::Kind::Size)).collect();
         let switches = data::SETTINGS.iter().zip(&values).map(|(s, v)| data::switched(s, v.as_deref())).collect();
-        // Kache's records followed: what's written there is looked at.
-        // (Its daemon's socket, not its state file: that's written every
-        // five seconds, a heartbeat; the socket goes and comes as the
-        // daemon stops and starts.)
-        let dir = data::cache_dir();
-        let watched = if data::demo() { Vec::new() } else { vec![dir.join("events.jsonl"), dir.join("gc_stats.json"), data::socket_path(), data::config_path()] };
-        let to = Mutex::new(cx.messenger());
-        let watch = (!watched.is_empty())
-            .then(|| {
-                olo_kit::watch::watch(watched, move |_| {
-                    to.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Changed);
-                })
+        // Watch the settings before reading them. The worker adds the
+        // files in the selected store before it reads those files.
+        let watch = if data::demo() {
+            None
+        } else {
+            let to = Mutex::new(cx.messenger());
+            olo_kit::watch::watch([data::config_path()], move |_| {
+                to.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::Changed);
             })
-            .flatten();
+            .map(std::sync::Arc::new)
+        };
         let mut k = Kache {
             section: saved.section,
             snap: Rc::default(),
+            demo_index: None,
             looking: false,
             again: false,
+            next_look: None,
             doing: None,
             note: None,
             steps,
@@ -215,7 +224,7 @@ impl Kache {
             status_scroll: olo_kit::ScrollHandle::new(),
             settings_tab: saved.settings_tab.min(2),
             settings_scroll: olo_kit::ScrollHandle::new(),
-            _watch: watch,
+            watch,
         };
         k.look(cx);
         k
@@ -227,12 +236,27 @@ impl Kache {
             self.again = true;
             return;
         }
+        if let Some(timer) = self.next_look.take() {
+            cx.cancel(timer);
+        }
         self.looking = true;
-        cx.work(|| Box::new(data::read()), Msg::Read);
+        let watch = self.watch.clone();
+        cx.work(move || Box::new(data::read_following(watch.as_deref())), Msg::Read);
+    }
+
+    fn look_soon(&mut self, cx: &mut Cx<Self>) {
+        if self.looking {
+            self.again = true;
+        } else if self.next_look.is_none() {
+            self.next_look = Some(cx.after_do(LOOK_EVERY, |v, cx| {
+                v.next_look = None;
+                v.look(cx);
+            }));
+        }
     }
 
     fn say(&mut self, text: impl Into<String>, failed: bool) {
-        self.note = Some((text.into(), failed));
+        self.note = Some(Note::Message(text.into(), failed));
     }
 
     fn service(&mut self, method: &'static str, cx: &mut Cx<Self>) {
@@ -261,7 +285,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(Work::RewriteIndex);
+        self.doing = Some(Work::RewriteIndex(nocow));
         cx.work(move || data::set_index_nocow(nocow), Msg::CleanedUp);
         cx.invalidate();
     }
@@ -286,13 +310,13 @@ impl Kache {
         let values = self.values();
         if data::demo() {
             self.saved_values = values;
-            self.say(olo_kit::words::tr("Saved (demo). Restart kache to use these settings."), false);
+            self.note = Some(Note::Saved(DEMO_SAVED));
             return cx.invalidate();
         }
         match data::save_settings(&values) {
             Ok(()) => {
                 self.saved_values = values;
-                self.say(olo_kit::words::tr("Saved settings take effect when kache restarts."), false);
+                self.note = Some(Note::Saved(RESTART_HINT));
             }
             Err(e) => self.say(e, true),
         }
@@ -415,7 +439,8 @@ impl Kache {
     fn status_line(&self) -> Option<Element> {
         let (text, failed) = match (&self.doing, &self.note) {
             (Some(d), _) => (d.label().to_owned(), false),
-            (None, Some((t, f))) => (t.clone(), *f),
+            (None, Some(Note::Saved(key))) => (olo_kit::words::tr(key).to_owned(), false),
+            (None, Some(Note::Message(t, f))) => (t.clone(), *f),
             (None, None) => return None,
         };
         let p = theme::palette();
@@ -684,7 +709,7 @@ impl Kache {
         let page_width = width - m::SPACING - 2.0 * m::WINDOW_INSET;
         let heading = |name: &'static str| div().flex().items_center().gap(px(m::SPACING)).child(StringView::new(name).bold(true)).child(div().flex_1().child(separator()));
         let note = |text: &'static str| StringView::new(text).dim(true).small(true).wrap(true);
-        let btrfs = self.snap.index_file.as_ref().filter(|f| f.btrfs);
+        let btrfs = self.demo_index.as_ref().or(self.snap.index_file.as_ref()).filter(|f| f.btrfs);
         let mut names = vec!["Store".into(), "Pool".into()];
         if btrfs.is_some() {
             names.push("Index".into());
@@ -770,7 +795,7 @@ impl Kache {
         let footer = if let (2, Some(index)) = (at, btrfs) {
             let want = !index.nocow;
             let label = if index.nocow { "Restore copy-on-write" } else { "Disable copy-on-write" };
-            let action = if self.doing == Some(Work::RewriteIndex) {
+            let action = if matches!(self.doing, Some(Work::RewriteIndex(_))) {
                 Button::new(label).working(None)
             } else {
                 Button::new(label).enabled(self.doing.is_none()).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.set_index_nocow(want, cx)))
@@ -789,10 +814,13 @@ impl Kache {
                 .child(facts_view)
                 .child(heading(label))
                 .child(StringView::new("Only index.db changes. The store keeps copy-on-write.").wrap(true))
-                .child(note("This briefly restarts kache."));
+                .child(note("Olo restarts kache if it’s running."));
             div().flex().justify_end().child(action)
         } else {
-            col = col.child(note("Saved settings take effect when kache restarts."));
+            // The save confirmation already explains when the settings take effect.
+            if self.doing.is_some() || !matches!(self.note, Some(Note::Saved(_))) {
+                col = col.child(note(RESTART_HINT));
+            }
             buttons
         };
         if let Some(line) = self.status_line() {
@@ -928,24 +956,15 @@ impl View for Kache {
             // (A burst of builds: one look, then the next at most every two
             // seconds.)
             Msg::Changed => {
-                if !self.looking && !self.again {
-                    self.again = true;
-                    cx.after(LOOK_EVERY, Msg::Look);
-                }
-                return;
-            }
-            Msg::Look => {
-                self.again = false;
-                self.look(cx);
+                self.look_soon(cx);
                 return;
             }
             Msg::Read(snap) => {
                 self.looking = false;
                 self.row_clock = None;
                 self.snap = Rc::new(*snap);
-                if self.again {
-                    self.again = false;
-                    cx.after(LOOK_EVERY, Msg::Look);
+                if std::mem::take(&mut self.again) {
+                    self.look_soon(cx);
                 }
             }
             Msg::Service(r) => {
@@ -961,7 +980,12 @@ impl View for Kache {
                 self.look(cx);
             }
             Msg::CleanedUp(r) => {
-                self.doing = None;
+                if let Some(Work::RewriteIndex(nocow)) = self.doing.take()
+                    && r.is_ok()
+                    && data::demo()
+                {
+                    self.demo_index = Some(data::demo_index(nocow));
+                }
                 match r {
                     Ok(t) => self.say(t, false),
                     Err(e) => self.say(e, true),
@@ -1038,21 +1062,24 @@ fn well(cx: &olo_kit::WindowCx, background: olo_theme::Rgba, content: impl olo_k
 }
 
 /// `olo-kache --print`: what Kache shows, as JSON, with no window.
-fn print() -> std::process::ExitCode {
-    let s = data::read();
-    let out = serde_json::json!({
+fn report(s: &data::Snapshot, settings: &[Option<String>]) -> serde_json::Value {
+    serde_json::json!({
         "service": s.unit.as_ref().map(|u| serde_json::json!({"running": u.running(), "state": u.active, "since_ms": u.since_us / 1000, "pid": u.pid, "memory": u.memory})),
         "daemon": s.daemon.as_ref().map(|d| serde_json::json!({"version": d.version, "store_bytes": d.size, "disk_bytes": d.disk, "limit_bytes": d.limit, "entries": d.entries, "in_flight": d.in_flight})),
         "last_cleanup": s.cleanup.as_ref().map(|c| serde_json::json!({"at_ms": c.at_ms, "freed_bytes": c.freed, "held_bytes": c.held, "held_entries": c.unreclaimable})),
         "pool": s.pool.as_ref().map(|p| serde_json::json!({"slots": p.size, "compiles": p.compiles, "tests": p.tests, "waiting": p.waiting})),
-        "last_24_hours": {"hits": s.day.hits, "misses": s.day.misses, "not_cacheable": s.day.others, "hit_rate": s.day.rate(), "saved_ms": s.day.saved_ms, "by_hour": s.day.hours,
-            "projects": s.day.projects.iter().map(|t| serde_json::json!({"name": t.name, "hits": t.hits, "misses": t.misses, "not_cacheable": t.others})).collect::<Vec<_>>(),
+        "last_24_hours": {"hits": s.day.hits, "misses": s.day.misses, "incremental": s.day.incremental, "not_cacheable": s.day.others, "hit_rate": s.day.rate(), "saved_ms": s.day.saved_ms, "by_hour": s.day.hours,
+            "projects": s.day.projects.iter().map(|t| serde_json::json!({"name": t.name, "hits": t.hits, "misses": t.misses, "incremental": t.incremental, "not_cacheable": t.others})).collect::<Vec<_>>(),
             "slowest_compiles": s.day.slowest.iter().map(|(c, ms)| serde_json::json!({"crate": c, "ms": ms})).collect::<Vec<_>>(),
             "miss_causes": s.day.causes.iter().map(|(c, n)| serde_json::json!({"cause": c, "misses": n})).collect::<Vec<_>>()},
         "tests_holding_slots": s.held.iter().map(|h| serde_json::json!({"pid": h.pid, "test": h.name, "project": h.project, "slots": h.slots, "since_ms": h.since_ms})).collect::<Vec<_>>(),
         "index_file": s.index_file.as_ref().map(|f| serde_json::json!({"btrfs": f.btrfs, "nocow": f.nocow, "size_bytes": f.size, "extents": f.extents})),
-        "settings": data::SETTINGS.iter().zip(data::settings()).map(|(k, v)| (k.key.to_owned(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
-    });
+        "settings": data::SETTINGS.iter().zip(settings).map(|(k, v)| (k.key.to_owned(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
+fn print() -> std::process::ExitCode {
+    let out = report(&data::read(), &data::settings());
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     std::process::ExitCode::SUCCESS
 }
@@ -1155,4 +1182,161 @@ fn main() -> std::process::ExitCode {
         });
     });
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use olo_kit::lint;
+
+    fn in_demo() -> bool {
+        let home = crate::test_dir::new("kache-demo-");
+        lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en").env("OLO_KACHE_DEMO", "1");
+        })
+        .is_none()
+    }
+
+    #[test]
+    fn saving_settings_shows_the_restart_advice_once() {
+        if !in_demo() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Settings;
+            kache
+        });
+        lint::until_drawn(&window, "the Store tab", |v, _| !v.looking);
+        let press = |name: &'static str| {
+            lint::drawn(&window, move |cx| {
+                let control = cx.agent_nodes().into_iter().find(|n| n.enabled && n.clickable && n.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap();
+                cx.headless_click(control.bounds.center())
+            })
+            .recv_timeout(lint::DRAWN_GUARD)
+            .unwrap();
+            lint::settle(&window);
+        };
+        let advice = || lint::nodes(&window).into_iter().filter_map(|n| n.name).filter(|name| matches!(name.as_str(), RESTART_HINT | DEMO_SAVED)).collect::<Vec<_>>();
+        let toggle = "Clean target folders whose project is gone";
+        assert_eq!(advice(), [RESTART_HINT]);
+        press(toggle);
+        press("Save");
+        assert_eq!(advice(), [DEMO_SAVED]);
+        press("Pool");
+        assert_eq!(advice(), [DEMO_SAVED]);
+        press("Store");
+        press(toggle);
+        press("Revert");
+        assert_eq!(advice(), [RESTART_HINT]);
+        window.close();
+    }
+
+    #[test]
+    fn a_build_change_during_a_read_reaches_the_list() {
+        if !in_demo() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Builds;
+            // The first read has started. Its answer cannot arrive on
+            // this looper until we return from opening the window.
+            kache.message(Msg::Changed, cx);
+            kache
+        });
+        // Each demo read puts a new compile at the top of the list.
+        let first = std::sync::OnceLock::new();
+        lint::until_drawn(&window, "the next build after the change", move |v, _| v.rows.first().is_some_and(|row| first.get_or_init(|| row[0].clone()) != &row[0]));
+        window.close();
+    }
+
+    #[test]
+    fn builds_follow_the_new_store_after_a_settings_change() {
+        use std::io::Write as _;
+
+        let home = crate::test_dir::with_limit("kache-stores-", 82);
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child
+                .env_clear()
+                .env("HOME", home.path())
+                .env("TMPDIR", home.path())
+                .env("XDG_RUNTIME_DIR", home.path())
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_KACHE_CONFIG", home.path().join("config.toml"))
+                .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/no-system", home.path().display()))
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-session", home.path().display()));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let root = data::config_path();
+        let log = |name: &str| root.with_file_name(name).join("events.jsonl");
+        let append = |store: &str, name: &str| {
+            let event = serde_json::json!({"ts": "2026-11-19T23:29:02Z", "crate_name": name, "result": "local_hit"});
+            let mut file = std::fs::OpenOptions::new().append(true).create(true).open(log(store)).unwrap();
+            writeln!(file, "{event}").unwrap();
+        };
+        let choose = |store: &str| {
+            let dir = serde_json::to_string(&root.with_file_name(store)).unwrap();
+            std::fs::write(root.with_extension("new"), format!("[cache]\ncache_dir = {dir}\n")).unwrap();
+            std::fs::rename(root.with_extension("new"), &root).unwrap();
+        };
+        for store in ["first", "second"] {
+            std::fs::create_dir(root.with_file_name(store)).unwrap();
+            append(store, store);
+        }
+        choose("first");
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Builds;
+            kache
+        });
+        let shown = |names: &'static [&'static str]| {
+            lint::until_drawn(&window, "builds from the chosen store", move |v, _| v.rows.iter().map(|row| row[1].as_str()).eq(names.iter().copied()));
+        };
+        shown(&["first"]);
+        choose("second");
+        shown(&["second"]);
+        append("second", "later");
+        shown(&["later", "second"]);
+        window.close();
+    }
+
+    #[test]
+    fn the_demo_index_keeps_the_selected_mode_after_refresh() {
+        if !in_demo() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Settings;
+            kache.settings_tab = 2;
+            kache
+        });
+        let ready = || lint::until_drawn(&window, "the index file", |v, _| !v.looking && v.doing.is_none());
+        ready();
+        for (command, mode, action, pieces) in [("index-nocow-on", "off", "Restore copy-on-write", 12), ("index-nocow-off", "on", "Disable copy-on-write", 250_128)] {
+            window.update(move |v, cx| {
+                v.command(command, cx);
+            });
+            ready();
+            window.update(|v, cx| {
+                v.command("refresh", cx);
+            });
+            ready();
+            let nodes = lint::nodes(&window);
+            let fact = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).and_then(|n| n.value.as_deref());
+            assert_eq!(fact("Copy-on-write"), Some(mode));
+            assert_eq!(fact("Pieces on disk"), Some(format!("{} extents", style::thousands(pieces)).as_str()));
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some(action)));
+        }
+        window.close();
+    }
 }

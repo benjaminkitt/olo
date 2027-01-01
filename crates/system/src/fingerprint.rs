@@ -148,13 +148,15 @@ pub fn delete(user: &str, finger: &str) -> Result<()> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnrollEvent {
-    /// Listening; this many good touches are needed in all.
+    /// The reader is listening. A swipe reader needs movement across
+    /// the sensor. Other readers expect a touch.
     Ready {
         stages: u32,
+        swipe: bool,
     },
-    /// One more good touch.
+    /// The reader accepted another scan.
     Stage,
-    /// A bad touch: say this and keep going.
+    /// Ask for another scan and explain why.
     Retry(String),
     Done,
     Failed(String),
@@ -173,16 +175,31 @@ fn describe_enroll(result: &str) -> &'static str {
     }
 }
 
-/// Enrol `finger` for `user`: touch after touch until fprintd has enough
-/// (Ok(true)), `stop` is used (Ok(false)) or it fails. Blocks.
-pub fn enroll(user: &str, finger: &str, stop: &Stop, mut on: impl FnMut(EnrollEvent)) -> Result<bool> {
-    let dev = device()?;
+/// Enroll `finger` for `user`. Blocks until fprintd has enough scans
+/// (`Ok(true)`), the user cancels (`Ok(false)`), or enrollment fails.
+pub fn enroll(user: &str, finger: &str, stop: &Stop, on: impl FnMut(EnrollEvent)) -> Result<bool> {
+    enroll_on(&device()?, user, finger, stop, on)
+}
+
+fn enroll_on(dev: &Proxy<'_>, user: &str, finger: &str, stop: &Stop, mut on: impl FnMut(EnrollEvent)) -> Result<bool> {
+    if stop.stopped() {
+        return Ok(false);
+    }
     dev.call_method("Claim", &(user,))?;
     let result = (|| {
         let stages = dev.get_property::<i32>("num-enroll-stages").unwrap_or(0).max(1) as u32;
+        let swipe = dev.get_property::<String>("scan-type").is_ok_and(|s| s == "swipe");
         let mut signals = dev.receive_signal("EnrollStatus")?;
+        if stop.stopped() {
+            return Ok(false);
+        }
         dev.call_method("EnrollStart", &(finger,))?;
-        on(EnrollEvent::Ready { stages });
+        // Cancel can reach the reader before enrollment starts. There
+        // is then no status to wake this worker until the next touch.
+        if stop.stopped() {
+            return Ok(false);
+        }
+        on(EnrollEvent::Ready { stages, swipe });
         loop {
             let Some(msg) = signals.next() else { return Ok(false) };
             if stop.stopped() {
@@ -232,6 +249,18 @@ pub fn describe(result: &str) -> &'static str {
     }
 }
 
+/// The GUI label for a retry from either enrollment or verification.
+/// Keep the original English reason for command-line clients.
+pub fn retry_label(reason: &str) -> &'static str {
+    match reason {
+        "Try again" => "Try again.",
+        "Swipe was too short; try again" => "Your swipe was too short. Try again.",
+        "Center your finger on the sensor" => "Center your finger on the sensor.",
+        "Lift your finger and try again" => "Lift your finger and try again.",
+        _ => "The fingerprint sensor couldn’t be used.",
+    }
+}
+
 /// Whether this service uses pam_fprintd for authentication. A local
 /// file takes precedence over the vendor file for each included service.
 pub fn pam_uses_reader(service: &str) -> bool {
@@ -276,14 +305,22 @@ pub fn hold(user: &str) -> Result<Held> {
 
 /// Listen for an enrolled finger of `user` until it matches (Ok(true)),
 /// `stop` is used (Ok(false)) or the sensor fails.
-pub fn verify(user: &str, stop: &Stop, mut on: impl FnMut(Event)) -> Result<bool> {
-    let dev = device()?;
+pub fn verify(user: &str, stop: &Stop, on: impl FnMut(Event)) -> Result<bool> {
+    verify_on(&device()?, user, stop, on)
+}
+
+fn verify_on(dev: &Proxy<'_>, user: &str, stop: &Stop, mut on: impl FnMut(Event)) -> Result<bool> {
     dev.call_method("Claim", &(user,))?;
     let result = (|| {
         let swipe = dev.get_property::<String>("scan-type").is_ok_and(|s| s == "swipe");
         let mut signals = dev.receive_signal("VerifyStatus")?;
         while !stop.stopped() {
             dev.call_method("VerifyStart", &("any",))?;
+            // VerifyStop can arrive before the scan starts. In that case
+            // the reader has no canceled scan to report. Release it now.
+            if stop.stopped() {
+                return Ok(false);
+            }
             on(Event::Ready { swipe });
             // One scan: statuses until `done`.
             loop {
@@ -331,6 +368,101 @@ mod tests {
         assert!(uses_reader());
         std::fs::write(local.path().join("polkit-1"), "auth required pam_unix.so\n").unwrap();
         assert!(!uses_reader(), "a local service replaced the vendor stack");
+    }
+
+    /// Lock waits for the stopped scan to release the reader before
+    /// listening again after Remote Desktop disconnects.
+    #[test]
+    fn a_stop_during_startup_releases_the_reader_for_the_next_scan() {
+        next_scan_after(|reader, first| {
+            let mut events = Vec::new();
+            assert!(!verify_on(reader, "fixture", first, |event| events.push(event)).unwrap());
+            assert!(events.is_empty(), "{events:?}");
+        });
+    }
+
+    #[test]
+    fn canceling_while_enrollment_starts_releases_the_reader() {
+        next_scan_after(|reader, first| {
+            let mut events = Vec::new();
+            assert!(!enroll_on(reader, "fixture", "right-index-finger", first, |event| events.push(event)).unwrap());
+            assert!(events.is_empty(), "{events:?}");
+        });
+    }
+
+    fn next_scan_after(cancel: impl FnOnce(&Proxy<'_>, &Stop) + Send + 'static) {
+        use std::{os::unix::net::UnixStream, sync::mpsc, time::Duration};
+        use zbus::{blocking::connection::Builder, object_server::SignalEmitter};
+
+        struct Reader {
+            claimed: AtomicBool,
+            first: Stop,
+        }
+
+        #[zbus::interface(name = "net.reactivated.Fprint.Device")]
+        impl Reader {
+            fn claim(&self, _user: &str) -> zbus::fdo::Result<()> {
+                if self.claimed.swap(true, Ordering::SeqCst) {
+                    return Err(zbus::fdo::Error::Failed("reader still claimed".into()));
+                }
+                Ok(())
+            }
+
+            fn release(&self) {
+                self.claimed.store(false, Ordering::SeqCst);
+            }
+
+            #[zbus(property, name = "scan-type")]
+            fn scan_type(&self) -> &str {
+                "press"
+            }
+
+            async fn verify_start(&self, _finger: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> zbus::fdo::Result<()> {
+                if !self.first.is_stopped() {
+                    // Stop arrived before the scan was active. There was
+                    // no scan to cancel, so no VerifyStatus will follow.
+                    self.first.stop_flag();
+                } else {
+                    Self::verify_status(&emitter, "verify-match", true).await?;
+                }
+                Ok(())
+            }
+
+            #[zbus(property, name = "num-enroll-stages")]
+            fn num_enroll_stages(&self) -> i32 {
+                3
+            }
+
+            fn enroll_start(&self, _finger: &str) {
+                // Cancel arrived before an active enrollment could report it.
+                self.first.stop_flag();
+            }
+
+            fn enroll_stop(&self) {}
+
+            fn verify_stop(&self) {}
+
+            #[zbus(signal)]
+            async fn verify_status(emitter: &SignalEmitter<'_>, result: &str, done: bool) -> zbus::Result<()>;
+        }
+
+        let first = Stop::default();
+        let reader = Reader { claimed: AtomicBool::new(false), first: first.clone() };
+        let (a, b) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at("/reader", reader).unwrap().build().unwrap());
+        let limit = Duration::from_secs(10);
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(limit).build().unwrap();
+        let _server = server.join().unwrap();
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let reader = Proxy::new(&client, DEST, "/reader", DEVICE).unwrap();
+            cancel(&reader, &first);
+            let mut events = Vec::new();
+            let matched = verify_on(&reader, "fixture", &Stop::default(), |event| events.push(event)).unwrap();
+            done.send((matched, events)).unwrap();
+        });
+        assert_eq!(result.recv_timeout(limit).expect("the next scan did not finish"), (true, vec![Event::Ready { swipe: false }, Event::Match]));
+        worker.join().unwrap();
     }
 
     /// Stop as soon as the sensor is listening and claim it again.

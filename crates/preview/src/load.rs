@@ -32,6 +32,12 @@ pub const MAX_ZOOMABLE: u32 = 8192;
 
 pub type Image = Arc<Bitmap>;
 
+/// Join the description and count with the separator used in the window's language.
+pub(crate) fn counted(kind: &str, count: &str) -> String {
+    use olo_kit_base::words;
+    words::fill(words::tr_keyed("List join: {}, {}", "{}, {}"), &[&kind, &count])
+}
+
 /// What a preview shows.
 pub enum Body {
     /// `full` is the picture's own size in pixels (the image may have
@@ -592,7 +598,8 @@ fn font(path: &Path) -> Result<Update, String> {
         .filter(|n| n.name_id == ttf_parser::name_id::FULL_NAME && n.is_unicode())
         .find_map(|n| n.to_string())
         .unwrap_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
-    let note = format!("{name}, {} glyphs", face.number_of_glyphs());
+    let glyphs = olo_kit_base::words::grouped_count(u64::from(face.number_of_glyphs()), "1 glyph", "{n} glyphs");
+    let note = counted(&name, &glyphs);
     Ok(Update::Body(Body::Font { data: Arc::new(data), note }))
 }
 
@@ -621,6 +628,42 @@ pub(crate) fn lighting_drawing(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_look_translates_file_descriptions_but_keeps_names_and_codecs() {
+        crate::test_language::in_language("de", || {
+            let preview = |path: &Path| {
+                let mut body = None;
+                load(&Item::stat(path).unwrap(), Want { max_image: 256 }, &Arc::new(AtomicBool::new(false)), &mut |update| {
+                    if let Update::Body(item) = update {
+                        body = Some(item);
+                    }
+                });
+                body.unwrap()
+            };
+            let dir = tempfile::tempdir().unwrap();
+            // One silent mono sample at 8 kHz.
+            let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
+            let file = dir.path().join("Open, Audio.wav");
+            std::fs::write(&file, wav).unwrap();
+            let Body::Media(audio) = preview(&file) else { panic!() };
+            assert_eq!(audio.title, "Open, Audio");
+            assert_eq!(audio.note, "WAV-Audio");
+
+            let zip = dir.path().join("Files.zip");
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+            writer.start_file("Open, Audio.wav", zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut writer, wav).unwrap();
+            writer.finish().unwrap();
+            let Body::Listing { items, note } = preview(&zip) else { panic!() };
+            assert_eq!(items[0].name, "Open, Audio.wav");
+            assert_eq!(note, "Zip-Archiv, 1 Objekt, 46 Byte entpackt");
+
+            let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/fonts/NotoSans[wght].ttf");
+            let Body::Font { note, .. } = preview(&font) else { panic!() };
+            assert!(note.starts_with("Noto Sans") && note.ends_with(" Glyphen"), "{note}");
+        });
+    }
 
     #[test]
     fn preview_workers_return_for_named_pipes_without_writers() {
@@ -793,6 +836,43 @@ mod tests {
         assert!(matches!(preview(&cut).as_slice(), [Update::Body(Body::Text(t))] if t.lines == ["caf\u{FFFD}"]), "the cut character wasn't shown as text");
         assert!(matches!(preview(&binary).as_slice(), [Update::Body(Body::Card { .. })]));
         assert!(matches!(preview(&script).first(), Some(Update::Body(Body::Text(t))) if t.lines == ["echo done"]), "a script that can be run isn't shown as text");
+    }
+
+    #[test]
+    fn preview_descriptions_follow_the_language_but_the_words_in_the_file_do_not() {
+        crate::test_language::in_language("de", || {
+            let dir = tempfile::tempdir().unwrap();
+            let check = |name: &str, expected: &str, first: &str, updates: usize| {
+                let item = Item::stat(&dir.path().join(name)).unwrap();
+                let mut seen = 0;
+                load(&item, Want { max_image: 256 }, &Arc::new(AtomicBool::new(false)), &mut |update| {
+                    match update {
+                        Update::Body(Body::Text(t)) | Update::Highlighted(t) => {
+                            assert_eq!(t.note, expected);
+                            assert_eq!(t.lines[0], first);
+                        }
+                        Update::Body(Body::Pages { note, words, .. }) => {
+                            assert_eq!(note, expected);
+                            assert!(words[0].contains(first));
+                        }
+                        Update::Failed(why) => panic!("{name}: {why}"),
+                        _ => panic!("unexpected preview for {name}"),
+                    }
+                    seen += 1;
+                });
+                assert_eq!(seen, updates, "{name}");
+            };
+            std::fs::write(dir.path().join("one.txt"), "Plain Text\n").unwrap();
+            check("one.txt", "Reiner Text, 1 Zeile", "Plain Text", 1);
+            std::fs::write(dir.path().join("many.txt"), "\n".repeat(100_001)).unwrap();
+            check("many.txt", "Reiner Text, 100000 Zeilen (Anfang angezeigt)", "", 1);
+            std::fs::write(dir.path().join("code.rs"), "// Open\nfn main() {}\n").unwrap();
+            check("code.rs", "Rust-Quelltext, 2 Zeilen", "// Open", 2);
+            crate::pptx::tests::deck(&dir.path().join("report.pptx"));
+            check("report.pptx", "PowerPoint-Präsentation, 3 Folien", "Quarterly review", 1);
+            olo_kit_base::words::set("fr");
+            check("one.txt", "Texte brut, 1 ligne", "Plain Text", 1);
+        });
     }
 
     #[test]

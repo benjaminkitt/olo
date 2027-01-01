@@ -95,7 +95,7 @@ enum AppEvent {
     Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
     Video(Weak<Profile>, u64, media::Event),
-    PlayerDone(Identity, u64, bool),
+    PlayerDone(Identity, u64, player::End),
     DisplayEnded(Identity, u64, u64),
     Pressure(watchdog::Pressure),
     Open(Arc<Profile>, Open),
@@ -324,6 +324,7 @@ enum Msg {
     Rejected(Identity, u64, ExternalMemory, Viewport),
     Checking(u8),
     Ready,
+    GpuStopped(u64),
     /// An event from the engine run of the given number.
     Event(u64, Box<Event>),
     /// The engine run of the given number has gone, with the reason.
@@ -479,7 +480,7 @@ impl Browser {
         } else {
             page.focus.focus(cx);
         }
-        let browser = Self {
+        let mut browser = Self {
             language: olo_kit::words::current().code,
             id,
             profile,
@@ -518,6 +519,11 @@ impl Browser {
             timer: None,
             check_due: None,
         };
+        // The old window may have received the GPU stop while the tab
+        // was moving and the new window was not registered yet.
+        if browser.tab().requested && browser.profile.gpu_stop.lock().unwrap().affects(browser.tab()) {
+            browser.gpu_failed(selected, cx);
+        }
         browser.profile.watch.publish(id, &browser.tabs);
         browser.update_title(cx);
         browser
@@ -932,8 +938,7 @@ impl View for Browser {
                 if let Some(inspector) = &self.tab().inspector {
                     inspector.presented();
                 }
-                // The first imported frame settles which path this tab
-                // actually took, including a fallback after GPU startup.
+                // About shows the memory used by the page's actual frames.
                 if !self.tab().visible_frame || self.tab().last_frame != Some(presentation.memory) {
                     self.tab_mut().last_frame = Some(presentation.memory);
                     self.tab_mut().visible_frame = true;
@@ -949,12 +954,12 @@ impl View for Browser {
                 if id != self.tab().id || view != self.tab().view || !self.showing_page() || self.page.viewport != Some(viewport) {
                     return;
                 }
-                self.clear_surface(cx);
                 if memory == ExternalMemory::DmaBuf {
-                    self.tab_mut().last_frame = None;
-                    self.action(Action::Fallback, cx);
+                    self.gpu_failed(self.selected, cx);
                 } else {
+                    self.clear_surface(cx);
                     let tab = self.tab_mut();
+                    tab.last_frame = None;
                     tab.error = Some(tabs::PageError::Failed(tr("Browser could not display the page bitmap.").into()));
                     tab.sync_inspector_reload();
                 }
@@ -969,6 +974,14 @@ impl View for Browser {
             Msg::Ready => {
                 self.checking = None;
                 cx.invalidate();
+            }
+            Msg::GpuStopped(run) => {
+                let stop = *self.profile.gpu_stop.lock().unwrap();
+                for i in 0..self.tabs.len() {
+                    if stop.run == run && stop.affects(&self.tabs[i]) {
+                        self.gpu_failed(i, cx);
+                    }
+                }
             }
             Msg::Lost(run, error) => {
                 // A window can open a page on the next engine run before it hears that the
@@ -1165,5 +1178,7 @@ fn run() -> std::io::Result<()> {
         }
         olo_kit::message_handler(cx, move |message, _| application.message(message));
     });
+    #[cfg(any(debug_assertions, feature = "development"))]
+    trace::finish();
     Ok(())
 }

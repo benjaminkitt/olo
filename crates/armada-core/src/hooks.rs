@@ -672,9 +672,24 @@ impl ArmadaEngine {
         // (By the engine's clock: a box is matched to its request by it, `match_box`.)
         let now = self.clock_at();
         self.hooks.lock().unwrap_or_else(|e| e.into_inner()).entry(key.clone()).or_default().last_report = Some(now);
+        // A late fixed line can arrive after the sender stopped waiting.
+        // Keep the watcher from typing it again while this hook checks
+        // the conversation and takes the messages from the inbox.
+        let _prompt;
         if !subagent {
-            // (A hook of this run answers: a fixed line may be typed for it again.)
-            self.with_run(&key, |m| m.hook_silent = false);
+            let fixed = !codex && event == "UserPromptSubmit" && report["prompt"].as_str().is_some_and(|s| s.trim() == super::deliver::FIXED_LINE);
+            let rearm = |m: &mut super::RunMarks| {
+                m.hook_silent = false;
+                fixed.then(|| {
+                    let token = m.fixed_prompt.upgrade().unwrap_or_default();
+                    m.fixed_prompt = std::sync::Arc::downgrade(&token);
+                    token
+                })
+            };
+            _prompt = match &run {
+                Some(run) => self.with_report_run(&key, run, rearm)?,
+                None => self.with_run(&key, rearm),
+            };
             // (Another conversation, where its harness began one, and the end of the one
             // before: `follow`.)
             if let Some(place) = place {

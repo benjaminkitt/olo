@@ -522,8 +522,8 @@ def exercise(session, title, target, sample, intent, *, check, wait_for, save_re
         guard(owner)
         check(not grants["hosts"] and not grants["local"]["ui_remote_control"], "Expected a fresh local host.")
         intent("RunRexActionIntent", action="host.permissions")
-        caption = "This computer · Olo Rex Client"
-        win, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="ListItem")
+        caption = "This computer · Olo Rex Client (otalk)"
+        win, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(Path(f"/proc/{win['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "The switch must be in the guest’s Preferences.")
         label = "Control Rex windows and panes"

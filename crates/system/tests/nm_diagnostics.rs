@@ -384,6 +384,127 @@ fn an_old_conflict_or_a_permanent_only_match_cannot_authorize_local_changes() {
 }
 
 #[test]
+fn route_repair_rechecks_physical_ethernet_and_the_active_network() {
+    use network::repair::{Outcome, attempt, candidates, for_panel};
+
+    isolated(&["--dock"], || {
+        tell("wired missing");
+        let pending = candidates().unwrap().pop().expect("ordinary Ethernet lost its routes");
+        for case in ["dock virtual-nic", "dock vpn", "dock vlan", "dock policy"] {
+            tell(case);
+            let view = health::scan();
+            let link = view.device(&pending.device).unwrap();
+            assert!(pending.matches(link), "{case} changed the lease or activation");
+            assert_eq!(link.v4.default, Some(false));
+            assert!(view.complex || link.complex);
+            assert!(candidates().unwrap().is_empty(), "{case} was offered to the automatic worker");
+            assert!(for_panel(&view).unwrap().is_empty(), "{case} was offered to the panel");
+            for automatic in [false, true] {
+                assert_eq!(attempt(&pending, automatic).unwrap(), Outcome::Obsolete, "{case}");
+            }
+            assert_eq!(state(&tell("state"), "enp3s0")["attempts"], 0);
+        }
+        // This external TUN has no routes and its address is outside
+        // the dock subnet. A tunnel inside that subnet is not independent.
+        tell("dock vm");
+        let mut view = health::scan();
+        assert!(view.complex);
+        assert_eq!(candidates().unwrap(), [pending.clone()]);
+        assert_eq!(for_panel(&view).unwrap(), [pending.clone()]);
+        let tunnel = view.devices.iter_mut().find(|d| d.device.interface == "vnet0").unwrap();
+        tunnel.v4.addresses = vec!["10.64.9.77/32".into()];
+        assert!(for_panel(&view).unwrap().is_empty());
+
+        tell("dock healthy");
+        let mut view = health::scan();
+        assert_eq!(for_panel(&view).unwrap(), [pending.clone()]);
+        // A partial ActiveConnections read can leave every visible device looking ordinary.
+        view.complex = true;
+        assert!(for_panel(&view).unwrap().is_empty());
+        view.complex = false;
+        let link = view.devices.iter_mut().find(|d| d.device.path == pending.device).unwrap();
+        link.physical = None;
+        assert!(for_panel(&view).unwrap().is_empty(), "the panel could not establish the adapter type");
+
+        // The wired lease stays the same while Wi-Fi starts using policy routing.
+        let wifi = view.devices.iter().find(|d| d.device.interface == "wlan0").unwrap();
+        network::update_profile(wifi.profile.as_deref().unwrap(), |settings| {
+            settings.get_mut("ipv4").unwrap().insert("route-table".into(), 120u32.into());
+            Ok(())
+        })
+        .unwrap();
+        network::reapply(&wifi.device.path).unwrap();
+        let now = health::scan();
+        assert_eq!(now.device(&wifi.device.path).unwrap().v4.policy_routing, Some(true));
+        assert!(pending.matches(now.device(&pending.device).unwrap()));
+        assert!(candidates().unwrap().is_empty());
+        assert!(for_panel(&now).unwrap().is_empty());
+        assert_eq!(attempt(&pending, true).unwrap(), Outcome::Obsolete);
+        assert_eq!(state(&tell("state"), "enp3s0")["attempts"], 0);
+    });
+}
+
+#[test]
+fn route_repair_waits_for_a_dock_address_conflict_to_clear() {
+    use network::repair::{Outcome, attempt, candidates};
+    isolated(&["--dock"], || {
+        let events = Path::new(&std::env::var_os("OLO_NET_ROOT").unwrap()).join("run/olo-nm-test/events.jsonl");
+        for (case, issue) in [("dock conflict", Issue::SelfConflict), ("dock external", Issue::Duplicate)] {
+            tell(case);
+            let history = std::fs::read(&events).unwrap();
+            // The journal can report a conflict after the first route check.
+            // Keep the exact activation, applied version and lease unchanged.
+            std::fs::write(&events, []).unwrap();
+            let found = candidates().unwrap();
+            assert_eq!(found.len(), 1, "{case}");
+            let pending = &found[0];
+            std::fs::write(&events, history).unwrap();
+            let now = health::scan();
+            assert!(pending.matches(now.device(&pending.device).unwrap()));
+            assert_eq!(now.problem(&pending.device).unwrap().issue, issue);
+            assert!(candidates().unwrap().is_empty());
+            for automatic in [true, false] {
+                assert_eq!(attempt(pending, automatic).unwrap(), Outcome::Obsolete);
+            }
+            let counts = tell("state");
+            let dock = state(&counts, "enp3s0");
+            assert_eq!(dock["attempts"], 0);
+            assert_eq!(dock["activations"], 0);
+            assert_eq!(dock["deactivations"], 0);
+        }
+        let missing = ethernet_problem("dock missing-route");
+        let request = missing.request().unwrap();
+        let before = tell("state");
+        let found = candidates().unwrap();
+        assert_eq!(found.len(), 1);
+        // Let the automatic worker win while Doctor is confirming the
+        // request, after its first scan and before it contacts the device.
+        let entered = std::cell::Cell::new(false);
+        let repaired = std::cell::Cell::new(false);
+        let renewal = health::renew_while(&request, &|| {
+            if entered.replace(true) && !repaired.replace(true) {
+                assert_eq!(attempt(&found[0], true).unwrap(), Outcome::Submitted);
+            }
+            false
+        });
+        assert!(repaired.get());
+        assert!(renewal.is_err());
+        assert!(candidates().unwrap().is_empty());
+        // An open Doctor confirmation must not restart the recovered link.
+        assert!(health::renew(&request).is_err());
+        let after = tell("state");
+        let dock = state(&after, "enp3s0");
+        assert_eq!(dock["active"], state(&before, "enp3s0")["active"]);
+        assert_eq!(dock["last_reapply"]["unchanged"], true);
+        assert_eq!(dock["last_reapply"]["flags"], 1);
+        assert_eq!(dock["attempts"], 1);
+        assert_eq!(dock["activations"], 0);
+        assert_eq!(dock["deactivations"], 0);
+        assert_eq!(health::scan().recovered(missing.local.as_ref().unwrap()), Some(true));
+    });
+}
+
+#[test]
 fn a_lost_renewal_reply_does_not_mean_the_request_was_refused() {
     isolated(&["--dock"], || {
         let fault = ethernet_problem("dock missing-route");
@@ -786,28 +907,29 @@ fn the_watch_reports_initial_absence_and_follows_a_replacement_without_polling()
     });
 }
 
+fn submit(request: &Value) -> Value {
+    use std::io::{Read, Write};
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"));
+    // The test child has only its private bus and disposable settings.
+    let mut helper = Process(command.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    writeln!(helper.0.stdin.take().unwrap(), "{request}").unwrap();
+    let output = helper.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        output.take(16 * 1024).read_to_end(&mut bytes).unwrap();
+        let _ = tx.send(bytes);
+    });
+    let bytes = rx.recv_timeout(GUARD / 4).expect("private network helper never replied");
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 /// The helper can receive a profile request after the administrator prompt.
 /// A replacement can have both the original device path and the same profile.
 #[test]
 fn a_delayed_profile_change_cannot_reach_a_replacement_dock() {
     use serde_json::json;
-    use std::io::{Read, Write};
-
-    fn submit(request: &Value) -> Value {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"));
-        // The test child has only its private bus and disposable settings.
-        let mut helper = Process(command.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
-        writeln!(helper.0.stdin.take().unwrap(), "{request}").unwrap();
-        let output = helper.0.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            output.take(16 * 1024).read_to_end(&mut bytes).unwrap();
-            let _ = tx.send(bytes);
-        });
-        let bytes = rx.recv_timeout(GUARD / 4).expect("private network helper never replied");
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     isolated(&["--dock"], || {
         let start = observed::current().unwrap();
@@ -842,6 +964,302 @@ fn a_delayed_profile_change_cannot_reach_a_replacement_dock() {
         // The pre-upgrade client can still edit its saved connection.
         assert_eq!(submit(&json!({"profile": {"device": path, "profile": profile, "ipv4": saved}})), json!({"ok": true}));
         assert_eq!(network::profile_addressing(profile).unwrap(), saved);
+    });
+}
+
+#[test]
+fn an_mtu_edit_cannot_discard_a_stored_ipv4_alias() {
+    use serde_json::json;
+    use std::collections::HashMap;
+    use zvariant::Value as Z;
+
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let dock = device(&start, "enp3s0");
+        let path = &dock.device.path;
+        let profile = dock.profile.as_deref().unwrap();
+        let identity = observed::WiredProfile::find(&start.devices, path, profile).unwrap();
+        for parallel in [false, true] {
+            // Prepare an existing profile on a private bus. The current
+            // interface name differs from the name on the alias file.
+            tell("wired filename /custom/opaque");
+            network::update_profile(profile, |s| {
+                let ip = s.get_mut("ipv4").unwrap();
+                let address = |a: &str| HashMap::from([("address", Z::from(a.to_owned())), ("prefix", Z::from(24u32))]);
+                let mut rows = vec![address("192.0.2.2"), address("192.0.2.3")];
+                if parallel {
+                    ip.insert("address-labels".into(), Z::from(vec!["", "usb-dock:1"]).try_to_owned().unwrap());
+                } else {
+                    rows[1].insert("label", Z::from("usb-dock:1"));
+                }
+                ip.insert("address-data".into(), Z::from(rows).try_to_owned().unwrap());
+                Ok(())
+            })
+            .unwrap();
+            let saved = network::profile_settings(profile).unwrap();
+            let before = network::addressing_of(&saved);
+            let edit = network::Addressing { mtu: if parallel { 1470 } else { 1460 }, ..before.clone() };
+            let current = json!({"edited_profile":{"device":path, "profile":profile, "owner":start.owner, "before":before, "identity":identity, "ipv4":edit}});
+            let prior = tell("wired filename /etc/sysconfig/network-scripts/ifcfg-usb-dock");
+            for request in [&current, &json!({"checked_profile":{"device":path,"profile":profile,"identity":identity,"ipv4":edit}}), &json!({"profile":{"profile":profile,"device":path,"ipv4":edit}})]
+            {
+                let reply = submit(request);
+                assert!(reply["error"].as_str().is_some_and(|s| s.contains("IPv4 address label")), "{reply}");
+            }
+            let mut config = olo_system::netconf::NetConf::default();
+            config.dns.searches = vec!["studio.test".into()];
+            let file = olo_system::netconf::path();
+            let original = std::fs::read(&file).ok();
+            let response = submit(&json!({"conf": config}));
+            assert!(response["error"].as_str().is_some_and(|s| s.contains("IPv4 address label")), "{response}");
+            assert_eq!(std::fs::read(file).ok(), original);
+
+            let after = tell("state");
+            assert_eq!(after["update2_calls"], prior["update2_calls"]);
+            assert_eq!(state(&after, "enp3s0")["reapplied"], state(&prior, "enp3s0")["reapplied"]);
+            assert_eq!(network::profile_settings(profile).unwrap(), saved);
+
+            // A storage path unrelated to ifcfg-rh is not evidence of this loss.
+            tell("wired filename /custom/opaque");
+            assert_eq!(submit(&current), json!({"ok":true}));
+            assert_eq!(network::profile_addressing(profile).unwrap(), edit);
+            let kept = network::profile_settings(profile).unwrap();
+            let rows = Vec::<HashMap<String, zvariant::OwnedValue>>::try_from(kept["ipv4"]["address-data"].clone()).unwrap();
+            assert_eq!(<&str>::try_from(&rows[1]["label"]).unwrap(), "usb-dock:1");
+        }
+    });
+}
+
+#[test]
+fn search_domains_wait_for_all_profiles_before_saving_any_changes() {
+    use olo_system::netconf::{self, Dns, NetConf};
+    use serde_json::json;
+
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let config = NetConf { dns: Dns { searches: vec!["studio.test".into()], ..Default::default() }, ..Default::default() };
+        let request = json!({"conf": config});
+        let file = netconf::path();
+        let original = std::fs::read(&file).ok();
+        let before = tell("wired settings-timeout");
+        let reply = submit(&request);
+        assert!(reply["error"].is_string(), "{reply}");
+        assert_eq!(std::fs::read(&file).ok(), original);
+        let after = tell("wired settings-ready");
+        assert_eq!(after["update2_calls"], before["update2_calls"]);
+
+        // Writing the file on the failed attempt would make the helper
+        // skip this retry because the saved search list already matched.
+        assert_eq!(submit(&request), json!({"ok": true}));
+        assert_eq!(NetConf::read(), config);
+        for name in ["enp3s0", "wlan0"] {
+            let profile = device(&start, name).profile.as_deref().unwrap();
+            let saved = network::profile_settings(profile).unwrap();
+            for family in ["ipv4", "ipv6"] {
+                assert_eq!(Vec::<String>::try_from(saved[family]["dns-search"].clone()).unwrap(), config.dns.searches);
+            }
+        }
+    });
+}
+
+#[test]
+fn search_domains_skip_a_link_that_another_program_took_over() {
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let wired = device(&start, "enp3s0").profile.as_deref().unwrap();
+        let wifi = device(&start, "wlan0").profile.as_deref().unwrap();
+        let before = network::profile_settings(wired).unwrap();
+        let apply = network::prepare_profile_searches(&[], &["studio.test".into()]).unwrap();
+        tell("wired external");
+        apply().unwrap();
+        assert_eq!(network::profile_settings(wired).unwrap(), before);
+        let saved = network::profile_settings(wifi).unwrap();
+        assert_eq!(Vec::<String>::try_from(saved["ipv4"]["dns-search"].clone()).unwrap(), ["studio.test"]);
+    });
+}
+
+#[test]
+fn search_domains_keep_the_labels_on_secondary_addresses() {
+    use std::collections::HashMap;
+    use zvariant::Value as Z;
+
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let profile = device(&start, "enp3s0").profile.as_deref().unwrap();
+        tell("wired filename /etc/sysconfig/network-scripts/ifcfg-enp3s0");
+        network::update_profile(profile, |settings| {
+            let ip = settings.get_mut("ipv4").unwrap();
+            let row = |address: &str| HashMap::from([("address", Z::from(address.to_owned())), ("prefix", Z::from(24u32))]);
+            let old = |last| vec![u32::from_ne_bytes([192, 0, 2, last]), 24, 0];
+            let mut rows = vec![row("192.0.2.2"), row("192.0.2.3")];
+            rows[1].insert("label", Z::from("enp3s0:1"));
+            ip.insert("addresses".into(), Z::from(vec![old(2), old(3)]).try_to_owned().unwrap());
+            ip.insert("address-data".into(), Z::from(rows).try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        network::set_profile_searches(&[], &["studio.test".into()]).unwrap();
+        let saved = network::profile_settings(profile).unwrap();
+        let ip = &saved["ipv4"];
+        assert_eq!(Vec::<String>::try_from(ip["dns-search"].clone()).unwrap(), ["studio.test"]);
+        assert!(!ip.contains_key("addresses"), "NetworkManager gives legacy rows precedence over address-data");
+        let rows = Vec::<HashMap<String, zvariant::OwnedValue>>::try_from(ip["address-data"].clone()).unwrap();
+        assert_eq!(<&str>::try_from(&rows[1]["address"]).unwrap(), "192.0.2.3");
+        assert_eq!(<&str>::try_from(&rows[1]["label"]).unwrap(), "enp3s0:1");
+    });
+}
+
+/// DNS and MTU edits must preserve the rest of the saved connection, even
+/// when the panel cannot represent every address or IPv6 method.
+#[test]
+fn ethernet_rechecks_saved_settings_before_writing_only_the_edited_fields() {
+    use serde_json::json;
+    use std::collections::HashMap;
+    use zvariant::Value as Z;
+
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let dock = device(&start, "enp3s0");
+        let path = &dock.device.path;
+        let profile = dock.profile.as_deref().unwrap();
+        let identity = observed::WiredProfile::find(&start.devices, path, profile).unwrap();
+        let request = |before: &network::Addressing, edit: &network::Addressing| json!({"edited_profile": {"device": path, "profile": profile, "identity": identity, "owner": start.owner, "before": before, "ipv4": edit}});
+        tell("wired filename /etc/sysconfig/network-scripts/ifcfg-enp3s0");
+        let initial = network::Addressing { manual: true, address: "10.64.8.20/23".into(), gateway: "10.64.8.1".into(), dns: vec!["192.0.2.2".into()], ipv6: network::Ipv6::Off, mtu: 1412 };
+        network::update_profile(profile, |settings| {
+            network::set_addressing_in(settings, &initial)?;
+            let address =
+                |ip: &str, label: &str| HashMap::from([("address".to_owned(), Z::from(ip.to_owned())), ("prefix".to_owned(), Z::from(23u32)), ("label".to_owned(), Z::from(label.to_owned()))]);
+            let ip = settings.get_mut("ipv4").unwrap();
+            let addresses = vec![address("10.64.8.20", "enp3s0:1"), address("10.64.8.21", "enp3s0:2")];
+            ip.insert("address-data".into(), Z::from(addresses).try_to_owned().unwrap());
+            ip.insert("dns-options".into(), Z::from(vec!["rotate"]).try_to_owned().unwrap());
+            settings.get_mut("ipv6").unwrap().insert("method".into(), Z::from("ignore").try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+
+        let saved = network::profile_settings(profile).unwrap();
+        assert_eq!(network::addressing_of(&saved), initial);
+        let dns_edit = network::Addressing { dns: vec!["192.0.2.53".into()], ..initial.clone() };
+        let old = request(&initial, &dns_edit);
+        let mut missing = old.clone();
+        missing["edited_profile"].as_object_mut().unwrap().remove("before");
+        let mut stale = old.clone();
+        stale["edited_profile"]["owner"] = json!(":1.999999");
+        for refused in [missing, stale] {
+            assert!(submit(&refused)["error"].is_string());
+            assert_eq!(network::profile_settings(profile).unwrap(), saved);
+        }
+        let profiles = observed::Profiles::for_status(&network::status().unwrap()).unwrap();
+        tell("wired settings-timeout");
+        assert!(profiles.addressing(profile).is_err());
+        assert!(submit(&old)["error"].is_string());
+        tell("wired settings-ready");
+        assert_eq!(network::profile_settings(profile).unwrap(), saved);
+
+        // A different editor saves a new MTU while approval is pending.
+        network::update_profile(profile, |settings| {
+            settings.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1432u32.into());
+            Ok(())
+        })
+        .unwrap();
+        let mut current = network::profile_settings(profile).unwrap();
+        assert!(submit(&old)["error"].is_string());
+        assert_eq!(network::profile_settings(profile).unwrap(), current);
+        assert_eq!(state(&tell("state"), "enp3s0")["reapplied"], 0);
+
+        let before = network::addressing_of(&current);
+        let dns_only = network::Addressing { mtu: 1432, ..dns_edit };
+        assert_eq!(submit(&request(&before, &dns_only)), json!({"ok": true}));
+        let mut after = network::profile_settings(profile).unwrap();
+        assert_eq!(network::addressing_of(&after), dns_only);
+        for settings in [&mut current, &mut after] {
+            settings.get_mut("ipv4").unwrap().remove("dns");
+        }
+        assert_eq!(after, current, "The DNS edit also changed other settings");
+
+        // NetworkManager can return both formats. Sending the old one back
+        // would override the new router, even with a separate gateway key.
+        network::update_profile(profile, |settings| {
+            let ip = |last| u32::from_ne_bytes([10, 64, 8, last]);
+            let legacy = vec![vec![ip(20), 23, ip(1)], vec![ip(21), 23, 0]];
+            settings.get_mut("ipv4").unwrap().insert("addresses".into(), Z::from(legacy).try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let mut expected = network::profile_settings(profile).unwrap();
+        let before = network::addressing_of(&expected);
+        let router_only = network::Addressing { gateway: "10.64.8.254".into(), ..before.clone() };
+        assert_eq!(submit(&request(&before, &router_only)), json!({"ok": true}));
+        let ip = expected.get_mut("ipv4").unwrap();
+        let legacy = ip.remove("addresses").unwrap();
+        ip.insert("gateway".into(), Z::from("10.64.8.254").try_to_owned().unwrap());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "The router edit lost address metadata or kept the old router");
+
+        // Without the detailed rows the panel can still display the first
+        // address and router. Editing either would risk losing the rest.
+        network::update_profile(profile, |settings| {
+            let ip = settings.get_mut("ipv4").unwrap();
+            ip.remove("address-data");
+            ip.remove("gateway");
+            ip.insert("addresses".into(), legacy);
+            Ok(())
+        })
+        .unwrap();
+        let old_format = network::profile_settings(profile).unwrap();
+        let shown = network::addressing_of(&old_format);
+        assert_eq!(shown.address, "10.64.8.20/23");
+        assert_eq!(shown.gateway, "10.64.8.1");
+        let calls = tell("state")["update2_calls"].as_u64().unwrap();
+        for edit in [network::Addressing { gateway: "10.64.8.254".into(), ..shown.clone() }, network::Addressing { address: "10.64.8.22/23".into(), ..shown.clone() }] {
+            assert_eq!(submit(&request(&shown, &edit)), json!({"error": network::LEGACY_ADDRESSES}));
+            assert_eq!(network::profile_settings(profile).unwrap(), old_format);
+            let counts = tell("state");
+            assert_eq!(counts["update2_calls"], calls);
+            assert_eq!(state(&counts, "enp3s0")["reapplied"], 2);
+        }
+
+        // A DHCP profile can have extra addresses and a router of its own.
+        network::update_profile(profile, |settings| {
+            *settings = expected;
+            settings.get_mut("ipv4").unwrap().insert("method".into(), Z::from("auto").try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let mut expected = network::profile_settings(profile).unwrap();
+        let dhcp = network::addressing_of(&expected);
+        assert!(!dhcp.manual);
+        let mtu_only = network::Addressing { mtu: 1460, ..dhcp.clone() };
+        assert_eq!(submit(&request(&dhcp, &mtu_only)), json!({"ok": true}));
+        expected.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1460u32.into());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected);
+        assert_eq!(state(&tell("state"), "enp3s0")["reapplied"], 3);
+
+        // A pre-upgrade panel can still submit its edit to a new helper.
+        // It cannot display the extra addresses on this DHCP profile.
+        // NetworkManager may also send labels as a parallel array.
+        network::update_profile(profile, |settings| {
+            let ip = settings.get_mut("ipv4").unwrap();
+            let mut rows = Vec::<HashMap<String, zvariant::OwnedValue>>::try_from(ip.remove("address-data").unwrap()).unwrap();
+            for row in &mut rows {
+                row.remove("label");
+            }
+            ip.insert("address-data".into(), Z::from(rows).try_to_owned().unwrap());
+            ip.insert("address-labels".into(), Z::from(vec!["enp3s0:1", "enp3s0:2"]).try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let older = network::Addressing { mtu: 1472, ..mtu_only };
+        let checked = json!({"checked_profile": {"device": path, "profile": profile, "identity": identity, "ipv4": older}});
+        assert_eq!(submit(&checked), json!({"ok": true}));
+        expected.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1472u32.into());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "the older MTU edit lost address labels or other saved fields");
+
+        let dns = network::Addressing { dns: vec!["192.0.2.54".into()], ..older };
+        assert_eq!(submit(&json!({"profile": {"device": path, "profile": profile, "ipv4": dns}})), json!({"ok": true}));
+        expected.get_mut("ipv4").unwrap().insert("dns".into(), Z::from(vec![u32::from_ne_bytes([192, 0, 2, 54])]).try_to_owned().unwrap());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "the older DNS edit changed the address list or router");
     });
 }
 

@@ -26,7 +26,7 @@ impl Way {
     fn new(cx: &mut Cx<PanelView>, names: [&'static str; 4]) -> Way {
         Way(std::array::from_fn(|i| {
             let name = names[i];
-            let hint = if i == 0 { olo_kit::words::of("As it goes") } else { "0".to_owned().into() };
+            let hint = if i == 0 { SharedString::new_static("As it goes") } else { SharedString::new("0") };
             let input = crate::form::text_field(cx, |f| f.name(name).hint(hint));
             cx.subscribe(&input, |_, _: &olo_kit::widgets::TextFieldEvent, cx| cx.notify());
             input
@@ -210,16 +210,22 @@ mod tests {
             let panel = Panel::Network;
             let at = panel.sections().iter().position(|s| s.name == "Shaping").unwrap();
             let (w, h) = panel.design();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
             for (language, label) in [("fr", "Bande passante (kbit/s)"), ("zh-Hans", "带宽 (kbit/s)")] {
-                olo_kit::words::set(language);
-                crate::set_for_tests(crate::lint::fresh_prefs());
-                let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
+                window.with(move |cx| {
+                    olo_kit::words::set(language);
+                    cx.refresh();
+                });
                 lint::settle(&window);
                 let nodes = lint::nodes(&window);
-                window.close();
                 let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
                 assert!(labels.contains(&label), "{language}: {labels:?}");
+                let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+                let hint = olo_kit::words::tr("As it goes");
+                assert_eq!(lines.iter().filter(|(text, ..)| text == hint).count(), 2, "{language}: {lines:?}");
             }
+            window.close();
         });
     }
 }

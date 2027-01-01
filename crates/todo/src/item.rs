@@ -5,7 +5,7 @@
 
 use jiff::{Timestamp, tz::TimeZone};
 use olo_calendar::{
-    event::{When, duration, duration_text, stamp},
+    event::{When, duration, duration_text, stamp, stamp_edit},
     ical::{Component, Line},
     rrule::{civil, civil_text},
 };
@@ -313,7 +313,11 @@ impl ToDo {
             c.lines.extend(keep);
             c.lines.extend(self.attachments.iter().filter(|a| !had.contains(a)).map(Attachment::line));
         }
-        stamp(c, now);
+        if was.is_some() {
+            stamp_edit(c, now);
+        } else {
+            stamp(c, now);
+        }
     }
 }
 
@@ -411,6 +415,24 @@ mod tests {
         open.done_at = None;
         let again = rewrite(&text, &back, &open, now).unwrap();
         assert!(!again.contains("COMPLETED:") && again.contains("STATUS:NEEDS-ACTION"));
+    }
+
+    #[test]
+    fn changing_the_due_day_leaves_an_imported_creation_date_alone() {
+        let now = moment("20261231T144453Z").unwrap();
+        for created in ["", "CREATED:20241212T110000Z\r\n"] {
+            let text = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:paper\r\n{created}DTSTAMP:20250102T080000Z\r\n\
+                 SUMMARY:Order paper\r\nDUE;VALUE=DATE:20250111\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"
+            );
+            let (was, _) = read_file(&text).unwrap();
+            let later = ToDo { due: Some(When::Date(jiff::civil::date(2032, 2, 29))), ..was.clone() };
+            let edited = rewrite(&text, &was, &later, now).unwrap();
+            let (back, _) = read_file(&edited).unwrap();
+            assert_eq!(back.due, later.due);
+            assert_eq!(back.created, was.created);
+            assert!(edited.contains("DTSTAMP:20261231T144453Z") && edited.contains("LAST-MODIFIED:20261231T144453Z"));
+        }
     }
 
     #[test]

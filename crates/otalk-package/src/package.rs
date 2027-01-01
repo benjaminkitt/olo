@@ -204,6 +204,52 @@ check countUp "Opening the app leaves the count at zero" {
         Ok(())
     }
 
+    /// Plain-language additions and edits to the published rules. A translation
+    /// belongs to a rule only while its English catalog entry matches the rule.
+    pub fn release_notes(&self, previous: &Package, language: &str) -> Vec<String> {
+        fn rules(package: &Package) -> impl Iterator<Item = otalk_spec::Line> + '_ {
+            package
+                .files
+                .get("spec.md")
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("- ").or_else(|| line.trim().strip_prefix("* ")))
+                .filter(|line| line.len() <= 1024)
+                .take(otalk_spec::MOST)
+                .map(otalk_spec::Line::read)
+        }
+        fn prose(text: &str) -> bool {
+            !text.trim().is_empty() && text.len() <= 1024 && !text.contains(['`', '{', '}']) && !text.contains(char::is_control)
+        }
+        if self.files.get("spec.md") == previous.files.get("spec.md") {
+            return Vec::new();
+        }
+        let catalog = |locale: &str| self.files.get(&format!("catalogs/{locale}.json")).and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(bytes).ok()).unwrap_or_default();
+        let translation = (language != "en").then(|| (catalog("en"), catalog(language)));
+        let mut known = rules(previous).map(|line| line.words()).collect::<BTreeSet<_>>();
+        let mut notes = Vec::new();
+        let mut remaining = 12 * 1024_usize;
+        for line in rules(self) {
+            let words = line.words();
+            if !prose(&words) || !known.insert(words.clone()) {
+                continue;
+            }
+            let translated = translation.as_ref().and_then(|(english, local)| {
+                let key = format!("spec.{}", line.id);
+                if line.id.is_empty() || english.get(&key)? != &words {
+                    return None;
+                }
+                local.get(&key).filter(|entry| prose(entry)).cloned()
+            });
+            let entry = translated.unwrap_or(words);
+            let Some(left) = remaining.checked_sub(entry.len()) else { break };
+            remaining = left;
+            notes.push(entry);
+        }
+        notes
+    }
+
     pub(crate) fn all_files(&self) -> Result<Files> {
         self.validate()?;
         let mut files = self.files.clone();

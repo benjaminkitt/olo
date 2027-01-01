@@ -43,7 +43,7 @@ fn active(list: &[WindowInfo]) -> Result<u64> {
 
 fn windows(client: &mut Client) -> Result<Vec<WindowInfo>> {
     let list = capture::windows(client).map_err(|_| CAPTURE)?;
-    if list.iter().any(|w| w.pid == Some(std::process::id() as i32) && !w.minimized && matches!(w.title.as_str(), PERMISSION | COUNTDOWN)) {
+    if list.iter().any(capture_prompt::visible) {
         return Err("Wait for the screenshot question to close and try again.");
     }
     Ok(list)
@@ -108,15 +108,21 @@ impl Picture {
     }
 }
 
-pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool) -> Result<Arc<Picture>> {
-    running(closed)?;
+pub(super) fn take(surface: u32, settings: Settings, closed: &AtomicBool, remembered: &RememberedAccess, epoch: u64) -> Result<Arc<Picture>> {
+    let check = || if remembered.epoch(PREVIEW) == epoch { running(closed) } else { Err("Canceled") };
+    check()?;
     let dir = tempfile::Builder::new().prefix("otalk-shot-").permissions(Permissions::from_mode(0o700)).tempdir_in(olo_protocol::runtime_dir()).map_err(|_| CAPTURE)?;
     let path = dir.path().join("picture.png");
     aside(surface, closed, |client, list| {
         let window = if settings.window { Some(active(list)?) } else { None };
+        check()?;
+        // Hiding notifications can wait for a reply. The user may close
+        // this window or revoke preview access while the service answers.
+        let _hold = saved::put_away();
+        check()?;
         capture::request_image(client, &settings, window, &path).map_err(|_| CAPTURE)
     })?;
-    running(closed)?;
+    check()?;
     Picture::read(&path).map(Arc::new)
 }
 
@@ -195,7 +201,18 @@ impl Destination {
             Held::File(id) => Some(id),
             Held::Other => return Err("A folder or link already uses this name."),
         };
-        Ok(Self { entry, replacing, format })
+        let destination = Self { entry, replacing, format };
+        destination.check_writable()?;
+        Ok(destination)
+    }
+
+    fn check_writable(&self) -> Result<()> {
+        // A writable folder also permits renaming a read-only file. Check
+        // the file itself before asking and after the encoder finishes.
+        if self.replacing.is_some() && (!self.entry.writable() || self.entry.mode().map_err(|_| SAVE)?.is_some_and(|mode| mode & 0o222 == 0)) {
+            return Err(SAVE);
+        }
+        Ok(())
     }
 
     fn folder_changed(entry: &Entry, folder: &Folder) -> Result<bool> {
@@ -203,18 +220,28 @@ impl Destination {
         Ok(Folder::open(entry.folder().to_owned())?.id != folder.id)
     }
 
-    pub fn question(&self) -> Option<String> {
-        self.replacing.map(|_| format!("Replace “{}” in “{}”? The old picture will be lost.", self.entry.name().to_string_lossy(), self.entry.folder().display()))
+    pub fn question(&self) -> Option<impl Fn() -> String + Send + 'static> {
+        self.replacing?;
+        let name = self.entry.name().to_string_lossy().into_owned();
+        let folder = self.entry.folder().display().to_string();
+        Some(move || {
+            let title = olo_kit::tr!("Replace “{}”?", name);
+            let location = olo_kit::tr!("Folder: {}", folder);
+            let consequence = olo_kit::tr!("The existing picture will be lost.");
+            format!("{title}\n\n{location}\n{consequence}")
+        })
     }
 
     fn write(&self, picture: &Picture, closed: &AtomicBool) -> Result<FileId> {
         running(closed)?;
+        self.check_writable()?;
         let mut draft = self.entry.draft(0o600).map_err(|_| SAVE)?;
         capture::encode(&picture.image, || Ok(picture.png.as_slice()), self.format, draft.file()).map_err(|_| SAVE)?;
         running(closed)?;
         draft.seal(None).map_err(|_| SAVE)?;
         let id = FileId::of_file(draft.file()).ok_or(SAVE)?;
         running(closed)?;
+        self.check_writable()?;
         match self.replacing {
             Some(old) => self.entry.replace(draft, &old, &System),
             None => self.entry.put_new(draft, &System),
@@ -416,6 +443,97 @@ mod tests {
     }
 
     #[test]
+    fn revoking_preview_while_notifications_wait_stops_the_capture_request() {
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::{UnixListener, UnixStream},
+        };
+
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::with_limit("capture-", 107 - "/desktop".len())).path();
+            child
+                .env_clear()
+                .env("HOME", home)
+                .env("TMPDIR", home)
+                .env("XDG_RUNTIME_DIR", home)
+                .env("OLO_SOCKET", home.join("desktop"))
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", home.join("bus").display()));
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        fn accept(listener: &UnixListener) -> UnixStream {
+            let until = Instant::now() + Duration::from_secs(10);
+            listener.set_nonblocking(true).unwrap();
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                        return stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < until, "no connection to {:?}", listener.local_addr());
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        }
+
+        let home = olo_protocol::runtime_dir();
+        let desktop = UnixListener::bind(home.join("desktop")).unwrap();
+        let notifications = UnixListener::bind(home.join("bus")).unwrap();
+        let access = RememberedAccess::open(&home, "test", "capture", "example");
+        access.remember(PREVIEW, PREVIEW_LABEL).unwrap();
+        let picture = sample(&home);
+
+        for revoke in [false, true] {
+            let current = access.clone();
+            let epoch = current.epoch(PREVIEW);
+            let worker = std::thread::spawn(move || take(36, Settings::default(), &AtomicBool::new(false), &current, epoch).map(|p| p.image.dimensions()));
+            let mut client = BufReader::new(accept(&desktop));
+            let mut line = String::new();
+            client.read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+            let owner = serde_json::json!({
+                "id": 9, "surface": 36, "app_id": "test", "title": "Capture", "pid": std::process::id(),
+                "workspace": 0, "minimized": false, "focused": false
+            });
+            let reply = Reply::Windows { windows: vec![serde_json::from_value(owner).unwrap()] };
+            writeln!(client.get_mut(), "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+
+            // Hold the bus handshake until the permission changes. A missing
+            // notification service alone should still let the user take a picture.
+            let mut bus = accept(&notifications);
+            let mut greeting = [0; 5];
+            bus.read_exact(&mut greeting).unwrap();
+            assert_eq!(&greeting, b"\0AUTH");
+            if revoke {
+                access.revoke(PREVIEW).unwrap();
+            }
+            drop(bus);
+
+            line.clear();
+            client.read_line(&mut line).unwrap();
+            if revoke {
+                assert!(line.is_empty(), "app_server got a request after revocation: {line}");
+                assert_eq!(worker.join().unwrap(), Err("Canceled"));
+            } else {
+                let Request::Screenshot { path, .. } = serde_json::from_str(&line).unwrap() else { panic!("expected a screenshot request") };
+                assert!(Path::new(&path).starts_with(&home));
+                fs::write(path, &picture.png).unwrap();
+                writeln!(client.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                assert_eq!(worker.join().unwrap(), Ok(picture.image.dimensions()));
+            }
+        }
+    }
+
+    #[test]
     fn only_the_exact_window_steps_aside_and_a_window_request_never_falls_back_to_the_screen() {
         let me = std::process::id() as i32;
         let mut owner: WindowInfo = serde_json::from_value(serde_json::json!({
@@ -467,6 +585,12 @@ mod tests {
         let file = path.join("Picture.png");
         let closed = AtomicBool::new(false);
         fs::write(&file, b"old").unwrap();
+        let approved = Destination::open(folder.clone(), "Picture", Format::Png).unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o444)).unwrap();
+        assert!(Destination::open(folder.clone(), "Picture", Format::Png).is_err());
+        assert!(approved.write(&picture, &closed).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+        fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
         let dest = Destination::open(folder.clone(), "Picture", Format::Png).unwrap();
         fs::write(&file, b"changed by someone else").unwrap();
         assert!(dest.write(&picture, &closed).is_err());

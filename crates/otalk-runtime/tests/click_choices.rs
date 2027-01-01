@@ -47,6 +47,38 @@ fn each_duplicate_name_keeps_its_click_position_and_checked_state() {
 }
 
 #[test]
+fn a_draft_disables_week_navigation_without_hiding_the_button() {
+    run(
+        r#"
+            Button("Previous", name: "Previous week", id: "previous-week", disabled: index == 1, press: () => presses += 1)
+            Choices(["Week", "Draft"], index, change: i => pick(i))
+            Row(disabled: index == 0) {
+                Field("", name: "Notes", many_lines: true, change: t => calls += 1)
+                Button("Cancel", press: () => index = 0)
+            }
+            Button("Save", away: index == 0, press: () => index = 0)
+        "#,
+        r#"
+            expect ["Previous", "Previous week", "previous-week", "Draft"].all(name => screen.enabled(name))
+            expect !screen.enabled("Notes")
+            expect !screen.enabled("Cancel")
+            expect !screen.enabled("Save")
+            expect !screen.enabled("Missing")
+            expect !screen.enabled("Selection")
+            click("Draft")
+            expect screen.has("Previous")
+            expect !screen.enabled("previous-week")
+            expect screen.enabled("Save")
+            expect screen.enabled("Notes")
+            expect screen.enabled("Cancel")
+            click("Cancel")
+            expect screen.enabled("Previous week")
+            expect screen.text("Selection") == "0 1 0"
+        "#,
+    );
+}
+
+#[test]
 fn disabled_choices_are_visible_but_do_not_displace_an_enabled_button() {
     run(
         r#"
@@ -56,6 +88,8 @@ fn disabled_choices_are_visible_but_do_not_displace_an_enabled_button() {
         r#"
             expect screen.count("Report") == 3
             expect screen.has("Notes")
+            expect !screen.enabled("Notes")
+            expect screen.enabled("Report")
             click("Report")
             expect screen.text("Selection") == "0 0 1"
         "#,

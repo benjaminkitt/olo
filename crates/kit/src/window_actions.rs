@@ -1,16 +1,45 @@
-//! The window tab and Deskbar show the same authoring commands. Ask the
+//! The app, window tab and Deskbar show the same authoring commands. Ask the
 //! exact surface again before sending anything to it. A vanished window
 //! never passes its command to a different window in the process.
 
+use std::{sync::mpsc, time::Duration};
+
 use crate::{
-    Menu,
+    Menu, WindowCx,
     commands::{self, Entry, InWindow},
 };
 
 const FIRST: [&str; 3] = ["otalk-ask", "otalk-source", "otalk-rules"];
-const LAST: [&str; 2] = ["otalk-layers", "otalk-access"];
+const LAST: [&str; 3] = ["otalk-layers", "otalk-access", "otalk-update"];
 const CREATE: &str = "otalk-new-app";
 const RULE: &str = "otalk-rule:";
+
+fn opens_panel(command: &str) -> bool {
+    FIRST.contains(&command) || LAST.contains(&command) || command.strip_prefix(RULE).is_some_and(|s| !s.is_empty())
+}
+
+/// Request the token while the menu still has its surface. Its worker
+/// can then wait for the reply even after the Palette has closed.
+pub struct Activation(mpsc::Receiver<Option<String>>);
+
+impl Activation {
+    pub fn request(command: &str, cx: &WindowCx) -> Option<Self> {
+        if !opens_panel(command) || crate::agent::invoking() {
+            return None;
+        }
+        let (send, receive) = mpsc::channel();
+        cx.activation_token(move |token| {
+            let _ = send.send(token);
+        });
+        Some(Self(receive))
+    }
+
+    /// Wait on the worker before rechecking the chosen window. A missing
+    /// reply still leaves the command to deliver once, without a token.
+    pub fn wait(self) -> Option<String> {
+        self.0.recv_timeout(Duration::from_millis(500)).ok().flatten()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Authoring {
@@ -55,7 +84,7 @@ impl Authoring {
         let mut offered = Vec::new();
         for e in entries {
             let cmd = e.command.as_str();
-            if !(FIRST.contains(&cmd) || LAST.contains(&cmd) || cmd == CREATE || cmd.strip_prefix(RULE).is_some_and(|s| !s.is_empty())) {
+            if cmd != CREATE && !opens_panel(cmd) {
                 continue;
             }
             if e.label.trim().is_empty() || e.label.chars().any(char::is_control) || cmd.chars().any(char::is_control) {
@@ -93,7 +122,7 @@ impl Authoring {
             }
             menu
         };
-        let game = self.entries.iter().any(|e| e.command == "otalk-source" && e.path.first().is_some_and(|s| s == "Game"));
+        let game = self.entries.iter().any(|e| e.command == "otalk-source" && e.path.first().is_some_and(|s| s == "Game" || s == crate::words::tr("Game")));
         let mut changes = group(Menu::new(if game { "Change Game" } else { "Change App" }), &FIRST);
         let mut rules = Menu::new("Rule for Control");
         // Several controls can refer to the same rule. A menu row
@@ -120,15 +149,34 @@ impl Authoring {
         entry.enabled.then_some(entry)
     }
 
+    pub fn activation(&self, command: &str, cx: &WindowCx) -> Option<Activation> {
+        Activation::request(&self.offer(command)?.command, cx)
+    }
+
+    /// Resolve a selection from an open popup. A newer menu can reuse a
+    /// row number for a different control or stop offering changes.
+    pub fn current_command<'a>(&'a self, command: &str, current: &Self) -> Option<&'a str> {
+        let offer = self.offer(command)?;
+        (self.pid == current.pid && self.surface == current.surface && self.app_id == current.app_id && current.entries.contains(offer)).then_some(&offer.command)
+    }
+
+    pub fn invoke(&self, command: &str) -> bool {
+        self.invoke_with_activation(command, None)
+    }
+
     /// Call from a worker after checking the compositor's window ID.
     /// Do not retry a missing answer. The app may already have acted.
-    pub fn invoke(&self, command: &str) -> bool {
+    pub fn invoke_with_activation(&self, command: &str, activation: Option<String>) -> bool {
         if !olo_xdg::experimental::otalk_enabled() {
             return false;
         }
-        let Some(offer) = self.offer(command) else { return false };
+        if self.offer(command).is_none() {
+            return false;
+        }
         let Some(current) = Self::read(self.pid, self.surface, &self.app_id) else { return false };
-        current.entries.contains(offer) && matches!(commands::invoke_window(self.pid, self.surface, &offer.command), InWindow::Done(true))
+        let Some(command) = self.current_command(command, &current) else { return false };
+        let activation = activation.filter(|_| opens_panel(command));
+        matches!(commands::invoke_window_with_activation(self.pid, self.surface, command, activation), InWindow::Done(true))
     }
 }
 
@@ -152,20 +200,22 @@ mod tests {
     #[test]
     fn two_controls_for_a_rule_recheck_the_chosen_label() {
         crate::test_language::in_language("de", || {
-            let mut previous = entry("otalk-rule:hours.week");
-            previous.label = "Previous".into();
+            let previous = Entry { label: "Previous".into(), ..entry("otalk-rule:hours.week") };
             let next = Entry { label: "Next".into(), ..previous.clone() };
-            let shown = Authoring::from_entries(14, 5, APP, &[previous.clone(), next.clone()]).unwrap();
+            let month = Entry { label: "Previous".into(), ..entry("otalk-rule:hours.month") };
+            let shown = Authoring::from_entries(14, 5, APP, &[previous, next.clone(), month.clone()]).unwrap();
             let menu = shown.append(Menu::new("Window"), None).entries(APP);
             assert_eq!(menu.entries[1].path, ["Fenster", "App ändern", "Regel für Steuerelement"]);
-            assert_eq!((menu.entries[0].label.as_str(), menu.entries[1].label.as_str()), ("Previous", "Next"));
-            let first = shown.offer(&menu.entries[0].command).unwrap();
-            let second = shown.offer(&menu.entries[1].command).unwrap();
-            assert_eq!((first, second), (&previous, &next));
-            let current = Authoring::from_entries(14, 5, APP, std::slice::from_ref(&next)).unwrap();
-            assert!(!current.entries.contains(first));
-            assert!(current.entries.contains(second));
-            assert!(shown.offer("authoring:otalk-rule:hours.week").is_none());
+            assert_eq!(menu.entries.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Previous", "Next", "Previous"]);
+            assert_eq!(shown.current_command(&menu.entries[0].command, &shown), Some("otalk-rule:hours.week"));
+            // The week lost its Previous control. The month still has one.
+            let current = Authoring::from_entries(14, 5, APP, &[next.clone(), month]).unwrap();
+            assert_eq!(shown.current_command(&menu.entries[0].command, &current), None);
+            assert_eq!(shown.current_command(&menu.entries[1].command, &current), Some("otalk-rule:hours.week"));
+            assert_eq!(shown.current_command(&menu.entries[2].command, &current), Some("otalk-rule:hours.month"));
+            let other = Authoring::from_entries(14, 6, APP, &[next]).unwrap();
+            assert_eq!(shown.current_command(&menu.entries[1].command, &other), None);
+            assert!(shown.current_command("authoring:otalk-rule:hours.week", &current).is_none());
         });
     }
 

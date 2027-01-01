@@ -22,6 +22,7 @@ pub fn render_add_host_panel(
     address_field: &Child<TextField>,
     kind: &crate::setup::Address,
     mode: impl Into<Option<olo_rex_client::ServerMode>>,
+    can_set_up: bool,
     set_up: bool,
     on_mode: impl Fn(&usize, &mut WindowCx) + 'static,
     on_set_up: impl Fn(&bool, &mut WindowCx) + 'static,
@@ -53,8 +54,17 @@ pub fn render_add_host_panel(
         }))
         .child(TextControl::new(cx, name_field).label("Name:").divider(divider));
     let form = if let Some(mode) = mode {
-        let modes: Vec<SharedString> = olo_rex_client::ServerMode::ALL.iter().map(|m| olo_kit::words::tr(m.name()).into()).collect();
-        let chosen = olo_rex_client::ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
+        use olo_kit::words::tr_keyed;
+        use olo_rex_client::ServerMode;
+        let modes: Vec<SharedString> = ServerMode::ALL
+            .iter()
+            .map(|m| match m {
+                ServerMode::Personal => tr_keyed("Personal server", m.name()).into(),
+                ServerMode::Shared => tr_keyed("Shared server mode", m.name()).into(),
+                ServerMode::Login => tr_keyed("Login server mode", m.name()).into(),
+            })
+            .collect();
+        let chosen = ServerMode::ALL.iter().position(|m| *m == mode).unwrap_or(0);
         let says = if over_ssh { mode.says() } else { olo_kit::words::en("Only a host reached over SSH (ssh://you@host) is set up from here.") };
         form
             // (What the menu's choice means, close under it: its own.)
@@ -68,6 +78,9 @@ pub fn render_add_host_panel(
                     .child(under(StringView::new(says).dim(true))),
             )
             .child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", set_up && over_ssh).id("add-host-set-up").enabled(over_ssh).on_toggle(on_set_up)))
+    } else if can_set_up && matches!(kind, Address::Ssh(_)) {
+        form.child(div().pl(px(divider)).child(CheckBox::new("Set Rex up there if it needs it", false).id("add-host-set-up").on_toggle(on_set_up)))
+            .child(under(StringView::new("To connect later, choose Connect to Host… in Olo Rex Client.").dim(true)))
     } else {
         form.child(under(StringView::new("To connect later, choose Connect to Host… in Olo Rex Client.").dim(true)))
     };
@@ -282,7 +295,7 @@ pub fn render_setup_panel(
             .child(gap(m::SPACING))
             .child(buttons().child(button("Back", SetupDo::Back)).child(button("Try Again", SetupDo::Go).default(true)))
             .into_element(),
-        Stage::RootKey { keys, .. } if keys.is_empty() => AlertFrame::new("key")
+        Stage::RootKey { .. } if setup.passwords_target().is_some() => AlertFrame::new("key")
             .child(alert_title("Olo Passwords has no SSH keys to offer"))
             .child(gap(m::TIGHT))
             .child(body(olo_kit::tr!("{} can’t use sudo on {} without a password, so setting up needs root’s own login, or an account that can. Unlock Olo Passwords, or add a key to it that root there accepts.", setup.account(), setup.host()).into()))

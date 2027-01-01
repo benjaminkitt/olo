@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use olo_kit::words;
 use otalk_check::Fixture;
 use otalk_data::{Client, Provider};
 use otalk_lang::{
@@ -121,16 +122,32 @@ impl Selection {
     }
 
     fn message(&self, app: &str, draft_id: &str) -> Result<String> {
+        const LINKS: &str = "links only";
+        const ONE: &str = "Copy fields from 1 record into a private preview of “{}”?";
+        let many = words::en("Copy fields from {n} records into a private preview of “{}”?");
+        let draft_label = words::en("Draft {}");
+        let detail = words::en("Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.");
+
         let count: usize = self.records.iter().map(|g| g.ids.len()).sum();
-        let noun = if count == 1 { "record" } else { "records" };
-        let mut message = format!("Copy fields from {count} {noun} into a private preview of “{app}”?\nDraft {draft_id}\n");
-        for group in &self.records {
-            let names = if group.fields.is_empty() { "links only".into() } else { group.fields.join(", ") };
-            message.push_str(&format!("\n{} ({})   {names}", group.kind, group.ids.len()));
+        let render = |question: &str, draft: &str, links: &str, note: &str| {
+            let mut message = format!("{}\n{}\n", words::fill(question, &[&app]), words::fill(draft, &[&draft_id]));
+            for group in &self.records {
+                let names = if group.fields.is_empty() { links.to_owned() } else { group.fields.join(", ") };
+                message.push_str(&format!("\n{} ({})   {names}", group.kind, group.ids.len()));
+            }
+            message.push_str("\n\n");
+            message.push_str(note);
+            message
+        };
+
+        // Keep the original review limit independent of the language of the instructions.
+        let question = if count == 1 { ONE.to_owned() } else { many.replace("{n}", &count.to_string()) };
+        let english = render(&question, draft_label, LINKS, detail);
+        ensure!(english.len() <= 1200, "Choose fewer fields to review at once.");
+        if words::current().code == "en" {
+            return Ok(english);
         }
-        message.push_str("\n\nOnly this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.");
-        ensure!(message.len() <= 1200, "Choose fewer fields to review at once.");
-        Ok(message)
+        Ok(render(&words::count(count as u64, ONE, many), words::tr(draft_label), words::tr_keyed("OTalk links only", LINKS), words::tr(detail)))
     }
 
     fn check(&self, client: &mut Client, p: &Program) -> Result<()> {
@@ -217,6 +234,7 @@ pub(crate) fn approved(profile: &Profile, live: &Draft, draft: &Draft, selection
     let generation = registry.status(id)?.generation;
     let checked = otalk_tools::validate(&registry, draft)?;
     ensure!(checked.report.passed(), "Resolve the draft’s failed checks before copying any records.");
+    words::choose();
     let prompt = selection.message(id, &draft.id)?;
     let kinds = selection.records.iter().map(|g| g.kind.clone()).collect::<Vec<_>>();
     let owner = Broker::acquire(profile)?;
@@ -231,7 +249,7 @@ pub(crate) fn approved(profile: &Profile, live: &Draft, draft: &Draft, selection
         ensure!(inputs == broker::live_inputs(&profile.root, id)?, "{CHANGED}");
         Ok(())
     };
-    let mut fixture = review(&selection, &mut client, &checked.program, current, || permission::confirm(prompt, "Open Private Preview"))?;
+    let mut fixture = review(&selection, &mut client, &checked.program, current, || permission::confirm(prompt, words::en("Open Private Preview")))?;
     if !profile.fixture()? {
         fixture.clock = now();
     }
@@ -284,6 +302,34 @@ mod tests {
         let socket = dir.path().join("data");
         let _service = otalk_data::Service::start(&store, &socket)?;
         test(&store, &profile, &draft, &mut Client::connect(&socket, "hours")?)
+    }
+
+    #[test]
+    fn changing_language_keeps_the_same_private_preview_limit() -> Result<()> {
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return Ok(());
+        }
+        let draft = "00000000-0000-4000-8000-000000000000";
+        let mut data: Value = serde_json::from_slice(SELECTED)?;
+        let mut prompt = |language: &str, fields: &[String]| {
+            words::set(language);
+            data["records"][0]["fields"] = json!(fields);
+            Selection::parse(&serde_json::to_vec(&data)?)?.message("hours", draft)
+        };
+        let mut fields = (0..13).map(|i| format!("field{i:02}{}", "x".repeat(57))).collect::<Vec<_>>();
+        let room = 1200 - prompt("en", &fields)?.len() - ", ".len();
+        fields.push("y".repeat(room));
+        assert_eq!(prompt("en", &fields)?.len(), 1200);
+        let translated = prompt("hi", &fields)?;
+        assert!(translated.len() > 1200 && translated.contains(&fields.join(", ")) && translated.contains(draft));
+        fields.last_mut().unwrap().push('y');
+        assert!(prompt("hi", &fields).is_err());
+        assert!(prompt("en", &fields).is_err());
+        Ok(())
     }
 
     #[test]

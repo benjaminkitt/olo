@@ -1288,7 +1288,12 @@ fn kernel_thread_stat(stat: &str) -> bool {
     // (After the name, which may hold spaces and parentheses: its flags
     // are the seventh field on.)
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return true };
-    rest.split_whitespace().nth(6).and_then(|f| f.parse::<u64>().ok()).is_none_or(|flags| flags & 0x0020_0000 != 0)
+    rest.split_whitespace().nth(6).and_then(kernel_thread_flag).unwrap_or(true)
+}
+
+/// PF_KTHREAD in the flags field of /proc/PID/stat.
+pub(crate) fn kernel_thread_flag(field: &str) -> Option<bool> {
+    field.parse::<u64>().ok().map(|flags| flags & 0x0020_0000 != 0)
 }
 
 /// What a sweep did.
@@ -1363,13 +1368,117 @@ pub fn system_conf(online: &[usize], kept: &[usize]) -> String {
     )
 }
 
-/// The processors the system's drop-in keeps off, if it's there.
-pub fn system_kept() -> Option<Vec<usize>> {
-    let text = std::fs::read_to_string(SYSTEM_CONF).ok()?;
-    let line = text.lines().find_map(|l| l.strip_prefix("CPUAffinity="))?;
-    let allowed = parse_list(line);
-    let online = online();
-    Some(others(&online, &allowed)).filter(|k| !k.is_empty())
+/// What is installed at the systemd drop-in path. Only an unmodified Olo
+/// file can be updated or removed. Its CPU lists describe the computer
+/// when Doctor wrote the file, which can differ from today's layout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SystemConf {
+    Missing,
+    Managed { kept: Vec<usize>, online: Vec<usize>, content: String },
+    Custom,
+    Unavailable,
+}
+
+impl SystemConf {
+    /// An older processor list can already exclude every CPU kept today.
+    /// With the same online CPUs, a different core usually needs a new
+    /// reservation. A broader reservation already covers the current one.
+    pub fn outdated(&self, kept: &[usize], online: &[usize]) -> bool {
+        let Self::Managed { kept: reserved, online: previous, .. } = self else { return false };
+        previous.as_slice() != online || (reserved.len() > kept.len() && kept.iter().all(|cpu| reserved.binary_search(cpu).is_ok()))
+    }
+}
+
+const CONF_BYTES: usize = 64 * 1024;
+const CONF_CPUS: usize = 8192;
+
+/// Check a saved copy too, before Undo puts it back.
+pub fn managed_system_conf(text: &str) -> bool {
+    system_layout(text).is_some()
+}
+
+fn system_layout(text: &str) -> Option<(Vec<usize>, Vec<usize>)> {
+    // Don't expand an arbitrary range from an administrator's file.
+    // Each CPU can appear only once in the two lists combined.
+    fn list(text: &str, sep: char) -> Option<Vec<usize>> {
+        let mut cpus = Vec::new();
+        for part in text.split(sep) {
+            let (first, last) = part.split_once('-').unwrap_or((part, part));
+            let first = first.parse::<usize>().ok()?;
+            let last = last.parse::<usize>().ok()?;
+            if first > last || last >= CONF_CPUS || cpus.last().is_some_and(|&prev| prev >= first) {
+                return None;
+            }
+            cpus.extend(first..=last);
+        }
+        Some(cpus)
+    }
+
+    if text.len() > CONF_BYTES {
+        return None;
+    }
+    let (header, _) = text.strip_prefix("# Olo: processor ")?.split_once(' ')?;
+    let kept = list(header, ',')?;
+    let mut online = list(text.lines().last()?.strip_prefix("CPUAffinity=")?, ' ')?;
+    online.extend_from_slice(&kept);
+    online.sort_unstable();
+    if kept.contains(&0) || online.len() < FEWEST || online.windows(2).any(|pair| pair[0] == pair[1]) || system_conf(&online, &kept) != text {
+        return None;
+    }
+    Some((kept, online))
+}
+
+/// Read the exact file Doctor would replace. A link anywhere on the path,
+/// including a dangling one, must never look like a missing drop-in.
+pub fn system_conf_state(path: &Path) -> SystemConf {
+    use std::{
+        fs::File,
+        io::Read,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::{ffi::OsStrExt, fs::MetadataExt},
+        },
+    };
+
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return SystemConf::Unavailable };
+    // SAFETY: open_how uses zero for unused fields. O_PATH lets us check
+    // the file type before opening anything for I/O, including a FIFO.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (libc::O_CLOEXEC | libc::O_PATH) as _;
+    how.resolve = libc::RESOLVE_NO_SYMLINKS;
+    // SAFETY: name and how stay valid throughout the call.
+    let fd = unsafe { libc::syscall(libc::SYS_openat2, libc::AT_FDCWD, name.as_ptr(), &how, size_of::<libc::open_how>()) };
+    if fd < 0 {
+        return match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOENT) => SystemConf::Missing,
+            Some(libc::ELOOP) => SystemConf::Custom,
+            _ => SystemConf::Unavailable,
+        };
+    }
+    // SAFETY: openat2 returned a new descriptor, owned here once.
+    let file = unsafe { File::from_raw_fd(fd as i32) };
+    let Ok(meta) = file.metadata() else { return SystemConf::Unavailable };
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > CONF_BYTES as u64 {
+        return SystemConf::Custom;
+    }
+    if meta.mode() & 0o444 == 0 {
+        return SystemConf::Unavailable;
+    }
+    // Doctor always sets 0644. A privileged check can only accept
+    // a root-owned file.
+    // SAFETY: geteuid has no arguments or preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if meta.mode() & 0o7777 != 0o644 || (meta.uid() != 0 && meta.uid() != uid) {
+        return SystemConf::Custom;
+    }
+    let mut bytes = Vec::new();
+    let read = File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).and_then(|f| f.take(CONF_BYTES as u64 + 1).read_to_end(&mut bytes));
+    if read.ok() != Some(meta.len() as usize) {
+        return SystemConf::Unavailable;
+    }
+    let Ok(content) = String::from_utf8(bytes) else { return SystemConf::Custom };
+    let Some((kept, online)) = system_layout(&content) else { return SystemConf::Custom };
+    SystemConf::Managed { kept, online, content }
 }
 
 #[cfg(test)]
@@ -1527,6 +1636,59 @@ mod tests {
         let online: Vec<usize> = (0..16).collect();
         let conf = system_conf(&online, &[2]);
         assert!(conf.contains("CPUAffinity=0-1 3-15\n"), "{conf}");
+    }
+
+    #[test]
+    fn the_system_drop_in_preserves_old_topology_and_protects_local_changes() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+
+        let scratch = crate::test_dir::new("cores-");
+        let dir = scratch.path().canonicalize().unwrap();
+        let path = dir.join("50-olo-kept-core.conf");
+        assert_eq!(system_conf_state(&path), SystemConf::Missing);
+
+        // A previous installation had two threads on the kept core
+        // and a gap in the online list.
+        let kept = vec![2, 10];
+        let online = parse_list("0-5,8-13");
+        let content = concat!(
+            "# Olo: processor 2,10 kept for Olo's most important threads (Preferences ▸ Performance ▸ Scheduler; olo-doctor --keep-core).\n",
+            "# What systemd starts runs on the others.\n[Manager]\nCPUAffinity=0-1 3-5 8-9 11-13\n",
+        );
+        assert_eq!(system_conf(&online, &kept), content);
+        fs::write(&path, content).unwrap();
+        let mode = |bits| fs::set_permissions(&path, fs::Permissions::from_mode(bits)).unwrap();
+        mode(0o644);
+        assert_eq!(system_conf_state(&path), SystemConf::Managed { kept, online, content: content.to_owned() });
+        assert!(managed_system_conf(content));
+
+        let link = dir.join("also.conf");
+        symlink(&path, &link).unwrap();
+        assert_eq!(system_conf_state(&link), SystemConf::Custom);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(system_conf_state(&link), SystemConf::Custom);
+        fs::remove_file(&link).unwrap();
+        symlink(&dir, &link).unwrap();
+        assert_eq!(system_conf_state(&link.join("missing.conf")), SystemConf::Custom);
+        fs::remove_file(&link).unwrap();
+        fs::write(&path, content).unwrap();
+        mode(0o600);
+        assert_eq!(system_conf_state(&path), SystemConf::Custom);
+        mode(0);
+        assert_eq!(system_conf_state(&path), SystemConf::Unavailable);
+        mode(0o644);
+        fs::hard_link(&path, &link).unwrap();
+        assert_eq!(system_conf_state(&path), SystemConf::Custom);
+        fs::remove_file(&link).unwrap();
+
+        for changed in [format!("{content}DefaultEnvironment=EXAMPLE=7\n"), content.replace("0-1 3-5", "0-5"), content.replace("0-1", "0-9999999999"), format!("{content}{}", " ".repeat(CONF_BYTES))] {
+            fs::write(&path, &changed).unwrap();
+            assert_eq!(system_conf_state(&path), SystemConf::Custom);
+            assert!(!managed_system_conf(&changed));
+        }
     }
 
     /// A made-up computer's `/sys/devices`: for each processor its

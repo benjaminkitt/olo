@@ -926,7 +926,7 @@ mod tests {
         });
         let (window, signed_in) = dialog(&sock, cli);
         olo_kit::lint::until_drawn(&window, "the sign-in link", |d, _| d.session.is_some());
-        ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
+        window.update(|d, cx| d.message(ProviderLoginMsg::Restart, cx));
         assert_eq!(signed_in.recv_timeout(WAIT).unwrap().0.as_deref(), Some("first@example.com"));
         closes(&window);
         assert_eq!(asked.try_iter().filter(|r| matches!(r, Request::ProviderLoginStart { .. })).count(), 1);
@@ -1334,8 +1334,10 @@ mod tests {
         let window = dialog_telling(&sock, CliKind::Codex, done);
         assert!(comes_to_show(&window, "CODE-older"));
         polling.pass();
-        ask(&window, |d, cx| d.message(ProviderLoginMsg::Restart, cx));
-        gate.open();
+        window.update(move |d, cx| {
+            d.message(ProviderLoginMsg::Restart, cx);
+            gate.open();
+        });
         closes(&window);
         assert_eq!(all_reports(&reports), [told("older")], "a completion a replaced follow's cancel brought back");
         assert_eq!(cancels(&asked), ["older"]);

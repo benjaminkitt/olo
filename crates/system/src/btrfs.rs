@@ -136,6 +136,10 @@ impl Drop for TempGuard {
 /// rather than `std::fs::copy` or `std::io::copy`, both of which use
 /// `copy_file_range` / `FICLONE` and would fail or preserve CoW extents.
 pub fn rewrite_nocow(path: &Path, nocow: bool, progress: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
+    rewrite_if_needed(path, nocow, progress).map(drop)
+}
+
+fn rewrite_if_needed(path: &Path, nocow: bool, progress: &mut dyn FnMut(u64, u64)) -> io::Result<bool> {
     let meta = std::fs::symlink_metadata(path)?;
     if !meta.file_type().is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
@@ -144,7 +148,7 @@ pub fn rewrite_nocow(path: &Path, nocow: bool, progress: &mut dyn FnMut(u64, u64
         return Err(io::Error::new(io::ErrorKind::Unsupported, "not on a Btrfs filesystem"));
     }
     if is_nocow(path)? == nocow {
-        return Ok(());
+        return Ok(false);
     }
     let dir = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent folder"))?;
     let total = meta.len();
@@ -201,7 +205,7 @@ pub fn rewrite_nocow(path: &Path, nocow: bool, progress: &mut dyn FnMut(u64, u64
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Hold `dir/daemon.run.lock` exclusively if present (up to 5 s) so no
@@ -229,44 +233,132 @@ fn lock_daemon_if_present(dir: &Path) -> io::Result<Option<File>> {
     }
 }
 
-/// Stops `user_service` (if given and currently running), rewrites `path`
-/// with `FS_NOCOW_FL` set or cleared, and always starts `user_service`
-/// again afterwards if it was running.
+/// A restart can fail after the new index has replaced the original.
+/// Doctor needs to keep Undo for the rewrite in that case.
+#[derive(Debug)]
+pub enum Rewrite {
+    Unchanged,
+    Changed,
+    RestartFailed(String),
+}
+
+impl Rewrite {
+    fn from_change(changed: bool) -> Self {
+        if changed { Self::Changed } else { Self::Unchanged }
+    }
+
+    pub fn finish(self) -> Result<(), String> {
+        match self {
+            Self::Unchanged | Self::Changed => Ok(()),
+            Self::RestartFailed(why) => Err(why),
+        }
+    }
+}
+
 pub fn rewrite_file_nocow_with_service(path: &Path, nocow: bool, user_service: Option<&str>, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+    rewrite_recorded(path, nocow, user_service, progress)?.finish()
+}
+
+pub fn rewrite_recorded(path: &Path, nocow: bool, user_service: Option<&str>, progress: &mut dyn FnMut(u64, u64)) -> Result<Rewrite, String> {
     if !is_btrfs(path) {
         return Err(format!("{} is not on a Btrfs filesystem", path.display()));
     }
     if is_nocow(path).map_err(|e| e.to_string())? == nocow {
-        return Ok(());
+        return Ok(Rewrite::Unchanged);
     }
-    let was_running = match user_service {
-        Some(unit) => match crate::systemd::user_unit(unit) {
-            Ok(u) if u.loaded && u.running() => {
-                crate::systemd::user_job(unit, "StopUnit").map_err(|e| format!("could not stop {unit}: {e}"))?;
-                true
-            }
-            _ => false,
-        },
-        None => false,
-    };
-    let result = (|| -> Result<(), String> {
+    let mut rewrite = || {
         let _lock = path.parent().map(lock_daemon_if_present).transpose().map_err(|e| e.to_string())?.flatten();
-        rewrite_nocow(path, nocow, progress).map_err(|e| e.to_string())
-    })();
-    if was_running && let Some(unit) = user_service {
-        if let Err(e) = crate::systemd::user_job(unit, "StartUnit") {
-            return match result {
-                Ok(()) => Err(format!("rewrote {}, but could not restart {unit}: {e}", path.display())),
-                Err(orig) => Err(format!("{orig} (and could not restart {unit}: {e})")),
-            };
-        }
+        rewrite_if_needed(path, nocow, progress).map_err(|e| e.to_string())
+    };
+    let Some(unit) = user_service else { return rewrite().map(Rewrite::from_change) };
+    let before = crate::systemd::settled_user_unit(unit).map_err(|e| format!("could not check {unit}: {e}"))?;
+    while_stopped(path, unit, &before, |method| crate::systemd::user_job(unit, method).map_err(|e| e.to_string()), rewrite)
+}
+
+fn while_stopped(
+    path: &Path,
+    unit: &str,
+    before: &crate::systemd::UserUnit,
+    mut job: impl FnMut(&str) -> Result<crate::systemd::UserUnit, String>,
+    rewrite: impl FnOnce() -> Result<bool, String>,
+) -> Result<Rewrite, String> {
+    if !before.loaded || matches!(before.active.as_str(), "inactive" | "failed") {
+        return rewrite().map(Rewrite::from_change);
     }
-    result
+    if !before.running() {
+        return Err(format!("{unit} is changing state"));
+    }
+    // The manager can accept StopUnit before the state read fails.
+    // StartUnit leaves an already running service alone.
+    let result = match job("StopUnit") {
+        Ok(state) if state.active == "inactive" => rewrite(),
+        Ok(_) => Err(format!("could not stop {unit}")),
+        Err(e) => Err(format!("could not stop {unit}: {e}")),
+    };
+    let error = match job("StartUnit") {
+        Ok(state) if state.running() => return result.map(Rewrite::from_change),
+        Ok(state) => format!("service state is {}", state.active),
+        Err(e) => e,
+    };
+    match result {
+        Ok(true) => Ok(Rewrite::RestartFailed(format!("rewrote {}, but could not restart {unit}: {error}", path.display()))),
+        Ok(false) => Err(format!("could not restart {unit}: {error}")),
+        Err(orig) => Err(format!("{orig} (and could not restart {unit}: {error})")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupted_index_rewrite_restores_only_a_running_service() {
+        use crate::systemd::UserUnit;
+        let scratch = crate::test_dir::new("kache-service-");
+        let file = scratch.path().join("index.db");
+        let state = |name: &str| UserUnit { loaded: true, active: name.into(), ..Default::default() };
+        for (initial, problem, expected, bytes) in [
+            ("active", "stop reply", "active", "old"),
+            ("active", "deactivating", "active", "old"),
+            ("active", "rewrite", "active", "old"),
+            ("active", "start", "failed", "new"),
+            ("active", "", "active", "new"),
+            ("inactive", "", "inactive", "new"),
+            ("failed", "rewrite", "failed", "old"),
+        ] {
+            std::fs::write(&file, "old").unwrap();
+            let mut service = state(initial);
+            let result = while_stopped(
+                &file,
+                "kache.service",
+                &state(initial),
+                |action| {
+                    service = match action {
+                        "StopUnit" if problem == "deactivating" => state("deactivating"),
+                        "StopUnit" => state("inactive"),
+                        "StartUnit" if problem == "start" => state("failed"),
+                        "StartUnit" => state("active"),
+                        _ => unreachable!(),
+                    };
+                    if action == "StopUnit" && problem == "stop reply" {
+                        return Err("state read failed".into());
+                    }
+                    Ok(service.clone())
+                },
+                || {
+                    if problem == "rewrite" {
+                        return Err("rewrite failed".into());
+                    }
+                    std::fs::write(&file, "new").map(|_| true).map_err(|e| e.to_string())
+                },
+            );
+            assert_eq!(matches!(result, Ok(Rewrite::RestartFailed(_))), problem == "start");
+            let result = result.and_then(Rewrite::finish);
+            assert_eq!(result.is_err(), !problem.is_empty(), "{initial} / {problem}");
+            assert_eq!(service.active, expected, "{initial} / {problem}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes, "{initial} / {problem}");
+        }
+    }
 
     #[test]
     fn nocow_round_trip_on_btrfs_or_graceful_skip() {

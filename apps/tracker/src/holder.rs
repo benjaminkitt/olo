@@ -36,12 +36,28 @@ impl Holder for Tracker {
         crate::to_hub(ToHub::Asked(ask));
     }
 
+    fn rename_local(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: None, edits_label: None });
+    }
+
+    fn rename_listed(&self, win: u64, path: PathBuf, name: String, attempt: u64, expected: Option<(u64, u64)>, edits_label: bool) {
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: expected.filter(|_| !self.hosted), edits_label: Some(edits_label) });
+    }
+
+    fn rename_remote(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: None, edits_label: None });
+    }
+
     fn saved(&self, folder: SavedFolder) -> Option<String> {
         serde_json::to_string(&SavedWindow::Folder(folder)).ok()
     }
 
     fn thumb(&self, entry: &Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
         thumbs::of(entry, of, px, scale)
+    }
+
+    fn project_summary(&self, entry: &Entry, cancel: &AtomicBool) -> Option<std::sync::Arc<str>> {
+        thumbs::summary(entry).or_else(|| crate::projects::summary(&entry.path, entry.kind, cancel).map(Into::into))
     }
 
     fn thumbs_made(&self) -> u64 {

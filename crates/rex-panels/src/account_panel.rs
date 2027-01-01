@@ -34,9 +34,19 @@ pub enum AccountDo {
     /// connection identified one account.
     Run(Vec<Item>),
     /// Set Up applies to the account shown when the button was drawn.
-    RunOn { host: String, items: Vec<Item> },
+    RunOn {
+        host: String,
+        #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+        host_instance_id: u64,
+        items: Vec<Item>,
+    },
     /// The host shown when the person pressed a button.
-    OnHost { host: String, action: AccountAction },
+    OnHost {
+        host: String,
+        #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+        host_instance_id: u64,
+        action: AccountAction,
+    },
     /// The skill taken off.
     RemoveSkill,
     /// What is being done stopped, and what waits let go.
@@ -69,9 +79,9 @@ pub enum AccountAction {
 impl AccountDo {
     /// Bind a button to its page. Older versions sent these actions
     /// without a key, so Rex also uses this for a known account.
-    pub fn on_host(self, host: &str) -> Self {
+    pub fn on_host(self, host: &str, host_instance_id: u64) -> Self {
         let action = match self {
-            Self::Run(items) => return Self::RunOn { host: host.to_owned(), items },
+            Self::Run(items) => return Self::RunOn { host: host.to_owned(), host_instance_id, items },
             Self::RemoveSkill => AccountAction::RemoveSkill,
             Self::Stop => AccountAction::Stop,
             Self::Check => AccountAction::Check,
@@ -80,7 +90,7 @@ impl AccountDo {
             Self::Host => AccountAction::Host,
             Self::Window(_) | Self::Repos | Self::RunOn { .. } | Self::OnHost { .. } => return self,
         };
-        Self::OnHost { host: host.to_owned(), action }
+        Self::OnHost { host: host.to_owned(), host_instance_id, action }
     }
 }
 
@@ -435,21 +445,21 @@ fn lamp(lamp: Lamp) -> Element {
     }
 }
 
-pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&AccountDo, &mut WindowCx) + 'static) -> Element {
+pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<String>, on_do: impl Fn(&AccountDo, &mut WindowCx) + 'static) -> Element {
     let on_do: Rc<dyn Fn(&AccountDo, &mut WindowCx)> = Rc::new(on_do);
     // (One width for the window's buttons: one column down its right,
     // and the foot's two at its two edges.)
     // (Its count's button measured as it says itself, in the person's
     // language: "Set Up 9" was measured in English, which no catalog had.)
-    let set_up = olo_kit::tr!("Set Up {}", 9).to_string();
+    let set_up = parts::set_up_count(9);
     let wide = ["All Set", "Stop", "Install", "Update", "Remove", "Try Again", "Check Again", "Connect", "Add", "Set", "Copy", "Choose…", "Review…", "Use Mine", set_up.as_str()]
         .iter()
         .map(|l| button_width(l, false))
         .fold(m::BUTTON_MIN_WIDTH, f32::max);
-    let run = |items| AccountDo::RunOn { host: shown.key.clone(), items };
+    let run = |items| AccountDo::RunOn { host: shown.key.clone(), host_instance_id: shown.host_instance_id, items };
     let button = |label: String, id: String, what: AccountDo, enabled: bool| {
         let on_do = on_do.clone();
-        let what = what.on_host(&shown.key);
+        let what = what.on_host(&shown.key, shown.host_instance_id);
         Button::new(label).id(id).min_width(wide).enabled(enabled).on_click(move |_, cx| on_do(&what, cx))
     };
     let reached = host.conn == HostConnState::Connected && host.ssh;
@@ -503,7 +513,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         olo_kit::words::en("Installed in your home folder there, as you; nothing runs as root.")
     };
     let on_host = on_do.clone();
-    let manage = AccountDo::Host.on_host(&shown.key);
+    let manage = AccountDo::Host.on_host(&shown.key, shown.host_instance_id);
     let head = head.child(Button::new("Manage Host…").id("account-host").on_click(move |_, cx| on_host(&manage, cx)));
     let promise = StringView::new(olo_kit::words::tr(promise)).small(true).dim(true).wrap(true);
 
@@ -523,7 +533,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         .flex()
         .flex_row()
         .gap(px(m::TIGHT))
-        .child(div().w(px(title_w)).child(StringView::new("Component").bold(true)))
+        .child(div().w(px(title_w)).child(StringView::new("Component").bold(true).cut(true)))
         .child(div().flex_1().child(StringView::new("Status").bold(true)))
         .child(div().w(px(wide)).child(StringView::new("Action").bold(true)));
     let mut rows = vec![heading.into_element(), separator().into_element()];
@@ -539,7 +549,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
                 .items_center()
                 .gap(px(m::TIGHT))
                 .child(lamp(r.lamp))
-                .child(div().w(px(title_w)).flex_shrink_0().child(StringView::new(olo_kit::words::tr(item.title()).to_string())))
+                .child(div().w(px(title_w)).flex_shrink_0().child(StringView::new(olo_kit::words::tr(item.title()).to_string()).cut(true)))
                 .child(div().flex_1().min_w_0().child(StringView::new(r.said.clone()).dim(true).cut_words(true)));
             // (A row as tall with a button as without: what is under
             // it never moves when its button goes.)
@@ -656,7 +666,7 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         let word = if tally(host).is_some_and(|(done, total, _)| done == total) { "All Set" } else { "Set Up" };
         button(olo_kit::words::tr(word).into(), "account-all".into(), run(Vec::new()), false)
     } else {
-        button(olo_kit::tr!("Set Up {}", all.len()).into(), "account-all".into(), run(all.clone()), true).default(true)
+        button(parts::set_up_count(all.len()), "account-all".into(), run(all.clone()), true).default(true)
     };
     let foot = div()
         .w_full()
@@ -673,7 +683,13 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, on_do: impl Fn(&Ac
         })
         .child(div().flex_1())
         .child(lead);
-    page.push(div().w_full().flex().flex_col().gap(px(m::SPACING)).child(separator()).child(foot).into_element());
+    // A refusal before work starts belongs to the whole request.
+    // Keep the permissions and the buttons in place above it.
+    let refusal = problem.map(|text| {
+        let p = olo_kit::theme::palette();
+        StringView::new(text).small(true).color(style::c(olo_theme::readable(p.failure, p.panel_background, 5.5))).wrap(true)
+    });
+    page.push(div().w_full().flex().flex_col().gap(px(m::SPACING)).child(separator()).child(foot).children(refusal).into_element());
 
     div().w_full().flex().flex_col().gap(px(m::SPACING + m::TIGHT)).p(px(m::WINDOW_INSET)).children(page)
 }

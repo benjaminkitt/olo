@@ -63,6 +63,9 @@ pub const REPORT: u8 = 69;
 /// The session is ending: the shells are about to be hung up, each kept
 /// to be restored (`Spawn::restore`) next time.
 pub const ENDING: u8 = 70;
+/// Before ATTACHED for a program requested with -e or --. The PID
+/// associates this marker with the matching attachment only.
+pub const PROGRAM: u8 = 71;
 
 /// The windows and scrollback belong to the display with the shells.
 /// A Terminal sent to a screen keeps using the original olo-termd.

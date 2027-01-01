@@ -13,6 +13,7 @@ use otalk_lang::{
     Inputs, Interface, Program,
     emit::Op,
     files::{self, APP, CHECKS},
+    index::Declaration,
     lex::{self, Tok},
 };
 use serde::{Deserialize, Serialize};
@@ -97,6 +98,8 @@ pub struct Effective {
     #[serde(skip)]
     origins: Origins,
     #[serde(skip)]
+    active_blocks: BTreeMap<String, Range<usize>>,
+    #[serde(skip)]
     originals: BTreeMap<String, Arc<str>>,
     #[serde(skip)]
     editable: Vec<Fragment>,
@@ -146,7 +149,13 @@ impl Layer {
                 let (kind, target) = op.split_once(' ').unwrap_or((op, ""));
                 match kind {
                     "spec" | "checks" => ensure!(target.is_empty(), "Remove the argument after @{kind}."),
-                    "add" | "before" | "after" | "replace" | "extend" | "setting" => slug(target)?,
+                    "add" | "before" | "after" | "replace" | "extend" | "setting" => {
+                        let line = i + 2;
+                        if target.is_empty() && kind == "add" {
+                            bail!("Name the new block after @add on line {line}, for example // @add display-choice.");
+                        }
+                        slug(target).map_err(|e| anyhow::anyhow!("@{kind} on line {line} needs an ID. {e}"))?;
+                    }
                     _ => bail!("Unknown layer operation on line {}.", i + 2),
                 }
                 ensure!(seen.insert((kind, target)), "The layer repeats @{op}.");
@@ -248,6 +257,17 @@ impl Layer {
         &self.source
     }
 
+    /// Operations that need an existing declaration or insertion point.
+    /// A layer can also add new declarations, checks and rules of its own.
+    pub fn targets(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.edits.iter().filter(|edit| !edit.target.is_empty() && edit.kind != "add").map(|edit| (edit.kind.as_str(), edit.target.as_str()))
+    }
+
+    /// The layer's own rules can describe it even while it is disabled.
+    pub fn specification(&self) -> Option<&str> {
+        self.edits.iter().find(|edit| edit.kind == "spec").map(|edit| edit.body.as_str())
+    }
+
     /// Byte range of the `// @checks` body in [`Self::source`], excluding its header.
     pub fn checks_range(&self) -> Option<Range<usize>> {
         self.edits.iter().zip(&self.starts).find_map(|(edit, &start)| (edit.kind == "checks").then_some(start..start + edit.body.len()))
@@ -273,7 +293,7 @@ impl Layer {
         self.with_header(LayerInfo { name: name.into(), ..self.info.clone() })
     }
 
-    fn with_header(&self, info: LayerInfo) -> Result<Self> {
+    pub(crate) fn with_header(&self, info: LayerInfo) -> Result<Self> {
         let (_, body) = self.source.split_once('\n').context("The layer has no operations.")?;
         let mut out = Self::parse(&format!("// @layer {}\n{body}", serde_json::to_string(&info)?))?;
         out.assets.clone_from(&self.assets);
@@ -522,6 +542,37 @@ fn preview_png(name: &str, bytes: &[u8]) -> bool {
 }
 
 impl Effective {
+    /// The next layer edits the current body. Earlier bodies renamed for
+    /// base(...) share the same marker but stay outside that edit.
+    pub fn layer_declarations<'a>(&self, program: &'a Program, id: &str) -> &'a [Declaration] {
+        let Some(block) = self.active_blocks.get(id) else { return &[] };
+        let mut block = block.clone();
+        // The composer inserts code at anchors after rendering the bodies.
+        for (&at, (end, _)) in &self.insertions {
+            if at >= block.end {
+                break;
+            }
+            if at < block.start {
+                block.start += end - at;
+            }
+            block.end += end - at;
+        }
+        let index = |at: usize| program.declarations.partition_point(|d| (d.at.start as usize) < at);
+        let members = &program.declarations[index(block.start)..index(block.end)];
+        let Some(first) = members.first() else { return &[] };
+        if members.iter().any(|d| d.at.end as usize > block.end) {
+            return &[];
+        }
+        // The source index assigns the ID to the last declaration. The
+        // composer validates a layer against the first one instead.
+        let Some(text) = self.source.get(block) else { return &[] };
+        let Ok((_, name)) = declaration(text, first.kind == "setting") else { return &[] };
+        if name.at.of(text) != first.name {
+            return &[];
+        }
+        members
+    }
+
     /// Pack the pictures from the base and enabled layers for one side of Compare.
     pub fn preview_archive(mut self) -> Result<Option<Vec<u8>>> {
         self.assets.retain(|name, bytes| preview_png(name, bytes));
@@ -766,14 +817,18 @@ impl Package {
             if let Some(id) = line.trim().strip_prefix("// @id ") {
                 let block = &blocks[id];
                 append(&mut merged, line);
-                for (body, origin) in block.earlier.iter().map(|(b, o)| (b, o)).chain(std::iter::once((&block.body, &block.origin))) {
-                    let start = merged.len();
-                    append(&mut merged, body);
+                let mut emit = |body: &str, origin: &Option<Body>| {
+                    let start = append(&mut merged, body);
                     if let Some(origin) = origin {
                         origins.mark(start, merged.len(), Some(&origin.layer));
                         origin.emit(start, merged.len(), &mut runs);
                     }
+                    start..merged.len()
+                };
+                for (body, origin) in &block.earlier {
+                    emit(body, origin);
                 }
+                result.active_blocks.insert(id.to_owned(), emit(&block.body, &block.origin));
                 trailing = block.origin.as_ref();
                 inside = true;
             } else {

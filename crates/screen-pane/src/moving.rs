@@ -1288,7 +1288,9 @@ mod tests {
                 ])
             );
             let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
-            assert_eq!(alert, "The windows didn’t reach Workspace 2. They are on your desktop.\n\nWindow Server isn’t answering.");
+            let heading = tr!("The windows didn’t reach {}. They are on your desktop.", "Workspace 2");
+            let reason = tr!("{} isn’t answering.", tr!("Window Server"));
+            assert_eq!(alert, format!("{heading}\n\n{reason}"));
         });
     }
 

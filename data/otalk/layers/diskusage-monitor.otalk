@@ -1,0 +1,59 @@
+// @layer {"id":"diskusage-monitor","name":"Folder monitor","app":"diskusage","origin":"olo","version":1,"host":[1,1],"base":[3,3]}
+// @add monitor-mode
+keep monitoring = false "Show the folder total at the top of the scan"
+// @add monitor-chart
+keep drillDown = false "Show one level of the current folder"
+// @add choose-monitor
+action monitor(ring: Bool) for line diskusage.monitor {
+    monitoring = true
+    drillDown = ring
+}
+// @after measurement-commands
+        Line()
+        Button("Folder Total", id: "total-only", selected: monitoring && !drillDown, press: () => monitor(false))
+        Button("Total and Ring", id: "total-ring", selected: monitoring && drillDown, press: () => monitor(true))
+        Button("Full Display", id: "full-display", selected: !monitoring, press: () => monitoring = false)
+// @replace scan-layout
+view scanLayout(style: Text, depth: Int, reversed: Bool, counts: Bool, path: Bool, details: Bool, hints: Bool,
+    showCollector: Bool, small: Bool) for lines diskusage.display, diskusage.measure, diskusage.details, diskusage.monitor {
+    if monitoring {
+        UsageStatus(id: "monitor-total")
+        UsagePath(id: "monitor-path")
+        if drillDown { UsageRings(depth: 1, id: "monitor-ring") }
+        if showCollector { UsageCollector(compact: true, id: "collection") }
+    } else {
+        if path { UsagePath(id: "folder") }
+        measureViews(style, depth, reversed, counts)
+        UsageStatus(id: "progress")
+        if details { UsageDetails(id: "item-details") }
+        if showCollector {
+            if hints && style != "list" { UsageGuide(id: "ring-guide") }
+            UsageCollector(compact: small, id: "collection")
+        }
+    }
+}
+// @spec
+- Choose Folder Total to show one folder’s size and path. Total and Ring adds one level of folders. Rescan updates the reading. {diskusage.monitor}
+// @checks
+check diskusage.monitor "Keep the folder while switching between the monitor and the full list." {
+    given stage = "ready-inside"
+    given collector = true
+    expect screen.has("total-only")
+    click("total-only")
+    expect screen.has("monitor-total")
+    expect screen.has("monitor-path")
+    expect !screen.has("sizes")
+    expect !screen.has("monitor-ring")
+    click("Collector")
+    expect !screen.has("collection")
+    click("Rescan")
+    expect screen.has("monitor-total")
+    click("total-ring")
+    expect screen.has("monitor-ring")
+    resize(408, 226)
+    expect screen.count("usage") == 1
+    click("full-display")
+    expect screen.has("sizes")
+    expect screen.has("progress")
+    expect !screen.has("monitor-total")
+}

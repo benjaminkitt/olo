@@ -9,14 +9,26 @@ pub(super) struct Block {
     pub(super) ink: Hsla,
 }
 
+// Keep the outline on the same two cells when the pane loses focus.
+pub(super) fn cell_bounds(mut cell: Bounds<Pixels>, wide: CellWide) -> Bounds<Pixels> {
+    if wide == CellWide::SpacerTail {
+        cell.origin.x -= cell.size.width;
+    }
+    if matches!(wide, CellWide::Wide | CellWide::SpacerTail) {
+        cell.size.width *= 2.;
+    }
+    cell
+}
+
+pub(super) fn outline(g: &mut Painter, rect: Bounds<Pixels>, color: Hsla, line_px: f32, look: CursorLook) {
+    let t = line_px.max(0.5);
+    let radius = look.radius(rect.size.width.into(), rect.size.height.into());
+    g.paint_quad(olo_kit::outline(rect.inset(px(t * 0.5)), color, olo_kit::BorderStyle::Solid).border_widths(px(2. * t)).corner_radii(radius));
+}
+
 impl Block {
-    pub(super) fn new(mut bounds: Bounds<Pixels>, wide: CellWide, cursor: Rgb, ink: Rgb, minimum: f32, look: CursorLook) -> Self {
-        if wide == CellWide::SpacerTail {
-            bounds.origin.x -= bounds.size.width;
-        }
-        if matches!(wide, CellWide::Wide | CellWide::SpacerTail) {
-            bounds.size.width *= 2.;
-        }
+    pub(super) fn new(cell: Bounds<Pixels>, wide: CellWide, cursor: Rgb, ink: Rgb, minimum: f32, look: CursorLook) -> Self {
+        let bounds = cell_bounds(cell, wide);
         let radius = look.radius(bounds.size.width.into(), bounds.size.height.into());
         let fill = olo_kit::fill(bounds, hsla(cursor)).corner_radii(radius);
         let ink = hsla(themes::visible_ink(ink, cursor, minimum.max(settings::MINIMUM_CONTRAST)));

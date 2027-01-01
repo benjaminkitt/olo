@@ -10,7 +10,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use zip::{AesMode, CompressionMethod, DateTime, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
+use zip::{AesMode, CompressionMethod, DateTime, ExtraField, ZipArchive, ZipWriter, read::ZipFile, result::ZipError, write::FullFileOptions};
 
 use crate::{
     Control, Entry, EntryKind, Error, Result, safe_path,
@@ -31,6 +31,56 @@ pub(crate) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 fn unix_of(t: DateTime) -> i64 {
     days_from_civil(t.year() as i64, t.month() as u32, t.day() as u32) * 86_400 + t.hour() as i64 * 3600 + t.minute() as i64 * 60 + t.second() as i64
+}
+
+// NTFS times count 100 ns intervals from January 1, 1601 UTC.
+const FILETIME_OFFSET: i64 = 11_644_473_600;
+const TICKS_PER_SECOND: u64 = 10_000_000;
+const DOS_EPOCH: i64 = 315_532_800;
+
+fn modified(file: &ZipFile<'_, File>) -> Option<i64> {
+    let mut unix = None;
+    for field in file.extra_data_fields() {
+        match field {
+            ExtraField::Ntfs(t) if !matches!(t.mtime(), 0 | u64::MAX) => {
+                // Divide before subtracting so a fraction before 1970
+                // stays in the preceding second.
+                return Some((t.mtime() / TICKS_PER_SECOND) as i64 - FILETIME_OFFSET);
+            }
+            // Readers disagree on the sign of a 32-bit Unix timestamp
+            // with its high bit set. Keep the DOS date in that case.
+            ExtraField::ExtendedTimestamp(t) => {
+                unix = unix.or_else(|| t.mod_time().and_then(|s| i32::try_from(s).ok()).map(i64::from));
+            }
+            _ => {}
+        }
+    }
+    unix.or_else(|| file.last_modified().map(unix_of))
+}
+
+/// DOS starts in 1980. Keep earlier times in the local and central headers.
+fn early_time(options: &mut FullFileOptions<'_, '_>, metadata: &std::fs::Metadata) -> Result<()> {
+    let seconds = metadata.mtime();
+    if !(-FILETIME_OFFSET..DOS_EPOCH).contains(&seconds) {
+        return Ok(());
+    }
+    let ticks = (seconds + FILETIME_OFFSET) as u64 * TICKS_PER_SECOND + metadata.mtime_nsec() as u64 / 100;
+    if ticks != 0 {
+        // NTFS attribute 1 holds three 64-bit times. Only the
+        // modification time is supplied.
+        let mut data = [0; 32];
+        data[4] = 1;
+        data[6] = 24;
+        data[8..16].copy_from_slice(&ticks.to_le_bytes());
+        options.add_extra_field(0x000a, data, false).map_err(zip_error)?;
+    }
+    if let Ok(unix) = u32::try_from(seconds) {
+        let mut data = [0; 5];
+        data[0] = 1;
+        data[1..].copy_from_slice(&unix.to_le_bytes());
+        options.add_extra_field(0x5455, data, false).map_err(zip_error)?;
+    }
+    Ok(())
 }
 
 fn datetime_of(t: i64) -> DateTime {
@@ -75,7 +125,7 @@ pub fn list(file: File, cancel: &AtomicBool) -> Result<Vec<Entry>> {
             EntryKind::File
         };
         let name = f.name().map(|n| n.into_owned()).unwrap_or_else(|_| String::from_utf8_lossy(f.name_raw()).into_owned());
-        out.push(Entry { path: safe_path(&name), name, kind, size: f.size(), mode: f.unix_mode(), mtime: f.last_modified().map(unix_of), encrypted: f.encrypted() });
+        out.push(Entry { path: safe_path(&name), name, kind, size: f.size(), mode: f.unix_mode(), mtime: modified(&f), encrypted: f.encrypted() });
     }
     Ok(out)
 }
@@ -99,7 +149,7 @@ pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Contro
         let Some(rel) = safe_path(&name).and_then(|r| sink.map(r)) else { continue };
         ctl.item(&name)?;
         let mode = f.unix_mode();
-        let mtime = f.last_modified().map(unix_of);
+        let mtime = modified(&f);
         if f.is_dir() {
             sink.dir(&rel, mode, mtime)?;
         } else if f.is_symlink() {
@@ -130,13 +180,11 @@ fn zip_io(e: &io::Error) -> Option<Error> {
 
 pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Control) -> Result<()> {
     let mut z = ZipWriter::new(io::BufWriter::new(file));
+    let options = FullFileOptions::default().compression_method(CompressionMethod::Deflated);
     for w in walked {
         ctl.item(&w.name)?;
-        let mut o = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .unix_permissions(w.metadata.mode())
-            .last_modified_time(datetime_of(w.metadata.mtime()))
-            .large_file(w.size >= u32::MAX as u64);
+        let mut o = options.clone().unix_permissions(w.metadata.mode()).last_modified_time(datetime_of(w.metadata.mtime())).large_file(w.size >= u32::MAX as u64);
+        early_time(&mut o, &w.metadata)?;
         if let Some(pw) = password {
             o = o.with_aes_encryption(AesMode::Aes256, pw);
         }
@@ -154,3 +202,6 @@ pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Con
     file.get_ref().sync_all()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

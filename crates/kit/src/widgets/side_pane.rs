@@ -79,6 +79,8 @@ struct Pane {
     width: f32,
     collapsed: bool,
     min: f32,
+    /// Whether the divider measures from the right edge.
+    trailing: bool,
     /// The divider being dragged: where it was pressed, and the width
     /// shown then (0: away).
     drag: Option<(f32, f32)>,
@@ -95,7 +97,21 @@ pub struct SidePane(Rc<RefCell<Pane>>);
 impl SidePane {
     /// `width` wide, never narrower than `min` while shown.
     pub fn new(width: f32, min: f32) -> SidePane {
-        SidePane(Rc::new(RefCell::new(Pane { width: width.max(min), collapsed: false, min, drag: None, front: Front::Pane, alone: false })))
+        SidePane(Rc::new(RefCell::new(Pane { width: width.max(min), collapsed: false, min, trailing: false, drag: None, front: Front::Pane, alone: false })))
+    }
+
+    /// Place the pane at the right edge of its row. Pass its shown
+    /// width to the divider as usual. Dragging left now widens it.
+    /// Moving a pane between sides ends any drag on the old divider.
+    pub fn trailing(self, trailing: bool) -> Self {
+        {
+            let mut p = self.0.borrow_mut();
+            if p.trailing != trailing {
+                p.trailing = trailing;
+                p.drag = None;
+            }
+        }
+        self
     }
 
     /// Which shows first in a window too narrow for both: [`Front::Rest`]
@@ -220,7 +236,7 @@ impl SidePane {
     fn drag_to(&self, x: f32) -> bool {
         let mut p = self.0.borrow_mut();
         let Some((from, shown)) = p.drag else { return false };
-        let want = shown + (x - from);
+        let want = shown + if p.trailing { from - x } else { x - from };
         let was = (p.width, p.collapsed);
         if want < p.min * 0.5 {
             p.collapsed = true;
@@ -258,12 +274,14 @@ pub fn side_divider_within(pane: &SidePane, x: f32, name: &'static str, on_chang
 
 /// A divider's grip at `x`, to be given its top and its height.
 fn grip(pane: &SidePane, x: f32, name: &'static str, on_change: impl Fn(&(), &mut WindowCx) + 'static) -> Element {
-    let left = x.max(0.0);
+    let inset = px(x.max(0.0));
+    let holder = div().absolute().w(px(GRIP));
+    let holder = if pane.0.borrow().trailing { holder.right(inset) } else { holder.left(inset) };
     let on_change = Rc::new(on_change);
     let (said, down, moved, up) = (pane.clone(), pane.clone(), pane.clone(), pane.clone());
     let (pressed, dragged) = (on_change.clone(), on_change);
     let shown = x;
-    div().absolute().left(px(left)).w(px(GRIP)).child(
+    holder.child(
         // (Nothing drawn: the panes' edges are the divider.)
         canvas(move |g, b| {
             let (collapsed, width) = (said.collapsed(), said.width());
@@ -313,6 +331,49 @@ fn grip(pane: &SidePane, x: f32, name: &'static str, on_change: impl Fn(&(), &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_divider_on_either_edge_follows_fractional_drags_past_the_window_and_back() {
+        use crate::lint::{DRAWN_GUARD, Lint, drawn};
+        use olo_interface::{Cx, View, point};
+
+        struct Row(SidePane);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let width = self.0.shown(800., 320.);
+                let divider = side_divider_within(&self.0, width, "Inspector", cx.listener(|_, _, cx| cx.invalidate()));
+                div().relative().size_full().child(divider)
+            }
+        }
+
+        let _lint = Lint::new();
+        for trailing in [false, true] {
+            let w = crate::open_window(crate::WindowOptions::new("Inspector", 800., 380.), move |_| Row(SidePane::new(240., 160.).trailing(trailing)));
+            drawn(&w, |cx| cx.set_headless_scale(1.5));
+            let grip = || {
+                let nodes = drawn(&w, |cx| crate::agent::tree(cx).nodes);
+                let bar = nodes.iter().find(|n| n.role == "Splitter").unwrap();
+                bar.x + bar.width * 0.5
+            };
+            let sign = if trailing { -1. } else { 1. };
+            let origin = if trailing { 800. } else { 0. };
+            let start = grip();
+            assert!((start - (origin + sign * (240. + GRIP / 2.))).abs() < 1.);
+            let at = point(px(start), px(80.));
+            drawn(&w, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+            for (delta, expected) in [(-47.25, 192.75), (38.5, 278.5), (-270.75, 0.), (21.25, 261.25)] {
+                let to = point(px(start + sign * delta), px(80.));
+                drawn(&w, move |cx| cx.headless_move(to, Some(MouseButton::Left), Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+                let width = sign * (grip() - origin) - GRIP / 2.;
+                assert!((width - expected).abs() <= 1., "trailing={trailing}, delta={delta}, width={width}");
+            }
+            let end = point(px(grip()), px(80.));
+            drawn(&w, move |cx| cx.headless_button(end, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+            w.close();
+        }
+    }
 
     /// Dragged narrower it stops at its narrowest, past half that it goes;
     /// from away, dragged out, it comes back; a toggle does the same.

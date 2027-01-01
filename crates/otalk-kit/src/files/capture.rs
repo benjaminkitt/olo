@@ -20,12 +20,11 @@ use olo_kit::{
     },
 };
 use olo_protocol::{Client, ImageFormat, Reply, Request, WindowInfo};
+use olo_screenshot::capture_prompt;
 use serde::Serialize;
 
 use super::{Cancellation, Choices, activity::Prompt};
 
-const PANEL: &str = "Save screenshot as…";
-const COUNTDOWN: &str = "Screenshot countdown";
 const UNAVAILABLE: &str = "Couldn’t take the screenshot.";
 const FILE_ERROR: &str = "Couldn’t save the screenshot. Check the destination before trying again.";
 const MAX_PIXELS: u64 = 24 * 1024 * 1024;
@@ -98,7 +97,7 @@ fn run(choices: &Choices, window: bool, border: bool, pointer: bool, delay: i64)
     let panel = FilePanel::save(PathBuf::new(), "Screenshot.png")
         .message(format!("Save will capture {subject}{when}. The otalk app “{}” will show a preview.", choices.app))
         .check(|path, _| if png(path) { Verdict::Go } else { Verdict::Refuse("Choose a name ending in .png.".into()) });
-    let answer = choices.choose(PANEL, panel).map_err(|_| "The Save panel closed.");
+    let answer = choices.choose(capture_prompt::SAVE_AS, panel).map_err(|_| "The Save panel closed.");
     running(cancel)?;
     let answer = answer?;
     let PanelResult::Chosen(path) = answer.result else { return Err(Failure::Cancelled) };
@@ -123,14 +122,12 @@ fn countdown(cancel: &Cancellation, seconds: u64) -> ResultOf<()> {
     if seconds == 0 {
         return Ok(());
     }
-    let message = |left| if left == 1 { "Taking the screenshot in 1 second.".to_owned() } else { format!("Taking the screenshot in {left} seconds.") };
-    let prompt = Prompt::open(cancel, COUNTDOWN, "screenshot", &message(seconds), &["Take Now", "Cancel"])?;
+    let prompt = Prompt::open(cancel, capture_prompt::COUNTDOWN, "screenshot", &capture_prompt::message(seconds), &[capture_prompt::TAKE_NOW, "Cancel"], None)?;
     let end = Instant::now() + Duration::from_secs(seconds);
     for left in (1..=seconds).rev() {
         running(cancel)?;
         if left != seconds {
-            let text = message(left);
-            prompt.handle.update(move |alert, cx| alert.set_message(text, cx));
+            capture_prompt::update(&prompt.handle, left);
         }
         let next = end - Duration::from_secs(left - 1);
         match prompt.reply.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -145,8 +142,7 @@ fn countdown(cancel: &Cancellation, seconds: u64) -> ResultOf<()> {
 fn windows(client: &mut Client) -> ResultOf<Vec<WindowInfo>> {
     match client.request(&Request::ListWindows) {
         Ok(Reply::Windows { windows }) => {
-            let me = std::process::id() as i32;
-            if windows.iter().any(|w| w.pid == Some(me) && !w.minimized && matches!(w.title.as_str(), PANEL | COUNTDOWN)) {
+            if windows.iter().any(capture_prompt::visible) {
                 return Err("Wait for the screenshot panel to close and try again.".into());
             }
             Ok(windows)

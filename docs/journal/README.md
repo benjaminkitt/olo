@@ -6,6 +6,750 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Scrolling keeps Tracker one column to the left
+
+*20:37*
+
+Terminal and StyledEdit fill the display. When you switch to Standard, the Tracker window to their left comes back at a usable width.
+
+![Scrolling keeps Tracker one column to the left](2026-12-31/203734-scrolling-keeps-tracker-one-column-to-the-left.png)
+
+### Touch ID knows when to ask for a swipe
+
+*20:23*
+
+The reader is ready for the first of three scans. Touch ID shows the finger you picked and asks you to swipe it across the sensor.
+
+![Touch ID knows when to ask for a swipe](2026-12-31/202341-touch-id-knows-when-to-ask-for-a-swipe.png)
+
+### Passwords asks before Databases signs in
+
+*20:23*
+
+Check the server, port and account before choosing Allow Once or Always Allow. Cancel leaves the connection closed.
+
+![Passwords asks before Databases signs in](2026-12-31/202340-passwords-asks-before-databases-signs-in.png)
+
+### Remote Desktop offers a saved login
+
+*20:06*
+
+Choose from Passwords opens a private window where you can approve one connection or remember the choice for this app.
+
+![Remote Desktop offers a saved login](2026-12-31/200637-remote-desktop-offers-a-saved-login.png)
+
+### Databases can ask Passwords for a PostgreSQL login
+
+*20:06*
+
+You can type a password or choose a saved login. Changing the server, database or account clears the password you typed.
+
+![Databases can ask Passwords for a PostgreSQL login](2026-12-31/200637-databases-can-ask-passwords-for-a-postgresql-log.png)
+
+### Tracker can use a saved password for a new archive
+
+*20:06*
+
+Use Saved Password appears when Passwords has an entry for the archive you’re creating. Changing the name or format changes which entry Tracker checks.
+
+![Tracker can use a saved password for a new archive](2026-12-31/200637-tracker-can-use-a-saved-password-for-a-new-archi.png)
+
+### Tracker checks before undoing a rename
+
+*20:06*
+
+The mounted drive changed the file’s identifier. Tracker asks again before renaming finished.txt back to draft.txt. Cancel leaves both names alone.
+
+![Tracker checks before undoing a rename](2026-12-31/200637-tracker-checks-before-undoing-a-rename.png)
+
+### Network protects a labeled IPv4 address
+
+*20:06*
+
+Saving this older Ethernet profile would drop a labeled address. Network explains why it left the profile alone.
+
+![Network protects a labeled IPv4 address](2026-12-31/200637-network-protects-a-labeled-ipv4-address.png)
+
+### Doctor identifies the repair before Undo
+
+*19:55*
+
+Two Ethernet repairs used the same adapters in the same minute. Doctor shows which repair you picked and leaves Cancel selected.
+
+![Doctor identifies the repair before Undo](2026-12-31/195507-doctor-identifies-the-repair-before-undo.png)
+
+### Token Manager counts failures from midnight
+
+*19:55*
+
+Team Plus has two requests today, one of which failed. Yesterday’s failed requests stay in Activity and no longer count against today’s total.
+
+![Token Manager counts failures from midnight](2026-12-31/195507-token-manager-counts-failures-from-midnight.png)
+
+### Terminal opens a tab in the command’s working folder
+
+*19:55*
+
+A child of a command started with -e reported a different folder. The new tab still opens in Launch, even after Terminal’s service restarts.
+
+![Terminal opens a tab in the command’s working folder](2026-12-31/195507-terminal-opens-a-tab-in-the-command-s-working-fo.png)
+
+### A screenshot from the second display
+
+*14:00*
+
+The first display finished its capture last. After choosing 1280 × 720 on the second display, pressing Return saved the selected pixels from that display.
+
+![A screenshot from the second display](2026-12-31/140045-a-screenshot-from-the-second-display.png)
+
+### A silent microphone in Try Voice Processing
+
+*14:00*
+
+The warning names the input and suggests checking the microphone. In a quarter tile, the warning, Record and the table headings all fit.
+
+![A silent microphone in Try Voice Processing](2026-12-31/140044-a-silent-microphone-in-try-voice-processing.png)
+
+### Recording again after the sound server restarts
+
+*14:00*
+
+The sound server stopped during a recording. Once it came back, Record in the same window made a fresh six-second comparison and cleared the old error.
+
+![Recording again after the sound server restarts](2026-12-31/140044-voice-keeps-a-usable-recording.png)
+
+### A fingerprint retry in German
+
+*14:00*
+
+Lock asks Dana to center a finger on the sensor. When the reader disconnects, the old instruction disappears.
+
+![A fingerprint retry in German](2026-12-31/140044-a-fingerprint-retry-in-german.png)
+
+### Auto Approve waits for the complete choice
+
+*14:00*
+
+The countdown starts after the last numbered choice has text. Changing the selection or sending input stops it.
+
+![Auto Approve waits for the complete choice](2026-12-31/140044-auto-approve-waits-for-the-complete-choice.png)
+
+### A direct message from a group member
+
+*14:00*
+
+A later message from Kenji has its own reply field. Earlier group details stay with the group.
+
+![A direct message from a group member](2026-12-31/140044-a-direct-message-from-a-group-member.png)
+
+### A group conversation on Phone
+
+*14:00*
+
+The phone supplied the members but no way to answer everyone from Olo. Phone keeps this conversation separate and directs the reply to the phone.
+
+![A group conversation on Phone](2026-12-31/140043-a-group-conversation-on-phone.png)
+
+### A later change to 120 Hz
+
+*14:00*
+
+The display changed again while a preview was open. The earlier preview can no longer replace that choice.
+
+![A later change to 120 Hz](2026-12-31/140043-a-later-change-to-120-hz.png)
+
+### The previous refresh rate after a reload
+
+*14:00*
+
+A preview ended before anyone chose Keep. Display shows the last confirmed rate of 60 Hz.
+
+![The previous refresh rate after a reload](2026-12-31/140043-the-previous-refresh-rate-after-a-reload.png)
+
+### Kache catches a build that finishes during Refresh
+
+*14:00*
+
+The newest build arrived while Kache was reading the log. Both incremental builds count in the project list and the rows below.
+
+![Kache catches a build that finishes during Refresh](2026-12-31/140043-kache-catches-a-build-that-finishes-during-refre.png)
+
+### Token Manager keeps the port number in view
+
+*14:00*
+
+Port 17892 is in use. The compact warning still identifies the port, and Change Port keeps the keyboard focus after a reload.
+
+![Token Manager keeps the port number in view](2026-12-31/140042-token-manager-keeps-the-port-number-in-view.png)
+
+### Armada shows why the upload stopped
+
+*14:00*
+
+The host ran out of disk space while receiving Token Manager. Providers keeps the error beside Try Again, even in a quarter of the screen.
+
+![Armada shows why the upload stopped](2026-12-31/140042-armada-shows-why-the-upload-stopped.png)
+
+### Screenshot over a full-screen PDF
+
+*10:48*
+
+Dragging across the mountain selects a 480 × 350 area. The drag used to reach Viewer even though the picker was open.
+
+![Screenshot over a full-screen PDF](2026-12-31/104822-screenshot-over-a-full-screen-pdf.png)
+
+### Emoji over a full-screen window
+
+*10:48*
+
+With Viewer filling the display, the emoji picker opens above the document. Dismissing the picker returns keyboard focus to Viewer.
+
+![Emoji over a full-screen window](2026-12-31/104822-emoji-over-a-full-screen-window.png)
+
+### The palette over a full-screen document
+
+*10:48*
+
+A scale change leaves the palette on top of Viewer. Search keeps the keyboard until the palette closes.
+
+![The palette over a full-screen document](2026-12-31/104822-the-palette-over-a-full-screen-document.png)
+
+### The other display keeps its own background
+
+*10:48*
+
+Both monitors are running Lens. The first uses the plain screen saver background. The picture in Viewer stays on the second display.
+
+![The other display keeps its own background](2026-12-31/104822-the-other-display-keeps-its-own-background.png)
+
+### Lens stays on the display it captured
+
+*10:48*
+
+The pointer was on the second display when the screen saver started. Lens moves across the green picture in Viewer on that display.
+
+![Lens stays on the display it captured](2026-12-31/104822-lens-stays-on-the-display-it-captured.png)
+
+### When Kept Core is off
+
+*09:27*
+
+Scheduler offers to let system services use the other processors again. It leaves the old file in place until you choose the action.
+
+![When Kept Core is off](2026-12-31/092703-when-kept-core-is-off.png)
+
+### Updating an older list in Scheduler
+
+*09:27*
+
+The window server already uses CPU 12. Update changes the processor list for system services separately.
+
+![Updating an older list in Scheduler](2026-12-31/092703-updating-an-older-list-in-scheduler.png)
+
+### A service file from an older setup
+
+*09:27*
+
+Doctor identifies the outdated processor list and leaves its Update action out of the other repairs.
+
+![A service file from an older setup](2026-12-31/092703-a-service-file-from-an-older-setup.png)
+
+### Doctor with an older processor list
+
+*09:27*
+
+Before the fix, Doctor said system services could run on CPU 12. The file already excluded that processor along with two others.
+
+![Doctor with an older processor list](2026-12-31/092703-doctor-with-an-older-processor-list.png)
+
+### A service setting edited by hand
+
+*09:27*
+
+The desktop keeps its own core reservation. Scheduler leaves the customized system service file alone.
+
+![A service setting edited by hand](2026-12-31/092703-a-service-setting-edited-by-hand.png)
+
+### Service in a short window
+
+*09:27*
+
+Both client switches, the running count and the Restart button fit beneath the warning. Token Manager waits for enough space to show a full session row before adding the list.
+
+![Service in a short window](2026-12-31/092702-service-in-a-short-window.png)
+
+### The port returns
+
+*09:27*
+
+At 440 points the actions now stack. Port 17892 stays visible above Accounts, and the warning keeps the full explanation in its tip.
+
+![The port returns](2026-12-31/092702-the-port-returns.png)
+
+### The missing port number
+
+*09:27*
+
+Before the fix, widening the German window from 434 to 440 points moved the buttons beside the text. The port number disappeared.
+
+![The missing port number](2026-12-31/092702-the-missing-port-number.png)
+
+### Activity in the top third
+
+*09:27*
+
+A stopped gateway leaves room for the graph and Recent Requests side by side. The time range and the warning’s two actions stay in reach.
+
+![Activity in the top third](2026-12-31/092702-activity-in-the-top-third.png)
+
+### Back to the original PDF window
+
+*08:57*
+
+Leave Presentation and Viewer restores its 802 × 562 window, including the toolbar. Escape also works in the middle of Restore.
+
+![Back to the original PDF window](2026-12-31/085725-back-to-the-original-pdf-window.png)
+
+### Viewer fits the slide after Restore
+
+*08:57*
+
+The same PDF fills a 422 × 562 window. The page keeps its original size and every pixel matches the earlier view.
+
+![Viewer fits the slide after Restore](2026-12-31/085725-viewer-fits-the-slide-after-restore.png)
+
+### A PDF slide after leaving a tile, before the fix
+
+*08:57*
+
+Starting Presentation in a tile left black bars on both sides of the page after Restore. Each bar here is 380 device pixels wide.
+
+![A PDF slide after leaving a tile, before the fix](2026-12-31/085725-a-pdf-slide-after-leaving-a-tile-before-the-fix.png)
+
+### The player after Done
+
+*08:57*
+
+Viewer gives the timeline’s space back when you click Done. If you resize the editor yourself, it keeps your new window size.
+
+![The player after Done](2026-12-31/085725-the-player-after-done.png)
+
+### Viewer makes room for the timeline
+
+*08:57*
+
+Opening the editor adds 138 points for the timeline and controls. Reopening the same clip keeps the player’s width.
+
+![Viewer makes room for the timeline](2026-12-31/085725-viewer-makes-room-for-the-timeline.png)
+
+### A Calendar warning at 2×
+
+*08:57*
+
+The invitation warning in German needs three lines. Changing scale no longer adds height to a window that already fits the message.
+
+![A Calendar warning at 2×](2026-12-31/085725-a-calendar-warning-at-2.png)
+
+### An all-day event across New Year’s Day
+
+*08:57*
+
+The saved event runs from December 31 to January 1. Calendar keeps the editor at 458 points tall as the display scale changes.
+
+![An all-day event across New Year’s Day](2026-12-31/085724-an-all-day-event-across-new-year-s-day.png)
+
+### Get Info keeps its height
+
+*08:57*
+
+Tracker’s 360 × 226 window stays the same size as you move it between displays. The German file details stayed in place at all five scales.
+
+![Get Info keeps its height](2026-12-31/085724-get-info-keeps-its-height.png)
+
+### All four windows after the list changes
+
+*08:20*
+
+The Chrome picker fits the refreshed list. “Anmeldungen” stays selected, and the entire transit map in C is available to click.
+
+![All four windows after the list changes](2026-12-31/082053-all-four-windows-after-the-list-changes.png)
+
+### The missing third preview
+
+*08:20*
+
+Before the fix, a failed choice left only a sliver of window C beside “Anmeldungen”. Four private Viewer windows supplied the sample charts for the Chrome picker.
+
+![The missing third preview](2026-12-31/082053-the-missing-third-preview.png)
+
+### One click for π
+
+*08:20*
+
+The scientific keypad enters π on its own. Both keypads kept the same 266-point width through five display scales.
+
+![One click for π](2026-12-31/082053-one-click-for.png)
+
+### DeskCalc keeps keyboard focus
+
+*08:20*
+
+Click a key and keep typing in the display. After Equals, a digit starts a new calculation and an operator continues from the result.
+
+![DeskCalc keeps keyboard focus](2026-12-31/082053-deskcalc-keeps-keyboard-focus.png)
+
+### Time on a line of its own
+
+*08:20*
+
+The same preview fits a 320-point window. Tracker keeps midnight with the date above it and leaves space before the next field.
+
+![Time on a line of its own](2026-12-31/082053-time-on-a-line-of-its-own.png)
+
+### The full time beside a file
+
+*08:20*
+
+At 420 points wide, Tracker leaves enough room after “Geändert” for the date, time and PM.
+
+![The full time beside a file](2026-12-31/082053-the-full-time-beside-a-file.png)
+
+### Early dates inside a ZIP file
+
+*08:20*
+
+Tracker reads the extra timestamps in Records.zip. Minutes.txt keeps its 1960 date on disk, too.
+
+![Early dates inside a ZIP file](2026-12-31/082052-early-dates-inside-a-zip-file.png)
+
+### A TAR file from before 1970
+
+*08:20*
+
+Letter copy.txt is a hard link to Letter.txt. Extracting only the copy keeps the letter’s contents and its December 1969 date.
+
+![A TAR file from before 1970](2026-12-31/082052-a-tar-file-from-before-1970.png)
+
+### Token Manager counts the minutes in view
+
+*07:38*
+
+The graph and legend count the same hour. Here the demo shows 17 Claude Code requests and five Codex requests, including one failure.
+
+![Token Manager counts the minutes in view](2026-12-31/073842-token-manager-counts-the-minutes-in-view.png)
+
+### A new task in the same list
+
+*07:38*
+
+To-Do still shows “Made today” for a task you just added. Undo and Redo keep the original date.
+
+![A new task in the same list](2026-12-31/073842-a-new-task-in-the-same-list.png)
+
+### An imported task with no creation date
+
+*07:38*
+
+Giving “Order paper” a leap day deadline leaves the creation date unknown. To-Do no longer says you made it today.
+
+![An imported task with no creation date](2026-12-31/073842-an-imported-task-with-no-creation-date.png)
+
+### An open-ended series in Calendar
+
+*07:38*
+
+The empty repeat field shows “Für immer” when Calendar is in German.
+
+![An open-ended series in Calendar](2026-12-31/073842-an-open-ended-series-in-calendar.png)
+
+### A repeat date warning in German
+
+*07:38*
+
+The last repeat is set for the day before the first event. Calendar now explains the problem in the language of the editor.
+
+![A repeat date warning in German](2026-12-31/073842-a-repeat-date-warning-in-german.png)
+
+### Correcting the end date in Calendar
+
+*07:38*
+
+Changing the end date to January 1 clears the warning immediately. The start time and the rest of the event stay in place.
+
+![Correcting the end date in Calendar](2026-12-31/073842-correcting-the-end-date-in-calendar.png)
+
+### An event that ends before it starts
+
+*07:38*
+
+Calendar points out the error when you try to save a December 31 event with a December 30 end date.
+
+![An event that ends before it starts](2026-12-31/073841-an-event-that-ends-before-it-starts.png)
+
+### A file last changed in 1969
+
+*07:38*
+
+Tracker’s Get Info window shows the last minute of December 31, 1969. The file’s modification time is one nanosecond before 1970.
+
+![A file last changed in 1969](2026-12-31/073841-a-file-last-changed-in-1969.png)
+
+### Selecting a station name in dark mode
+
+*07:38*
+
+Dragging back across the line leaves all three characters of 東京駅 selected. The highlight starts at the left edge of 東.
+
+![Selecting a station name in dark mode](2026-12-31/073841-selecting-a-station-name-in-dark-mode.png)
+
+### A custom Terminal tab under Night Light
+
+*07:38*
+
+Terminal checks the title and Close mark against the tab color after the display warms. The check keeps this blue tab readable with Night Light at 3,600 K.
+
+![A custom Terminal tab under Night Light](2026-12-31/073841-a-custom-terminal-tab-under-night-light.png)
+
+### Terminal highlights every character it copies
+
+*07:38*
+
+The same drag now covers both cells of 東. The clipboard still contains the entire selection.
+
+![Terminal highlights every character it copies](2026-12-31/073841-terminal-highlights-every-character-it-copies.png)
+
+### Before the Terminal selection fix
+
+*07:38*
+
+A drag ended on the second half of 東. Copy included it, but the highlight started at 京.
+
+![Before the Terminal selection fix](2026-12-31/073841-before-the-terminal-selection-fix.png)
+
+### One reminder after saving Kache settings
+
+*06:44*
+
+The Store tab includes Clean when idle. Save shows one reminder about restarting Kache.
+
+![One reminder after saving Kache settings](2026-12-31/064444-one-reminder-after-saving-kache-settings.png)
+
+### Terminal restores the active title
+
+*06:44*
+
+The window title matches the active Published tab after both panes reconnect. Preview remains open on the right.
+
+![Terminal restores the active title](2026-12-31/064444-terminal-restores-the-active-title.png)
+
+### Terminal tabs on a custom background
+
+*06:44*
+
+The Proofs tab uses a lighter title and Close mark against the blue background.
+
+![Terminal tabs on a custom background](2026-12-31/064444-terminal-tabs-on-a-custom-background.png)
+
+### Get Info uses the desktop language
+
+*06:44*
+
+The German title names Probe.txt. A dash marks the unavailable creation time. The modification time is still visible.
+
+![Get Info uses the desktop language](2026-12-31/064444-get-info-uses-the-desktop-language.png)
+
+### Undo follows a file across drives
+
+*06:44*
+
+After the folder and the file inside it both moved between drives, Undo restored draft.txt. The neighboring file stayed intact.
+
+![Undo follows a file across drives](2026-12-31/064443-undo-follows-a-file-across-drives.png)
+
+### Redo leaves a replacement alone
+
+*06:44*
+
+A different file now occupies draft.txt. Redo leaves that file and its neighbors in place.
+
+![Redo leaves a replacement alone](2026-12-31/064443-redo-leaves-a-replacement-alone.png)
+
+### Spaces in a desktop filename
+
+*06:44*
+
+Edit Name keeps the space before Left.txt. Clicking away without typing leaves the name intact.
+
+![Spaces in a desktop filename](2026-12-31/064443-spaces-in-a-desktop-filename.png)
+
+### A line break in a filename
+
+*06:44*
+
+Edit Name shows the line break as a space. Leaving the name unchanged keeps the original line break.
+
+![A line break in a filename](2026-12-31/064443-a-line-break-in-a-filename.png)
+
+### The attempted name stays editable
+
+*06:44*
+
+After you close the warning, risk.txt stays selected in Edit Name. The file is still draft.txt.
+
+![The attempted name stays editable](2026-12-31/064443-the-attempted-name-stays-editable.png)
+
+### A Rex drive refuses a rename
+
+*06:44*
+
+Tracker explains why renaming draft.txt could replace another file on this drive.
+
+![A Rex drive refuses a rename](2026-12-31/064443-a-rex-drive-refuses-a-rename.png)
+
+### The sample rate in German
+
+*05:20*
+
+The format line uses a decimal comma. The recording’s title and artist stay as supplied. The test screen had no audio server.
+
+![The sample rate in German](2026-12-31/052043-the-sample-rate-in-german.png)
+
+### How much of a long file is visible
+
+*05:20*
+
+Quick Look leaves room beside Open for the full message that only the beginning of the file is shown.
+
+![How much of a long file is visible](2026-12-31/052043-how-much-of-a-long-file-is-visible.png)
+
+### A Markdown preview in German
+
+*05:20*
+
+Quick Look translates the document type below the notes and keeps the author’s headings and text.
+
+![A Markdown preview in German](2026-12-31/052043-a-markdown-preview-in-german.png)
+
+### Two warnings leave the next edit alone
+
+*05:20*
+
+The first two names were taken. “pending.txt” is still in the editor after both warnings. The file on disk is still “draft.txt”.
+
+![Two warnings leave the next edit alone](2026-12-31/052042-two-warnings-leave-the-next-edit-alone.png)
+
+### A drive warning in German
+
+*05:20*
+
+Tracker tells you why it stopped in the language of the window. It leaves the filename as you wrote it.
+
+![A drive warning in German](2026-12-31/052042-a-drive-warning-in-german.png)
+
+### The new name is still there
+
+*05:20*
+
+After OK, you can edit “finished.txt” or press Return to try it again. Click elsewhere to keep “draft.txt”.
+
+![The new name is still there](2026-12-31/052042-the-new-name-is-still-there.png)
+
+### Why the name stayed the same
+
+*05:20*
+
+On this rclone mount, Tracker stops because the drive can’t guarantee that another file will keep its name.
+
+![Why the name stayed the same](2026-12-31/052042-why-the-name-stayed-the-same.png)
+
+### Room for both buttons
+
+*04:59*
+
+At the smallest window size, the German message about a missing Rex host wraps beside Cancel and Go.
+
+![Room for both buttons](2026-12-31/045953-room-for-both-buttons.png)
+
+### New Folder at 150%
+
+*04:59*
+
+The name you’re typing lines up with the folder names below it in Armada’s folder picker.
+
+![New Folder at 150%](2026-12-31/045953-new-folder-at-150.png)
+
+### A subfolder stays selected
+
+*04:59*
+
+Select follows “in” into the renamed “trip” folder, even when another folder appears above it.
+
+![A subfolder stays selected](2026-12-31/045953-a-subfolder-stays-selected.png)
+
+### A refused rename in Save As
+
+*04:59*
+
+The drive can’t protect an existing file. Save As leaves the name selected so you can change it.
+
+![A refused rename in Save As](2026-12-31/045953-a-refused-rename-in-save-as.png)
+
+### Viewer after a sideways scroll
+
+*04:06*
+
+The planting tip closes as the harvest notes move into view. The line numbers stay on the left.
+
+![Viewer after a sideways scroll](2026-12-31/040644-viewer-after-a-sideways-scroll.png)
+
+### A long line in Viewer
+
+*04:06*
+
+The tip reveals the rest of the first line before a sideways scroll.
+
+![A long line in Viewer](2026-12-31/040644-a-long-line-in-viewer.png)
+
+### Armada’s SSH Key menu at 175%
+
+*04:06*
+
+The open menu covers the full field. The selected label keeps its position when you open the menu with the keyboard or pointer.
+
+![Armada’s SSH Key menu at 175%](2026-12-31/040644-armada-s-ssh-key-menu-at-175.png)
+
+### Kache after Refresh
+
+*04:06*
+
+In the demo, turning off copy-on-write changes the index details and the action offered after Refresh.
+
+![Kache after Refresh](2026-12-31/040643-kache-after-refresh.png)
+
+### A refused Kache save
+
+*04:06*
+
+Kache names the settings file and explains the permission problem in the window’s language.
+
+![A refused Kache save](2026-12-31/040643-a-refused-kache-save.png)
+
+### Retrying Undo in Doctor
+
+*04:06*
+
+The German warning names the file Doctor could not restore. Try Again repeats the failed Undo.
+
+![Retrying Undo in Doctor](2026-12-31/040643-retrying-undo-in-doctor.png)
+
+### Doctor keeps Undo after a failed restart
+
+*04:06*
+
+The settings changed, but the build cache stopped. Undo restores the previous file. Start It tries to start the service.
+
+![Doctor keeps Undo after a failed restart](2026-12-31/040643-doctor-keeps-undo-after-a-failed-restart.png)
+
 ### A wrapped path in a narrow Rex pane
 
 *03:26*
@@ -85,6 +829,54 @@ At 175% scale, the three fields now begin and end on the same pixels.
 The German drag label reads “3 Objekte” for three files. Dragging one file still shows its name.
 
 ![The file count follows Tracker’s language](2026-12-31/023925-the-file-count-follows-tracker-s-language.png)
+
+### The OTalk editor shows “Entwurf”
+
+*02:14*
+
+The draft status now follows the desktop language. The note on line 1 and the DeskCalc source stay as written.
+
+![The OTalk editor shows “Entwurf”](2026-12-31/021410-the-otalk-editor-shows-entwurf.png)
+
+### An English status in the German OTalk editor
+
+*02:14*
+
+The menus and buttons were in German, but the lower left corner still said “Draft”.
+
+![An English status in the German OTalk editor](2026-12-31/021410-an-english-status-in-the-german-otalk-editor.png)
+
+### DeskCalc keeps the plus sign in line
+
+*02:14*
+
+The plus key still flashes as you type. Its label stays level with the other keys.
+
+![DeskCalc keeps the plus sign in line](2026-12-31/021410-deskcalc-keeps-the-plus-sign-in-line.png)
+
+### DeskCalc’s plus sign slips out of line
+
+*02:14*
+
+Typing “+” after 355/113 moved the keypad label one pixel down and to the right.
+
+![DeskCalc’s plus sign slips out of line](2026-12-31/021409-deskcalc-s-plus-sign-slips-out-of-line.png)
+
+### SSH Agent Forwarding in Build Tally
+
+*02:06*
+
+A removable OTalk layer puts “SSH Agent Forwarding…” below “Add one”. Adding the button grants no access.
+
+![SSH Agent Forwarding in Build Tally](2026-12-31/020652-ssh-agent-forwarding-in-build-tally.png)
+
+### Passwords asks before Harbor Tools can forward your SSH agent
+
+*02:06*
+
+Passwords names Harbor Tools and the verified SSH account. “Allow Once” ends when Rex disconnects. “Always Allow” covers later connections from the same app installation to that account.
+
+![Passwords asks before Harbor Tools can forward your SSH agent](2026-12-31/020651-passwords-asks-before-harbor-tools-can-forward-y.png)
 
 ### Picking a window without the Chrome extension
 
@@ -616,6 +1408,30 @@ When a display reports no physical size, Olo uses the window’s fractional scal
 
 ![Workspaces at 1.5×](2026-12-30/194700-workspaces-at-1-5.png)
 
+### Rex Copy Mode covers both cells of 界
+
+*19:36*
+
+With the terminal cursor hidden, the yellow highlight spans the whole character. Copy picks up 界 alone and leaves out A and Z.
+
+![Rex Copy Mode covers both cells of 界](2026-12-30/193608-rex-copy-mode-covers-both-cells-of.png)
+
+### Keep only Copy Reference in an OTalk pane header
+
+*19:36*
+
+The proposed layer on the right keeps the copy button and removes the other controls. Neither preview can reach a terminal or change the clipboard.
+
+![Keep only Copy Reference in an OTalk pane header](2026-12-30/193608-keep-only-copy-reference-in-an-otalk-pane-header.png)
+
+### Copy a Rex pane’s reference without moving focus
+
+*19:36*
+
+The right pane is too narrow for the copy button. Its header menu still offers Copy Reference while the left pane keeps the keyboard.
+
+![Copy a Rex pane’s reference without moving focus](2026-12-30/193608-copy-a-rex-pane-s-reference-without-moving-focus.png)
+
 ### The rule that Undo will remove
 
 *18:58*
@@ -719,6 +1535,78 @@ The tab menu lists the panes in their order on screen. It also includes panes hi
 The button beside Split copies the address of this pane. Right-click the header for the same command in a narrow pane.
 
 ![Copy a pane reference from its header](2026-12-30/181606-copy-a-pane-reference-from-its-header.png)
+
+### Deskbar checks the dock’s current route
+
+*18:03*
+
+Ethernet still has an IP address, but its default route is gone. The menu offers Open Doctor… and the Wi-Fi icon stays at full contrast.
+
+![Deskbar checks the dock’s current route](2026-12-30/180344-deskbar-checks-the-dock-s-current-route.png)
+
+### Deskbar incorrectly marked Ethernet in use
+
+*18:03*
+
+The dock had lost its route. The Ethernet menu still said “In Use for Internet Traffic” directly above “No default route”.
+
+![Deskbar incorrectly marked Ethernet in use](2026-12-30/180344-deskbar-incorrectly-marked-ethernet-in-use.png)
+
+### Tracker groups the workbook dimensions and sheet count
+
+*18:03*
+
+In Columns, the title “Ferry terminal stock by week 18” fits on its own line. The preview keeps “4 × 2” and “2 sheets” together below it.
+
+![Tracker groups the workbook dimensions and sheet count](2026-12-30/180344-tracker-groups-the-workbook-dimensions-and-sheet.png)
+
+### Network and disk rates line up in Activity
+
+*18:03*
+
+The legend below the second graph wraps into two rows. Disk read lines up with Network receive, and Disk write with Network send.
+
+![Network and disk rates line up in Activity](2026-12-30/180344-network-and-disk-rates-line-up-in-activity.png)
+
+### Activity keeps the colors when five readings change order
+
+*18:03*
+
+In this German comparison, GPU moves from first to last and keeps its purple line. The heading follows the first reading in each graph.
+
+![Activity keeps the colors when five readings change order](2026-12-30/180344-activity-keeps-the-colors-when-five-readings-cha.png)
+
+### Activity’s four CPU readings return
+
+*18:03*
+
+Disabling CPU breakdown in Manage Layers brings back the User line and the original Busy label. The change needed no new permissions.
+
+![Activity’s four CPU readings return](2026-12-30/180344-activity-s-four-cpu-readings-return.png)
+
+### Hide the individual core charts
+
+*18:03*
+
+Turning off Layout ▸ Show CPU Cores brings Load up beneath the new graph. Its three lines stay in view.
+
+![Hide the individual core charts](2026-12-30/180344-hide-the-individual-core-charts.png)
+
+### An agent changes one of Activity’s 14 pages
+
+*18:03*
+
+The CPU breakdown layer put CPU, System and I/O wait on the top graph. The other 13 pages, including Overview and Processes, stayed the same.
+
+![An agent changes one of Activity’s 14 pages](2026-12-30/180343-an-agent-changes-one-of-activity-s-14-pages.png)
+
+### Compare the agent’s CPU graph before accepting
+
+*18:03*
+
+Both previews use the same sample readings. The proposal leaves User out of the graph and legend. The four core charts and load figures stay the same.
+
+![Compare the agent’s CPU graph before accepting](2026-12-30/180343-compare-the-agent-s-cpu-graph-before-accepting.png)
 
 ### The last repository fits in a short window
 
@@ -848,6 +1736,22 @@ When the selected agent has no keys, Add Host names the account that needs one. 
 
 ![Rex checks which SSH agent is selected](2026-12-30/165113-rex-checks-which-ssh-agent-answered.png)
 
+### The next shortcut hides Quick Terminal
+
+*16:49*
+
+Pressing Ctrl+F12 again returns the solid cursor to Studio’s Term Project tab. Quick Terminal stays in the Sessions list.
+
+![The next shortcut hides Quick Terminal](2026-12-30/164955-the-next-shortcut-hides-quick-terminal.png)
+
+### Quick Terminal opens above Studio
+
+*16:49*
+
+With Ctrl+F12 assigned to Quick Terminal, the first press opens a shell at the top of the screen. The solid blue cursor shows where typing goes.
+
+![Quick Terminal opens above Studio](2026-12-30/164955-quick-terminal-opens-above-studio.png)
+
 ### DiskBackup explains when a folder is missing
 
 *16:49*
@@ -863,6 +1767,94 @@ The German Destination tab preserves the folder name, including the apostrophe, 
 In French, Attach File moves to its own row when the three buttons no longer fit together. At 400 points wide, the reply still shows Cc, Bcc, the sender’s name and the original message.
 
 ![Send stays visible in a narrow Mail reply](2026-12-30/164953-send-stays-visible-in-a-narrow-mail-reply.png)
+
+### Preferences shows the SSH error without offering a retry
+
+*16:49*
+
+The older Rex release reports the same failure for two actions. Preferences shows the reason under Harbor’s name and keeps Agent Screens marked “Installed”.
+
+![Preferences shows the SSH error without offering a retry](2026-12-30/164952-preferences-shows-the-ssh-error-without-offering.png)
+
+### Try Again used to request the wrong change
+
+*16:49*
+
+Choosing “On the host itself” failed. With an older Rex, Preferences said “Couldn’t update” and Try Again requested an update to the Agent Screens tools.
+
+![Try Again used to request the wrong change](2026-12-30/164949-try-again-used-to-request-the-wrong-change.png)
+
+### An older Preferences window warns about different releases
+
+*16:49*
+
+After a switch between hosts, Rex couldn’t tell which host the older window meant. Preferences asks you to reopen both programs.
+
+![An older Preferences window warns about different releases](2026-12-30/164948-an-older-preferences-window-warns-about-differen.png)
+
+### Rex asks you to choose the host again
+
+*16:49*
+
+The selected host changed before Rex received the request. The Screens page explains the refusal under Harbor’s name and keeps “On this computer” selected.
+
+![Rex asks you to choose the host again](2026-12-30/164945-rex-asks-you-to-choose-the-host-again.png)
+
+### Rex restores the full block cursor
+
+*16:49*
+
+When focus returns, the block covers both cells of 界. At 2× it spans 60 pixels and leaves the faint M beside it unchanged.
+
+![Rex restores the full block cursor](2026-12-30/164945-rex-restores-the-full-block-cursor.png)
+
+### Rex outlines both cells when focus leaves
+
+*16:49*
+
+The yellow marker points to the second cell of 界. The pink outline goes around the whole character.
+
+![Rex outlines both cells when focus leaves](2026-12-30/164945-rex-outlines-both-cells-when-focus-leaves.png)
+
+### Show Desktop restores only the Hours request
+
+*16:49*
+
+The change request has focus and still says “Show time by project today”. Hours and App Update stay minimized together on the second display.
+
+![Show Desktop restores only the Hours request](2026-12-30/164945-show-desktop-restores-only-the-hours-request.png)
+
+### App Update reopens over Hours
+
+*16:49*
+
+After a reload, the document and its App Update window return together on the first display. The unsent change request stays on the second.
+
+![App Update reopens over Hours](2026-12-30/164945-app-update-reopens-over-hours.png)
+
+### App Update came back without Hours
+
+*16:49*
+
+Show Desktop brought App Update back on the first display after Hours had moved to the second. The document stayed minimized.
+
+![App Update came back without Hours](2026-12-30/164944-app-update-came-back-without-hours.png)
+
+### Draw lines up Shadow with Line Width
+
+*16:49*
+
+The Shadow checkbox now starts at the left edge of the Line Width menu. Longer translations of “Dashed” still have room.
+
+![Draw lines up Shadow with Line Width](2026-12-30/164944-draw-lines-up-shadow-with-line-width.png)
+
+### Draw’s Shadow checkbox sat too far left
+
+*16:49*
+
+At 1.25×, the Shadow checkbox crowded the word “Dashed” and started to the left of the 3 pt menu above it.
+
+![Draw’s Shadow checkbox sat too far left](2026-12-30/164944-draw-s-shadow-checkbox-sat-too-far-left.png)
 
 ### Dismiss confirms the number of selected items
 
@@ -968,6 +1960,30 @@ This slide asks for five fonts. Viewer uses an Olo font for the three missing fa
 
 ![Viewer keeps slide text visible when a font is missing](2026-12-30/153533-viewer-keeps-slide-text-visible-when-a-font-is-m.png)
 
+### Tables restores two unsaved workbooks on retry
+
+*15:30*
+
+After the restart, cells A1 and B1 still show 223 and 446 on the left, 347 and 694 on the right. Both workbooks remain marked “Modified” with A2 selected.
+
+![Tables restores two unsaved workbooks on retry](2026-12-30/153026-tables-restores-two-unsaved-workbooks-on-retry.png)
+
+### Ethernet details line up in French
+
+*15:30*
+
+The values for the hardware address, interface and traffic now line up in one column, with space after “Adresse matérielle”.
+
+![Ethernet details line up in French](2026-12-30/153026-ethernet-details-line-up-in-french.png)
+
+### The Hosts table fits all four Russian headings
+
+*15:30*
+
+The selected host’s address, names and “Office” comment fit without horizontal scrolling. The fields below line up beside the longer Russian labels.
+
+![The Hosts table fits all four Russian headings](2026-12-30/153026-the-hosts-table-fits-all-four-russian-headings.png)
+
 ### Undo after another window saves
 
 *15:22*
@@ -991,6 +2007,62 @@ Type a search, press Tab and enter a replacement. Return uses the new values eve
 Opening Find again and selecting its text changes the query. StyledEdit leaves the document alone.
 
 ![Keep typing in Find](2026-12-30/152205-keep-typing-in-find.png)
+
+### DNS servers line up by connection
+
+*14:55*
+
+The French DNS page groups the addresses under “Serveurs DNS par connexion” and lines them up with the fields above. The translated hints explain the network default and give an example search domain.
+
+![DNS servers line up by connection](2026-12-30/145512-dns-servers-line-up-by-connection.png)
+
+### The old DNS list sat out of line
+
+*14:55*
+
+On the French DNS page, the three server addresses started to the left of the fields above. The list had a plain label and wide gaps between connections.
+
+![The old DNS list sat out of line](2026-12-30/145511-the-old-dns-list-sat-out-of-line.png)
+
+### German hints in Ethernet settings
+
+*14:55*
+
+The dock’s DHCP address and router remain visible below the missing route warning. The empty DNS and MTU fields now show “Aus dem Netzwerk” and “Automatisch”.
+
+![German hints in Ethernet settings](2026-12-30/145511-german-hints-in-ethernet-settings.png)
+
+### Details separates the last check from the current route
+
+*14:55*
+
+“Last check passed” now describes the earlier result. Ethernet still has its DHCP lease for 192.168.1.20/24 and the router address 192.168.1.1, but no default IPv4 route.
+
+![Details separates the last check from the current route](2026-12-30/145511-details-separates-the-last-check-from-the-curren.png)
+
+### Details used to report full access after a route disappeared
+
+*14:55*
+
+NetworkManager’s previous connectivity check had passed. Details still showed “Full” for IPv4 internet access even though the default route was gone.
+
+![Details used to report full access after a route disappeared](2026-12-30/145511-details-used-to-report-full-access-after-a-route.png)
+
+### Wi-Fi answered for Ethernet’s IP address
+
+*14:55*
+
+Service Order names both adapters involved in the address conflict. It offers Open Doctor… and leaves out Repair Ethernet while the conflict persists.
+
+![Wi-Fi answered for Ethernet’s IP address](2026-12-30/145510-wi-fi-answered-for-ethernet-s-ip-address.png)
+
+### Service Order explains the switch to Wi-Fi
+
+*14:55*
+
+Ethernet stays first in the list, but the checkmark shows that Wi-Fi is in use. Open Doctor… and Repair Ethernet sit beside the message about the missing route on enp3s0.
+
+![Service Order explains the switch to Wi-Fi](2026-12-30/145510-service-order-explains-the-switch-to-wi-fi.png)
 
 ### See which agents have finished in Fleet
 
@@ -1119,6 +2191,46 @@ The charging limit and its description keep the same left edge. The check mark s
 The first letter of each power mode now starts on the same pixel as the explanation underneath.
 
 ![Power lines up radio labels at 1.25×](2026-12-30/145051-power-lines-up-radio-labels-at-1-25.png)
+
+### Use Studio while Cove waits
+
+*14:03*
+
+Studio has the keyboard again. Return to Sign In to answer the question or close it to cancel that connection.
+
+![Use Studio while Cove waits](2026-12-30/140303-use-studio-while-cove-waits.png)
+
+### Keep the menu and the host list clear during sign-in
+
+*14:03*
+
+An independent question opens over the workspace. The user switched to Harbor and back without accepting the key from Cove. Reject is the default.
+
+![Keep the menu and the host list clear during sign-in](2026-12-30/140302-keep-the-menu-and-the-host-list-clear-during-sig.png)
+
+### Rex used to block the terminal during sign-in
+
+*14:03*
+
+The workspace stays behind the question when the user tries to return to Studio. Another host is waiting for confirmation on this private desktop.
+
+![Rex used to block the terminal during sign-in](2026-12-30/140302-rex-used-to-block-the-terminal-during-sign-in.png)
+
+### Quick Look keeps the selection in front
+
+*14:01*
+
+Viewer gives the orange image, “B.bmp”, the front position before the three windows open. The other two files stay behind it.
+
+![Quick Look keeps the selection in front](2026-12-30/140139-quick-look-keeps-the-selection-in-front.png)
+
+### Quick Look gave another image the keyboard
+
+*14:01*
+
+The selection in Rex is “B.bmp”. Three Viewer windows opened. The blue image, “A.png”, took focus because its window finished drawing last.
+
+![Quick Look gave another image the keyboard](2026-12-30/140138-quick-look-gave-another-image-the-keyboard.png)
 
 ### Undo identifies the selected pair
 
@@ -1464,6 +2576,38 @@ The second row keeps Show in Tracker, Export and Done available after saving a v
 
 ![Viewer fits video controls into a vertical third](2026-12-30/094900-viewer-fits-video-controls-into-a-vertical-third.png)
 
+### A private OTalk window in the German Deskbar
+
+*09:36*
+
+Deskbar keeps the public window’s name, “Tagesplan”, and shows “Privates Fenster” for its private neighbor. “App ändern” opens the public window’s change menu.
+
+![A private OTalk window in the German Deskbar](2026-12-30/093609-a-private-otalk-window-in-the-german-deskbar.png)
+
+### The same screenshot after widening the window
+
+*09:36*
+
+The preview shows Departures and DeskCalc on a private desktop. Copy to Clipboard, Record, New Screenshot and Save now fit on one row.
+
+![The same screenshot after widening the window](2026-12-30/093609-the-same-screenshot-after-widening-the-window.png)
+
+### Copying a screenshot in a short tile
+
+*09:36*
+
+At 330 × 207 points, the preview and its caption sit side by side. The four buttons fit in two rows.
+
+![Copying a screenshot in a short tile](2026-12-30/093608-copying-a-screenshot-in-a-short-tile.png)
+
+### A three-second preset in a personal copy of Screenshot
+
+*09:36*
+
+The preset sets a delay while the capture controls wait for approval. Olo asks separately before taking a picture.
+
+![A three-second preset in a personal copy of Screenshot](2026-12-30/093608-a-three-second-preset-in-a-personal-copy-of-scre.png)
+
 ### Align the video controls with Mute
 
 *09:18*
@@ -1632,6 +2776,38 @@ When you drag the document behind a question, the question keeps its gold tab. C
 
 ![The gold tab stays with the keyboard](2026-12-30/065604-the-gold-tab-stays-with-the-keyboard.png)
 
+### Stopping a group of Rex tabs
+
+*06:51*
+
+Rex lists the two subagents and the command before stopping them. Return and Escape both choose Cancel.
+
+![Stopping a group of Rex tabs](2026-12-30/065124-stopping-a-group-of-rex-tabs.png)
+
+### Reviewing access before a host resumes
+
+*06:51*
+
+Three entries have six grants on this computer. Check the session and expiry of each grant before resuming access.
+
+![Reviewing access before a host resumes](2026-12-30/065124-reviewing-access-before-a-host-resumes.png)
+
+### A 24-minute share with Studio
+
+*06:51*
+
+The destination and end time stay visible as you set the duration. Review shows which entries you are about to share.
+
+![A 24-minute share with Studio](2026-12-30/065124-a-24-minute-share-with-studio.png)
+
+### Editing two Secrets Vault entries
+
+*06:51*
+
+Next and Back keep both edits until you save. Leave the value blank to keep the existing secret.
+
+![Editing two Secrets Vault entries](2026-12-30/065123-editing-two-secrets-vault-entries.png)
+
 ### The save prompt follows its document
 
 *06:35*
@@ -1735,6 +2911,38 @@ After choosing Animals & Nature, type “heart” without clicking Search. Retur
 The build and lint jobs were running when the connection dropped. Cancel Jobs stays disabled until Armada can reach the host again.
 
 ![Armada keeps the last job list while it reconnects](2026-12-30/052520-armada-keeps-the-last-job-list-while-it-reconnec.png)
+
+### Choosing a host again in Restore
+
+*04:12*
+
+If the host or its connection changes, Show All Hosts returns to the host list in the same Rex profile. The previous confirmation no longer applies.
+
+![Choosing a host again in Restore](2026-12-30/041245-choosing-a-host-again-in-restore.png)
+
+### Switching hosts during an Agent Settings update
+
+*04:12*
+
+Rex finishes updating Studio before Try Again can compare settings on Builder.
+
+![Switching hosts during an Agent Settings update](2026-12-30/041245-switching-hosts-during-an-agent-settings-update.png)
+
+### Comparing two Activity layouts
+
+*04:12*
+
+Both versions use the same sample readings. Trying a command in the proposed layout leaves the current layout alone.
+
+![Comparing two Activity layouts](2026-12-30/041244-comparing-two-activity-layouts.png)
+
+### An agent adapts Activity to an OTalk update
+
+*04:12*
+
+The proposal keeps Graphs first and Memory second in the sidebar. Compare the two versions, ask the agent for a revision or stay on the current version.
+
+![An agent adapts Activity to an OTalk update](2026-12-30/041244-an-agent-adapts-activity-to-an-otalk-update.png)
 
 ### A Fedora virtual display that starts Olo
 
@@ -2194,6 +3402,54 @@ DeskCalc, Calendar and Mail still have their own icons after more notifications 
 
 ![Each notification keeps its app icon](2026-12-29/233447-each-notification-keeps-its-app-icon.png)
 
+### Paint through OTalk Remote Desktop
+
+*22:56*
+
+Paint is open on a second private desktop. “Actual pixels” shows the original 1280 × 800 picture. In “View only” mode, the client sends no keystrokes or clicks.
+
+![Paint through OTalk Remote Desktop](2026-12-29/225607-paint-through-otalk-remote-desktop.png)
+
+### Rex session colors in a small window
+
+*22:56*
+
+At 440 points wide, the wheel still has room for Fir, Copper and Iris beside it. The active border follows the session color.
+
+![Rex session colors in a small window](2026-12-29/225607-rex-session-colors-in-a-small-window.png)
+
+### Review a request for three Rex presets
+
+*22:56*
+
+The change request names the control and shows all three proposed choices. Choose “Show Details” to see the checked examples.
+
+![Review a request for three Rex presets](2026-12-29/225607-review-a-request-for-three-rex-presets.png)
+
+### An OTalk comparison in use by Agent Screens
+
+*22:56*
+
+If Agent Screens still controls the comparison, “Close Preview” leaves the draft open. Choose “Stop Controlling” in Agent Screens and try again.
+
+![An OTalk comparison in use by Agent Screens](2026-12-29/225607-an-otalk-comparison-in-use-by-agent-screens.png)
+
+### Chromium paints a new frame at a fractional scale
+
+*22:56*
+
+The test page changes color at each scale. The installed Browser check verifies the visible pixels and the GPU buffer at each step.
+
+![Chromium paints a new frame at a fractional scale](2026-12-29/225607-chromium-paints-a-new-frame-at-a-fractional-scal.png)
+
+### A live Programs filter in OTalk Activity
+
+*22:56*
+
+Activity shows the programs running on this private desktop. The Programs filter keeps OloPulseTest in the list as its memory use changes.
+
+![A live Programs filter in OTalk Activity](2026-12-29/225606-a-live-programs-filter-in-otalk-activity.png)
+
 ### Rex Transcript in a narrow window
 
 *20:29*
@@ -2281,6 +3537,70 @@ Rex highlights Term Project when the tab has keyboard focus. The highlight chang
 Chromium shows the folder name, receiving site and number of files. Upload Folder sends read-only copies. Return and Escape cancel.
 
 ![Browser confirms folder uploads](2026-12-29/194527-browser-confirms-folder-uploads.png)
+
+### Host Sync shows how access survives a restart
+
+*19:03*
+
+The host shown here needs one desktop connection after a restart. The optional protected service can restore host grants while the desktop is offline. Session grants end when the Rex server restarts.
+
+![Host Sync shows how access survives a restart](2026-12-29/190306-host-sync-shows-how-access-survives-a-restart.png)
+
+### A sharing deadline passes during review
+
+*19:03*
+
+Rex closes the expired review without granting access. The dialog keeps the session and duration. Review sets a new deadline.
+
+![A sharing deadline passes during review](2026-12-29/190306-a-sharing-deadline-passes-during-review.png)
+
+### Share two entries with one Rex session
+
+*19:03*
+
+Share For shows when the selected session’s access will end. The unit follows the number as you type. Choose Review to check the destination and entries.
+
+![Share two entries with one Rex session](2026-12-29/190306-share-two-entries-with-one-rex-session.png)
+
+### Link several fields from Passwords
+
+*19:03*
+
+Filter the list and select several fields together. Passwords asks for approval. Choose Always Allow to skip that question the next time you select fields in this app.
+
+![Link several fields from Passwords](2026-12-29/190305-link-several-fields-from-passwords.png)
+
+### Secrets Vault opens beside the Rex terminal
+
+*19:03*
+
+All hosts and sessions in this OTalk Rex profile share one vault. The button sits beside Add Host and moves below it in a narrow sidebar.
+
+![Secrets Vault opens beside the Rex terminal](2026-12-29/190305-secrets-vault-opens-beside-the-rex-terminal.png)
+
+### Browser keeps the address when the GPU stops
+
+*19:03*
+
+When Ladybird loses the GPU as a tab opens, Browser keeps the address and offers Reload. A desktop session requires GPU rendering.
+
+![Browser keeps the address when the GPU stops](2026-12-29/190305-browser-keeps-the-address-when-the-gpu-stops.png)
+
+### Ethernet has an address but no default route
+
+*19:03*
+
+Network shows that Wi-Fi is carrying traffic. Repair Ethernet asks NetworkManager to restore the route. Olo can retry on an active DHCP connection without interrupting Wi-Fi.
+
+![Ethernet has an address but no default route](2026-12-29/190305-ethernet-has-an-address-but-no-default-route.png)
+
+### Screenshot follows a language change after Cancel
+
+*19:03*
+
+The folder menu and the capture status now switch languages with the rest of the window. Cancel leaves the proposed filename and destination alone.
+
+![Screenshot follows a language change after Cancel](2026-12-29/190305-screenshot-follows-a-language-change-after-cance.png)
 
 ### Ports in a background Rex pane
 
@@ -2674,6 +3994,246 @@ The numbers stay with their windows as focus moves. The checkmark shows which wi
 
 ![Deskbar tells two Home windows apart](2026-12-29/105105-deskbar-tells-two-home-windows-apart.png)
 
+### Rex explains what will happen to open sessions
+
+*09:35*
+
+In this Japanese review, the warning identifies which sessions would close. Back returns to the host details without starting setup.
+
+![Rex explains what will happen to open sessions](2026-12-29/093548-rex-explains-what-will-happen-to-open-sessions.png)
+
+### Rex keeps the setup confirmation on screen
+
+*09:35*
+
+This Korean setup plan moved from 1× to 2× while open. Both buttons stayed in reach, with Back as the default. Rex translates the plan and leaves the commands intact.
+
+![Rex keeps the setup confirmation on screen](2026-12-29/093548-rex-keeps-the-setup-confirmation-on-screen.png)
+
+### DeskCalc explains an error in French
+
+*09:35*
+
+The display keeps 7/0 ready to edit. The French error message stays below the expression.
+
+![DeskCalc explains an error in French](2026-12-29/093548-deskcalc-explains-an-error-in-french.png)
+
+### Open Change App from DeskCalc’s keypad
+
+*09:35*
+
+Right-click the keypad or press Shift+F10. Ask for a Change opens a request for the calculator you are using.
+
+![Open Change App from DeskCalc’s keypad](2026-12-29/093548-open-change-app-from-deskcalc-s-keypad.png)
+
+### A second error comes into view
+
+*09:35*
+
+After scrolling down and trying again, the form keeps the edited name and shows the message with Dismiss and Retry.
+
+![A second error comes into view](2026-12-29/093548-a-second-error-comes-into-view.png)
+
+### A failed field check stops Save
+
+*09:35*
+
+The field rejects the entry. Releasing Enter keeps the error in view and the save count at zero.
+
+![A failed field check stops Save](2026-12-29/093548-a-failed-field-check-stops-save.png)
+
+### Enter could save after an error
+
+*09:35*
+
+The field rejected the input. The same press still reached the window’s Save button.
+
+![Enter could save after an error](2026-12-29/093548-enter-could-save-after-an-error.png)
+
+### Enter keeps the Hours entry
+
+*09:35*
+
+Pressing Enter on Keep Editing returns to the draft with its project, start time, end time and note.
+
+![Enter keeps the Hours entry](2026-12-29/093548-enter-keeps-the-hours-entry.png)
+
+### Always Allow answers both Screenshot windows
+
+*09:35*
+
+The second window closed its matching request. Only the window that asked to take a picture captured the screen.
+
+![Always Allow answers both Screenshot windows](2026-12-29/093547-always-allow-answers-both-screenshot-windows.png)
+
+### Leave safe mode without losing access
+
+*09:35*
+
+The personal layer and the two approved sets of fields are available when the app opens normally again.
+
+![Leave safe mode without losing access](2026-12-29/093547-leave-safe-mode-without-losing-access.png)
+
+### Hours keeps Check for Reply in reach
+
+*09:35*
+
+The button for choosing an agent moves beside the heading in a narrow window. Defer and Check for Reply fit at the bottom in German.
+
+![Hours keeps Check for Reply in reach](2026-12-29/093547-hours-keeps-check-for-reply-in-reach.png)
+
+### Hours shows the step that changed
+
+*09:35*
+
+Both examples open the same entry and try to discard it. The current app returns to the week. The proposed app asks whether to keep editing.
+
+![Hours shows the step that changed](2026-12-29/093547-hours-shows-the-step-that-changed.png)
+
+### Databases brings both SQL drafts back
+
+*09:35*
+
+Harbor and the neighboring query were open when the desktop reloaded. Each tab kept its own text. Closing the editor still asks about unsaved changes.
+
+![Databases brings both SQL drafts back](2026-12-29/093547-databases-brings-both-sql-drafts-back.png)
+
+### Keep the agent’s answer with the proposal
+
+*09:35*
+
+Hours shows where to try the change and whether you need to review access again. Defer keeps the explanation with this version of the draft.
+
+![Keep the agent’s answer with the proposal](2026-12-29/093547-keep-the-agent-s-answer-with-the-proposal.png)
+
+### The editor names the disabled layer
+
+*09:35*
+
+The results name Square Result and count the ten active checks. Enabling the layer tests its edited command.
+
+![The editor names the disabled layer](2026-12-29/093547-the-editor-names-the-disabled-layer.png)
+
+### The source editor omitted a skipped check
+
+*09:35*
+
+Square Result was disabled. The editor reported that all checks passed after an edit to its check, even though it only tested the active calculator.
+
+![The source editor omitted a skipped check](2026-12-29/093547-the-source-editor-omitted-a-skipped-check.png)
+
+### DeskCalc describes a disabled command
+
+*09:35*
+
+Square Result still lists its purpose and its dependency on Half. Enable lets you check the command again before applying the change.
+
+![DeskCalc describes a disabled command](2026-12-29/093547-deskcalc-describes-a-disabled-command.png)
+
+### Manage Layers keeps the selected name in view
+
+*09:35*
+
+The name fits at the same width. The Layer menu offers Details and Show Source when the buttons would crowd the picker.
+
+![Manage Layers keeps the selected name in view](2026-12-29/093547-manage-layers-keeps-the-selected-name-in-view.png)
+
+### The layer controls crowded out the name
+
+*09:35*
+
+In this Russian window, the buttons left space for one letter of Square Result.
+
+![The layer controls crowded out the name](2026-12-29/093547-the-layer-controls-crowded-out-the-name.png)
+
+### OTalk restores unsaved work in both sheets
+
+*09:35*
+
+After access returns, each editor has its own tabs and unsaved cells. Undo follows the sheet you were using.
+
+![OTalk restores unsaved work in both sheets](2026-12-29/093547-otalk-restores-unsaved-work-in-both-sheets.png)
+
+### Renew Billing’s access in Hours
+
+*09:35*
+
+Both Allow for 15 Minutes and Always Allow keep the two fields shown here. Revoking this request leaves Hours’ own access in place.
+
+![Renew Billing’s access in Hours](2026-12-29/093547-renew-billing-s-access-in-hours.png)
+
+### Paint keeps the blend over visible layers
+
+*09:35*
+
+Merge Down preserves the masked colors over the red background. Undo restores the separate layers and their mask.
+
+![Paint keeps the blend over visible layers](2026-12-29/093546-paint-keeps-the-blend-over-visible-layers.png)
+
+### Font Book flags a replacement font
+
+*09:35*
+
+The preview keeps the specimen when another program replaces the file. Open the file again to inspect the replacement.
+
+![Font Book flags a replacement font](2026-12-29/093546-font-book-flags-a-replacement-font.png)
+
+### Databases protects a pending column change
+
+*09:35*
+
+A queued rename could send a row edit to the wrong column. Databases asks you to review the pending operations before saving the row.
+
+![Databases protects a pending column change](2026-12-29/093546-databases-protects-a-pending-column-change.png)
+
+### Compare keeps the warning above the draft
+
+*09:35*
+
+The same warning fits in three lines. The selected text remains available to copy or save.
+
+![Compare keeps the warning above the draft](2026-12-29/093546-compare-keeps-the-warning-above-the-draft.png)
+
+### Compare cut off the changed file warning
+
+*09:35*
+
+A narrow German window hid part of the warning while a draft was open.
+
+![Compare cut off the changed file warning](2026-12-29/093546-compare-cut-off-the-changed-file-warning.png)
+
+### Tables leaves hidden orders alone during Fill
+
+*09:35*
+
+The visible rows continued the series with 30 and 40. Clearing the filter shows that 99 and 88 stayed in their original cells.
+
+![Tables leaves hidden orders alone during Fill](2026-12-29/093546-tables-leaves-hidden-orders-alone-during-fill.png)
+
+### Sound Recorder restores a joined clip
+
+*09:35*
+
+The history shows the track level, gain, split and join after a desktop reload. Lowering the track level still brings back the peaks in the joined audio.
+
+![Sound Recorder restores a joined clip](2026-12-29/093546-sound-recorder-restores-a-joined-clip.png)
+
+### Draw keeps solid centers and cutouts
+
+*09:35*
+
+The same SVG opens with two solid stars and two cutouts. Draw keeps the winding rule in saved drawings, SVG exports and PDF pages.
+
+![Draw keeps solid centers and cutouts](2026-12-29/093546-draw-keeps-solid-centers-and-cutouts.png)
+
+### Draw opened some solid SVG paths as rings
+
+*09:35*
+
+These stars test the SVG fill rule. The imported drawing lost the solid centers of the first and last stars.
+
+![Draw opened some solid SVG paths as rings](2026-12-29/093546-draw-opened-some-solid-svg-paths-as-rings.png)
+
 ### StyledEdit warns about a change before Save All
 
 *08:58*
@@ -2890,6 +4450,30 @@ Camera asks whether to stop and save a recording. Cancel keeps recording.
 
 ![Camera before logout](2026-12-29/031530-camera-before-logout.png)
 
+### A shared workspace keeps its unsaved sheet
+
+*02:59*
+
+The first cell kept its value when Databases opened on the left. Withdrawing access to either editor leaves the other available.
+
+![A shared workspace keeps its unsaved sheet](2026-12-29/025904-a-shared-workspace-keeps-its-unsaved-sheet.png)
+
+### Revoke one permission in every window
+
+*02:59*
+
+Review Access lists reading and editing separately. Revoking Edit Cell leaves the reading permission in place. The next edit asks again.
+
+![Revoke one permission in every window](2026-12-29/025904-revoke-one-permission-in-every-window.png)
+
+### Remember one kind of edit in Tables
+
+*02:59*
+
+Allow Once approves this cell edit. Always Allow covers Edit Cell across all documents in Tables for local clients in this account. Reading a sheet requires its own permission.
+
+![Remember one kind of edit in Tables](2026-12-29/025903-remember-one-kind-of-edit-in-tables.png)
+
 ### A narrow Save panel in German
 
 *02:20*
@@ -2945,6 +4529,30 @@ At 230 points tall the name and address of Home Pro stay in view after sign-in.
 The account scrolled behind the heading in a horizontal third. Only its usage remained in view.
 
 ![Token Manager before revealing the signed-in name](2026-12-29/015220-token-manager-before-revealing-the-signed-in-nam.png)
+
+### A review that stays clear of Deskbar
+
+*01:45*
+
+The same request in Tables opens the agent chooser with its whole frame visible. The right edge stops four points short of Deskbar.
+
+![A review that stays clear of Deskbar](2026-12-29/014540-a-review-that-stays-clear-of-deskbar.png)
+
+### A growing review under Deskbar
+
+*01:45*
+
+The agent chooser used to grow over the right edge of this private desktop. Deskbar covered 164 points of the review.
+
+![A growing review under Deskbar](2026-12-29/014540-a-growing-review-under-deskbar.png)
+
+### Keep a personal page order in Activity
+
+*01:45*
+
+An agent checked a proposal that keeps Network first and brings in the new Layout menu. Compare opens both versions with example readings. Only Update changes the running app.
+
+![Keep a personal page order in Activity](2026-12-29/014540-keep-a-personal-page-order-in-activity.png)
 
 ### Remote control asks each time
 
@@ -3042,6 +4650,54 @@ A clock on the Bottom layer covers Trash and takes its clicks.
 
 ![Tracker before the fix](2026-12-29/010932-tracker-before-the-fix.png)
 
+### Compare an OTalk update before accepting it
+
+*00:52*
+
+Activity shows the current and proposed versions with the same example readings. The current version keeps two pinned pages. You can try a layer, turn it off or leave the app as it is.
+
+![Compare an OTalk update before accepting it](2026-12-29/005225-compare-an-otalk-update-before-accepting-it.png)
+
+### Chart a range in Tables
+
+*00:52*
+
+The bars use the selected print names and quantities. A separate Sales column multiplies each quantity by its price.
+
+![Chart a range in Tables](2026-12-29/005225-chart-a-range-in-tables.png)
+
+### Paste an editable Font Book specimen in Draw
+
+*00:52*
+
+Draw kept the Sora family, weight and size. Paste as Image keeps the original pixels when the font is unavailable.
+
+![Paste an editable Font Book specimen in Draw](2026-12-29/005225-paste-an-editable-font-book-specimen-in-draw.png)
+
+### A recorder and a sheet in Listening Log
+
+*00:52*
+
+An agent built this app from recording and spreadsheet controls. Switch to one pane on a narrow screen and return to the same cells in the other.
+
+![A recorder and a sheet in Listening Log](2026-12-29/005225-a-recorder-and-a-sheet-in-listening-log.png)
+
+### Choose what Activity shows
+
+*00:52*
+
+An OTalk layer puts network and processor graphs above memory use and the busiest processes. The Layout menu switches back to the usual overview. This test desktop shows sample readings.
+
+![Choose what Activity shows](2026-12-29/005225-choose-what-activity-shows.png)
+
+### Rex remembers each session’s color
+
+*00:52*
+
+The Session Color command changes the menu highlight and the active window border. A second window on the same session follows the choice.
+
+![Rex remembers each session’s color](2026-12-29/005225-rex-remembers-each-session-s-color.png)
+
 ## 2026-12-28
 
 ### Open OTalk apps from Deskbar
@@ -3123,6 +4779,78 @@ OTalk matches the original menu title before comparing translations. Activity Wi
 Rex put Activity Window under “Darstellung”. OTalk put Tabs and Status in a separate “Ansicht” menu after the Agents menu.
 
 ![Before the fix, Rex had two View menus in German](2026-12-28/191356-before-the-fix-rex-had-two-view-menus-in-german.png)
+
+### Paint with named layers
+
+*18:07*
+
+The lighthouse, headlands and evening sky sit on separate layers. Paint keeps layer order, visibility and opacity in the .olopaint file. Export PNG combines the visible layers.
+
+![Paint with named layers](2026-12-28/180704-paint-with-named-layers.png)
+
+### Preview a font before installing it
+
+*18:07*
+
+Font Book shows Sora from the opened file. Try a sample at another weight or choose Glyphs to see the characters in this face. Font Book can restore fonts it removed.
+
+![Preview a font before installing it](2026-12-28/180704-preview-a-font-before-installing-it.png)
+
+### Browse a SQLite library in Databases
+
+*18:07*
+
+Select a table to edit rows. Schema shows how SQLite defines the table. Query runs a read-only statement and shows the results in pages.
+
+![Browse a SQLite library in Databases](2026-12-28/180704-browse-a-sqlite-library-in-databases.png)
+
+### Compare files, folders and pictures
+
+*18:07*
+
+Compare marks additions and removals on the same line. Open two folders to find changed files or compare two pictures to see which pixels differ.
+
+![Compare files, folders and pictures](2026-12-28/180703-compare-files-folders-and-pictures.png)
+
+### Formulas in Tables
+
+*18:07*
+
+The quarter and variance columns recalculate when a monthly figure changes. Choose Formulas to check each reference. Tables preserves the formulas in the CSV file.
+
+![Formulas in Tables](2026-12-28/180703-formulas-in-tables.png)
+
+### Trim a selection in Sound Recorder
+
+*18:07*
+
+Drag across a waveform and press Play to hear the selected interval. Trim keeps those frames. Save As writes the edited audio to a WAV file.
+
+![Trim a selection in Sound Recorder](2026-12-28/180703-trim-a-selection-in-sound-recorder.png)
+
+### Connect shapes in Draw
+
+*18:07*
+
+An OTalk toolbar chooses the drawing tool and snaps objects to the grid. Drag the draft map and the arrows follow it. The .olodraw file keeps those connections.
+
+![Connect shapes in Draw](2026-12-28/180703-connect-shapes-in-draw.png)
+
+### Activity fits its panes to the window
+
+*17:44*
+
+The sidebar meets the window edge. Graphs keep a single gutter beside the divider and fill the available width when the section menu replaces the sidebar. Both Activity and its OTalk version use this layout.
+
+![Activity fits its panes to the window](2026-12-28/174438-activity-fits-its-panes-to-the-window.png)
+
+### Use Remote Desktop in OTalk
+
+*16:38*
+
+The OTalk client shows Activity from a local RDP test server. Choose Fit to window to see the whole screen or Actual pixels to pan across it. Before sending your password, Remote Desktop asks you to check the server’s certificate fingerprint.
+
+![Use Remote Desktop in OTalk](2026-12-28/163846-use-remote-desktop-in-otalk.png)
 
 ### Appearance fits a scheduled Night Mode
 

@@ -1,0 +1,79 @@
+record Item { entry: Id<Charge>, start: Time, minutes: Int }
+
+record Invoice {
+    project: Text
+    cents: Int
+    lines: List<Item>
+    void: Bool = false
+}
+
+fn price(minutes: Int, cents: Int) -> Text for line billing.rate {
+    let due = (minutes * cents + 30) / 60
+    let dollars = due / 100
+    let change = due % 100
+    "${dollars}.{"{change}".pad(2, with: "0")}"
+}
+
+fn validRate() -> Int? for line billing.rate {
+    let amount = rate.int else { return none }
+    if amount < 0 || amount > 1000000 { return none }
+    amount
+}
+
+action finalize() for line billing.final {
+    let cents = validRate() else { return }
+    let rows = unbilled().filter(c => marked.contains(c.id))
+    if rows.count != marked.count || rows.is_empty { return }
+    let lines = rows.map(c => Item(entry: c.id, start: c.begins, minutes: c.minutes))
+    invoices.add(Invoice(project: projectName(), cents: cents, lines: lines))
+    marked = []
+    selected = none
+    choosing = false
+    archive = true
+    message = ""
+}
+
+view preview(rows: List<Charge>) for lines billing.preview, billing.rate, billing.final {
+    let minutes = rows.sum(of: c => c.minutes)
+    let missing = rows.count != marked.count
+    Form() {
+        Labeled("Rate (¢/h)", id: "rate-label") {
+            Field(rate, id: "hourly", name: "Hourly rate", change: t => rate = t)
+            Text("{minutes} min", digits: true, name: "Draft minutes")
+            if let cents = validRate() {
+                Text(price(minutes, cents), digits: true, style: .figure, name: "Draft total")
+            } else {
+                Problem("Enter a rate from 0 to 1,000,000 cents.", id: "rate-error")
+            }
+        }
+        if missing { Text("An entry moved or disappeared. Clear the draft to choose again.", id: "missing-charge") }
+        ActionBar() {
+            Button("Clear Draft", id: "clear", kind: .destructive, disabled: marked.is_empty, press: () => { marked = []; message = "" })
+            Button("Finalize Invoice", id: "finalize", kind: .main, disabled: marked.is_empty || missing || validRate() == none,
+                press: () => finalize())
+        }
+    }
+}
+
+view history() for line billing.final {
+    ItemList(id: "archive") {
+        if invoices.is_empty {
+            EmptyState() {
+                Text("No invoices yet.", id: "no-invoices", style: .heading)
+            }
+        }
+        for i, invoice in invoices {
+            let minutes = invoice.lines.sum(of: l => l.minutes)
+            ListItem() {
+                Text("{i + 1} · {invoice.project}", style: .heading)
+                if invoice.void { Text("Void", id: "voided-{i}") } else {
+                    Button("Void Invoice", id: "void-{i}", press: () => invoices[i].void = true)
+                }
+                Text(price(minutes, invoice.cents), digits: true, name: "Invoice {i + 1} total")
+            }
+            for l in invoice.lines {
+                Text("{l.start.show("%d %b %Y %H:%M")} · {l.minutes} min at {invoice.cents} ¢/h", style: .caption)
+            }
+        }
+    }
+}

@@ -607,6 +607,38 @@ fn account_row(n: &olo_kit_base::commands::UiNode) -> bool {
 }
 
 #[test]
+fn a_failed_program_keeps_its_reason_and_the_selected_account_on_providers() {
+    use olo_kit::lint;
+
+    let _lint = lint::Lint::new();
+    let (window, _, _home) = chosen_account_window("failed-program");
+    let reason = "No space left on device";
+    ask(&window, move |app, cx| {
+        let program = &mut app.providers[0];
+        program.cli_available = false;
+        program.program = Some(
+            serde_json::from_value(json!({
+                "target":{"host":"local","user":"ana","cli":"antigravity","recipe":1,"revision":1},
+                "custom":false,"checked":true,"owned":false,
+                "operation":{"id":"sample","step":"failed","issue":format!("{}\n{reason}", "The installer stopped. ".repeat(20))}
+            }))
+            .unwrap(),
+        );
+        cx.invalidate();
+    });
+    for (width, height) in [(406., 752.), (530., 357.), (MIN_WIDTH, MIN_HEIGHT)] {
+        let (nodes, _) = drawn_sized(&window, width, height, |nodes| nodes.iter().any(account_row));
+        let account = nodes.iter().find(|n| account_row(n)).unwrap();
+        let error = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref().is_some_and(|s| s.ends_with(reason))).expect("the selected program's error");
+        assert!(!error.offscreen && !error.clickable && error.y + error.height <= account.y);
+        assert!(!account.offscreen && account.selected == Some(true) && account.height >= m::LIST_ROW - 0.5 && account.y + account.height < height);
+        assert!(lint::drawn(&window, olo_kit::review::drawn_text).iter().any(|t| t.label.ends_with(reason)));
+        assert!(ask(&window, |app, cx| app.menus(cx).iter().flat_map(|menu| menu.entries(APP_ID).entries).any(|item| item.command == "providers.install" && item.enabled)));
+    }
+    window.close();
+}
+
+#[test]
 fn provider_dividers_keep_the_last_columns_and_the_account_row_in_view() {
     use olo_kit::{MouseButton, point, px};
     use olo_kit_base::commands::UiNode;

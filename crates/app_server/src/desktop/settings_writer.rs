@@ -46,6 +46,7 @@ pub(crate) struct Writer {
     pending: Arc<Mutex<Pending>>,
     worker: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     choosing: bool,
+    pub(super) trials: Vec<super::DisplayTrial>,
 }
 
 impl std::fmt::Debug for Writer {
@@ -56,7 +57,21 @@ impl std::fmt::Debug for Writer {
 
 impl Writer {
     pub(crate) fn new(writable: bool) -> Self {
-        Self { writable, pending: Default::default(), worker: None, choosing: false }
+        Self { writable, pending: Default::default(), worker: None, choosing: false, trials: Vec::new() }
+    }
+
+    pub(crate) fn rescue_modes(&self, modes: &mut std::collections::HashMap<String, olo_protocol::Mode>) {
+        for trial in &self.trials {
+            if let super::TrialField::Mode { tried, saved, waiting: false } = &trial.field
+                && modes.get(&trial.key) == Some(tried)
+            {
+                if let Some(mode) = saved {
+                    modes.insert(trial.key.clone(), mode.clone());
+                } else {
+                    modes.remove(&trial.key);
+                }
+            }
+        }
     }
 
     pub(crate) fn save(&mut self, settings: &Settings) {
@@ -97,6 +112,9 @@ impl Writer {
             self.worker = Some((wake, stopped));
         }
         let mut next = Box::new(settings.clone());
+        // An unrelated edit can queue a full snapshot while Display is
+        // asking. Only the confirmed mode and HDR choice may reach disk.
+        self.trials.retain(|trial| trial.restore(&mut next.display));
         let mut pending = self.pending.lock().unwrap();
         if let Some(saved) = pending.confirmed {
             saved.apply(&mut next);

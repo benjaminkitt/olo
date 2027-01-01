@@ -1,0 +1,222 @@
+check calculator.display "Reopen an answer with its expression above it." {
+    expect screen.text("Expression") == ""
+    expect screen.text("Display") == ""
+    click("7")
+    click("×")
+    click("6")
+    click("=")
+    expect screen.text("Expression") == "42"
+    expect screen.text("Display") == "7×6 ="
+    restart()
+    expect screen.text("Expression") == "42"
+    expect screen.text("Display") == "7×6 ="
+    click("⌫")
+    expect screen.text("Expression") == "4"
+    expect screen.text("Display") == ""
+    restart()
+    expect screen.text("Expression") == "4"
+    expect screen.text("Display") == ""
+}
+
+check calculator.keys "Start fresh with a digit and continue with an operator." {
+    click("8")
+    click("÷")
+    click("2")
+    click("=")
+    expect screen.text("Expression") == "4"
+    click("+")
+    click("1")
+    click("=")
+    expect screen.text("Expression") == "5"
+    click("3")
+    expect screen.text("Expression") == "3"
+    click("key-3")
+    expect screen.text("Expression") == "33"
+    press("Escape")
+    expect screen.text("Expression") == ""
+    type("1.5")
+    type("*4")
+    press("Enter")
+    expect screen.text("Expression") == "6"
+    click("C")
+    type("3(4+1)=")
+    expect screen.text("Expression") == "15"
+}
+
+check calculator.modes "Change keypads without editing the expression." {
+    expect screen.checked("Basic Keypad")
+    expect screen.checked("Radians")
+    let basic = ["7", "8", "9", "(", ")", "4", "5", "6", "×", "÷", "1", "2", "3", "+", "−", "0", ".", "⌫", "=", "C"]
+    let keys = screen.names(role: "button")
+    expect keys.drop(keys.count - 20) == basic
+    fill("Expression", with: "15+")
+    click("Scientific Keypad")
+    expect screen.checked("Scientific Keypad")
+    let all = screen.names(role: "button")
+    expect all.drop(all.count - 20) == basic
+    expect all.drop(all.count - 40).take(10) == ["ln", "sin", "cos", "tan", "π", "log", "asin", "acos", "atan", "sqrt"]
+    expect all.drop(all.count - 30).take(10) == ["exp", "sinh", "cosh", "tanh", "cbrt", "!", "ceil", "floor", "E", "^"]
+    click("No Keypad")
+    resize(266, 84)
+    expect !screen.has("Keypad")
+    expect !screen.has("sin")
+    expect !screen.has("×")
+    expect screen.text("Expression") == "15+"
+    type("7")
+    press("Enter")
+    expect screen.text("Expression") == "22"
+    restart()
+    expect screen.checked("No Keypad")
+    expect !screen.has("Keypad")
+    click("Basic Keypad")
+    expect screen.has("×")
+    expect !screen.has("ln")
+}
+
+check calculator.math "Use parentheses, implicit multiplication and powers." {
+    fill("Expression", with: "2 + 3 * 4")
+    press("Enter")
+    expect screen.text("Expression") == "14"
+    fill("Expression", with: "(1+1)(2+2)")
+    press("Enter")
+    expect screen.text("Expression") == "8"
+    fill("Expression", with: "2^3^2")
+    press("Enter")
+    expect screen.text("Expression") == "512"
+    fill("Expression", with: "-2^2")
+    press("Enter")
+    expect screen.text("Expression") == "-4"
+    fill("Expression", with: "7%3")
+    press("Enter")
+    expect screen.text("Expression") == "1"
+}
+
+check calculator.math "Apply scientific keys to the current answer or a new argument." {
+    click("Scientific Keypad")
+    click("sqrt")
+    expect screen.text("Expression") == "sqrt("
+    click("1")
+    click("6")
+    click("=")
+    expect screen.text("Expression") == "4"
+    click("!")
+    click("=")
+    expect screen.text("Expression") == "24"
+    click("cbrt")
+    click("8")
+    click(")")
+    click("=")
+    expect screen.text("Expression") == "2"
+    click("^")
+    click("−")
+    click("1")
+    click("=")
+    expect screen.text("Expression") == "0.5"
+    click("π")
+    expect screen.text("Expression") == "π"
+    click("=")
+    expect screen.text("Expression") == "3.14159265358979"
+}
+
+check calculator.angles "Remember the angle unit and keypad and use them for inverse functions." {
+    click("Scientific Keypad")
+    fill("Expression", with: "sin(π/2)")
+    press("Enter")
+    expect screen.text("Expression") == "1"
+    click("Degrees")
+    click("sin")
+    click("3")
+    click("0")
+    click("=")
+    expect screen.text("Expression") == "0.5"
+    restart()
+    expect screen.checked("Degrees")
+    expect !screen.checked("Radians")
+    expect screen.checked("Scientific Keypad")
+    click("atan")
+    click("1")
+    click("=")
+    expect screen.text("Expression") == "45"
+    click("Radians")
+    fill("Expression", with: "cos(pi)")
+    press("Enter")
+    expect screen.text("Expression") == "-1"
+}
+
+check calculator.precision "Use DeskCalc’s decimal and exponent formats." {
+    fill("Expression", with: "1/3")
+    press("Enter")
+    expect screen.text("Expression") == "0.333333333333333"
+    fill("Expression", with: "0.1+0.2")
+    press("Enter")
+    expect screen.text("Expression") == "0.3"
+    click("Scientific Keypad")
+    click("1")
+    click("E")
+    click("2")
+    click("0")
+    click("=")
+    expect screen.text("Expression") == "1E20"
+    fill("Expression", with: "1.5e-9")
+    press("Enter")
+    expect screen.text("Expression") == "1.5E-9"
+}
+
+check calculator.errors "Dismiss an error without discarding the expression." {
+    fill("Expression", with: "9/0")
+    press("Enter")
+    expect screen.text("Display") == "Can’t divide by zero"
+    expect screen.text("Expression") == "9/0"
+    press("Left")
+    expect screen.text("Display") == ""
+    press("Enter")
+    click("Display")
+    expect screen.text("Display") == ""
+    click("⌫")
+    click("3")
+    click("=")
+    expect screen.text("Expression") == "3"
+    expect screen.text("Display") == "9/3 ="
+    fill("Expression", with: "sqrt(-1)")
+    press("Enter")
+    expect screen.text("Display") != ""
+    expect screen.text("Expression") == "sqrt(-1)"
+    restart()
+    expect screen.text("Expression") == "sqrt(-1)"
+    expect screen.text("Display") == ""
+    press("Up")
+    expect screen.text("Expression") == "9/3"
+}
+
+check calculator.history "Recall distinct successes in order and return to a blank line." {
+    for text in ["4+5", "9-1", "4+5", "1/0"] {
+        fill("Expression", with: text)
+        press("Enter")
+    }
+    press("Up")
+    expect screen.text("Expression") == "4+5"
+    expect screen.text("Display") == ""
+    press("Up")
+    expect screen.text("Expression") == "9-1"
+    press("Up")
+    expect screen.text("Expression") == "9-1"
+    press("Down")
+    expect screen.text("Expression") == "4+5"
+    press("Down")
+    expect screen.text("Expression") == ""
+}
+
+check calculator.history "Keep the last 50 expressions across launches." {
+    click("No Keypad")
+    for i in 1...51 {
+        fill("Expression", with: "{i}+1")
+        press("Enter")
+    }
+    restart()
+    press("Up")
+    expect screen.text("Expression") == "51+1"
+    press("Up", times: 51)
+    expect screen.text("Expression") == "2+1"
+    press("Down")
+    expect screen.text("Expression") == "3+1"
+}

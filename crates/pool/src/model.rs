@@ -327,7 +327,8 @@ pub struct Request {
 }
 
 impl Request {
-    pub(crate) fn local_day(&self) -> String {
+    /// The local day used to count this request in Accounts.
+    pub fn local_day(&self) -> String {
         chrono::DateTime::from_timestamp(self.at, 0).map_or_else(today, |t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
     }
 }
@@ -679,6 +680,26 @@ pub(crate) struct PendingGrant {
     pub asked_ms: i64,
     pub clears: Vec<String>,
     pub gives_back_weekly: bool,
+    /// Claude can report the balance after a reset before the claim gets an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_at_start: Option<u32>,
+    // If this copy cannot prove which reply supplied the refusal,
+    // including after restart, it keeps the refusal.
+    #[serde(skip)]
+    pub before_refusal: Option<Box<BeforeRefusal>>,
+}
+
+/// One late refusal for a request sent before a pending claim. It
+/// stands until the provider confirms the reset covered this meter.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BeforeRefusal {
+    pub meter: String,
+    pub window: Option<Window>,
+    pub family: Option<String>,
+    pub until: Option<i64>,
+    pub at: Option<i64>,
+    pub login: i64,
+    pub org: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -763,6 +784,10 @@ pub struct Account {
     pub redeeming: Option<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pending_grant: Option<PendingGrant>,
+    /// A paused grant or an incomplete list cannot confirm that
+    /// the provider used the reset. Keep waiting across restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) awaiting_grant_list: bool,
     /// The last time a credit was redeemed for it automatically, or tried.
     #[serde(default)]
     pub redeem_tried: Option<i64>,
@@ -810,6 +835,7 @@ pub fn next_login(was: i64) -> i64 {
 impl Account {
     pub(crate) fn start_claim(&mut self, credit: &ResetCredit, request: &str) {
         if self.pending_grant.as_ref().is_none_or(|g| g.id != credit.id || g.request != request) {
+            self.awaiting_grant_list = false;
             self.pending_grant = Some(PendingGrant {
                 request: request.into(),
                 id: credit.id.clone(),
@@ -817,9 +843,18 @@ impl Account {
                 asked_ms: now_ms(),
                 clears: credit.clears.clone(),
                 gives_back_weekly: credit.gives_back_weekly,
+                remaining_at_start: if self.provider == Provider::Claude && !credit.id.is_empty() { self.credits.iter().find(|c| c.id == credit.id).map(|c| c.remaining) } else { None },
+                before_refusal: None,
             });
         }
         self.redeeming = Some((credit.id.clone(), request.into()));
+    }
+
+    /// Even an identical reading or deadline can be fresh.
+    fn observed_again(&mut self) {
+        if let Some(g) = &mut self.pending_grant {
+            g.before_refusal = None;
+        }
     }
 
     pub(crate) fn claim_org(&self) -> Option<&str> {
@@ -842,11 +877,13 @@ impl Account {
             self.credits.clear();
         }
         self.pending_grant = None;
+        self.awaiting_grant_list = false;
     }
 
     pub(crate) fn end_claim(&mut self) {
         self.redeeming = None;
         self.pending_grant = None;
+        self.awaiting_grant_list = false;
     }
 
     /// Whether `c` can be redeemed manually right now: either already usable
@@ -1019,6 +1056,7 @@ impl Account {
             credits: Vec::new(),
             redeeming: None,
             pending_grant: None,
+            awaiting_grant_list: false,
             redeem_tried: None,
             recent: VecDeque::new(),
             kept_on: None,
@@ -1080,6 +1118,7 @@ impl Account {
     /// of its own; bounded, [`refusal_bound`]): kept, a time it had already
     /// only ever made later, and recorded now.
     pub fn refuse_model(&mut self, family: &str, until: i64) {
+        self.observed_again();
         let until = refusal_bound(until, now());
         let c = self.model_cooldowns.entry(family.to_owned()).or_insert(until);
         *c = (*c).max(until);
@@ -1090,6 +1129,7 @@ impl Account {
     /// [`refusal_bound`]): kept, a time it had already only ever made
     /// later, and recorded now.
     pub fn refuse_all(&mut self, until: i64) {
+        self.observed_again();
         self.cooldown_until = self.cooldown_until.max(Some(refusal_bound(until, now())));
         self.cooldown_at = Some(now_ms());
     }
@@ -1115,6 +1155,7 @@ impl Account {
     /// It is answered from usage credits from now (what an answer's
     /// headers said: `upstream::Paid`), the account or `family` alone.
     pub fn now_paid(&mut self, family: &str, model_only: bool, until: i64, meter: &str) {
+        self.observed_again();
         let mark = PaidFor { until, meter: meter.to_owned(), at: now_ms() };
         if model_only {
             self.model_paid.insert(family.to_owned(), mark);
@@ -1161,6 +1202,7 @@ impl Account {
     /// Fold in windows newly reported (by name), keeping a known reset
     /// time a sparser report leaves out.
     pub fn merge_windows(&mut self, new: Vec<Window>) {
+        self.observed_again();
         for mut w in new {
             match self.windows.iter_mut().find(|o| o.name == w.name) {
                 Some(old) => {

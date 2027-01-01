@@ -28,6 +28,9 @@ app Billing {
 
     view for lines billing.charges, billing.preview {
         Workspace() {
+            let rows: List<Charge> = if archive { [] } else { unbilled() }
+            let last = max(0, (rows.count - 1) / 100)
+            let current = min(page, last)
             Toolbar(subject: .invoice) {
                 if choosing && !archive {
                     Button("Back", id: "back", kind: .navigate, press: () => choosing = false)
@@ -43,6 +46,7 @@ app Billing {
                 if archive {
                     Button("Unbilled", id: "unbilled", press: () => archive = false)
                 } else {
+                    if window.wide && window.shallow { period(current, last) }
                     Button("Invoices", id: "invoices", press: () => { archive = true; choosing = false })
                 }
             }
@@ -53,8 +57,7 @@ app Billing {
                 if archive {
                     history()
                 } else {
-                    let rows = unbilled()
-                    charges(rows)
+                    charges(rows, current, last)
                     preview(rows.filter(c => marked.contains(c.id)))
                 }
             }
@@ -149,21 +152,17 @@ action browse(delta: Int, current: Int, last: Int) for line billing.charges {
 }
 
 view period(current: Int, last: Int) for line billing.charges {
-    Toolbar() {
-        Button("Previous", id: "previous", disabled: current == 0 && !marked.is_empty,
-            press: () => browse(-1, current, last))
-        let title = monday.show("%d %b %Y")
-        Text(if last == 0 { title } else { "{title} · {current + 1}/{last + 1}" },
-            style: .heading, name: "Week of")
-        Button("Next", id: "next", disabled: current == last && !marked.is_empty,
-            press: () => browse(1, current, last))
-    }
+    Button("Previous", id: "previous", disabled: current == 0 && !marked.is_empty,
+        press: () => browse(-1, current, last))
+    let title = monday.show("%d %b %Y")
+    Text(if last == 0 { title } else { "{title} · {current + 1}/{last + 1}" },
+        style: .heading, name: "Week of")
+    Button("Next", id: "next", disabled: current == last && !marked.is_empty,
+        press: () => browse(1, current, last))
 }
 
-view charges(rows: List<Charge>) for lines billing.charges, billing.edit, billing.open {
-    let last = max(0, (rows.count - 1) / 100)
-    let current = min(page, last)
-    if !window.shallow { period(current, last) }
+view charges(rows: List<Charge>, current: Int, last: Int) for lines billing.charges, billing.edit, billing.open {
+    if !window.shallow { Toolbar() { period(current, last) } }
     ItemList(id: "charges", name: "Unbilled entries") {
         if rows.is_empty {
             EmptyState(subject: .invoice) {
@@ -183,7 +182,7 @@ view charges(rows: List<Charge>) for lines billing.charges, billing.edit, billin
                 Text("{c.minutes} min", digits: true, name: "Minutes {when}", id: "minutes-{c.id}")
             }
         }
-        if window.shallow { period(current, last) }
+        if window.shallow && !window.wide { Toolbar() { period(current, last) } }
     }
     if let c = rows.find(r => r.id == selected) {
         ActionBar(position: .start) {

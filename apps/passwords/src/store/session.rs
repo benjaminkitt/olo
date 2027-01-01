@@ -201,7 +201,7 @@ impl Session {
     /// the app has it: only this opening knows them.
     pub(super) fn draft(&mut self, vault: &Vault, generation: u64) -> Option<crate::edit::Editor> {
         let mut editor = self.draft.as_ref()?.restore(vault, generation)?;
-        if editor.renamed(&vault.renamed) {
+        if editor.restored(vault) {
             self.draft = vault::draft::Draft::seal(vault, generation, &editor);
         }
         Some(editor)

@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "計算に失敗すると、DeskCalc がエラーの原因をお使いの言語で説明します。数式は表示欄に残るので、そのまま編集できます。",
+  "spec.calculator.modes": "右クリックまたは Shift+F10 でキーパッドを選んだり、「アプリを変更」を開いたりできます。DeskCalc は選んだキーパッドを記憶します。",
+  "degrees.label": "度",
+  "display.name": "表示欄",
+  "entry.name": "数式",
+  "keypad-basic.label": "標準キーパッド",
+  "keypad-compact.label": "キーパッドなし",
+  "keypad-scientific.label": "関数キーパッド",
+  "keys.name": "キーパッド",
+  "options.label": "DeskCalc",
+  "radians.label": "ラジアン"
+}

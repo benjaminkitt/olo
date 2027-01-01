@@ -12,6 +12,32 @@ use std::{
 
 use crate::{Options, Snapshot, access::Denied, author};
 
+/// The app's own window numbers survive a reload. Platform window IDs do not.
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub(crate) enum Owner {
+    Document(u64),
+    Author,
+}
+
+/// The private handoff remembers the type of window that owned this
+/// position. It never answers a permission question or starts an agent.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(crate) enum Panel {
+    Ask(author::Work),
+    Update(Owner, crate::updates::Resume),
+    Access(Owner),
+}
+
+impl Panel {
+    pub fn for_app(&self, app: &str) -> bool {
+        match self {
+            Self::Ask(work) => work.app == app,
+            Self::Update(_, update) => update.app == app,
+            Self::Access(_) => true,
+        }
+    }
+}
+
 /// A looper can invalidate pending saves without waiting for disk I/O.
 /// Only workers take the separate lock that covers file writes.
 #[derive(Default)]
@@ -129,8 +155,12 @@ impl Options {
         }
         let mut ready = Vec::with_capacity(windows.len());
         for data in windows {
-            let Ok(saved) = serde_json::from_str::<Snapshot>(&data) else {
-                if self.authoring.as_ref().is_some_and(|(_, id)| serde_json::from_str::<author::Work>(&data).is_ok_and(|work| work.app == *id)) {
+            let Ok(mut saved) = serde_json::from_str::<Snapshot>(&data) else {
+                if self
+                    .authoring
+                    .as_ref()
+                    .is_some_and(|(_, id)| serde_json::from_str::<author::Work>(&data).is_ok_and(|work| work.app == *id) || serde_json::from_str::<Panel>(&data).is_ok_and(|panel| panel.for_app(id)))
+                {
                     ready.push(Handoff { window: None, data });
                 }
                 continue;
@@ -150,10 +180,27 @@ impl Options {
             if !self.protection.permits(saved.window, saved.access_epoch) {
                 continue;
             }
-            if let Some(path) = self.draft_path(saved.window)
-                && let Err(error) = replace(&path, data.as_bytes())
-            {
-                eprintln!("Could not save the window draft before restart. {error}");
+            if let Some(path) = self.draft_path(saved.window) {
+                // The private kit handoff keeps the document. A later
+                // launch restores only the app's public toolbar settings.
+                let draft;
+                let bytes = if self.foundation.workspace().is_some() {
+                    saved.native = serde_json::Value::Null;
+                    draft = serde_json::to_vec(&saved).ok()?;
+                    draft.as_slice()
+                } else if saved.native.get("models").is_some() || saved.native.get("modelGrants").is_some() {
+                    if let Some(native) = saved.native.as_object_mut() {
+                        native.remove("models");
+                        native.remove("modelGrants");
+                    }
+                    draft = serde_json::to_vec(&saved).ok()?;
+                    draft.as_slice()
+                } else {
+                    data.as_bytes()
+                };
+                if let Err(error) = replace(&path, bytes) {
+                    eprintln!("Could not save the window draft before restart. {error}");
+                }
             }
             ready.push(Handoff { window: Some((saved.window, saved.access_epoch)), data });
         }

@@ -1,0 +1,93 @@
+check databases.views "Keep the selected view across window sizes and restarts." {
+    expect screen.text("browser") == "browse"
+    click("Schema")
+    resize(346, 220)
+    expect screen.checked("Schema")
+    expect screen.text("browser") == "schema"
+    click("Query")
+    restart()
+    expect screen.checked("Query")
+    expect screen.text("browser") == "query"
+    click("Browse")
+    expect screen.text("browser") == "browse"
+}
+
+check databases.return "Switch between a query and its schema." {
+    click("Schema")
+    click("Query")
+    click("Previous View")
+    expect screen.checked("Schema")
+    resize(346, 220)
+    click("Previous View")
+    expect screen.checked("Query")
+    expect screen.text("browser") == "query"
+}
+
+check databases.layout "Keep toolbar settings and the chosen query layout after a restart." {
+    resize(1060, 660)
+    click("Query Workspace")
+    expect screen.text("browser") == "query"
+    expect screen.checked("More lines")
+    expect screen.has("tools")
+    click("Show Database Tools")
+    expect !screen.has("tools")
+    restart()
+    expect screen.checked("More lines")
+    expect !screen.has("tools")
+}
+
+check databases.records "A compact display still has a grid when the action row is off." {
+    click("Data Entry")
+    expect screen.has("edit-records")
+    click("Show Row Actions")
+    resize(346, 220)
+    expect screen.has("records")
+    expect screen.has("record-pages")
+    expect !screen.has("edit-records")
+    expect !screen.has("tools")
+}
+
+check databases.schema "Hide the definition without losing the column list or keys." {
+    resize(1060, 660)
+    click("Schema Review")
+    expect screen.has("columns")
+    expect screen.has("definition-text")
+    expect screen.has("map")
+    click("SQL definitions")
+    expect !screen.has("definition-text")
+    resize(346, 220)
+    expect screen.has("columns")
+    expect screen.has("links")
+    expect !screen.has("map")
+}
+
+check databases.sql "Keep the editor and results when the two tab strips fold." {
+    resize(1060, 660)
+    click("Query")
+    expect screen.has("query-tabs")
+    expect screen.has("results-tabs")
+    resize(346, 220)
+    expect screen.has("statement")
+    expect screen.has("results")
+    expect !screen.has("query-tabs")
+    expect !screen.has("results-tabs")
+    expect screen.text("browser") == "query"
+}
+
+check databases.review "Review and undo stay available in every layout." {
+    click("Schema")
+    expect screen.has("operations")
+    click("Browse")
+    resize(346, 220)
+    expect screen.has("changes")
+    expect screen.has("decide")
+}
+
+check databases.login "Keep the login choice when the database toolbar folds." {
+    expect screen.count("saved-login") == 1
+    click("Query")
+    resize(346, 220)
+    expect !screen.has("tools")
+    expect screen.count("saved-login") == 1
+    expect screen.text("browser") == "query"
+}

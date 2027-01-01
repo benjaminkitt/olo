@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Desenho",
+  "snap.label": "Ajustar à grade",
+  "tool.name": "Ferramenta de desenho",
+  "tool.options.0": "Selecionar",
+  "tool.options.1": "Retângulo",
+  "tool.options.2": "Elipse",
+  "tool.options.3": "Losango",
+  "tool.options.4": "Linha",
+  "tool.options.5": "Seta",
+  "tool.options.6": "Texto"
+}

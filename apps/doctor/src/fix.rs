@@ -42,6 +42,8 @@ pub enum Step {
         user: String,
         uid: u32,
     },
+    /// The previous systemd Kept Core file must still match at Fix or Undo.
+    KeptCoreSettings { before: Option<String>, after: Option<String>, previous_layout: bool },
     /// Write a whole file (through a sibling, then renamed into place).
     WriteFile {
         path: PathBuf,
@@ -227,6 +229,11 @@ pub enum Step {
     /// Remove a folder if it's empty (what a `MakeDir` made, undone: one
     /// with something in it is left).
     RemoveEmptyDir { path: PathBuf },
+    /// A file left by a failed power mode follower update. The device,
+    /// inode and change time must still match before Undo can replace it.
+    RestorePowerFile { expected: (u64, u64, i64, i64), restore: Box<Step> },
+    /// Fix and Undo each require the Kache settings that produced the offer.
+    KacheSettings { path: PathBuf, expected: Option<[u8; 32]>, content: Option<String> },
     /// Gone, and kept only to be refused: a graphics card and its driver
     /// started again in place (its modules unloaded, the card reset and
     /// found on the bus again). The unload can stay in the kernel for
@@ -319,10 +326,12 @@ impl Step {
     /// What it does, for a report ("Writing /etc/udev/rules.d/…").
     pub fn describe(&self) -> String {
         match self {
+            Step::RestorePowerFile { restore, .. } => restore.describe(),
+            Step::KeptCoreSettings { after, .. } => format!("{} {}", if after.is_some() { "Writing" } else { "Removing" }, olo_system::cores::SYSTEM_CONF),
             Step::SetCompositorGrant { uid, enabled: true } => format!("Giving account {uid}'s window server the permission to set priorities, from its next login"),
             Step::SetCompositorGrant { uid, enabled: false } => format!("Taking the permission to set priorities back from account {uid}'s window server, from its next login"),
             Step::EnrolRemoteDesktop { user, .. } => format!("Letting {user}'s Remote Desktop answer before sign-in"),
-            Step::WriteFile { path, .. } => format!("Writing {}", path.display()),
+            Step::WriteFile { path, .. } | Step::KacheSettings { path, content: Some(_), .. } => format!("Writing {}", path.display()),
             Step::CopyFile { to, .. } | Step::InstallProgram { to, .. } => format!("Installing {}", to.display()),
             Step::NetworkManagerReload => "Reloading NetworkManager's settings".into(),
             Step::Network(repair) => repair.progress().into(),
@@ -330,7 +339,7 @@ impl Step {
             Step::SetSessionEnvironment { vars } => format!("Setting {} for the session", vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")),
             Step::WriteSysfs { path, value } | Step::UsbPower { path, value, .. } => format!("Setting {} to {value}", path.display()),
             Step::AllowThunderbolt { device, .. } => format!("Letting Thunderbolt device {device} in, now and from now on"),
-            Step::RemoveFile { path } => format!("Removing {}", path.display()),
+            Step::RemoveFile { path } | Step::KacheSettings { path, content: None, .. } => format!("Removing {}", path.display()),
             Step::Unit { name, action } | Step::UserUnit { name, action } => {
                 let verb = match action {
                     UnitAction::Start => "Starting",
@@ -385,6 +394,40 @@ impl Step {
         }
     }
 
+    pub(crate) fn kache_settings(path: &Path, original: Option<&str>, content: Option<String>) -> Self {
+        Self::KacheSettings { path: path.to_owned(), expected: original.map(settings_digest), content }
+    }
+
+    /// A failed service start does not undo a completed index rewrite.
+    pub(crate) fn record_index(
+        &self,
+        progress: &mut dyn FnMut(String),
+        done: &mut Vec<Inverse>,
+        rewrite: impl FnOnce(&Path, bool, Option<&str>, &mut dyn FnMut(u64, u64)) -> Result<olo_system::btrfs::Rewrite, String>,
+    ) -> Result<Inverse, String> {
+        use olo_system::btrfs::Rewrite;
+        let Step::SetFileNoCow { path, nocow, user_service } = self else { unreachable!() };
+        let mut last = 0u64;
+        let result = rewrite(path, *nocow, user_service.as_deref(), &mut |n, total| {
+            let percent = if total > 0 { n * 100 / total } else { 100 };
+            if percent != last {
+                last = percent;
+                progress(format!("{percent}%"));
+            }
+        })
+        .map_err(|e| format!("{}: {e}", self.describe()))?;
+        if matches!(result, Rewrite::Unchanged) {
+            return Ok(Inverse::default());
+        }
+        let inverse = Inverse::restore(vec![Step::SetFileNoCow { path: path.clone(), nocow: !*nocow, user_service: user_service.clone() }]);
+        if let Rewrite::RestartFailed(why) = result {
+            done.push(inverse);
+            Err(format!("{}: {why}", self.describe()))
+        } else {
+            Ok(inverse)
+        }
+    }
+
     /// Run the step, and what undoes it. Installing and removing packages
     /// says which of them changed. (Asking first looked each one up on its
     /// own, and on Arch, where the change holds the lock, could undo a
@@ -393,6 +436,9 @@ impl Step {
         if let Step::UsbPower { path, value, check } = self {
             let restore = check.apply(Path::new("/"), path, value).map_err(|e| format!("{}: {e}", self.describe()))?;
             return Ok(Inverse::restore(restore.into_iter().collect()));
+        }
+        if let Self::KacheSettings { path, expected, content } = self {
+            return update_kache_settings(path, *expected, content.as_deref()).map_err(|e| format!("{}: {e}", self.describe()));
         }
         if let Step::Network(repair) = self {
             return repair.run(stopped);
@@ -481,17 +527,7 @@ impl Step {
                 .map_err(|e| format!("{}: {e}", self.describe()))
             }
             Step::RebuildInitramfs => rebuild_initramfs(progress).map_err(|e| format!("{}: {e}", self.describe())),
-            Step::SetFileNoCow { path, nocow, user_service } => {
-                let mut last = 0u64;
-                olo_system::btrfs::rewrite_file_nocow_with_service(path, *nocow, user_service.as_deref(), &mut |done, total| {
-                    let pct = if total > 0 { done * 100 / total } else { 100 };
-                    if pct != last {
-                        last = pct;
-                        progress(format!("{pct}%"));
-                    }
-                })
-                .map_err(|e| format!("{}: {e}", self.describe()))
-            }
+            Step::SetFileNoCow { .. } => self.record_index(progress, &mut Vec::new(), olo_system::btrfs::rewrite_recorded).map(drop),
             _ => self.run(),
         }
     }
@@ -502,9 +538,18 @@ impl Step {
         // An earlier step may have waited for a device after preflight.
         crate::port::check_write(Path::new("/"), self).map_err(failed)?;
         match self {
+            Step::RestorePowerFile { restore, .. } => {
+                // Stopping the service may have taken time since preflight.
+                if !self.power_file_current() {
+                    return Err(format!("{}: the file changed before Undo could restore it", self.describe()));
+                }
+                restore.run()
+            }
             Step::SetCompositorGrant { uid, enabled } => olo_system::caps::set_choice(Path::new("/"), 0, *uid, *enabled).map_err(failed),
             Step::EnrolRemoteDesktop { root, user, uid } => enrol_remote_desktop(root, user, *uid).map_err(|e| format!("{}: {e}", self.describe())),
+            Step::KeptCoreSettings { before, after, .. } => crate::kept_core::apply(Path::new("/"), before.as_deref(), after.as_deref()),
             Step::WriteFile { path, content, mode } => write_file(path, content, *mode).map_err(failed),
+            Step::KacheSettings { path, expected, content } => update_kache_settings(path, *expected, content.as_deref()).map(drop).map_err(failed),
             Step::CopyFile { from, to, mode } => std::fs::read(from).and_then(|bytes| write_bytes(to, &bytes, *mode)).map_err(failed),
             Step::InstallProgram { from, to, mode, says } => install_program(from, to, *mode, says).map_err(failed),
             Step::Network(_) => Err("Network changes require a recorded repair.".into()),
@@ -676,8 +721,21 @@ fn put_back(path: &Path) -> Option<Vec<Step>> {
     if !meta.is_file() {
         return None;
     }
-    let mode = mode_of(path);
-    let bytes = std::fs::read(path).ok()?;
+    file_steps(path, path, None)
+}
+
+/// Keep only changes that survived a follower update. An immediate
+/// rollback uses a private link in the same folder and needs no copy.
+pub(crate) fn saved_file(path: &Path, previous: &Path, dir: Option<&Path>) -> Inverse {
+    match file_steps(path, previous, dir) {
+        Some(steps) => Inverse::restore(steps),
+        None => Inverse::note(format!("What {} held couldn't be kept.", path.display())),
+    }
+}
+
+fn file_steps(path: &Path, previous: &Path, dir: Option<&Path>) -> Option<Vec<Step>> {
+    let mode = mode_of(previous);
+    let bytes = std::fs::read(previous).ok()?;
     // (Settings are words, and small: kept in the step itself, so the
     // undo reads as what it writes.)
     if bytes.len() <= 256 << 10
@@ -685,7 +743,7 @@ fn put_back(path: &Path) -> Option<Vec<Step>> {
     {
         return Some(vec![Step::WriteFile { path: path.to_owned(), content, mode }]);
     }
-    let dir = kept_dir();
+    let dir = dir.map_or_else(kept_dir, Path::to_owned);
     std::fs::create_dir_all(&dir).ok()?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let kept = dir.join(format!("{stamp}-{}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
@@ -720,12 +778,33 @@ fn login_shell(passwd: &Path, user: &str) -> Option<PathBuf> {
 }
 
 impl Step {
+    pub(crate) fn restored_file(&self) -> Option<&Path> {
+        match self {
+            Step::CopyFile { to, .. } | Step::WriteFile { path: to, .. } | Step::RemoveFile { path: to } => Some(to),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn power_file_current(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Step::RestorePowerFile { restore, expected } = self else { return true };
+        let Some(path) = restore.restored_file() else { return false };
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()) == *expected)
+    }
+
     /// What puts back what this step is about to change: see
     /// [`Inverse`]. Read from how things stand now, so it's asked just
     /// before [`Step::run`].
     pub fn inverse(&self) -> Inverse {
         let cant = |what: &str| Inverse::note(what);
         match self {
+            Step::RestorePowerFile { restore, .. } => {
+                if self.power_file_current() {
+                    restore.inverse()
+                } else {
+                    Inverse::default()
+                }
+            }
             Step::SetCompositorGrant { uid, enabled } => {
                 let was = olo_system::caps::chosen(Path::new("/"), 0, *uid);
                 if was == *enabled { Inverse::default() } else { Inverse::restore(vec![Step::SetCompositorGrant { uid: *uid, enabled: was }]) }
@@ -877,7 +956,8 @@ impl Step {
             },
             // (Known once they have run: `run_recorded`.)
             Step::InstallPackages { .. } | Step::RemovePackages { .. } => Inverse::default(),
-            Step::KeepOffCores { kept, on } => Inverse::restore(vec![Step::KeepOffCores { kept: kept.clone(), on: !on }]),
+            Step::KeptCoreSettings { before, after, .. } => Inverse::restore(vec![Step::KeptCoreSettings { before: after.clone(), after: before.clone(), previous_layout: true }]),
+            Step::KeepOffCores { kept, on } => Inverse::after(Step::KeepOffCores { kept: kept.clone(), on: !on }),
             Step::FstabSwapOff => put_back(Path::new("/etc/fstab")).map(Inverse::restore).unwrap_or_default(),
             // What can't be put back, said.
             Step::UpdatePackages { .. } => cant("The packages stay updated: an update can't be taken back."),
@@ -905,6 +985,7 @@ impl Step {
             | Step::LetOloOpenFiles { .. }
             | Step::ValidateSshdConfig
             | Step::Network(_)
+            | Step::KacheSettings { .. }
             | Step::UsbPower { .. }
             | Step::OpenPqcWizard => Inverse::default(),
         }
@@ -1193,7 +1274,7 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
-    if !crate::checks::chime::ready(steps) || !steps.iter().all(|s| crate::port::ready(Path::new("/"), s)) {
+    if !steps.iter().all(Step::power_file_current) || !crate::checks::chime::ready(steps) || !steps.iter().all(|s| crate::port::ready(Path::new("/"), s)) {
         return Some(olo_kit::en!("Stopped before anything was changed."));
     }
     if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::Network(_))) {
@@ -1707,6 +1788,24 @@ fn set_login_shell(user: &str, shell: &Path) -> Result<(), String> {
     olo_system::accounts::set_shell(user, &shell.to_string_lossy()).map_err(|e| e.to_string())
 }
 
+fn settings_digest(text: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes()).into()
+}
+
+fn update_kache_settings(path: &Path, expected: Option<[u8; 32]>, content: Option<&str>) -> std::io::Result<Inverse> {
+    let before = olo_system::kache::read_settings(path)?;
+    if before.as_deref().map(settings_digest) != expected {
+        return Err(std::io::Error::other("Kache’s settings changed. Check them again."));
+    }
+    match content {
+        Some(text) if before.is_none() => olo_xdg::new_file(path, text.as_bytes())?,
+        Some(text) => olo_xdg::replace_file(path, text.as_bytes())?,
+        None => std::fs::remove_file(path)?,
+    }
+    Ok(Inverse::restore(vec![Step::kache_settings(path, content, before)]))
+}
+
 fn write_file(path: &Path, content: &str, mode: u32) -> std::io::Result<()> {
     write_bytes(path, content.as_bytes(), mode)
 }
@@ -1925,6 +2024,28 @@ fn set_crypto_policy(policy: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_failed_index_service_restart_keeps_undo_only_after_the_rewrite() {
+        use olo_system::btrfs::Rewrite;
+        let scratch = crate::test_dir::new("doctor-index-");
+        let path = scratch.path().join("index.db");
+        let step = |nocow| Step::SetFileNoCow { path: path.clone(), nocow, user_service: Some("kache.service".into()) };
+        for changed in [false, true] {
+            let mut done = Vec::new();
+            let result = step(true).record_index(&mut |_| {}, &mut done, |index, _, _, _| {
+                if !changed {
+                    return Err("stop failed".into());
+                }
+                std::fs::write(index, "new").unwrap();
+                Ok(Rewrite::RestartFailed("start failed".into()))
+            });
+            let (undo, _) = undo_of(done);
+            assert!(result.is_err());
+            assert_eq!(path.exists(), changed);
+            assert_eq!(undo, if changed { vec![step(false)] } else { Vec::new() });
+        }
+    }
 
     /// What undoes a fix: each file as it was (written back, removed if
     /// it wasn't there, a program copied back from a kept copy), last

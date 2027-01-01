@@ -175,14 +175,18 @@ New windows cascade from the top left. On the same tab, **In the middle of the s
 
 *Page 11*
 
-Open any folder from the desktop and Tracker gives it a window of its own (or brings its existing window straight to the front). Open a subfolder inside that window and it navigates in place; click Back or Forward (⌘[ and ⌘], or your mouse’s side buttons) to retrace your steps. Prefer a separate window? Right-click the folder and choose Open in New Window.
+Tracker opens subfolders in place. Go Back (⌘[) or Forward (⌘]) with the toolbar or your mouse’s side buttons. Right-click a folder for Open in New Window.
 
-Four views suit four kinds of work: Icon (⌘1), Mini Icon (⌘2), List (⌘3), and Column (⌘4). Set your default in **Preferences ▸ Tracker**, or press ⇧⌘G (**Go to File or Folder**) to jump directly to any path.
+Choose Icon (⌘1), Mini Icon (⌘2), List (⌘3) or Column (⌘4). Set your default in **Preferences ▸ Tracker**. Press ⇧⌘G for **Go to File or Folder**.
 
 ![Tracker showing ~/Pictures in Icon view, with Poster.jpg, Ribbons.jpg, Shapes.jpg and Halo.jpg, under its File, Edit, View and Go menus.](img/app-tracker-light-2x.webp)
 *Figure 2-1. Tracker’s Pictures folder in Icon view, under its menus and its Back, Forward and Parent buttons*
 
-To search across your files, press ⌥⌘Space from anywhere to open **Find**. Search by Name, Contents, or Name or contents; results stream in immediately as they are found. Searches ignore letter case unless you type a capital, and skip hidden or git-ignored files unless you ask for them.
+Press ⌘E to rename a file. On some drives, Rename Anyway could replace a file that takes the new name first.
+
+Undo (⌘Z) and Redo (⇧⌘Z) stop if Tracker detects a replacement. If the drive can’t distinguish an edit from a replacement, Tracker asks each time. If unsure, click Cancel.
+
+Press ⌥⌘Space for **Find**. Search names, contents or both. Type a capital to match case. You can include hidden and Git-ignored files.
 
 **Shortcuts**
 
@@ -199,14 +203,16 @@ To search across your files, press ⌥⌘Space from anywhere to open **Find**. S
 
 *Page 12*
 
-Select almost any file in **Tracker** and press ⌘Y for **Quick Look**. Without launching a heavy program, Olo decodes images, PDFs, video, audio, formatted documents, spreadsheets and archives directly in process so you can inspect them at once and close the preview just as quickly.
+Select a file in **Tracker** and press ⌘Y for **Quick Look**. Preview pictures, PDFs, video, audio, documents, spreadsheets and archives.
 
 ![Viewer’s menu bar, File, Edit, View, Image and Go, above the top left of a blue and yellow picture of glass.](img/app-viewer-light-2x.webp)
 *Figure 2-2. Viewer’s File, Edit, View, Image and Go menus, above a picture*
 
-Double-click a picture, a PDF or a video to open it in **Viewer**. For photographs and graphics, Viewer offers crop, rotate (⌘L and ⌘R), flip and resize, plus on-device optical character recognition (OCR) so you can drag across text inside any picture and copy it. For PDFs, fill out forms, add signatures, search text, or step through slides in Full Screen (⌃⌘F) and Presentation modes. Viewer also opens `.pptx` slide decks, plays audio, and decodes video on the GPU from 0.25× to 2× speed.
+Double-click a picture, PDF or video to open **Viewer**. Crop, rotate (⌘L or ⌘R), flip or resize pictures. Fill out and sign PDF forms, search text or present slides in Full Screen (⌃⌘F) or Presentation mode. Viewer also opens `.pptx` files, plays audio and uses the GPU for video at 0.25× to 2× speed.
 
-Archives need no helper app either: Tracker opens zip, tar, 7z, RAR, ISO, UDF and cpio archives right in a folder window, and makes zip, tar and 7z ones (zip and 7z with a password, if you like).
+Tracker opens ZIP, tar, 7z, RAR, ISO, UDF and cpio archives as folders. Select files and choose **File ▸ Compress ▸ Compress As…** to make a ZIP, tar or 7z archive.
+
+For ZIP or 7-Zip, check Protect it with a password. Type a password or check Use Saved Password for the exact archive name, including its extension. Changing the name or format clears the saved choice. Click Compress.
 
 > **Tip:** Copy text straight out of a picture
 >
@@ -231,9 +237,11 @@ Set up **DiskBackup** for automatic hourly backups (versioned, deduplicated, and
 
 **Olo Agent Armada** and **Deskbar** show when **Claude Code**, **Codex**, **Antigravity** (`agy`) or **Pi** is working, waiting for approval, retrying, idle or done. Click a notification to open the local or remote agent.
 
-For shared terminals, enable OTalk in Preferences ▸ Experimental. Pick an unused folder such as `~/rex-demo`. In Terminal, run `olo-otalk --profile ~/rex-demo demo rex`. To return, replace `demo rex` with `open rex`. Both commands use your real Rex server.
+For shared terminals, enable OTalk in Preferences ▸ Experimental. Run `olo-otalk --profile ~/rex-demo demo rex` with an unused folder. To return, replace `demo rex` with `open rex`. Both use your real Rex server.
 
-In **Olo Rex Client**, right-click a pane header or tab and choose **Copy Reference**. Pick a pane if asked. Paste the reference into a request to an agent on another connected host.
+In **Olo Rex Client**, type your SSH password and click Authenticate. For a verified host, use Choose from Passwords… if offered. Type key passphrases yourself.
+
+Right-click a pane header or tab for **Copy Reference**. Pick a pane if asked. Send its reference to an agent on another host.
 
 **In This Chapter**
 
@@ -316,7 +324,11 @@ When a task needs a browser or graphical app, **Agent Screens** (`olo-screen`) g
 
 *Page 18*
 
-Olo ships 24 native apps built on the same kit, so menus, keys, scrolling and dark mode behave identically from your calendar to your calculator. This chapter walks through writing, planning, keeping secrets, texting from your phone over Bluetooth, checking the weather, capturing your screen, and the diagnostic tools in the toolbox.
+Use a saved login from **Passwords** in these OTalk apps, or type your password when you connect.
+
+In **Remote Desktop** (RDP), enter the computer and username. Type a password and click Connect, or click Choose from Passwords… for a saved login. Check the certificate before you accept it.
+
+In **Databases**, choose **File ▸ Connect to Server…** and select PostgreSQL or MySQL. Enter the server, port, database and username. Type a password and click Connect. For a saved login, leave the password blank and click Choose from Passwords… instead. Connections are read-only and require a trusted TLS certificate.
 
 **In This Chapter**
 
@@ -348,11 +360,15 @@ Olo ships 24 native apps built on the same kit, so menus, keys, scrolling and da
 
 *Page 20*
 
-**Passwords** keeps logins, passkeys, one-time codes (scan a QR code to add one) and SSH keys inside an encrypted vault on your computer (XChaCha20-Poly1305). It runs a session SSH agent automatically, provides a drop-in `op` command for scripts, shares single items with an Agent Screen when asked, and optionally syncs with your 1Password accounts.
+**Passwords** keeps logins, passkeys, one-time codes and SSH keys in an encrypted vault on your computer. It runs your SSH agent, supports `op` scripts and can sync with 1Password. You can share individual items with an Agent Screen.
 
-**Telegram** is a pure-Rust client speaking Telegram’s own protocol directly: folders, forums, a separate Unknown Senders view, a persistent outbox that survives restarts, voice notes, stickers, and quick replies straight from a notification banner.
+Check the app, server and account. Pick a login and click Continue. Allow Once covers one connection. Always Allow reuses only that login for the same app, server and account while Passwords is unlocked.
 
-**Phone** pairs your iPhone or Android handset directly over Bluetooth, with nothing installed on the phone and no cloud account sitting in the middle. Read and reply to text messages, browse contacts, handle calls and pause or skip your phone’s music right from the desktop. When a sign-in verification code arrives by SMS or email, Olo spots it and offers it directly to the browser or agent tab waiting for it.
+In the app, choose **Source ▸ Review Access…** and click Review Saved Logins… to see permissions. Select an entry, click Revoke Access… and confirm with Revoke. Passwords keeps the login.
+
+**Telegram** has folders, forums, Unknown Senders, voice notes and stickers. Reply from a notification. Unsent messages survive restarts.
+
+**Phone** uses Bluetooth to pair with iPhone or Android, with no extra app or cloud account. Text, browse contacts, take calls and control music. Olo offers SMS and email codes to the browser or agent tab waiting for them.
 
 ![Phone’s list of messages under Messages, Contacts and New, and a search field: Mira Kovač asking “Order me a flat white?”, and 22395 sending “Your Acme Bank verification code is 48…”.](img/app-phone-light-2x.webp)
 *Figure 4-3. Phone’s Messages: Mira’s conversation, and a bank’s verification code from 22395 in the list*

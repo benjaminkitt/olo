@@ -168,6 +168,7 @@ impl WindowOptions {
             keyboard: olo_interface::LayerKeyboard::None,
             namespace: namespace.to_owned(),
             output: None,
+            output_arrival: None,
         });
         self
     }
@@ -285,8 +286,9 @@ impl WindowOptions {
 
     /// A dialog or alert that names no parent: opened from no window, it
     /// isn't given the window with the keyboard as its parent either.
-    /// An alert of an act whose window has gone opens so, in the middle of
-    /// the screen (app_server's `place_in_display_middle`).
+    /// An independent dialog opens over the app's active document or in
+    /// the middle of the display. It can go behind the document when the
+    /// user returns to it.
     pub fn no_parent(mut self) -> Self {
         self.no_parent = true;
         self
@@ -327,6 +329,9 @@ impl WindowOptions {
         let (w, h) = (w.max(1.0), h.max(1.0));
         let restore = self.restore_key.as_ref().map(|k| format!("restore:{}", k.split_whitespace().collect::<String>()));
         let mut tags: Vec<&str> = [(self.floating, "floating"), (self.under_pointer, "under-pointer")].into_iter().filter_map(|(on, tag)| on.then_some(tag)).collect();
+        if self.dialog == Some(olo_interface::Dialog::Plain) && self.no_parent && self.foreign_parent.is_none() {
+            tags.push("independent-dialog");
+        }
         tags.extend(restore.as_deref());
         let position = self.position_tag();
         tags.extend(position.as_deref());
@@ -405,6 +410,8 @@ struct Fit {
     /// Its size is its content's, not the person's.
     fixed: bool,
     need: Option<f32>,
+    /// Height of the root in the same layout as the measured content.
+    laid_height: f32,
     /// The size last asked for (so each is asked once).
     asked: Option<(f32, f32)>,
     /// A resize asked for and not made yet: the size it was then, and
@@ -448,6 +455,8 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// A new message at the top of the content needs attention.
+    ContentTop,
     /// The app measured new widths for a fixed window.
     FittedWidth { width: f32, narrowest: f32 },
     /// A new page replaces the one the user scrolled.
@@ -540,9 +549,17 @@ pub fn hold_first_show(cx: &mut WindowCx) -> Option<FirstShowHold> {
 /// 2026-11-28).
 fn fitted(design: (f32, f32), narrowest: f32, fixed: bool, viewport: Size<Pixels>, need: f32, room: (f32, f32)) -> ((f32, f32), (bool, bool)) {
     let bar = crate::widgets::SCROLL_BAR;
-    // (One the person sizes keeps their size when it's enough.)
-    let least = if fixed { design.1 } else { f32::from(viewport.height) };
-    let need = need.ceil().max(least);
+    // A resizable dialog fills its viewport. At 1.25×, 602 points can
+    // fill 753 pixels (602.4 points). Rounding that fill up would ask for
+    // 603 points, then 604. Round up only when the content needs more.
+    let height = f32::from(viewport.height);
+    let need = if fixed {
+        need.ceil().max(design.1)
+    } else if need > height {
+        need.ceil()
+    } else {
+        height
+    };
     // A fixed one that can be laid out narrower (`narrowest`, a panel
     // whose columns stack) is as wide as the room has for it, down to
     // that, and scrolled only down: at its own width, scrolled across,
@@ -761,8 +778,27 @@ impl Frame {
             fit.asked = None;
             scrolls_at(fit.design, fit.narrowest, fit.fixed, now, need)
         } else {
+            // A display change can reach us before layout. A body that
+            // filled the previous root sets no minimum for the new one.
+            // After layout we compare both heights again, even if only
+            // the root changed and the content stayed at its minimum.
+            let height = f32::from(now.height);
+            let need = if !fit.fixed && need <= fit.laid_height { height } else { need };
             let ((w, h), mut scrolls) = fitted(fit.design, fit.narrowest, fit.fixed, now, need, room);
-            let off = (f32::from(now.width) - w).abs() > 0.5 || (f32::from(now.height) - h).abs() > 0.5;
+            // A half point can be a full missing pixel at 2×. When the
+            // content needs it and the screen has room, restore it.
+            let scale = cx.scale_factor();
+            let grow = !fit.fixed && !scrolls.0 && (h * scale).round() > (height * scale).round();
+            let off = grow || (f32::from(now.width) - w).abs() > 0.5 || (height - h).abs() > 0.5;
+            // A height adjustment should keep the window's width. Use
+            // whole points only if they produce the same buffer width,
+            // so a deliberate half point at 2× survives too.
+            let w = if off && !fit.fixed {
+                let whole = f32::from(cx.whole_point_window_size().width);
+                if (whole * scale).round() / scale == w { whole } else { w }
+            } else {
+                w
+            };
             // (A size asked for and got is forgotten: sized another way
             // after (by its app: Quick Look to its next picture), it's
             // asked again. Kept, the window stayed past the room.)
@@ -845,6 +881,9 @@ impl View for Frame {
                 self.follow_when_laid(cx);
             }
             FrameMessage::Sized => {
+                if let Some(fit) = &mut self.fit {
+                    fit.laid_height = f32::from(cx.listener_bounds().size.height);
+                }
                 // Its size noted as the person changes it (not one the
                 // compositor chose: a tile, maximized, full screen).
                 if let Some(name) = &self.keep
@@ -880,8 +919,17 @@ impl View for Frame {
             FrameMessage::ContentHeight(height) => {
                 if self.content_height != height {
                     self.content_height = height;
+                    if height.is_none() {
+                        // A future scroller must start with its own content.
+                        self.scroll.set_offset(cx, Default::default());
+                    }
                     cx.invalidate();
                 }
+            }
+            FrameMessage::ContentTop => {
+                let mut offset = self.scroll.offset();
+                offset.y = px(0.);
+                self.scroll.set_offset(cx, offset);
             }
             FrameMessage::FittedWidth { width, narrowest } => {
                 if let Some(fit) = self.fit.as_mut()
@@ -934,7 +982,9 @@ impl View for Frame {
             cx.after(Duration::ZERO, FrameMessage::Displays);
         }
         let mut shown = self.shown(cx);
-        if crate::chord::local() && let Some(panel) = crate::chord::inline(cx) {
+        if crate::chord::local()
+            && let Some(panel) = crate::chord::inline(cx)
+        {
             shown = shown.relative().child(panel);
         }
         // Over all of it: a control lit to say "here" (`spotlight`).
@@ -1130,6 +1180,12 @@ pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
 }
 
+/// Reveal a message above the form without moving focus or scrolling
+/// the individual editors and lists inside the window.
+pub fn reveal_content_top(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ContentTop);
+}
+
 /// Update the design width of a fixed window that fits its content,
 /// for example after a change of language. Give the same minimum width
 /// as at opening, or None for a layout that needs its full width.
@@ -1215,6 +1271,16 @@ pub fn open_window<V: View>(options: WindowOptions, build: impl FnOnce(&mut Cx<V
     olo_interface::open_window(spec, frame).retyped()
 }
 
+/// Open a window on its own looper over a parent identified by
+/// [`WindowCx::window_id`] or [`WindowHandle::id`]. Wait for the parent
+/// to open first. If it has gone, the new window opens on its own.
+/// With [`WindowOptions::closes_with_parent`] it closes when the parent
+/// closes and stays closed if the parent has already gone.
+pub fn open_window_over<V: View>(parent: WindowId, options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    let (spec, frame) = framed(options, build);
+    olo_interface::open_window_over(parent, spec, frame).retyped()
+}
+
 /// Opens a window on this window's own looper, showing the view `build`
 /// makes: one that belongs to this window and is told things by it at
 /// once, and tells it (an alert, a panel of its own), where a window of
@@ -1287,7 +1353,7 @@ fn framed<V: View, B: FnOnce(&mut Cx<V>) -> V>(mut options: WindowOptions, build
             keep,
             content_height,
             scroll: ScrollHandle::new(),
-            fit: fit_content.then(|| Fit { design, narrowest, fixed, need: None, asked: None, resizing: None, scrolls: (false, false), first, held: false, room: (0.0, 0.0) }),
+            fit: fit_content.then(|| Fit { design, narrowest, fixed, need: None, laid_height: 0.0, asked: None, resizing: None, scrolls: (false, false), first, held: false, room: (0.0, 0.0) }),
             lit: None,
             bar_pinned: false,
             follow_due: false,
@@ -1511,17 +1577,14 @@ pub fn run_with_settings(app_id: &str, build: impl FnOnce(&mut AppCx, Option<olo
     }
     // (This waits for app_server too, for 3 s at most.)
     let settings = theme::init();
-    // (Quit with what it copied still on the clipboard, it runs on for
-    // that alone: launches start a copy of their own meanwhile, and what
-    // it keeps is on disk.)
-    olo_interface::before_lingering(|| {
+    // Other copies can take launches while this one serves the clipboard
+    // or waits for the GPU. Save pending settings before either wait.
+    olo_interface::on_looper_exit(|| {
+        crate::roster::withdraw();
         olo_kit_base::instance::close();
         crate::kept::write();
         olo_kit_base::store::flush();
     });
-    // (A listed app goes from Deskbar when its looper ends, before it
-    // may linger for the clipboard.)
-    olo_interface::on_looper_exit(|| crate::roster::withdraw());
     olo_interface::run(app_id, move |app| {
         crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();

@@ -435,7 +435,9 @@ fn footer(n: &Node, row: Option<usize>, count: usize, cx: &mut Cx<Window>) -> El
     let jump = |label: &'static str, last: bool| {
         let key = n.key.clone();
         let target = if last { count - 1 } else { 0 };
-        Button::new(label).id(format!("{key}/{label}")).enabled(row != Some(target) && n.callbacks.contains_key("pick")).on_click(cx.listener(move |w: &mut Window, e: &ClickEvent, cx| {
+        let caption = if last { olo_kit::words::tr_keyed("Last row", label) } else { olo_kit::words::tr_keyed("First row", label) };
+        let enabled = row != Some(target) && n.callbacks.contains_key("pick");
+        Button::new(olo_kit::SharedString::new(caption)).id(format!("{key}/{label}")).enabled(enabled).on_click(cx.listener(move |w: &mut Window, e: &ClickEvent, cx| {
             if !e.standard_click() {
                 return;
             }
@@ -445,7 +447,7 @@ fn footer(n: &Node, row: Option<usize>, count: usize, cx: &mut Cx<Window>) -> El
             Pick { from: at, last: at, modifiers: Modifiers::default(), button: MouseButton::Left, order, twice: false }.send(&key, "end", w, cx);
         }))
     };
-    let place = format!("{} of {count}", row.map_or(0, |r| r + 1));
+    let place = olo_kit::tr!("{} of {}", row.map_or(0, |r| r + 1), count);
     div()
         .flex()
         .items_center()
@@ -646,7 +648,7 @@ pub(crate) fn list(
         result = result.child(if picking { grid.picks(header, cx) } else { header });
     }
     if data && grid.rows.count == 0 {
-        let message = if n.string("empty").is_empty() { "No matches" } else { n.string("empty") };
+        let message = if n.string("empty").is_empty() { olo_kit::words::tr("No matches") } else { n.string("empty") };
         let empty = StringView::new(message.to_owned()).centred(true).bold(true).lines(2);
         result = result.child(div().absolute().top(px(heading_height + metrics::STACK)).left(px(metrics::SPACING)).right(px(metrics::SPACING)).child(empty));
     }

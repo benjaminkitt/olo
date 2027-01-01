@@ -34,12 +34,12 @@ use olo_kit::{
     widgets::{self, Button, CheckBox, Graph, Light, MenuField, ScrollView, Series, StringView, TabView, TextControl, TextField, TextFieldEvent, button_width, light, text_field},
 };
 use olo_token_pool::{
-    activity::{Activity, Direct, DirectUse},
+    activity::{Direct, DirectUse},
     clients,
     codex_daemon::{self, Followed},
     gateway::{ChangeError, Pool, ResetConfirmation, Shared, SignedInAs},
     import::{self, Found},
-    model::{Account, Outcome, Provider, Window as QuotaWindow, now},
+    model::{Account, Outcome, Provider, ResetCredit, Window as QuotaWindow, now},
     running::{Process, Running},
     signin, store,
 };
@@ -172,8 +172,12 @@ pub enum Act {
     Remove(String),
     /// An account paused (false) or resumed.
     Enable(String, bool),
-    /// An account's banked reset claimed.
-    Redeem(String),
+    /// Claim the reset the person confirmed, even if a later quota
+    /// report would put a different one first.
+    Redeem {
+        id: String,
+        credit: String,
+    },
     /// Quota read again: one account's, or every one's.
     Refresh(Option<String>),
     NeverCredits(bool),
@@ -985,6 +989,8 @@ pub(crate) fn failed_short(why: &str) -> String {
 pub struct Open {
     open: AtomicBool,
     tab: AtomicUsize,
+    /// The focused gateway button in this computer's main window, on its current tab.
+    gateway_focus: std::sync::Mutex<Option<(Tab, &'static str)>>,
     /// The separate sign-ins in play ([`InPlay`]): handed to the next copy
     /// with the windows.
     in_play: std::sync::Mutex<InPlay>,
@@ -1115,12 +1121,20 @@ impl Open {
     }
 
     fn state_of(&self, in_play: &InPlay) -> String {
-        serde_json::json!({
-            "open": self.open.load(Ordering::Relaxed),
-            "tab": self.tab.load(Ordering::Relaxed),
+        let open = self.open.load(Ordering::Relaxed);
+        let tab = self.tab.load(Ordering::Relaxed);
+        let mut state = serde_json::json!({
+            "open": open,
+            "tab": tab,
             "signins": InPlay::handed(in_play).map(|e| e.carried.to_json()).collect::<Vec<_>>(),
-        })
-        .to_string()
+        });
+        if open
+            && let Some((on, id)) = *self.gateway_focus.lock().unwrap()
+            && on as usize == tab
+        {
+            state["main_gateway_focus"] = id.into();
+        }
+        state.to_string()
     }
 
     /// [`Open::state`] for a hand-over, the sign-ins in play held as they
@@ -1512,6 +1526,10 @@ impl Hub {
     }
 
     pub fn open_tab(&mut self, tab: Option<Tab>) {
+        self.show_tab(tab, None);
+    }
+
+    fn show_tab(&mut self, tab: Option<Tab>, restored: Option<&serde_json::Value>) {
         let initial = tab.unwrap_or_else(|| Tab::from_index(self.open.tab.load(Ordering::Relaxed)));
         if let Some(t) = tab {
             self.open.tab.store(t as usize, Ordering::Relaxed);
@@ -1519,7 +1537,8 @@ impl Hub {
         let existed = self.win.is_some();
         let (shared, told) = (self.shared.clone(), self.told());
         let options = window_options("Token Manager", "main");
-        olo_kit::open_or_raise(&mut self.win, options, move |cx| PoolWindow::new(shared, Of::here(), told, initial, cx));
+        let focus = GatewayFocus::new(self.open.clone(), initial, restored);
+        olo_kit::open_or_raise(&mut self.win, options, move |cx| PoolWindow::new(shared, Of::here(), told, initial, cx).in_main_window(focus));
         self.open.open.store(true, Ordering::Relaxed);
         if existed
             && let Some(t) = tab
@@ -1963,11 +1982,12 @@ impl Hub {
                     self.set_note(Some((olo_kit::words::of_said(&why), true).into()));
                 }
             }
-            Act::Redeem(id) => {
+            Act::Redeem { id, credit } => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
                 let (shared, proxy) = (self.shared.clone(), self.proxy.clone());
                 self.shared.spawn(async move {
-                    let r = shared.redeem(&id).await.map(|()| olo_kit::tr!("{}’s quota was reset.", name).to_string());
+                    let r = shared.redeem_credit(&id, Some(&credit), olo_token_pool::gateway::Why::Asked).await;
+                    let r = r.map(|()| olo_kit::tr!("{}’s quota was reset.", name).to_string()).map_err(|e| e.to_string());
                     proxy.send(Msg::Done(r));
                 });
             }
@@ -2581,7 +2601,7 @@ impl LegendLine<'_> {
         let name_col = div().flex().flex_row().items_center().gap(px(6.0)).child(swatch_dot(client_color(p, self.client), 7.0)).child(label);
         let part = |s: &str, color| StringView::new(s.to_owned()).size(style::SMALL_SIZE).color(color).height(DETAIL_ROW);
         let requests = if compact { &self.count } else { &self.requests };
-        let mut item = div().h(px(18.0)).flex().flex_row().items_center().gap(px(gap)).child(name_col);
+        let mut item = div().h(px(LEGEND_ROW)).flex().flex_row().items_center().gap(px(gap)).child(name_col);
         if self.failed.is_empty() {
             let suffix = if with_tokens { self.tokens.as_str() } else { "" };
             item = item.child(part(&format!("{requests}{suffix}"), ink));
@@ -2651,6 +2671,7 @@ fn chart_least(plot: f32, legend: f32) -> f32 {
 
 /// The plot's least, short: a sparkline's.
 const PLOT_LEAST: f32 = 40.0;
+const LEGEND_ROW: f32 = 18.0;
 
 /// Whether Activity's chart has room in one column `page_h` tall, its
 /// legend `legend` tall, over Recent Requests' least, its heading's and
@@ -2682,7 +2703,11 @@ const ALERT_GUESS: f32 = 112.0;
 /// the window's foot under the box: Astra's and Neon's reviews,
 /// 2026-11-28.)
 fn activity_page(vp: olo_kit::Size<Pixels>, alert: Option<f32>) -> f32 {
-    page_height(vp) - alert.map_or(0.0, |h| (if h > 0.5 { h } else { ALERT_GUESS }) + 10.0)
+    page_height(vp) - alert.map_or(0.0, |h| (if h > 0.5 { h } else { ALERT_GUESS }) + alert_gap(vp))
+}
+
+fn alert_gap(vp: olo_kit::Size<Pixels>) -> f32 {
+    if f32::from(vp.height) < 340.0 { m::TIGHT } else { m::STACK }
 }
 
 /// The chart's plot at least, short and in one column, `page_h` tall,
@@ -3172,9 +3197,9 @@ fn live_details(o: &LiveReq, now_ms: i64) -> String {
 /// between each two of its lines (`lines`, its body's), and from its last
 /// line's glyphs to its end; past a line whose height isn't known before
 /// layout, only its end's padding.
-fn row_cuts(title: (f32, f32), lines: &[Option<Line>]) -> Clear {
-    let mut from_top = vec![(0.0, ROW_PAD + title.0)];
-    let mut y = ROW_PAD + m::CONTROL_HEIGHT;
+fn row_cuts(pad: f32, title: (f32, f32), lines: &[Option<Line>]) -> Clear {
+    let mut from_top = vec![(0.0, pad + title.0)];
+    let mut y = pad + m::CONTROL_HEIGHT;
     let mut clear = y - title.1;
     let mut end = ROW_PAD + title.1;
     for (i, line) in lines.iter().enumerate() {
@@ -3336,7 +3361,7 @@ fn section_heading(name: &str, is_local: bool) -> Element {
         .items_center()
         .gap(px(18.0 - 14.0))
         .child(neutral_machine_icon(is_local, 14.0, Some(style::PLAIN_SIZE), style::PLAIN_SIZE))
-        .child(StringView::new(name.to_owned()).bold(true).height(m::LABEL_ROW))
+        .child(div().flex_1().min_w_0().child(StringView::new(name.to_owned()).bold(true).cut(true).height(m::LABEL_ROW)))
         .into_element()
 }
 
@@ -3482,47 +3507,140 @@ fn error_port(raw_error: &str, fallback: u16) -> u16 {
     fallback
 }
 
-/// BeOS-native full-width Gateway Stopped alert rendered above the tab bar on every tab.
-fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &str, here: bool, cx: &mut Cx<PoolWindow>) -> Element {
-    let dark = p.mode == olo_theme::ThemeMode::Dark;
-    let bg = if dark { style::c(olo_theme::mix(p.panel_background, p.failure, 0.14)) } else { style::c([0xfd, 0xec, 0xec, 0xff]) };
-    let border = Hsla { a: 0.40, ..style::c(p.failure) };
-    let blamed_port = error_port(raw_error, port);
-    let body = if raw_error.to_ascii_lowercase().contains("address already in use") {
-        olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", blamed_port)
-    } else {
-        olo_kit::words::of_said(raw_error)
-    };
-    div()
-        .w_full()
-        .p(px(16.0))
-        .bg(bg)
-        .border_1()
-        .border_color(border)
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div().w_full().flex().flex_row().items_start().gap(px(10.0)).child(icon_box("stop", 32.0)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(StringView::new("Gateway stopped").bold(true).height(m::LABEL_ROW))
-                    .child(StringView::new(body).size(style::SMALL_SIZE).wrap(true)),
-            ),
-        )
-        .child({
-            // (Its port is this computer's Preferences': not a host's.)
-            let mut buttons = widgets::button_row().w_full().h(px(m::CONTROL_HEIGHT));
-            if here {
-                buttons = buttons.child(Button::new("Change Port…").id("pool-change-port").on_click(|_: &ClickEvent, _| olo_kit::app_menu::open_settings("ai")));
-            }
-            buttons.child(Button::new("Try Again").id("pool-retry-gateway").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None)))))
-        })
+/// Both alerts must leave room for the tabs and controls. Put them
+/// side by side in a wide tile, or on one line each in the shortest
+/// narrow tiles. The kit keeps the full diagnostic in a tip.
+#[derive(Clone, Copy)]
+struct Alerts {
+    width: f32,
+    short: bool,
+    beside: bool,
+    line: bool,
+}
+
+impl Alerts {
+    fn new(vp: olo_kit::Size<Pixels>, both: bool) -> Self {
+        let width = f32::from(vp.width) - 2.0 * outer_pad(vp);
+        let short = f32::from(vp.height) < 340.0;
+        let beside = both && width >= 900.0;
+        Self { width: if beside { (width - alert_gap(vp)) / 2.0 } else { width }, short: short || both, beside, line: short && both && !beside }
+    }
+
+    fn line_fits(self, actions: f32, text: &str) -> bool {
+        let room = self.width - 2.0 * (m::TIGHT + 1.0) - m::MARK_ROW - 2.0 * m::TIGHT - actions;
+        f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0 <= room
+    }
+
+    fn panel(self, p: &olo_kit::palette::Palette, title: &'static str, body: String, brief: Option<String>, warning: bool, buttons: Element) -> Element {
+        let (tone, icon, edge) = if warning { (widgets::Tone::Warning, "warning", widgets::WARNING_AMBER) } else { (widgets::Tone::Failure, "stop", p.failure) };
+        let panel = div().w_full().bg(style::c(tone.fill(p))).border_1().border_color(style::c(edge)).flex();
+        let explain = |full: String, shown: StringView| {
+            let label = div().w_full().agent("Label", full.clone()).agent_clickable(false).child(shown.unlabelled());
+            let key = if warning { "pool-record-explanation" } else { "pool-gateway-explanation" };
+            olo_kit::tip::on(label.into_element(), key, full)
+        };
+        if self.line {
+            let message = format!("{} · {body}", olo_kit::words::tr(title));
+            let line = |text: String| StringView::new(text).height(m::MARK_ROW).color(style::c(tone.title_ink(p))).cut(true);
+            let words = if let Some(brief) = brief { explain(message, line(brief)) } else { line(message).into_element() };
+            // On a single line, the small buttons share the label’s baseline.
+            // Their faces sit lower. Keep room for the default ring too.
+            let ring = if warning { 0.0 } else { widgets::DEFAULT_RING };
+            return panel
+                .px(px(m::TIGHT))
+                .pt(px(ring))
+                .pb(px(ring + 2.0))
+                .flex_row()
+                .items_center()
+                .gap(px(m::TIGHT))
+                .child(icon_box(icon, m::MARK_ROW))
+                .child(div().flex_1().min_w_0().child(words))
+                .child(buttons)
+                .into_element();
+        }
+        let heading = |text: SharedString| StringView::new(text).bold(true).height(m::LABEL_ROW).color(style::c(tone.title_ink(p)));
+        // The record alert shortens its heading. The gateway alert shortens its explanation.
+        let (title, brief) = match (self.short, warning, brief) {
+            (true, true, Some(short)) => (explain(olo_kit::words::tr(title).to_owned(), heading(short.into()).cut_words(true)), None),
+            (true, _, brief) => (heading(title.into()).cut_words(true).into_element(), brief),
+            (false, _, brief) => (heading(title.into()).lines(2).into_element(), brief),
+        };
+        let detail = |text: String| StringView::new(text).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p))).lines(if self.short { 2 } else { 3 });
+        let detail = if let Some(brief) = brief { explain(body, detail(brief)) } else { detail(body).into_element() };
+        let words = div().flex_1().min_w_0().flex().flex_col().gap(px(if self.short { 2.0 } else { 4.0 })).child(title).child(detail);
+        let message = div().flex().flex_row().items_start().gap(px(m::STACK)).child(icon_box(icon, 32.0)).child(words);
+        let panel = panel.gap(px(m::STACK));
+        if self.short {
+            // The actions are centered beside the whole message. A
+            // change in its line count doesn't add another button row.
+            let message = message.relative().child(canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0());
+            panel.px(px(m::TIGHT)).py(px(3.0)).flex_row().items_center().child(message.flex_1().min_w_0()).child(buttons)
+        } else {
+            panel.p(px(m::WINDOW_INSET)).flex_col().child(message.w_full()).child(buttons)
+        }
         .into_element()
+    }
+}
+
+fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &str, window: &mut PoolWindow, layout: Alerts, cx: &mut Cx<PoolWindow>) -> Element {
+    let here = window.of.host.is_none();
+    let blamed_port = error_port(raw_error, port);
+    let in_use = raw_error.to_ascii_lowercase().contains("address already in use");
+    let body = if in_use { olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", blamed_port) } else { olo_kit::words::of_said(raw_error) };
+    let available = layout.width - 2.0 * (m::TIGHT + 1.0) - 32.0 - 2.0 * m::STACK;
+    let stack = layout.short && here && !layout.line && {
+        let title = StringView::new("Gateway stopped").bold(true);
+        let actions = button_width("Change Port…", false) + m::SPACING + 2.0 + button_width("Try Again", false) + 2.0 * widgets::DEFAULT_RING;
+        let room = available - actions;
+        // The title can fit while the port number falls past the
+        // second line of the explanation. Give the words the wider column.
+        title.lines_at(room) > 1 || (in_use && StringView::new(body.clone()).small(true).lines_at(room) > 2)
+    };
+    // Keep the whole explanation in the tip and the agent label.
+    let brief = if in_use && layout.line {
+        // A second warning leaves one line beside the small actions.
+        // Keep the port even where the title alone would fill the line.
+        let change = if here { button_width("Change Port…", true) + m::SPACING + 2.0 } else { 0.0 };
+        let actions = change + button_width("Try Again", true) + 2.0 * widgets::DEFAULT_RING;
+        let fits = |text: &str| layout.line_fits(actions, text);
+        let title = olo_kit::words::tr("Gateway stopped");
+        if fits(&format!("{title} · {body}")) {
+            None
+        } else {
+            let short = olo_kit::tr!("Port {} is in use by another app.", blamed_port);
+            let port = olo_kit::tr!("Port {}", blamed_port);
+            let busy = olo_kit::words::tr("In use");
+            [format!("{title} · {short}"), format!("{title} · {port}"), format!("{port} · {busy}"), port, blamed_port.to_string()].into_iter().find(|s| fits(s))
+        }
+    } else if in_use && layout.short && (stack || !here) {
+        let retry = button_width("Try Again", stack) + 2.0 * widgets::DEFAULT_RING;
+        let room = available - if stack { retry.max(button_width("Change Port…", true)) } else { retry };
+        let fits = |text: &str| StringView::new(text.to_owned()).small(true).lines_at(room) <= 2;
+        let short = olo_kit::tr!("Port {} is in use by another app.", blamed_port);
+        (!fits(&body) && fits(&short)).then_some(short)
+    } else {
+        None
+    };
+    let mut buttons = if stack { div().flex().flex_col().items_end().gap(px(m::TIGHT)).pb(px(widgets::DEFAULT_RING)) } else { widgets::button_row() };
+    let button = |label: &'static str| {
+        let button = Button::new(label);
+        if layout.line {
+            button.small().beside(style::PLAIN_SIZE)
+        } else if stack {
+            button.small()
+        } else {
+            button
+        }
+    };
+    // Only a local gateway can use this computer's port settings.
+    if here {
+        let change = button("Change Port…").on_click(|_: &ClickEvent, _| olo_kit::app_menu::open_settings("ai"));
+        buttons = buttons.child(window.gateway_button("pool-change-port", change, cx));
+    }
+    let retry = button("Try Again").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None))));
+    buttons = buttons.child(window.gateway_button("pool-retry-gateway", retry, cx));
+    let buttons = if layout.short { buttons.flex_shrink_0() } else { buttons.w_full().h(px(m::CONTROL_HEIGHT)) };
+    layout.panel(p, "Gateway stopped", body, brief, false, buttons.into_element())
 }
 
 /// What a switch flipped while the record of the clients' settings can't
@@ -3556,41 +3674,43 @@ fn record_fault(unread: &clients::Unread) -> String {
 /// the kit's warning fill and amber frame ([`widgets::Tone::Warning`]):
 /// until it reads, or is set aside, the pool changes and puts back no
 /// client's settings, and serves every client whatever was switched off.
-fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread) -> Element {
-    let tone = widgets::Tone::Warning;
+fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread, layout: Alerts) -> Element {
     let body = olo_kit::tr!(
         "{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.",
         olo_xdg::display_path(&unread.path),
         record_fault(unread)
     );
-    div()
-        .w_full()
-        .p(px(16.0))
-        .bg(style::c(tone.fill(p)))
-        .border_1()
-        .border_color(style::c(widgets::WARNING_AMBER))
-        .flex()
-        .flex_col()
-        .gap(px(10.0))
-        .child(
-            div().w_full().flex().flex_row().items_start().gap(px(10.0)).child(icon_box("warning", 32.0)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(StringView::new("Token Manager can’t read its record of your clients’ settings").bold(true).color(style::c(tone.title_ink(p))).wrap(true))
-                    .child(StringView::new(body).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p))).wrap(true)),
-            ),
-        )
-        .child(
-            widgets::button_row()
-                .w_full()
-                .h(px(m::CONTROL_HEIGHT))
-                .child(Button::new("Set Aside…").id("pool-set-record-aside").on_click(|_: &ClickEvent, _| ask_to_set_record_aside())),
-        )
-        .into_element()
+    let button = Button::new("Set Aside…").id("pool-set-record-aside").on_click(|_: &ClickEvent, _| ask_to_set_record_aside());
+    let row = widgets::button_row().child(if layout.line { button.small().beside(style::PLAIN_SIZE) } else { button });
+    let row = if layout.short { row.flex_shrink_0() } else { row.w_full().h(px(m::CONTROL_HEIGHT)) };
+    let title = "Token Manager can’t read its record of your clients’ settings";
+    let brief = if layout.short {
+        // The wider card has a single bold heading beside a full-size button.
+        let action = button_width("Set Aside…", layout.line);
+        let fits = |text: &str| {
+            if layout.line {
+                return layout.line_fits(action, text);
+            }
+            let room = layout.width - 2.0 * (m::TIGHT + 1.0) - 32.0 - 2.0 * m::STACK - action;
+            f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 1.0 <= room
+        };
+        let heading = olo_kit::words::tr(title);
+        let full = if layout.line { fits(&format!("{heading} · {body}")) } else { fits(heading) };
+        if full {
+            None
+        } else {
+            let subject = olo_kit::words::tr("Settings file");
+            let settings = olo_kit::tr!("{} can’t be read.", subject);
+            let sentence = olo_kit::words::tr("This file can’t be read.").to_owned();
+            let file = olo_kit::tr!("{} can’t be read.", olo_kit::words::tr("File"));
+            // A capitalized label reads naturally at the start of the sentence.
+            let (first, second) = if settings.starts_with(subject) { (settings, sentence) } else { (sentence, settings) };
+            [heading.to_owned(), first, second, file].into_iter().find(|s| fits(s))
+        }
+    } else {
+        None
+    };
+    layout.panel(p, title, body, brief, true, row.into_element())
 }
 
 /// Set Aside…, asked first: Keep It the default and Escape's (nothing
@@ -3862,6 +3982,45 @@ fn next_reveal(reveal: Option<Reveal>, chosen: Option<&str>, gone: impl Fn(&str)
     }
 }
 
+/// The local main window alone follows the app's upgrade handover.
+/// A Rex host's window has its own lifetime and never inherits this focus.
+struct GatewayFocus {
+    main: Arc<Open>,
+    restore: Option<String>,
+    handle: Option<olo_kit::FocusHandle>,
+}
+
+impl GatewayFocus {
+    fn new(main: Arc<Open>, tab: Tab, restored: Option<&serde_json::Value>) -> Self {
+        let restore = restored
+            .filter(|r| r["open"] == true && r["hosts"] != true && r["clients"] != true && r["tab"].as_u64() == Some(tab as u64))
+            .and_then(|r| r["main_gateway_focus"].as_str())
+            .map(str::to_owned);
+        Self { main, restore, handle: None }
+    }
+}
+
+/// Keep the question tied to the sign-in and credit it opened for.
+/// Codex uses an empty credit ID for resets it chooses itself.
+struct PendingReset {
+    account: String,
+    login: i64,
+    credit: String,
+}
+
+impl PendingReset {
+    fn available<'a>(&self, account: &'a Account, t: i64) -> Option<&'a ResetCredit> {
+        if self.account != account.id || self.login != account.login || account.kept_on.is_some() {
+            return None;
+        }
+        account.credits.iter().find(|c| c.id == self.credit && account.credit_claimable_now(c, t))
+    }
+
+    fn valid(&self, pool: &Pool) -> bool {
+        pool.account(&self.account).and_then(|a| self.available(a, now())).is_some()
+    }
+}
+
 pub struct PoolWindow {
     /// The gateway's "stopped" box over the tabs, as tall as it was last
     /// laid out (0 before it is): what Activity has less of its page.
@@ -3873,6 +4032,7 @@ pub struct PoolWindow {
     of: Of,
     told: Told,
     tab: Tab,
+    gateway_focus: Option<GatewayFocus>,
     // Accounts tab
     accounts_scroll: ScrollHandle,
     selected_account: Option<String>,
@@ -3888,7 +4048,7 @@ pub struct PoolWindow {
     sized: bool,
     renaming: Option<(String, Child<TextField>)>,
     removing_account: Option<String>,
-    resetting_credit: Option<String>,
+    resetting_credit: Option<PendingReset>,
     /// Active manual link/code sign-in dialog, if open (closed with this window).
     manual_sheet: Option<WindowHandle<crate::manual::ManualSignInSheet>>,
     // Activity tab
@@ -3897,6 +4057,8 @@ pub struct PoolWindow {
     activity_scroll: ScrollHandle,
     // Service tab
     service_scroll: ScrollHandle,
+    service_settings: ScrollHandle,
+    service_top_h: f32,
     running: Option<Running>,
 }
 
@@ -3912,6 +4074,7 @@ impl PoolWindow {
             of,
             told,
             tab,
+            gateway_focus: None,
             accounts_scroll: ScrollHandle::new(),
             selected_account: joined.clone().or_else(demo_removing),
             reveal: RefCell::new(joined.or_else(demo_removing).map(Reveal::Asked)),
@@ -3926,6 +4089,8 @@ impl PoolWindow {
             activity_picked: None,
             activity_scroll: ScrollHandle::new(),
             service_scroll: ScrollHandle::new(),
+            service_settings: ScrollHandle::new(),
+            service_top_h: 0.0,
             alert_h: 0.0,
             running: None,
         };
@@ -3996,10 +4161,51 @@ impl PoolWindow {
         self.tab == Tab::Accounts && self.told.note.is_none() && self.told.waiting.is_some()
     }
 
+    fn in_main_window(mut self, focus: GatewayFocus) -> Self {
+        if self.of.host.is_none() {
+            self.gateway_focus = Some(focus);
+        }
+        self
+    }
+
+    fn clear_gateway_focus(&mut self) {
+        if let Some(focus) = &mut self.gateway_focus {
+            focus.restore = None;
+            focus.handle = None;
+            *focus.main.gateway_focus.lock().unwrap() = None;
+        }
+    }
+
+    fn gateway_button(&mut self, id: &'static str, button: Button, cx: &mut Cx<Self>) -> Element {
+        let mut button = button.id(id).into_element();
+        let Some(focus) = &mut self.gateway_focus else { return button };
+        let main = focus.main.clone();
+        let tab = self.tab;
+        if focus.restore.as_deref() == Some(id) {
+            // Ask once. Keep the same handle through redraws without
+            // replacing the frame's fallback or changing the Tab order.
+            let handle = focus.handle.get_or_insert_with(|| {
+                let handle = olo_kit::FocusHandle::new();
+                handle.focus(cx);
+                handle
+            });
+            button = button.with_focus_handle(handle);
+        }
+        button.on_focus_changed(move |&focused, _| {
+            let mut current = main.gateway_focus.lock().unwrap();
+            if focused {
+                *current = Some((tab, id));
+            } else if *current == Some((tab, id)) {
+                *current = None;
+            }
+        })
+    }
+
     fn switch_tab(&mut self, tab: Tab, cx: &mut Cx<Self>) {
         if self.tab == tab {
             return;
         }
+        self.clear_gateway_focus();
         let was = std::mem::replace(&mut self.tab, tab);
         if (was == Tab::Service) != (tab == Tab::Service) {
             self.act(Act::Running(tab == Tab::Service));
@@ -4016,12 +4222,13 @@ impl PoolWindow {
         cx.after(Duration::from_secs(if busy { 1 } else { 20 }), WinMsg::Tick);
     }
 
-    fn snapshot(&self) -> (Pool, Activity, Option<Running>, Option<[bool; 2]>) {
+    fn snapshot(&self) -> (Pool, Option<Running>, Option<[bool; 2]>) {
         if demo_enabled() {
-            let d = demo_data();
-            return (d.pool, d.activity, Some(d.running), Some(d.uses));
+            let mut d = demo_data();
+            d.pool.activity = d.activity;
+            return (d.pool, Some(d.running), Some(d.uses));
         }
-        (self.shared.snapshot(), self.shared.activity(Clone::clone), self.running.clone(), self.told.clients)
+        (self.shared.snapshot_with_activity(self.tab == Tab::Activity), self.running.clone(), self.told.clients)
     }
 
     /// Whether the pool is turned off whole (`Act::Power`).
@@ -4152,7 +4359,9 @@ impl PoolWindow {
             "sign-in-browser" => self.act(Act::SignInSeparately(a.provider, Some(a.id))),
             "sign-in-link" => self.open_manual_sign_in(a.provider, Some(a.id), cx),
             "remove" => self.removing_account = Some(a.id),
-            "reset" => self.resetting_credit = Some(a.id),
+            "reset" => {
+                self.resetting_credit = a.credit().filter(|_| a.kept_on.is_none()).map(|c| PendingReset { account: a.id.clone(), login: a.login, credit: c.id.clone() });
+            }
             _ => {}
         }
     }
@@ -4163,7 +4372,13 @@ impl PoolWindow {
         let t = now();
         let vp = cx.viewport_size();
         let narrow = f32::from(vp.width) < 480.0;
-        let compact_h = f32::from(vp.height) < 420.0;
+        let page_h = activity_page(vp, (pool.error.is_some() || self.told.record.is_some()).then_some(self.alert_h));
+        let compact_h = f32::from(vp.height) < 420.0 || page_h < 220.0;
+        let measures = FooterMeasures::of(page_width(vp), self.of.host.is_some(), compact_h);
+        let first_title = 4.0 + BAND + ROW_PAD + m::CONTROL_HEIGHT;
+        let footer = 8.0 + m::CONTROL_HEIGHT + if measures.two_rows { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
+        let tight = page_h < first_title + footer;
+        let pad = if tight { 4.0 } else { ROW_PAD };
 
         // ONE sunken framed list well for all provider groups & account rows.
         // Sections stay in fixed canonical order (Claude Code, Codex);
@@ -4225,7 +4440,7 @@ impl PoolWindow {
                 if is_sel {
                     sel_ix = Some(items.len());
                 }
-                let (row, row_cuts) = self.account_row(account, &rollup, is_sel, wide, shared_label_w, narrow, revealing, p, cx);
+                let (row, row_cuts) = self.account_row(account, &rollup, is_sel, wide, shared_label_w, narrow, revealing, pad, p, cx);
                 // (A row after another has its rule over it: its lines a
                 // point lower.)
                 let rule = if idx > 0 { 1.0 } else { 0.0 };
@@ -4382,26 +4597,63 @@ impl PoolWindow {
         let has_accounts = pool.saved.accounts.iter().any(|a| a.provider.is_served());
         let edit_id = sel_owned.unwrap_or_default();
 
-        let measures = FooterMeasures::of(page_width(vp), self.of.host.is_some(), compact_h);
         let slot = measures.slot;
         // (This computer's sign-in being read, the keyring perhaps asking
         // for its password: the same, its read let go; Astra's review,
         // 2026-11-28.)
         let runs = self.told.service.stands == Stands::Running;
-        let first = if self.signing_in() {
-            Button::new("Cancel Sign-In").id("pool-cancel-sign-in").min_width(slot).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::CancelSignIn)))
+        // Keep the full captions whenever the row can hold them. For a
+        // shorter caption, the tip and the button's value name the action.
+        let signing_in = self.signing_in();
+        let first_label = if signing_in { "Cancel Sign-In" } else { "Add Account…" };
+        let add_default = !signing_in && runs && pool.loaded && !has_accounts;
+        let button_room = page_width(vp) - 3.0 * m::TIGHT - if add_default { 2.0 * widgets::DEFAULT_RING } else { 0.0 };
+        let shorten = tight && [first_label, "Edit Account…", "Refresh Quota"].into_iter().map(|s| button_width(s, true)).sum::<f32>() > button_room;
+        let limit = if shorten { (button_room / 3.0).floor() } else { button_room };
+        let action = |label: &'static str, short: &'static str| {
+            if shorten && button_width(label, true) > limit {
+                let full = olo_kit::words::tr(label);
+                Button::new(short).tip(full).agent_value(full)
+            } else {
+                Button::new(label)
+            }
+        };
+        let first = if signing_in {
+            action("Cancel Sign-In", "Cancel").id("pool-cancel-sign-in").min_width(slot).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::CancelSignIn)))
         } else {
-            Button::new("Add Account…").id("pool-add-account").min_width(slot).enabled(runs).default(runs && pool.loaded && !has_accounts).on_click(cx.listener(|_, _: &ClickEvent, cx| {
+            action("Add Account…", "Add…").id("pool-add-account").min_width(slot).enabled(runs).default(add_default).on_click(cx.listener(|_, _: &ClickEvent, cx| {
                 let at = cx.listener_bounds();
                 cx.send(WinMsg::AddMenu(at));
             }))
         };
-        let edit = Button::new("Edit Account…").id("pool-account-details").enabled(can_edit).on_click(cx.listener(move |_, _: &ClickEvent, cx| {
+        let edit = action("Edit Account…", "Edit…").id("pool-account-details").enabled(can_edit).on_click(cx.listener(move |_, _: &ClickEvent, cx| {
             if !edit_id.is_empty() {
                 let at = cx.listener_bounds();
                 cx.send(WinMsg::AccountMenu(edit_id.clone(), at));
             }
         }));
+        let mut refresh = action("Refresh Quota", "Refresh").id("pool-refresh").enabled(has_accounts && runs).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None))));
+        if tight {
+            // One row keeps the first account above the footer. The Accounts menu still offers Sync.
+            let small = |button: Button| button.small().max_width(limit).beside(style::SMALL_SIZE);
+            let first = small(first);
+            let edit = small(edit);
+            refresh = small(refresh);
+            let mut status = div().flex_1().min_w_0();
+            let note = note.or_else(|| importing.map(Note::reading)).or_else(|| last_synced_at(pool).map(|at| (olo_kit::tr!("Updated {}", clock(at)), false).into()));
+            if let Some(note) = note {
+                let buttons = [&first, &edit, &refresh].into_iter().map(|b| b.natural_width().min(limit)).sum::<f32>();
+                if button_room - buttons >= NAME_LEAST && !shorten {
+                    status = status.child(StringView::new(note.text).small(true).height(m::SMALL_BUTTON_HEIGHT).color(style::c(note_ink(p, note.error))).cut_words(true));
+                } else {
+                    let tip = format!("{}\n{}", olo_kit::tr!("Refresh Quota"), note.text);
+                    let value = if shorten { tip.clone() } else { note.text };
+                    refresh = refresh.tip(tip).agent_value(value);
+                }
+            }
+            let footer = div().w_full().flex().flex_row().items_center().gap(px(m::TIGHT)).flex_shrink_0().child(first).child(edit).child(status).child(refresh);
+            return div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(well).child(footer).into_element();
+        }
         // (A host's window: the accounts this desktop's pool has, chosen
         // and sent to the host's.)
         let sync = self.of.host.is_some().then(|| Button::new("Sync from Desktop…").id("pool-sync").enabled(runs && pool.loaded).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Sync))));
@@ -4479,7 +4731,6 @@ impl PoolWindow {
                 (b, None)
             }
         };
-        let refresh = Button::new("Refresh Quota").id("pool-refresh").enabled(has_accounts && runs).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None))));
         let first = first.into_element();
         let (extra_row, inline_first) = if split_accounts { (Some(first), None) } else { (None, Some(first)) };
         let lead = [inline_first, Some(edit.into_element()), sync.map(|button| button.into_element())].into_iter().flatten().collect();
@@ -4565,6 +4816,7 @@ impl PoolWindow {
         label_w: (f32, f32),
         narrow: bool,
         revealing: bool,
+        pad: f32,
         p: &olo_kit::palette::Palette,
         cx: &mut Cx<Self>,
     ) -> (Element, Option<Clear>) {
@@ -4593,7 +4845,8 @@ impl PoolWindow {
         // quota"; Opus's second look, 2026-11-28, #2; Astra's second review,
         // #45.)
         let spending = !is_signed_out && kept_on.is_none() && account.enabled && (crate::aggregate::spending_now(&self.shared.pool.lock().unwrap().open, account, t) || demo_spending(&account.id));
-        let asking_inline = self.removing_account.as_deref() == Some(account.id.as_str()) || self.resetting_credit.as_deref() == Some(account.id.as_str());
+        let reset = self.resetting_credit.as_ref().and_then(|r| r.available(account, t));
+        let asking_inline = self.removing_account.as_deref() == Some(account.id.as_str()) || reset.is_some();
 
         // Line 1: checkbox mark + bold account name (+ inline red Signed out / amber Out of quota / grey Paused)
         // Right side: inline Sign In Again button when signed out; a
@@ -4675,9 +4928,11 @@ impl PoolWindow {
         if let Some(plan) = &account.plan {
             facts.push(olo_kit::tr!("{} plan", plan_name(plan)));
         }
-        let credits: u32 = account.credits.iter().map(|c| c.remaining).sum();
+        // A reset waiting for a quota limit is still banked. An expired
+        // one can stay in the provider's last report until the next sync.
+        let credits: u64 = account.credits.iter().filter(|c| c.expires_at.is_none_or(|end| end > t)).map(|c| u64::from(c.remaining)).sum();
         if credits > 0 {
-            facts.push(olo_kit::words::count(credits.into(), "1 banked reset", "{n} banked resets"));
+            facts.push(olo_kit::words::count(credits, "1 banked reset", "{n} banked resets"));
         }
 
         let body_room = (page_width(cx.viewport_size()) - 2.0 * 2.0 - widgets::SCROLL_BAR - 2.0 * 10.0).min(MEASURE) - 19.0;
@@ -4739,7 +4994,10 @@ impl PoolWindow {
             }
             // Concise Today line (+ red failed count when failures occurred).
             let u = &rollup.total_today;
-            let failed_n = rollup.recent.iter().filter(|r| r.request.outcome == Outcome::Failed).count();
+            // The recent list survives midnight. A rejected attempt that
+            // never reached the provider also has no usage to count.
+            let failed_n =
+                if u.requests == 0 { 0 } else { rollup.recent.iter().map(|r| &r.request).filter(|r| r.outcome == Outcome::Failed && r.usage.requests > 0 && r.local_day() == account.today.0).count() };
             let requests = olo_kit::words::count(u.requests, "1 request", "{n} requests");
             let mut today = vec![olo_kit::tr!("Today: {}", requests)];
             if u.requests > 0 {
@@ -4766,8 +5024,8 @@ impl PoolWindow {
             body = body.child(div().pt(px(4.0)).flex().items_center().gap(px(m::SPACING)).child(TextControl::new(cx, field).width(180.0)).child(
                 widgets::button_row().flex_1().child(Button::new("Cancel").on_click(cx.msg(WinMsg::Renamed(false)))).child(Button::new("Rename").default(true).on_click(cx.msg(WinMsg::Renamed(true)))),
             ));
-        } else if self.resetting_credit.as_deref() == Some(account.id.as_str()) {
-            let question = match account.credit().and_then(|c| c.expires_at).map(clock).filter(|time| !time.is_empty()) {
+        } else if let Some(credit) = reset {
+            let question = match credit.expires_at.map(clock).filter(|time| !time.is_empty()) {
                 Some(time) => olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", account.name, time),
                 None => olo_kit::tr!("Claim one of {}’s banked resets now?", account.name),
             };
@@ -4809,7 +5067,8 @@ impl PoolWindow {
         let mut row = div()
             .w_full()
             .px(px(10.0))
-            .py(px(ROW_PAD))
+            .pt(px(pad))
+            .pb(px(ROW_PAD))
             .flex()
             .flex_row()
             .items_start()
@@ -4827,12 +5086,12 @@ impl PoolWindow {
         }
         // (A signed-out row's Sign In Again fills its title's line.)
         let title_clear = if signs_in { (0.0, 0.0) } else { (5.0, 4.0) };
-        (row.into_element(), revealing.then(|| row_cuts(title_clear, &lines)))
+        (row.into_element(), revealing.then(|| row_cuts(pad, title_clear, &lines)))
     }
 
     // ---- Tab 2: Activity --------------------------------------------------
 
-    fn activity_tab(&self, pool: &Pool, local_activity: &Activity, p: &olo_kit::palette::Palette, cx: &mut Cx<Self>) -> Element {
+    fn activity_tab(&self, pool: &Pool, p: &olo_kit::palette::Palette, cx: &mut Cx<Self>) -> Element {
         let vp = cx.viewport_size();
         let vp_w = f32::from(vp.width);
         let vp_h = f32::from(vp.height);
@@ -4841,31 +5100,6 @@ impl PoolWindow {
         let left_w = (vp_w * 0.41).clamp(244.0, 480.0);
         let table_width = |width: f32| width - 4.0 - widgets::SCROLL_BAR - 2.0 * m::TIGHT;
         let beside = table_width(page_width(vp) - left_w - 20.0);
-        // The clock without its weekday, the model and the Status heading
-        // must fit beside the chart. Measure both morning and afternoon
-        // so crossing noon or receiving a request cannot move the chart.
-        let two_col = compact_h && vp_w >= 560.0 && {
-            let clock = |hour| small_width(&olo_kit::when::civil_time(hour, 58, None, h24)) + 1.0;
-            let time = clock(11).max(clock(23)).max(request_heading_width(olo_kit::tr!("Time")));
-            beside >= time + MODEL_CAP + request_heading_width(olo_kit::tr!("Status")) + 2.0 * 11.0
-        };
-        // Short two-column tiles (quarter / horizontal half / horizontal
-        // third): the chart's heading and the Span pop-up on the left
-        // column's top row, level with "Recent Requests" on the right.
-        // Short and too narrow for two columns (a quarter beside Deskbar,
-        // 530 × 357): the legend on one line, and the chart and the table
-        // sharing the height there is, each with a least of its own (the
-        // chart's 112 points and a legend of three rows first left the
-        // table nothing, its head past the window's foot: QA, 2026-11-28).
-        let short_one_col = compact_h && !two_col && vp_h < 420.0;
-        // (Shorter still, the table alone under the pop-ups: its Span
-        // still chooses the requests it lists.)
-        let page_h = activity_page(vp, (pool.error.is_some() || self.told.record.is_some()).then_some(self.alert_h));
-        // Short and in one column: the heading and the Span pop-up on a row
-        // over the chart and the table both, which stays (with the pop-up
-        // alone) where the chart has no room: Span still chooses the
-        // requests the table lists.
-        let top_row = short_one_col;
         let sec_panel = secondary_ink(p, p.panel_background);
 
         let (span_name, span_mins, step_mins, grid_secs) = SPANS[self.span_idx];
@@ -4889,11 +5123,34 @@ impl PoolWindow {
         // and label midnight with the weekday.
         let t = now();
         let since = t - span_mins * 60;
-        let combined = merged_activity(local_activity);
+        let combined = merged_activity(&pool.activity);
         let clients_list: Vec<String> = combined.clients();
-        let lines: Vec<VecDeque<(f64, f64)>> = clients_list.iter().map(|cl| midpoints(&combined.series(cl, t, span_mins, step_mins))).collect();
-        let totals: Vec<_> = clients_list.iter().map(|cl| combined.totals(cl, since)).collect();
+        let (lines, totals): (Vec<_>, Vec<_>) = clients_list
+            .iter()
+            .map(|cl| {
+                let (steps, totals) = combined.series_with_totals(cl, t, span_mins, step_mins);
+                (midpoints(&steps), totals)
+            })
+            .unzip();
         let shown: Vec<usize> = (0..clients_list.len()).filter(|&i| i < PROVIDERS.len() || totals[i].requests > 0).collect();
+        let page_h = activity_page(vp, (pool.error.is_some() || self.told.record.is_some()).then_some(self.alert_h));
+        // A wide window can lose most of its height to a gateway error.
+        // Count the heading, the smallest plot and the whole legend.
+        let legend = if left_w < 380.0 { shown.len() as f32 * LEGEND_ROW + 2.0 } else { LEGEND_ROW };
+        let chart_gap = if page_h < m::CONTROL_HEIGHT + m::TIGHT + chart_least(PLOT_LEAST, legend) { 4.0 } else { m::TIGHT };
+        let plot_min = m::CONTROL_HEIGHT + 2.0 * chart_gap + PLOT_LEAST + legend;
+        let recent_need = RECENT_LEAST + if picked_line.is_some() { PICKED_ROW } else { 0.0 };
+        let condensed = page_h < plot_min.max(recent_need);
+        // The clock without its weekday, the model and the Status heading
+        // must fit beside the chart. Measure both morning and afternoon
+        // so crossing noon or receiving a request cannot move the chart.
+        let two_col = compact_h && !condensed && vp_w >= 560.0 && {
+            let clock = |hour| small_width(&olo_kit::when::civil_time(hour, 58, None, h24)) + 1.0;
+            let time = clock(11).max(clock(23)).max(request_heading_width(olo_kit::tr!("Time")));
+            beside >= time + MODEL_CAP + request_heading_width(olo_kit::tr!("Status")) + 2.0 * 11.0
+        };
+        // After an alert, even a tall window can need a shorter plot.
+        let short_one_col = !two_col && vp_h - (page_height(vp) - page_h) < 420.0;
         let mut draw_order = shown.clone();
         draw_order.sort_by(|&a, &b| totals[b].requests.cmp(&totals[a].requests).then_with(|| a.cmp(&b)));
         let series: Vec<Series> = draw_order.iter().map(|&i| Series::new(clients_list[i].clone(), client_color(p, &clients_list[i]), Rc::new(lines[i].clone())).fill(false)).collect();
@@ -4959,25 +5216,24 @@ impl PoolWindow {
         // the table alone under the pop-ups, its Span still choosing the
         // requests it lists.)
         let legend_h = wrapped_height(&legend_widths, page_width(vp), 12.0);
-        // (A request chosen: its details' row under the table, in what
-        // the table keeps: it left the table less than a row; Neon's
-        // review, 2026-11-28.)
-        let recent_need = RECENT_LEAST + if picked_line.is_some() { PICKED_ROW } else { 0.0 };
         let no_chart = short_one_col && !activity_chart_fits(page_h, legend_h, recent_need);
 
-        // The chart's heading with the Span pop-up beside it: over the
-        // chart; or, short and in one column, over the chart and the table
-        // (the pop-up alone where the chart has no room).
-        let heading = |h: f32| StringView::new("Requests per Minute").bold(true).height(h);
-        let headed = div().w_full().h(px(m::CONTROL_HEIGHT)).flex().flex_row().items_center().justify_between().gap(px(6.0));
-        let (top_bar_opt, chart_hdr) = if top_row {
-            let row = if no_chart { headed.child(span_pick) } else { headed.child(heading(m::CONTROL_HEIGHT)).child(span_pick) };
-            (Some(row), None)
+        // The span still controls the table when the chart gives way.
+        let headed = div().w_full().h(px(m::CONTROL_HEIGHT)).flex().flex_row().items_center().justify_between().gap(px(m::TIGHT));
+        let (top_bar_opt, chart_hdr, table_pick) = if condensed {
+            (None, None, Some(span_pick))
         } else {
-            (None, Some(headed.child(heading(m::CONTROL_HEIGHT)).child(span_pick)))
+            let row = if no_chart {
+                headed
+            } else {
+                let title = StringView::new("Requests per Minute").bold(true).height(m::CONTROL_HEIGHT).cut_words(true);
+                headed.child(div().flex_1().min_w_0().child(title))
+            }
+            .child(span_pick);
+            if short_one_col { (Some(row), None, None) } else { (None, Some(row), None) }
         };
 
-        let mut chart_section = div().w_full().flex().flex_col().gap(px(6.0)).children(chart_hdr);
+        let mut chart_section = div().w_full().flex().flex_col().gap(px(chart_gap)).children(chart_hdr);
         if two_col || short_one_col {
             // (Its least all it holds, short and in one column: at 56, the
             // plot and the legend ran over Recent Requests' heading, "123"
@@ -4999,9 +5255,9 @@ impl PoolWindow {
         let inner_w = if two_col { beside } else { table_width(page_width(vp)) };
         let recent = recent_requests(pool, since, RECENT_TABLE_LIMIT);
         let direct = &combined.direct[combined.direct.partition_point(|d| d.at < since)..];
-        let recent_well = self.recent_requests_well(&live, &recent, direct, inner_w, t_ms, span_name, p, cx);
+        let recent_well = self.recent_requests_well(&live, &recent, direct, inner_w, t_ms, span_name, condensed, p, cx);
 
-        let recent_hdr_h = if two_col { m::CONTROL_HEIGHT } else { m::LABEL_ROW };
+        let recent_hdr_h = if two_col || condensed { m::CONTROL_HEIGHT } else { m::LABEL_ROW };
         let recent_hdr = div()
             .w_full()
             .h(px(recent_hdr_h))
@@ -5010,7 +5266,7 @@ impl PoolWindow {
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .child(StringView::new("Recent Requests").bold(true).height(recent_hdr_h))
+            .child(StringView::new("Recent Requests").bold(true).height(recent_hdr_h).cut_words(condensed))
             .child(StringView::new(live_badge).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).color(sec_panel).height(recent_hdr_h));
 
         let picked_bar = picked_line.map(|detail| {
@@ -5026,6 +5282,12 @@ impl PoolWindow {
                 .child(Button::new("Clear").id("pool-clear-pick").on_click(cx.msg::<ClickEvent>(WinMsg::ClearPick)))
         });
 
+        if let Some(pick) = table_pick {
+            // A chosen request can share this row with the span control.
+            let row = div().w_full().flex().flex_row().items_center().gap(px(m::STACK)).child(div().flex_1().min_w_0().child(picked_bar.unwrap_or(recent_hdr))).child(pick);
+            return div().flex_1().min_h_0().flex().flex_col().gap(px(4.0)).child(row).child(recent_well).into_element();
+        }
+
         // Wide + short horizontal third or quarter: side-by-side 2-column layout with 20pt gutter
         if two_col {
             let left_col = div().relative().w(px(left_w)).flex_shrink_0().h_full().flex().flex_col().child(canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0()).child(chart_section);
@@ -5033,11 +5295,7 @@ impl PoolWindow {
             if let Some(bar) = picked_bar {
                 right_col = right_col.child(bar);
             }
-            let body = div().flex_1().min_h_0().flex().flex_row().gap(px(20.0)).child(left_col).child(right_col);
-            return match top_bar_opt {
-                Some(top_bar) => div().flex_1().min_h_0().flex().flex_col().gap(px(6.0)).child(top_bar).child(body).into_element(),
-                None => body.into_element(),
-            };
+            return div().flex_1().min_h_0().flex().flex_row().gap(px(20.0)).child(left_col).child(right_col).into_element();
         }
 
         // (Short: its heading, and the table's head and two rows, at
@@ -5060,7 +5318,18 @@ impl PoolWindow {
 
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn recent_requests_well(&self, live: &[LiveReq], recent: &[RecentReq], direct: &[DirectUse], inner_w: f32, t_ms: i64, span_name: &str, p: &olo_kit::palette::Palette, cx: &mut Cx<Self>) -> Element {
+    fn recent_requests_well(
+        &self,
+        live: &[LiveReq],
+        recent: &[RecentReq],
+        direct: &[DirectUse],
+        inner_w: f32,
+        t_ms: i64,
+        span_name: &str,
+        condensed: bool,
+        p: &olo_kit::palette::Palette,
+        cx: &mut Cx<Self>,
+    ) -> Element {
         let sec_panel = secondary_ink(p, p.panel_background);
         let sec_list = secondary_ink(p, p.list_background);
         let account_w = 88.0;
@@ -5354,7 +5623,8 @@ impl PoolWindow {
         }
         if live.is_empty() && recent.is_empty() && direct.is_empty() {
             let empty_msg = format!("No requests in the {}.", span_name.to_ascii_lowercase());
-            rows = rows.child(div().w_full().py(px(32.0)).flex().justify_center().child(StringView::new(empty_msg).color(sec_list)));
+            let pad = if condensed { 2.0 } else { 32.0 };
+            rows = rows.child(div().w_full().py(px(pad)).flex().justify_center().child(StringView::new(empty_msg).height(if condensed { DETAIL_ROW } else { m::CONTROL_HEIGHT }).color(sec_list)));
         }
 
         let well_frame = canvas(|g, b| {
@@ -5437,7 +5707,10 @@ impl PoolWindow {
         const INDENT: f32 = 18.0;
         let vp = cx.viewport_size();
         let narrow = f32::from(vp.width) < 480.0;
-        let compact_h = f32::from(vp.height) < 520.0;
+        let page_h = activity_page(vp, (pool.error.is_some() || self.told.record.is_some()).then_some(self.alert_h));
+        let compact_h = f32::from(vp.height) < 520.0 || page_h < 300.0;
+        let tight = page_h < 124.0;
+        let beside = tight && page_width(vp) >= 720.0;
         let sec = secondary_ink(p, p.panel_background);
         let service = &self.told.service;
         let (off, place) = (self.off(), self.of.place());
@@ -5460,6 +5733,8 @@ impl PoolWindow {
                 };
                 (Some(lamp), state, matches!(stands, Stands::Unreachable | Stands::Stopped), None, detail)
             }
+            // The alert above the tabs already explains which port failed.
+            (None, Stands::Running, Some(_)) if page_h < 150.0 => (Some(Light::Down), olo_kit::words::tr("Stopped").to_string(), true, None, None),
             (None, Stands::Running, Some(e)) => {
                 let blamed = error_port(e, port);
                 let reason = if e.to_ascii_lowercase().contains("address already in use") { olo_kit::tr!("Port {} is in use by another app.", blamed).to_string() } else { e.clone() };
@@ -5488,15 +5763,21 @@ impl PoolWindow {
             Some(l) => light(l),
             None => spinner_arc(9.0),
         };
-        let mut state_row = div()
-            .w_full()
-            .h(px(20.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(5.0))
-            .child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(mark))
-            .child(StringView::new(state).bold(true).color(if bad { style::failure_ink(p, p.panel_background) } else { style::c(p.panel_text) }).height(DETAIL_ROW));
+        let ink = if bad { style::failure_ink(p, p.panel_background) } else { style::c(p.panel_text) };
+        // In German the reason follows the host name. Keep it visible
+        // even when the host alone would fill the line.
+        let state = if service.stands == Stands::Unreachable
+            && service.doing.is_none()
+            && f32::from(style::text_width(state.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() > page_width(vp) - INDENT
+        {
+            let short = StringView::new("Unreachable").bold(true).color(ink).height(DETAIL_ROW).unlabelled();
+            let label = div().agent("Label", state.clone()).agent_clickable(false).child(short);
+            div().child(olo_kit::tip::on(label.into_element(), "pool-unreachable", state))
+        } else {
+            let label = StringView::new(state).bold(true).color(ink).height(DETAIL_ROW);
+            if brief.is_none() { div().flex_1().min_w_0().child(label.cut(true)) } else { div().child(label) }
+        };
+        let mut state_row = div().w_full().h(px(20.0)).flex().flex_row().items_center().gap(px(5.0)).child(div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(mark)).child(state);
         if let Some(brief) = brief {
             state_row = state_row.child(StringView::new("·").color(sec).height(DETAIL_ROW)).child(div().flex_1().min_w_0().child(StringView::new(brief).color(sec).cut(true).height(DETAIL_ROW)));
         }
@@ -5509,7 +5790,12 @@ impl PoolWindow {
             Some(host) => olo_kit::tr!("Token Manager on {}", host).to_string(),
             None => olo_kit::words::tr("Token Manager Service").to_string(),
         };
-        let mut top = div().w_full().flex().flex_col().gap(px(6.0)).child(section_heading(&heading, self.of.host.is_none())).child(stands_block);
+        let heading = section_heading(&heading, self.of.host.is_none());
+        let mut top = if tight && !beside && runs {
+            div().w_full().flex().flex_col().gap(px(4.0)).child(stands_block)
+        } else {
+            div().w_full().flex().flex_col().gap(px(if compact_h { 4.0 } else { m::TIGHT })).child(heading).child(stands_block)
+        };
 
         // 2. The clients that use it, each with its switch ("Use Token Manager"
         //    their label, nearer them than what's above: Opus's look,
@@ -5566,12 +5852,11 @@ impl PoolWindow {
                 let r = div().flex_none().flex().flex_row().items_center().gap(px(m::TIGHT)).child(check);
                 if said.is_empty() { r } else { r.child(StringView::new("·").color(sec).height(m::MARK_ROW)).child(StringView::new(said).color(ink).height(m::MARK_ROW)) }
             };
-            let mut clients = div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(StringView::new("Use Token Manager").size(style::SMALL_SIZE).color(style::c(p.panel_text)).height(DETAIL_ROW))
+            let mut clients = div().w_full().flex().flex_col().gap(px(2.0));
+            if !tight || beside {
+                clients = clients.child(StringView::new("Use Token Manager").size(style::SMALL_SIZE).color(style::c(p.panel_text)).height(DETAIL_ROW));
+            }
+            clients = clients
                 // (The two switches a control's room apart: 2 pt, as their
                 // label is over them, had them crowded; the layout review.
                 // Side by side in a short window, a horizontal third, where
@@ -5579,11 +5864,21 @@ impl PoolWindow {
                 .child({
                     let both = div().w_full().flex();
                     let codex = row(switch(Provider::Codex, codex_on), codex_count, if needs_restart { style::failure_ink(p, p.panel_background) } else { sec });
-                    if compact_h {
+                    if compact_h && (!narrow || tight) {
                         // (The second after the first, with the rest of
                         // the row for what it says: not at the window's
                         // half.)
-                        both.flex_row().gap(px(2.0 * m::SPACING)).child(whole(switch(Provider::Claude, claude_on), claude_count, sec)).child(div().flex_1().min_w_0().child(codex))
+                        if narrow {
+                            let claude = row(switch(Provider::Claude, claude_on), claude_count, sec);
+                            // Share the space left for the two counts after
+                            // the different widths of the client names.
+                            let first = widgets::check_box_width(Provider::Claude.client());
+                            let second = widgets::check_box_width(Provider::Codex.client());
+                            let status = (page_width(vp) - m::SPACING - first - second).max(0.0) / 2.0;
+                            both.flex_row().gap(px(m::SPACING)).child(div().w(px(first + status)).child(claude)).child(div().flex_1().min_w_0().child(codex))
+                        } else {
+                            both.flex_row().gap(px(2.0 * m::SPACING)).child(whole(switch(Provider::Claude, claude_on), claude_count, sec)).child(div().flex_1().min_w_0().child(codex))
+                        }
                     } else {
                         both.flex_col().gap(px(m::TIGHT)).child(row(switch(Provider::Claude, claude_on), claude_count, sec)).child(codex)
                     }
@@ -5621,7 +5916,11 @@ impl PoolWindow {
                         .child(StringView::new(msg.clone()).size(style::SMALL_SIZE).color(if *err { style::failure_ink(p, p.panel_background) } else { sec }).wrap(true)),
                 );
             }
-            top = top.child(div().w_full().pt(px(if compact_h { 2.0 } else { 6.0 })).child(clients));
+            top = if beside {
+                div().w_full().flex().flex_row().gap(px(m::SECTION)).child(div().flex_1().min_w_0().child(top)).child(div().flex_1().min_w_0().child(clients))
+            } else {
+                top.child(div().w_full().pt(px(if compact_h { 0.0 } else { m::TIGHT })).child(clients))
+            };
         }
 
         // 3. What's running of theirs on the pool's computer, in the one
@@ -5713,26 +6012,51 @@ impl PoolWindow {
             .on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Power(off))));
         let restart = Button::new("Restart").id("pool-restart").enabled(idle).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Restart)));
         let way_on = self.way_on(cx);
-        let lead_w = button_width("Turn Off", false).max(button_width("Turn On", false)) + gap + button_width("Restart", false) + gap;
-        let note_room = page_width(vp) - lead_w - way_on.as_ref().map_or(0.0, |_| button_width("Try Again", false) + gap);
+        let lead_w = power.natural_width() + gap + restart.natural_width() + gap;
+        let note_room = page_width(vp) - lead_w - way_on.as_ref().map_or(0.0, |b| b.natural_width() + gap);
         let mut status_box = div().flex_1().min_w_0().flex();
         if let Some(note) = self.told.note.as_ref().filter(|n| f32::from(style::text_width(n.text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) <= note_room - NOTE_GAP) {
             status_box = status_box.child(footer_time(note.text.clone(), note_ink(p, note.error)));
         }
         let note_over = self.told.note.as_ref().filter(|n| f32::from(style::text_width(n.text.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) > note_room - NOTE_GAP);
+        let two_rows = note_room < 0.0;
         let last = way_on.map_or_else(|| div().into_element(), |b| b.into_element());
-        let footer = footer_rows(vec![power.into_element(), restart.into_element()], status_box.into_element(), last, gap, false);
+        let footer = footer_rows(vec![power.into_element(), restart.into_element()], status_box.into_element(), last, gap, two_rows);
 
-        // (A window too short for the list, a horizontal third: how the
-        // service stands, its switches and its buttons. What runs is still
-        // counted beside each client. The list and the buttons had shared
-        // the last 40 points, one drawn over the other.)
-        let page = div().flex_1().min_h_0().flex().flex_col().gap(px(if compact_h { 8.0 } else { 14.0 })).child(top);
-        let mut page = if f32::from(vp.height) < 300.0 { page.child(div().flex_1().min_h_0()) } else { page.child(sessions_section) };
-        // (A note too long for the footer's row: whole, on lines of its own
-        // over it.)
-        if let Some(note) = note_over {
-            page = page.child(div().w_full().child(StringView::new(note.text.clone()).size(style::SMALL_SIZE).color(style::c(note_ink(p, note.error))).wrap(true)));
+        // Keep both switches and the footer in view. Only a longer
+        // explanation or another action needs its own scroll area.
+        let top = top.flex_shrink_0().on_bounds_changed(cx.listener(|v: &mut PoolWindow, b: &Bounds<Pixels>, cx| {
+            let h = f32::from(b.size.height);
+            if (v.service_top_h - h).abs() > 0.5 {
+                v.service_top_h = h;
+                cx.invalidate();
+            }
+        }));
+        let note = note_over.map(|n| StringView::new(n.text.clone()).size(style::SMALL_SIZE).color(style::c(note_ink(p, n.error))).wrap(true));
+        let note_h = note.as_ref().map_or(0.0, |n| (n.lines_at(page_width(vp)) as f32 * style::SMALL_SIZE * style::LINE_HEIGHT).ceil());
+        let footer_h = m::CONTROL_HEIGHT + if two_rows { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
+        let free = page_h - footer_h - self.service_top_h - note_h;
+        let page = div().flex_1().min_h_0().flex().flex_col();
+        let gaps = if note.is_some() { 2.0 } else { 1.0 };
+        if free < gaps * m::TIGHT {
+            let mut controls = ScrollView::new(&self.service_settings).background(p.panel_background).border(false).auto_hide(true).child(top);
+            if let Some(note) = note {
+                controls = controls.child(div().w_full().pt(px(m::TIGHT)).child(note));
+            }
+            return page.gap(px(m::TIGHT)).child(div().flex_1().min_h_0().child(controls)).child(footer).into_element();
+        }
+        // The sessions well needs its own heading and at least one full row.
+        let gap = if compact_h { 8.0 } else { 14.0 };
+        let list = m::LABEL_ROW + m::TIGHT + if compact_h { 40.0 } else { 64.0 };
+        let mut page = page.child(top);
+        let sessions_fit = free >= list + (gaps + 1.0) * gap;
+        if sessions_fit {
+            page = page.gap(px(gap)).child(sessions_section);
+        } else {
+            page = page.child(div().flex_1().min_h(px(m::TIGHT)));
+        }
+        if let Some(note) = note {
+            page = page.child(div().w_full().pb(px(if sessions_fit { 0.0 } else { m::TIGHT })).child(note));
         }
         page.child(footer).into_element()
     }
@@ -5770,6 +6094,7 @@ impl View for PoolWindow {
                 // (A host's pool found not there to show, as its window
                 // opened: the tab that says so, and has its way on.)
                 if self.told.service.stands == Stands::Checking && !matches!(told.service.stands, Stands::Checking | Stands::Running) && self.tab != Tab::Service {
+                    self.clear_gateway_focus();
                     self.tab = Tab::Service;
                     self.act(Act::Running(true));
                 }
@@ -5839,10 +6164,12 @@ impl View for PoolWindow {
                 self.removing_account = None;
             }
             WinMsg::ResetCredit(id) => {
-                if let Some(id) = id {
-                    self.act(Act::Redeem(id));
+                if let Some(reset) = self.resetting_credit.take()
+                    && id.as_ref() == Some(&reset.account)
+                    && reset.valid(&self.snapshot().0)
+                {
+                    self.act(Act::Redeem { id: reset.account, credit: reset.credit });
                 }
-                self.resetting_credit = None;
             }
             WinMsg::FoundRunning(r) => self.running = Some(*r),
             WinMsg::Do(act) => self.act(act),
@@ -5912,6 +6239,7 @@ impl View for PoolWindow {
         if let Some(sheet) = self.manual_sheet.take() {
             sheet.messenger().send(crate::manual::ManualMsg::Cancel);
         }
+        self.clear_gateway_focus();
         self.act(Act::Closed);
     }
 
@@ -5930,12 +6258,16 @@ impl View for PoolWindow {
             let vp = cx.viewport_size();
             let room = (olo_kit::display_height(cx) - 64.0).max(240.0);
             if !cx.held_state().held() && f32::from(vp.height) > room + 0.5 {
-                cx.resize_window(olo_kit::size(vp.width, px(room)));
+                let width = cx.whole_point_window_size().width;
+                cx.resize_window(olo_kit::size(width, px(room)));
             }
         }
         let p = theme::palette();
         let p = &*p;
-        let (pool, activity, running, uses) = self.snapshot();
+        let (pool, running, uses) = self.snapshot();
+        if self.resetting_credit.as_ref().is_some_and(|reset| !reset.valid(&pool)) {
+            self.resetting_credit = None;
+        }
         // (A host's service that isn't there to show: its tab says so.)
         let service = match self.told.service.stands {
             Stands::Stopped | Stands::Unreachable | Stands::Incompatible => Some(Light::Down),
@@ -5946,7 +6278,7 @@ impl View for PoolWindow {
 
         let page = match self.tab {
             Tab::Accounts => self.accounts_tab(&pool, p, cx),
-            Tab::Activity => self.activity_tab(&pool, &activity, p, cx),
+            Tab::Activity => self.activity_tab(&pool, p, cx),
             Tab::Service => self.service_tab(&pool, running.as_ref(), uses, p, cx),
         };
 
@@ -5957,18 +6289,22 @@ impl View for PoolWindow {
 
         let vp = cx.viewport_size();
         let bar = MenuBar::of(self, cx, |v, _| v.menus());
-        let mut content = div().flex_1().min_h_0().px(px(outer_pad(vp))).py(px(vertical_pad(vp))).flex().flex_col().gap(px(10.0));
+        let mut content = div().flex_1().min_h_0().px(px(outer_pad(vp))).py(px(vertical_pad(vp))).flex().flex_col().gap(px(alert_gap(vp)));
+        let layout = Alerts::new(vp, pool.error.is_some() && self.told.record.is_some());
         let mut alerts = Vec::new();
         if let Some(err) = pool.error.as_deref() {
             let port = if self.told.service.port != 0 { self.told.service.port } else { olo_token_pool::intercept::PORT };
-            alerts.push(gateway_stopped_alert(p, port, err, self.of.host.is_none(), cx));
+            alerts.push(gateway_stopped_alert(p, port, err, self, layout, cx));
+        } else {
+            self.clear_gateway_focus();
         }
         if let Some(unread) = &self.told.record {
-            alerts.push(record_alert(p, unread));
+            alerts.push(record_alert(p, unread, layout));
         }
         if !alerts.is_empty() {
-            // (Their height kept: Activity's page is its tab's less it.)
-            content = content.child(div().w_full().flex().flex_col().gap(px(10.0)).children(alerts).on_bounds_changed(cx.listener(|v: &mut PoolWindow, b: &Bounds<Pixels>, cx| {
+            let row = div().w_full().flex().gap(px(if layout.line { m::TIGHT / 2.0 } else { alert_gap(vp) }));
+            let row = if layout.beside { row.flex_row().children(alerts.into_iter().map(|alert| div().flex_1().min_w_0().child(alert))) } else { row.flex_col().children(alerts) };
+            content = content.child(row.on_bounds_changed(cx.listener(|v: &mut PoolWindow, b: &Bounds<Pixels>, cx| {
                 let h = f32::from(b.size.height);
                 if (v.alert_h - h).abs() > 0.5 {
                     v.alert_h = h;
@@ -6008,7 +6344,7 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     hub.follow_on(restored.as_ref(), took);
     let hub = Rc::new(RefCell::new(hub));
     if open {
-        hub.borrow_mut().open_tab(arg_tab.or(restored_tab));
+        hub.borrow_mut().show_tab(arg_tab.or(restored_tab), restored.as_ref());
     }
     olo_kit::message_handler(app, move |message, _| hub.borrow_mut().message(message));
     let saved = flags.clone();
@@ -6268,12 +6604,14 @@ fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_to
         return Handover::InPlace;
     };
     olo_kit::instance::close();
-    olo_kit::restore::hand_over(&mut cmd, Some(&state));
-    let given = cmd.get_envs().any(|(k, v)| k == olo_kit::restore::ENV && v.is_some());
-    // (The state not kept for it, the copy would start without them, and
-    // this one would let go of them: kept here then, and the upgrade the
-    // old way; Astra's review, 2026-11-28, #9.)
-    let started = if given { cmd.spawn() } else { Err(std::io::Error::other("its state couldn’t be kept for it")) };
+    // A failed spawn must leave the in-place retry free to hand over
+    // the same windows. Only the new copy may claim a successful save.
+    let started = olo_kit::restore::try_hand_over(&mut cmd, Some(&state)).and_then(|file| {
+        let file = file.ok_or_else(|| std::io::Error::other("its state couldn’t be kept for it"))?;
+        let child = cmd.spawn()?;
+        file.leave_for_child();
+        Ok(child)
+    });
     drop(finishing);
     let child = match started {
         Ok(c) => c,
@@ -7290,6 +7628,122 @@ mod tests {
         assert!(ops.lock().unwrap().current(first, target.as_deref()), "the first read's answer dropped by a second click");
     }
 
+    #[test]
+    fn reload_restores_the_focused_gateway_button_only_in_the_same_main_tab() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let error = "Could not bind 127.0.0.1:17892 (address already in use).";
+            let show = |tab: Tab, host: Option<String>, stopped: bool, saved: Option<&serde_json::Value>| {
+                let open = Arc::new(Open::default());
+                open.open.store(true, Ordering::Relaxed);
+                open.tab.store(tab as usize, Ordering::Relaxed);
+                let focus = GatewayFocus::new(open.clone(), tab, saved);
+                let shared = Shared::new(Default::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+                shared.pool.lock().unwrap().error = stopped.then(|| error.to_string());
+                let pool = shared.clone();
+                let window = olo_kit::open_window(WindowOptions::new("Token Manager", MIN_WIDTH, LEAST_TALL), move |cx| {
+                    let of = Of { host, act: Rc::new(|a| assert!(!matches!(a, Act::Refresh(_)), "focus must not retry the gateway")) };
+                    PoolWindow::new(pool, of, Told::default(), tab, cx).in_main_window(focus)
+                });
+                lint::settle(&window);
+                (window, open, shared)
+            };
+            let focused = |window: &WindowHandle<PoolWindow>| lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.focused).and_then(|n| n.name);
+            let (window, open, _) = show(Tab::Accounts, None, true, Some(&serde_json::json!({"open":true,"tab":0,"signins":[]})));
+            assert_eq!(focused(&window), None);
+            for label in ["Change Port…", "Try Again"] {
+                lint::drawn(&window, move |cx| {
+                    let index = cx.agent_nodes().iter().position(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).unwrap();
+                    assert!(cx.focus_agent_node(index));
+                });
+                let saved = serde_json::from_str(&open.state()).unwrap();
+                let (again, _, _) = show(Tab::Accounts, None, true, Some(&saved));
+                again.messenger().send(WinMsg::Changed);
+                lint::settle(&again);
+                assert_eq!(focused(&again).as_deref(), Some(label));
+                let retry = label == "Try Again";
+                lint::drawn(&again, move |cx| cx.focus_next(retry));
+                again.messenger().send(WinMsg::Changed);
+                lint::settle(&again);
+                assert_eq!(focused(&again).as_deref(), Some(if retry { "Change Port…" } else { "Try Again" }));
+                again.close();
+            }
+            let saved = serde_json::from_str(&open.state()).unwrap();
+            window.close();
+            for (tab, host, stopped) in [(Tab::Service, None, true), (Tab::Accounts, Some("other".to_owned()), true), (Tab::Accounts, None, false)] {
+                let (window, _, shared) = show(tab, host, stopped, Some(&saved));
+                if !stopped {
+                    // A later failure must not claim focus from the restored window.
+                    shared.pool.lock().unwrap().error = Some(error.into());
+                    window.messenger().send(WinMsg::Changed);
+                    lint::settle(&window);
+                }
+                let nodes = lint::nodes(&window);
+                assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Try Again") && !n.offscreen));
+                assert_eq!(focused(&window), None);
+                window.close();
+            }
+        });
+    }
+
+    #[test]
+    fn stopped_activity_keeps_its_actions_and_requests_in_a_horizontal_third() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            // At 440 points both buttons fit beside the German title,
+            // but they left the explanation cut off at “Port…”.
+            for (width, height) in [(1254., 226.), (1254., LEAST_TALL), (618., LEAST_TALL), (440., LEAST_TALL), (434., LEAST_TALL), (MIN_WIDTH, LEAST_TALL)] {
+                let window = olo_kit::open_window(WindowOptions::new("Token Manager", width, height), |cx| {
+                    let shared = Shared::new(Default::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+                    let mut demo = demo_data();
+                    demo.pool.activity = demo.activity;
+                    demo.pool.error = Some("Could not bind 127.0.0.1:17892 (address already in use).".into());
+                    demo.pool.open.clear();
+                    *shared.pool.lock().unwrap() = demo.pool;
+                    PoolWindow::new(shared, Of { host: None, act: Rc::new(|_| {}) }, Told::default(), Tab::Activity, cx)
+                });
+                window.with(|cx| cx.set_headless_scale(2.0));
+                lint::until_drawn(&window, "the short tile at 2×", |_, cx| cx.scale_factor() == 2.0);
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                window.close();
+                assert!(text.iter().any(|line| line.label == olo_kit::words::tr("Gateway stopped")), "the title is cut at {width} × {height}");
+                let full = olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", 17892);
+                assert!(nodes.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(full.as_str())), "the full explanation is missing");
+                if width <= 440.0 {
+                    assert!(text.iter().any(|t| t.label.starts_with("Port 17892")), "the port is cut at {width} × {height}");
+                    assert!(text.iter().any(|t| t.label.ends_with("verwendet.")), "the sentence is cut at {width} × {height}");
+                } else {
+                    // The review keeps 28 characters but measures the whole line.
+                    let through_port = format!("{}17892", full.split_once("17892").unwrap().0);
+                    let needed = small_width(&through_port);
+                    assert!(text.iter().any(|t| through_port.starts_with(&t.label) && t.rect.width() + 1.0 >= needed), "missing explanation at {width} × {height}");
+                }
+                let inside = |n: &olo_kit::commands::UiNode| !n.offscreen && n.width > 0.0 && n.height > 13.0 && n.x >= 0.0 && n.y >= 0.0 && n.x + n.width <= width && n.y + n.height <= height;
+                let shown = |name: &str| nodes.iter().any(|n| n.name.as_deref() == Some(name) && inside(n));
+                for label in ["Gateway stopped", "Change Port…", "Try Again", "Model", "Status"] {
+                    assert!(shown(olo_kit::words::tr(label)), "{label} outside {width} × {height}");
+                }
+                let retry = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Try Again"))).unwrap();
+                let tab = nodes.iter().find(|n| n.role == "Tab").unwrap();
+                let ring_bottom = retry.y + retry.height + widgets::DEFAULT_RING;
+                assert!(tab.y - ring_bottom >= m::TIGHT + 3.0, "the default ring touches the alert frame");
+                assert!(nodes.iter().any(|n| n.role == "ComboBox" && inside(n)), "no span at {width} × {height}");
+                assert!(shown("claude-opus-5-5"), "no request at {width} × {height}");
+                let graph = nodes.iter().find(|n| n.role == "Figure");
+                assert_eq!(graph.is_some(), width == 1254., "{width} × {height}");
+                if let Some(plot) = graph {
+                    assert!(inside(plot) && plot.height >= PLOT_LEAST && shown("Claude Code") && shown("Codex"), "clipped plot or legend at {width} × {height}");
+                }
+            }
+        });
+    }
+
     /// Activity, short and in one column: the chart over Recent Requests
     /// where both have their least (a quarter, 530 × 357, the plot tall
     /// enough for its axes); shorter, down to the window's minimum,
@@ -7495,6 +7949,23 @@ mod tests {
         assert_eq!(Note::signed_in("Pat", true, false).text, "Pat is signed in again.");
         let plain: Note = ("Syncing 1 remote host…".to_owned(), false).into();
         assert_eq!(plain.name_len, 0);
+    }
+
+    #[test]
+    fn capping_a_restored_pool_window_keeps_its_width() {
+        use olo_kit::lint;
+
+        let _lint = lint::Lint::new();
+        // The 641-point window spans 962 device pixels at 1.5×. The
+        // headless display accepts the resulting viewport as given.
+        let window = olo_kit::open_window(WindowOptions::new("Token Manager", 962. / 1.5, 740.), |cx| {
+            let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+            PoolWindow::new(shared, Of { host: None, act: Rc::new(|_| {}) }, Told::default(), Tab::Accounts, cx)
+        });
+        lint::settle(&window);
+        let opened = lint::drawn(&window, |cx| cx.viewport_size());
+        window.close();
+        assert_eq!(opened, olo_kit::size(px(641.), px(736.)));
     }
 
     #[test]
@@ -7832,12 +8303,12 @@ mod tests {
         // Facts, two quotas, Today: 11 + 24, then 17, 18, 18, 17 with 3
         // between (a row of 125).
         let row = [Some(FACT_LINE), Some(QUOTA_LINE), Some(QUOTA_LINE), Some(TODAY_LINE)];
-        let c = row_cuts((5.0, 4.0), &row);
+        let c = row_cuts(ROW_PAD, (5.0, 4.0), &row);
         assert_eq!(c.from_top, [(0.0, 16.0), (31.0, 37.0), (50.0, 58.0), (71.0, 79.0), (92.0, 100.0)]);
         assert_eq!(c.end, 12.0);
         // A signed-out row: its button fills its title's line; a wrapped
         // reason after its facts, nothing past that but its end's padding.
-        let c = row_cuts((0.0, 0.0), &[Some(FACT_LINE), None, Some(QUOTA_LINE)]);
+        let c = row_cuts(ROW_PAD, (0.0, 0.0), &[Some(FACT_LINE), None, Some(QUOTA_LINE)]);
         assert_eq!((c.from_top, c.end), (vec![(0.0, 11.0), (35.0, 37.0), (50.0, 55.0)], ROW_PAD));
     }
 
@@ -7851,7 +8322,7 @@ mod tests {
         // at the far end (103), where the band's edge, at 125, would cut
         // the first row's Today line (its words from 122 to 135).
         let items = [(0.0, 22.0), (22.0, 147.0), (148.0, 273.0)];
-        let row = row_cuts((5.0, 4.0), &[Some(FACT_LINE), Some(QUOTA_LINE), Some(QUOTA_LINE), Some(TODAY_LINE)]);
+        let row = row_cuts(ROW_PAD, (5.0, 4.0), &[Some(FACT_LINE), Some(QUOTA_LINE), Some(QUOTA_LINE), Some(TODAY_LINE)]);
         let ruled = Clear { from_top: row.from_top.iter().map(|&(s, e)| (if s > 0.0 { s + 1.0 } else { s }, e + 1.0)).collect(), end: row.end };
         let clear = [Clear { from_top: vec![(0.0, 0.0)], end: 0.0 }, row.clone(), ruled];
         let o = reveal_offset((148.0, 273.0), 0.0, 170.0, 103.0, BAND, &items, &clear).unwrap();

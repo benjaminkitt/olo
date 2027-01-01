@@ -1,0 +1,12 @@
+{
+  "compact-nav.label": "Navegador compacto",
+  "count-selected.label": "Contar itens selecionados",
+  "edit-inline.label": "Editar localização na barra",
+  "folder.name": "Pasta",
+  "keep-view.label": "Manter esta visualização",
+  "layout-menu.label": "Layout",
+  "show-inspection.label": "Mostrar ferramentas de inspeção",
+  "show-space.label": "Mostrar espaço livre",
+  "spec.tracker.options": "“Manter esta visualização” reabre a visualização atual. “Navegador compacto” oculta o botão “Avançar”. As duas opções ficam em “Layout”.",
+  "spec.tracker.status": "Em “Layout”, você pode mostrar a contagem de itens selecionados e o espaço livre. Em janelas estreitas, a contagem de itens continua visível."
+}

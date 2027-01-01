@@ -1,0 +1,35 @@
+check paint.tools "Keep the tool selected when the toolbar folds and Paint reopens." {
+    expect screen.checked("Brush")
+    click("Rectangle")
+    resize(346, 220)
+    expect screen.checked("Rectangle")
+    click("Eraser")
+    resize(976, 648)
+    restart()
+    expect screen.checked("Eraser")
+    expect screen.text("canvas") == "erase/5"
+}
+
+check paint.width "Switch to single pixels without losing the brush diameter." {
+    click("25 px")
+    click("Pixel")
+    expect screen.text("canvas") == "pixel/25"
+    expect screen.checked("1 px")
+    resize(346, 220)
+    click("Brush")
+    expect screen.checked("25 px")
+    restart()
+    expect screen.text("canvas") == "brush/25"
+}
+
+check paint.canvas "Choose tools without passing a file or its pixels to OTalk." {
+    click("Fill")
+    expect screen.text("canvas") == "fill/5"
+    click("Pick color")
+    expect screen.text("canvas") == "pick/5"
+    click("Select")
+    expect screen.text("canvas") == "select/5"
+    click("Line")
+    click("1 px")
+    expect screen.text("canvas") == "line/1"
+}

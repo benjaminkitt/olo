@@ -1,0 +1,108 @@
+// @layer {"id":"database-workbench","name":"Data review","app":"databases","origin":"olo","version":3,"host":[1,1],"base":[2,4]}
+// @add results-position
+keep firstResults = false "Keep query results above the statement"
+// @add workbench-fields
+keep hideEdits = false "Leave more room for fields by hiding row actions"
+// @add workbench-presets
+keep workbenchPanel = true "Offer data review presets beside the grid"
+// @add workbench-preset
+action reviewLayout(focus: Bool) for line databases.workbench {
+    firstResults = focus
+    hideEdits = focus
+}
+// @after database-commands
+    Button("Review Data", id: "review-data", selected: firstResults && hideEdits,
+        press: () => reviewLayout(true))
+    Button("Edit Data", id: "edit-data", selected: !firstResults && !hideEdits,
+        press: () => reviewLayout(false))
+    Button("Show Review Panel", id: "show-review-panel", selected: workbenchPanel,
+        press: () => workbenchPanel = !workbenchPanel)
+    Line()
+// @replace database-tools
+view databaseTools(page: Text) for lines databases.layout, databases.workbench {
+    ToolStrip(name: "Database tools", id: "tools") {
+        ToolButton("open", "folder-open")
+        ToolButton("backup", "backup", id: "make-backup")
+        Line()
+        if page == "browse" {
+            ToolButton("find", "query")
+            ToolButton("inspect-value", "document")
+            ToolButton("relationships", "network")
+            if !hideEdits { ToolButton("edit-row", "styled-edit", id: "edit-selected") }
+        }
+        if page == "query" {
+            ToolButton("new-query", "new-document")
+            ToolButton("format", "styled-edit")
+            ToolButton("plan", "list-bullets")
+            ToolButton("save-query", "save-document")
+        }
+        if page == "schema" {
+            ToolButton("compare-schema", "document")
+            ToolButton("relationships", "network")
+            ToolButton("design", "styled-edit")
+        }
+        Line()
+        ToolButton("review", "list-numbers")
+        ToolButton("undo", "undo")
+        ToolButton("redo", "redo")
+    }
+}
+// @replace database-records
+view databaseRecords(compact: Bool, actions: Bool) for lines databases.records, databases.workbench {
+    TableFilter(id: "filter")
+    DataGrid("records", compact: compact, id: "records")
+    Row {
+        if actions && !hideEdits { RowActions(id: "edit-records") }
+        PageNavigation(id: "record-pages")
+    }
+}
+// @add workbench-results
+view reviewedResults(compact: Bool) for lines databases.sql, databases.workbench {
+    if window.height >= 360 { ResultTabs(id: "results-tabs") }
+    DataGrid("results", compact: compact, id: "results")
+    Row { PageNavigation(id: "result-pages") }
+}
+// @replace database-query
+view databaseQuery(compact: Bool, rows: Int) for lines databases.sql, databases.workbench {
+    if firstResults { reviewedResults(compact) }
+    if window.height >= 295 { SqlTabs(id: "query-tabs") }
+    Row(id: if firstResults { "statement-below" } else { "statement-above" }) {
+        SqlEditor(lines: if firstResults && rows >= 5 { if rows > 5 { 4 } else { 2 } } else { rows }, id: "statement")
+        SqlActions(plan: window.width >= 560, id: "execute")
+    }
+    SqlMessages(id: "sql-messages")
+    if !firstResults { reviewedResults(compact) }
+}
+// @after database-inspector
+if workbenchPanel && window.width >= 1040 {
+    Pane(.inspector, name: "Data review", id: "review-panel") {
+        Text("Data review", emphasis: true, id: "review-title")
+        Check(firstResults, "Results above SQL", id: "results-first", change: on => firstResults = on)
+        Check(hideEdits, "Hide row actions", id: "hide-edits", change: on => hideEdits = on)
+        Line()
+        Button("Review Data", id: "review-mode", press: () => reviewLayout(true))
+        Button("Edit Data", id: "edit-mode", press: () => reviewLayout(false))
+    }
+}
+// @spec
+- Review Data puts the results above a short SQL editor and hides the row buttons. Edit Data restores the editor and the row controls. {databases.workbench}
+// @checks
+check databases.workbench "Change the workbench layout without replacing its grid." {
+    resize(1140, 680)
+    expect screen.has("make-backup")
+    click("review-mode")
+    expect !screen.has("edit-records")
+    expect !screen.has("edit-selected")
+    click("Query")
+    expect screen.has("statement-below")
+    expect screen.count("results") == 1
+    resize(346, 220)
+    expect !screen.has("review-panel")
+    expect screen.count("browser") == 1
+    restart()
+    expect screen.has("statement-below")
+    click("edit-data")
+    expect screen.has("statement-above")
+    click("Browse")
+    expect screen.has("edit-records")
+}

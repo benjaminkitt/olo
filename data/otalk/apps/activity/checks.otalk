@@ -45,3 +45,26 @@ check activity.monitor "Checks can navigate without reading the computer." {
     press("Alt+Right")
     expect screen.text("Activity") == "Overview"
 }
+
+check activity.layout "Keep a quieter overview and an editable process layout across a restart." {
+    expect screen.has("cpu-tile")
+    click("Network and Drives")
+    expect !screen.has("cpu-tile")
+    expect screen.has("disk-tile")
+    click("Show Busiest Processes")
+    restart()
+    expect !screen.has("busy-processes")
+    expect !screen.has("memory-tile")
+    click("Processes")
+    expect screen.has("process-filters")
+    click("Show Process Filters")
+    click("Show Process Actions")
+    expect !screen.has("process-filters")
+    expect !screen.has("inspect-process")
+    expect screen.has("process-list")
+    click("Reset Layout")
+    expect screen.has("inspect-process")
+    click("Overview")
+    expect screen.has("cpu-tile")
+    expect screen.has("busy-processes")
+}

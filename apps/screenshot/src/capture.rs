@@ -194,7 +194,10 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
             None
         };
         let png = scratch_path();
+        // Keep banners hidden after the delay through the compositor reply.
+        let hold = crate::saved::put_away();
         request_image(&mut client, settings, window, &png)?;
+        drop(hold);
         let image = image::open(&png).map_err(|e| e.to_string())?.into_rgba8();
         Ok(Shot { png, image: Arc::new(image) })
     })();
@@ -205,8 +208,6 @@ pub fn take(settings: &Settings, hide: bool) -> Result<Shot, String> {
 }
 
 pub(super) fn request_image(client: &mut Client, settings: &Settings, window: Option<u64>, png: &Path) -> Result<(), String> {
-    // After any delay, through the compositor's reply.
-    let _hold = crate::saved::put_away();
     request(client, &Request::Screenshot { path: png.display().to_string(), output: None, window, border: settings.border, pointer: settings.pointer, format: Default::default(), as_shown: false })?;
     Ok(())
 }

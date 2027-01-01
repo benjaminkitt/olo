@@ -5,7 +5,11 @@
 use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, OnceLock, atomic::Ordering, mpsc};
+use std::sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 use std::thread;
 use std::time::Instant;
 
@@ -281,6 +285,7 @@ impl Drop for Work {
 #[derive(Clone)]
 pub struct Runner {
     queue: mpsc::SyncSender<Arc<Work>>,
+    assigned: Arc<AtomicUsize>,
     cache: Arc<Mutex<Cache>>,
     workers: usize,
 }
@@ -295,11 +300,14 @@ impl Default for Runner {
 impl Runner {
     /// The workers sleep on the channel. Closing the last sender retires them.
     pub fn new(workers: usize) -> Self {
-        let (queue, receiver) = mpsc::sync_channel::<Arc<Work>>(32);
+        let workers = workers.clamp(1, 8);
+        let (queue, receiver) = mpsc::sync_channel::<Arc<Work>>(32 + workers);
+        let assigned = Arc::new(AtomicUsize::new(0));
         let receiver = Arc::new(Mutex::new(receiver));
         let mut count = 0;
-        for i in 0..workers.clamp(1, 8) {
+        for i in 0..workers {
             let receiver = receiver.clone();
+            let assigned = assigned.clone();
             let worker = thread::Builder::new().name(format!("otalk check {i}")).stack_size(8 << 20);
             if worker
                 .spawn(move || {
@@ -309,6 +317,7 @@ impl Runner {
                         if catch_unwind(AssertUnwindSafe(|| work.work())).is_err() {
                             work.fail("The check worker stopped unexpectedly.");
                         }
+                        assigned.fetch_sub(1, Ordering::Relaxed);
                     }
                 })
                 .is_err()
@@ -317,7 +326,7 @@ impl Runner {
             }
             count += 1;
         }
-        Self { queue, cache: Arc::default(), workers: count.max(1) }
+        Self { queue, assigned, cache: Arc::default(), workers: count.max(1) }
     }
 
     /// A full queue yields an explicit failure without blocking the caller.
@@ -330,7 +339,14 @@ impl Runner {
         let workers = self.workers.min(program.checks.len().max(1));
         let work = Arc::new(Work { program, options, deadline, progress: updates, result: tx, cache: self.cache.clone(), fixture: OnceLock::new(), suite: Mutex::new(None) });
         for i in 0..workers {
+            // Every suite gets one place in the queue. A second worker
+            // can share it only when there is spare capacity. Otherwise
+            // copies of the same suite can crowd out unrelated edits.
+            if self.assigned.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (i == 0 || n < self.workers).then_some(n + 1)).is_err() {
+                break;
+            }
             if self.queue.try_send(work.clone()).is_err() {
+                self.assigned.fetch_sub(1, Ordering::Relaxed);
                 // Any accepted worker can finish the entire suite.
                 if i == 0 {
                     work.fail("No check worker is available. Try again.");
@@ -353,6 +369,20 @@ pub fn run(program: Arc<Program>) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_windows_can_check_their_before_and_after_versions_at_once() {
+        let app = r#"app Count { view { Text("3", name: "count") } }"#;
+        let checks = (0..4).map(|n| format!("check count \"Read {n}\" {{ expect screen.number(\"count\") == 3 }}\n")).collect::<String>();
+        let program = Arc::new(otalk_lang::compile(otalk_lang::Inputs { app, checks: &checks, ..Default::default() }).unwrap());
+        let runner = Runner::new(4);
+        let jobs: Vec<_> = (0..32).map(|n| runner.submit(program.clone(), Options { revision: n.to_string(), ..Default::default() })).collect();
+        for job in jobs {
+            let report = job.wait();
+            assert!(report.passed(), "{:?}", report.issue);
+            assert_eq!(report.evidence.len(), 4);
+        }
+    }
 
     #[test]
     fn repeated_helpers_start_first_but_filtered_evidence_keeps_source_order() {

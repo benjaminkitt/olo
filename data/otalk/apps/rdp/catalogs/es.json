@@ -1,0 +1,22 @@
+{
+  "bar-top.label": "Barra de sesión arriba",
+  "display.name": "Escritorio remoto",
+  "resolution-label.content.case.0": "Próxima conexión",
+  "resolution-label.content.case.1": "Resolución",
+  "resolution.name": "Resolución",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Escala",
+  "scale.options.0": "Ajustar a la ventana",
+  "scale.options.1": "Píxeles reales",
+  "session-menu.label": "Sesión",
+  "show-size.label": "Mostrar tamaño del escritorio",
+  "show-tips.label": "Mostrar ayuda de inicio de sesión",
+  "size-label.content.case.0": "Próxima",
+  "size-label.content.case.1": "Tamaño",
+  "spec.rdp.layout": "Antes de conectarte, elige «Solo ver» para impedir que se envíen pulsaciones y movimientos del puntero al equipo remoto. En «Sesión» también puedes elegir la posición de la barra y si se muestran el tamaño del escritorio y la ayuda de inicio de sesión.",
+  "view-only.label": "Solo ver",
+  "viewer-mode.label": "Visor compacto",
+  "spec.rdp.login": "Indica el equipo y el nombre de usuario. Luego escribe tu contraseña o elige un inicio de sesión en Passwords."
+}

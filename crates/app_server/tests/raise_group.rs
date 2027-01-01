@@ -257,8 +257,11 @@ fn program() {
         // opened them.
         let a = app.open_window(WindowSpec::new("Folder A", 240.0, 160.0), folder("Folder A"));
         let b = app.open_window(WindowSpec::new("Folder B", 240.0, 160.0), folder("Folder B"));
-        act.add(&a);
+        // Viewer reserves the active file's place before adding the
+        // other documents. These windows may reach the display in any order.
+        let front = act.place();
         act.add(&b);
+        front.add(&a);
         // A new window with a place: it opens behind.
         let c = WindowSpec { raise_group: Some(act.place()), ..WindowSpec::new("Folder C", 240.0, 160.0) };
         app.open_window(c, folder("Folder C"));
@@ -280,6 +283,7 @@ fn program() {
                 keyboard: olo_interface::LayerKeyboard::None,
                 namespace: "elsewhere".into(),
                 output: Some("NOWHERE-1".into()),
+                output_arrival: None,
             }),
             raise_group: Some(act.place()),
             ..WindowSpec::new("Elsewhere", 240.0, 160.0)
@@ -344,12 +348,15 @@ impl Drop for Program {
 }
 
 impl Program {
-    /// This test's binary at `exe`, run as `role` ("act", "outsider" or
-    /// "chain-…").
+    /// This test's binary at `exe`, run as `role`.
     fn start(server: &Server, exe: &Path, role: &str) -> Self {
         let dir = server.dir.path();
         let errors = dir.join(format!("{role}.stderr"));
-        let test = if role.starts_with("chain") { "an_alert_closes_with_the_window_it_names_last" } else { "a_kit_program_raises_its_windows_as_one_act" };
+        let test = match role {
+            "delayed-layer" => "a_delayed_layer_cannot_cover_a_replacement_display",
+            _ if role.starts_with("chain") => "an_alert_closes_with_the_window_it_names_last",
+            _ => "a_kit_program_raises_its_windows_as_one_act",
+        };
         let mut child = Command::new(exe)
             .args(["--ignored", "--exact", test, "--nocapture", "--test-threads=1"])
             .env_clear()
@@ -535,4 +542,46 @@ fn an_alert_closes_with_the_window_it_names_last() {
     assert_eq!(folders(&windows), ["Folder H"], "H went with L\n{}", program.tails());
     program.tell("go on");
     until(&mut program, &["dropped Alert U", "dropped Alert M"]);
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn a_delayed_layer_cannot_cover_a_replacement_display() {
+    if std::env::var(PROGRAM).as_deref() == Ok("delayed-layer") {
+        return olo_interface::run("olo.test.delayed-layer", |app| {
+            let root = app.open_window(WindowSpec { kind: WindowKind::Offscreen { scale_hundredths: 100 }, ..WindowSpec::new("Waiting", 1.0, 1.0) }, folder("Waiting"));
+            let arrival = |name: &str| olo_interface::display_arrivals().into_iter().find(|(n, _)| n.as_deref() == Some(name)).map(|(_, id)| id);
+            let layer = |name: &str, id| {
+                olo_kit::WindowOptions::new("Picture", 1.0, 1.0).layer("test-picture", olo_interface::LayerShellLayer::Overlay, (true, true, true, true)).layer_options(|l| {
+                    l.output = Some(name.to_owned());
+                    l.output_arrival = Some(id);
+                })
+            };
+            // The pictures are ready. Delay opening their layers until
+            // the second display comes back under its original name.
+            let other = layer("HEADLESS-1", arrival("HEADLESS-1").unwrap());
+            let old = arrival("HEADLESS-2").unwrap();
+            let delayed = layer("HEADLESS-2", old);
+            let once = std::sync::Once::new();
+            olo_interface::on_displays_changed(move || {
+                let Some(current) = arrival("HEADLESS-2").filter(|id| *id != old) else { return };
+                once.call_once(|| {
+                    let fresh = layer("HEADLESS-2", current);
+                    let (other, delayed) = (other.clone(), delayed.clone());
+                    root.with(move |cx| {
+                        let mut show = |options| olo_kit::open_window_here(cx, options, folder("Picture")).is_some();
+                        println!("{SAYS}opened {} {} {}", show(delayed), show(other), show(fresh));
+                    });
+                });
+            });
+            println!("{SAYS}waiting");
+        });
+    }
+    let server = Server::with_screens("800x600,800x600", &[]);
+    let mut program = Program::start(&server, &as_olo_program(&server), "delayed-layer");
+    until(&mut program, &["waiting"]);
+    for plugged in [false, true] {
+        server.ask(Request::PlugDisplay { name: "HEADLESS-2".into(), plugged });
+    }
+    assert_eq!(program.said(), "opened false true true", "only the surviving and new displays may show their pictures");
 }

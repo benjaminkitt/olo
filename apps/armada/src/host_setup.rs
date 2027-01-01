@@ -4771,9 +4771,9 @@ fn step_limit(action: &StepAction) -> Duration {
         StepAction::InstallBinaryFromLocal { .. } | StepAction::UpdateHelper { .. } => Duration::from_secs(150),
         // (logind waited for, and a last try's own 25 s.)
         StepAction::CreateDedicatedUser { .. } | StepAction::EnableUserLinger { .. } => Duration::from_secs(LOGIND_WAIT_SECS as u64 + 60),
-        // (Its script's waits: root's copy 120 s, the new program asked twice whether it takes
-        // the account's files 10 s each, the running one asked 30 s, its hand-over 130 s, the
-        // new one's start 75 s; and systemd's.)
+        // Allow 120 s for root to copy the upload, 10 s each for two account checks, 30 s for
+        // the running service to answer, 130 s for handover, 75 s for startup and 30 s to
+        // recheck the running build before cleanup. That leaves 45 s for systemd and other work.
         StepAction::UpdateTokenPool { .. } => Duration::from_secs(450),
         // (A sign-in tried before the file is written and again after, 30 s each: the step
         // ended between them would leave the file in place, untried.)
@@ -6822,11 +6822,12 @@ done"#
         for as_dedicated in [false, true] {
             let step = StepAction::CleanTempByAge { target_user: DEFAULT_HOST_USER.into(), as_dedicated, days: TEMP_DAYS };
             let preview = render_step_script(&step, true, true);
-            assert_eq!(preview, render_step_script(&step, true, false));
+            let command = render_step_script(&step, true, false);
+            assert_eq!(preview, command);
             let host = FakeHost::new("confirm-days", 0);
-            let (runner, line) = host.given(&preview);
+            let (runner, line) = host.given(&command);
             assert_eq!(runner.exec(&line, None, HANG_GUARD, |_| {}).unwrap().exit_code, 0);
-            assert_eq!(host.asked("unlimited oa "), ["unlimited oa temp clean --if-unset --days 30"]);
+            assert_eq!(host.asked("unlimited oa "), [format!("unlimited oa temp clean --if-unset --days {TEMP_DAYS}")]);
         }
     }
 
@@ -8430,7 +8431,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let short: Vec<_> = read.iter().filter(|(_, waits, limit)| waits >= limit).collect();
         assert!(short.is_empty(), "ended by its limit before its own waits are over (step, waits, limit): {short:#?}");
         let waits = |kind: &str| read.iter().filter(|(name, ..)| name.starts_with(kind)).map(|(_, waits, _)| *waits).fold(0.0, f64::max);
-        assert_eq!((waits("RaiseLimits"), waits("UpdateTokenPool")), (60.0, 375.0), "docs/HACKING.md has these");
+        assert_eq!((waits("RaiseLimits"), waits("UpdateTokenPool")), (60.0, 405.0), "docs/HACKING.md has these");
     }
 
     #[test]
@@ -9714,8 +9715,15 @@ PROBE"#);
             panic!("the test VM found no free ports in three tries")
         }
 
+        // The build mount is gone when an exported test runs. Use the
+        // package directory that the test runner supplied at launch.
+        fn dev_tools() -> PathBuf {
+            let package = std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_else(|| env!("CARGO_MANIFEST_DIR").into());
+            Path::new(&package).join("../../tools/dev")
+        }
+
         fn vm_tool() -> PathBuf {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/armada-vm")
+            Self::dev_tools().join("armada-vm")
         }
 
         /// Where `tools/dev/armada-vm` keeps its machines and their key, as it chooses it:
@@ -9764,7 +9772,7 @@ PROBE"#);
         /// A container of `image`; `own_proc`: one whose /proc is whole (false: partly hidden,
         /// as Docker and Podman make one by default, where the kernel mounts no other).
         fn start_container(image: Image, tag: &str, own_proc: bool) -> Self {
-            let context = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/dev/armada-host");
+            let context = Self::dev_tools().join("armada-host");
             let (file, named) = match image {
                 Image::Fedora => ("Containerfile", "localhost/olo-armada-host-test"),
                 Image::Debian12 => ("Containerfile.debian", "localhost/olo-armada-host-test-debian"),
@@ -12620,21 +12628,25 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     #[test]
     fn removal_keeps_an_accounts_lingering_that_rex_runs_by() {
         let script = render_deprovision_script(&DeprovisionAction::DisableUserLinger { user: "olo-agent-armada".into() }, false);
-        for (rex, kept) in [("echo active; exit 0", true), ("echo inactive; exit 3", false)] {
+        for active in ["rex.service", "olo-pool.service", ""] {
+            let kept = !active.is_empty();
+            let service = format!(r#"if [ "$3" = "{active}" ]; then echo active; exit 0; fi; echo inactive; exit 3"#);
             let fakes = Fakes::new(
                 "rex-linger",
-                &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", rex), ("loginctl", "exit 0")],
+                &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", &service), ("loginctl", "exit 0")],
             );
-            let linger = fakes.0.join("root/linger");
-            std::fs::create_dir_all(&linger).unwrap();
-            std::fs::write(linger.join("olo-agent-armada"), "").unwrap();
+            // Start with lingering enabled. With no marker this is a
+            // retry, which can finish without asking the user manager.
+            let dir = fakes.0.join("root/linger");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("olo-agent-armada"), "").unwrap();
             let out = fakes.run(&script);
             assert_eq!(out.status.success(), !kept, "{}", String::from_utf8_lossy(&out.stderr));
             let calls = fakes.calls();
             assert!(calls.iter().any(|c| c.starts_with("runuser -u olo-agent-armada -- env XDG_RUNTIME_DIR=/run/user/1001 ")), "{calls:?}");
             assert!(calls.iter().any(|c| c == "systemctl --user is-active rex.service"), "{calls:?}");
-            assert_eq!(calls.iter().any(|c| c == "systemctl --user is-active olo-pool.service"), !kept, "{calls:?}");
-            assert_eq!(calls.iter().any(|c| c == "loginctl disable-linger olo-agent-armada"), !kept, "Rex running: {kept}; {calls:?}");
+            assert_eq!(calls.iter().any(|c| c == "systemctl --user is-active olo-pool.service"), active != "rex.service", "{calls:?}");
+            assert_eq!(calls.iter().any(|c| c == "loginctl disable-linger olo-agent-armada"), !kept, "active service {active:?}, calls {calls:?}");
             assert_eq!(String::from_utf8_lossy(&out.stdout).contains("Lingering kept: Olo Rex or Token Manager runs as this account."), kept);
         }
     }

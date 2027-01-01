@@ -2,8 +2,8 @@
 """Whether a package's tests leave the account's folders alone.
 
   tools/dev/stay-home PKG…       each test program of these packages, each alone
-  tools/dev/stay-home --populated [--manifest-path PATH] PKG…
-  tools/dev/stay-home --populated --workspace
+  tools/dev/stay-home --populated [-j N] [--manifest-path PATH] PKG…
+  tools/dev/stay-home --populated [-j N] --workspace
   tools/dev/stay-home self-test  the runner on made-up programs of its own: PASS or FAIL
 
 With --populated, each program gets a private home like the one on the
@@ -75,9 +75,9 @@ WITHIN = 30 * 60
 MAX_TMPDIR_BYTES = 107 - 15 - 36
 
 
-def programs(packages, repo, manifest=None, workspace=False):
+def programs(packages, repo, manifest=None, workspace=False, jobs=None):
     """Return each test's label, package folder, executable and optional shared library."""
-    args = []
+    args = [] if jobs is None else ["-j", str(jobs)]
     if manifest:
         args.extend(["--manifest-path", manifest])
     if workspace:
@@ -316,10 +316,10 @@ def check(found, fallback="/var/tmp", repo=None):
     return wrote, failed, stuck
 
 
-def main(packages, populated=False, manifest=None, workspace=False):
+def main(packages, populated=False, manifest=None, workspace=False, jobs=None):
     repo = Path(__file__).resolve().parents[2]
     began = time.monotonic()
-    found = programs(packages, repo, manifest, workspace)
+    found = programs(packages, repo, manifest, workspace, jobs)
     if not found:
         print("stay-home: the build returned no test programs", file=sys.stderr)
         sys.exit(2)
@@ -446,6 +446,7 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["--populated"]:
         parser = argparse.ArgumentParser(description="Run fast tests with a populated home.")
+        parser.add_argument("-j", "--jobs", type=int)
         parser.add_argument("--manifest-path")
         parser.add_argument("--workspace", action="store_true")
         parser.add_argument("packages", nargs="*")
@@ -454,7 +455,7 @@ if __name__ == "__main__":
             parser.error("give package names or --workspace")
         if not parent or not Path(parent).is_absolute():
             parser.error("set TMPDIR to an absolute path on disk")
-        main(opts.packages, True, opts.manifest_path, opts.workspace)
+        main(opts.packages, True, opts.manifest_path, opts.workspace, opts.jobs)
     if parent:
         size = len(os.fsencode(os.path.join(os.getcwd(), parent)))
         if size > MAX_TMPDIR_BYTES:

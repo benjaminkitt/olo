@@ -36,13 +36,22 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
                 .new_instance::<D>(client, dh, seat, tablet.clone(), desc);
         }
 
-        for (desc, tool) in inner.tools.iter_mut() {
-            tool.arc
-                .wp_tablet_tool
-                .new_instance::<D>(state, client, dh, seat, tool.clone(), desc)
-        }
+        // Register this client and take the list of existing tools together.
+        // As in add_wp_tool_with_grab, release the seat before locking a tool.
+        inner.instances.push(seat.downgrade());
+        let tools: Vec<_> = inner.tools.values().cloned().collect();
+        drop(inner);
 
-        inner.instances.push(seat.downgrade())
+        for tool in tools {
+            tool.arc.wp_tablet_tool.new_instance::<D>(
+                state,
+                client,
+                dh,
+                seat,
+                tool.clone(),
+                tool.descriptor(),
+            );
+        }
     }
 }
 

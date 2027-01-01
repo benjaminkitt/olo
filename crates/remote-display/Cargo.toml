@@ -1,0 +1,17 @@
+[package]
+name = "olo-remote-display"
+description = "An interactive remote desktop for Olo kit views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+fast_image_resize = "5"
+olo-keychain.workspace = true
+olo-kit.workspace = true
+olo-rdp-client = { path = "../rdp-client" }
+serde_json.workspace = true
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }

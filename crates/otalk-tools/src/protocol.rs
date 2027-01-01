@@ -1,6 +1,8 @@
 //! Wire version 1. The request ID belongs to the caller. A draft ID refers
 //! to immutable edits on one revision, including edits that failed to compile.
 
+use std::{borrow::Cow, collections::BTreeMap};
+
 use otalk_check::{Expectation, Fixture, Step};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize};
@@ -27,15 +29,92 @@ pub struct Request {
     pub operation: Operation,
 }
 
+/// A short demonstration on an empty preview fixture. Both versions run
+/// the shared steps, then the draft can try controls it adds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyExample {
+    pub width: Option<u16>,
+    pub height: Option<u16>,
+    /// Replay these steps on both versions.
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    /// Continue on the draft. Both lists together take 1 to 32 steps.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_steps: Vec<Step>,
+}
+
+impl ReplyExample {
+    /// Start both sides of a saved example with identical dimensions,
+    /// an empty store and the same simulated clock.
+    pub fn fixture(&self) -> anyhow::Result<Fixture> {
+        crate::requests::check_example(self)?;
+        let mut fixture = Fixture::default();
+        if let Some(width) = self.width {
+            fixture.width = width.into();
+        }
+        if let Some(height) = self.height {
+            fixture.height = height.into();
+        }
+        Ok(fixture)
+    }
+
+    /// Replay each side in one pass so the draft keeps the shared state.
+    pub fn sequence(&self, side: PreviewSide) -> Cow<'_, [Step]> {
+        side.sequence(&self.steps, &self.draft_steps)
+    }
+
+    /// The first interactive frame continues from this side's last input.
+    pub fn clock_after(&self, start: i64, side: PreviewSide) -> i64 {
+        self.steps.iter().chain(side.suffix(&self.draft_steps)).fold(start, |time, step| match step {
+            Step::Advance { millis } | Step::Hold { millis, .. } => time.saturating_add(*millis),
+            _ => time,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "op", deny_unknown_fields)]
 pub enum Operation {
     Discover,
+    /// Find editable blocks, insertion points and checks in the installed
+    /// sources. The optional query narrows the results to a task.
+    Outline {
+        #[serde(default)]
+        query: String,
+    },
     Requests,
+    /// Inspect a pending App Update question. Read one file or block at a time.
+    UpdateInfo {
+        request: String,
+        path: Option<String>,
+    },
+    /// Try a complete merge with example data. Only submit queues an answer.
+    UpdatePlan {
+        request: String,
+        #[serde(default)]
+        choices: BTreeMap<String, UpdateChoice>,
+        #[serde(default)]
+        edits: Vec<Edit>,
+        summary: Option<String>,
+        /// Compare opens each version at the end of its example steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        example: Option<ReplyExample>,
+        #[serde(default)]
+        submit: bool,
+    },
     /// Save a checked draft as a local reply for review. The active app stays open.
     Reply {
         request: String,
         draft: String,
+        /// A short explanation for the person, displayed beneath the
+        /// host's checks and permission notice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// Show how the app changes after an interaction. Include a
+        /// summary explaining how to try the example.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        example: Option<ReplyExample>,
     },
     Guide {
         topic: String,
@@ -136,6 +215,7 @@ impl Operation {
             self,
             Self::Create { .. }
                 | Self::Reply { .. }
+                | Self::UpdatePlan { submit: true, .. }
                 | Self::Batch { .. }
                 | Self::ProposeMapping { .. }
                 | Self::Repair { .. }
@@ -146,6 +226,20 @@ impl Operation {
                 | Self::Redo
         )
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateSide {
+    Mine,
+    Update,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum UpdateChoice {
+    Side(UpdateSide),
+    Merge { merge: String },
 }
 
 /// A batch or repair can include several edits. For a `check` edit, send
@@ -168,10 +262,79 @@ pub enum Edit {
     Reorder { layers: Vec<String> },
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewSide {
+    Before,
+    After,
+}
+
+impl PreviewSide {
+    fn suffix(self, draft_steps: &[Step]) -> &[Step] {
+        match self {
+            Self::Before => &[],
+            Self::After => draft_steps,
+        }
+    }
+
+    pub(crate) fn sequence<'a>(self, steps: &'a [Step], draft_steps: &'a [Step]) -> Cow<'a, [Step]> {
+        let suffix = self.suffix(draft_steps);
+        if suffix.is_empty() {
+            Cow::Borrowed(steps)
+        } else if steps.is_empty() {
+            Cow::Borrowed(suffix)
+        } else {
+            Cow::Owned([steps, suffix].concat())
+        }
+    }
+
+    /// The replay counts from zero across both lists. The caller needs
+    /// the index in the list that supplied the failing step.
+    pub(crate) fn step_error(self, shared: usize, error: anyhow::Error) -> anyhow::Error {
+        let Some(step) = error.downcast_ref::<otalk_check::PreviewStepError>() else { return error };
+        let (list, index) = match (self, step.index.checked_sub(shared)) {
+            (Self::After, Some(index)) => (PreviewList::DraftSteps, index),
+            _ => (PreviewList::Steps, step.index),
+        };
+        error.context(PreviewPosition { side: self, list, index })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewList {
+    Steps,
+    DraftSteps,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+pub struct PreviewPosition {
+    pub side: PreviewSide,
+    pub list: PreviewList,
+    /// Zero-based position in the named list of the request.
+    pub index: usize,
+}
+
+impl std::fmt::Display for PreviewPosition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let side = match self.side {
+            PreviewSide::Before => "Before the change",
+            PreviewSide::After => "After the change",
+        };
+        let list = match self.list {
+            PreviewList::Steps => "shared",
+            PreviewList::DraftSteps => "draft",
+        };
+        write!(f, "{side}, {list} step {} failed.", self.index + 1)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<PreviewPosition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -189,7 +352,7 @@ impl Response {
         Self { version: VERSION, id, revision: None, ok: false, result: Value::Null, error: None }
     }
     pub(crate) fn fail(mut self, code: &str, message: impl Into<String>) -> Self {
-        self.error = Some(Problem { code: code.into(), message: message.into() });
+        self.error = Some(Problem { code: code.into(), message: message.into(), preview: None });
         self
     }
 }

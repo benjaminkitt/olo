@@ -130,6 +130,12 @@ enum Drag {
     Select(f64),
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TimelineSize {
+    player: olo_kit::Size<Pixels>,
+    editor: olo_kit::Size<Pixels>,
+}
+
 pub struct VideoEdit {
     id: u64,
     question: Option<LocalWindow<Alert>>,
@@ -810,13 +816,49 @@ impl Doc {
         self.video_edit = Some(VideoEdit::new(self.next_video_edit, self.path.clone(), duration, opened));
         self.next_video_edit += 1;
         prev.update(cx, |p, cx| p.set_trimming(false, cx));
-        // The window taller by the editor (within its screen), the video
-        // as big as it was.
-        let now = cx.viewport_size();
-        let room = crate::screen().map_or(f32::MAX, |(_, h)| h - 40.0);
-        let h = (f32::from(now.height) + TIMELINE_H + BAR_H).min(room);
-        let w = f32::from(now.width).max(640.0);
-        cx.resize_window(size(px(w), px(h)));
+        // Make room for the timeline once. A tile, a zoomed window
+        // and a full-screen player keep the size the compositor gave them.
+        let state = cx.held_state();
+        if state.held() || state.resizing || self.timeline_size.is_some() {
+            return;
+        }
+        let player = cx.whole_point_window_size();
+        let room = crate::screen_of(cx).map_or(f32::MAX, |(_, h)| (h - 40.0).floor());
+        let height = (player.height + px(TIMELINE_H + BAR_H)).min(px(room)).max(player.height);
+        let editor = size(player.width.max(px(640.0)), height);
+        if editor != player {
+            self.timeline_size = Some(TimelineSize { player, editor });
+            cx.resize_window(editor);
+        }
+    }
+
+    pub(super) fn video_player_size(&self, cx: &olo_kit::WindowCx) -> Option<olo_kit::Size<Pixels>> {
+        let state = cx.held_state();
+        if state.held() || state.resizing {
+            return self.timeline_size.map(|s| s.player);
+        }
+        let now = cx.whole_point_window_size();
+        Some(self.timeline_size.filter(|s| now == s.editor).map_or(now, |s| s.player))
+    }
+
+    pub(super) fn follow_timeline_size(&mut self, cx: &mut Cx<Self>) {
+        let Some(s) = self.timeline_size else { return };
+        // Restore lets go of the tile before the editor reaches its
+        // floating size. Only the final dimensions reflect a manual resize.
+        let state = cx.held_state();
+        if state.held() || state.resizing {
+            return;
+        }
+        let now = cx.whole_point_window_size();
+        if now == s.editor {
+            if self.video_edit.is_none() {
+                self.timeline_size = None;
+                cx.resize_window(s.player);
+            }
+        } else if !cx.resize_pending() || now != s.player {
+            // Once the person resizes the editor, keep their choice.
+            self.timeline_size = None;
+        }
     }
 
     /// Playing into what's cut: on from where it's kept again (or stopped

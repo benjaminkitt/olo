@@ -578,7 +578,7 @@ A little room
 Небольшой отступ
 
 A login server gives each person a Rex server of their own account. Setting it up needs root.
-Сервер входа предоставляет каждой учётной записи отдельный сервер Rex. Для настройки нужны права root.
+Сервер входа предоставляет каждому пользователю отдельный сервер Rex, работающий от его учётной записи. Для настройки нужны права root.
 
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 Вместо ввода пароля для sudo в Terminal, запросов администратора, Passwords и разблокировки экрана можно посмотреть в инфракрасную камеру. Она распознаёт только инфракрасное изображение: фотография на экране не подойдёт.
@@ -1240,6 +1240,18 @@ Agent Screens:
 Agent Settings
 Настройки агентов
 
+Another client is comparing agent settings. Close that comparison, then try again.
+Другой клиент сравнивает настройки агентов. Закройте это сравнение и повторите попытку.
+
+Close the agent settings comparison, then try again.
+Закройте сравнение настроек агентов и повторите попытку.
+
+Compare settings on “{}”
+Сравнить настройки на «{}»
+
+{}, {} new
+{}, {} новых данных
+
 Agent Settings on “{}”
 Настройки агентов на «{}»
 
@@ -1528,11 +1540,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 Разрешить сон (не засыпать до {})
 
+Allow This Session
+Разрешить этот сеанс
+
 Allow This Terminal
 Разрешить этот терминал
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-«Разрешить этот терминал» позволяет добавлять и изменять записи без запроса, пока Passwords не заблокирован.
 
 Allow it on the phone
 Разрешите доступ на телефоне
@@ -2409,9 +2421,6 @@ Asked by “{}” from {}.
 
 Asked by “{}”.
 Запрошено «{}».
-
-Asked now:
-Сейчас запрошено:
 
 Asking
 Ждёт ответа
@@ -3731,10 +3740,10 @@ many: {n} конфликтов
 other: {n} конфликта
 
 {n} remembered
-one: Сохранено {n}
-few: Сохранено {n}
-many: Сохранено {n}
-other: Сохранено {n}
+one: Сохранено решений: {n}
+few: Сохранено решений: {n}
+many: Сохранено решений: {n}
+other: Сохранено решений: {n}
 
 Remember {n} choices
 one: Запомнить {n} решение
@@ -5502,6 +5511,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+DNS-серверы по подключениям
 
 DNS servers:
 DNS-серверы:
@@ -8750,7 +8762,7 @@ Hasn’t answered for {} seconds
 Не отвечает {} с
 
 Have {}’s Rex server start by itself
-Автоматически запускать сервер Rex для {}
+Включить автозапуск сервера Rex для {}
 
 Header & Footer…
 Колонтитулы…
@@ -9932,7 +9944,7 @@ Change Game
 Изменить игру
 
 Edit Source…
-Редактировать исходный код…
+Изменить исходный код…
 
 Show Rules…
 Показать правила…
@@ -10886,7 +10898,7 @@ That camera isn’t connected.
 Эта камера не подключена.
 
 That machine has neither curl nor wget to fetch Rex’s installer with. Install one of them there first.
-На этом компьютере нет ни curl, ни wget. Сначала установите одну из этих программ, чтобы скачать установщик Rex.
+На компьютере нет ни curl, ни wget для загрузки установщика Rex. Сначала установите одну из этих программ.
 
 That message is archived, or the host no longer has it.
 Это сообщение в архиве, или его больше нет на хосте.
@@ -11042,7 +11054,7 @@ Your account can’t read {}.
 Ваша учётная запись не может прочитать {}.
 
 Your own Rex server there, as your account. No root needed.
-Ваш сервер Rex работает под вашей учётной записью. Права root не нужны.
+Ваш сервер Rex работает на этом узле от вашей учётной записи. Права root не нужны.
 
 another app was in use
 использовалось другое приложение
@@ -13733,7 +13745,7 @@ Name the SSH key field “private key”.
 Назовите поле ключа SSH «private key».
 
 Name the account to connect as: ssh://you@host
-Укажите учётную запись для подключения, например ssh://you@host.
+Укажите учётную запись для подключения, например ssh://you@host
 
 Name, vault, username or address
 Имя, хранилище, имя пользователя или адрес
@@ -14218,6 +14230,9 @@ Lease expires:
 Internet access:
 Доступ в интернет:
 
+Last check passed
+Последняя проверка прошла успешно
+
 Default route:
 Маршрут по умолчанию:
 
@@ -14417,7 +14432,7 @@ Close {}
 Закрыть {}
 
 Child tabs of {} ({})
-Вложенные вкладки {} ({})
+Дочерние вкладки «{}» ({})
 
 Group {}
 Группа {}
@@ -14441,10 +14456,10 @@ Scroll Right
 Прокрутить вправо
 
 {n} child tabs
-one: {n} вложенная вкладка
-few: {n} вложенные вкладки
-many: {n} вложенных вкладок
-other: {n} вложенной вкладки
+one: {n} дочерняя вкладка
+few: {n} дочерние вкладки
+many: {n} дочерних вкладок
+other: {n} дочерней вкладки
 
 New Tab
 Создать вкладку
@@ -19258,6 +19273,12 @@ Reused Password
 Revert
 Восстановить
 
+Restore the host list and permissions from when you opened this panel?
+Восстановить список узлов и разрешения, действовавшие при открытии этой панели?
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex удалит или заменит сохранённые адреса во всех профилях. Копии из сейфа могут работать и без подключения. Чтобы сначала прекратить общий доступ, приостановите его в исходном профиле OTalk и дождитесь сообщения «Доступ приостановлен» в разделе «Синхронизация узлов».
+
 Revert to Saved
 Вернуть сохранённую версию
 
@@ -19346,7 +19367,7 @@ Rex server
 Сервер Rex
 
 Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-Установщик добавляет репозиторий Rex в менеджер пакетов и устанавливает пакет rex. Так Rex получает обновления вместе с системой.
+Установщик Rex добавит репозиторий в системный менеджер пакетов и установит пакет rex. Rex будет обновляться вместе с системой.
 
 Rex’s own installer puts it in ~/.local/bin.
 Установщик Rex помещает программу в ~/.local/bin.
@@ -21598,6 +21619,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 Остановить миндера…
 
+Stop Minder
+Остановить миндера
+
+Stop Minder and Its Subagents
+Миндер и субагенты
+
+Stop Minder & Its Subagents
+Остановить миндера и его субагентов
+
+Rex interrupts each subagent before stopping the minder.
+Rex прервёт работу каждого субагента, а затем остановит миндера.
+
+Any subagents it minds continue under their parent tab.
+Его субагенты продолжат работу на родительской вкладке.
+
 Stop Process
 Остановить процесс
 
@@ -21692,7 +21728,7 @@ Stop Subagents
 Остановить субагентов
 
 Stop Subagents and Commands
-Остановить субагентов и команды
+Субагенты и команды
 
 Stop Subagent
 Остановить субагента
@@ -22349,7 +22385,7 @@ Terminal’s shells here belong to this screen and end with it: open the person�
 Оболочки Terminal на этом экране закроются вместе с ним. Для работы, которую нужно продолжить позже, откройте Terminal в своём сеансе
 
 Terminals on the shared server run as rex, which the package makes without one.
-Терминалы на общем сервере работают под учётной записью rex. Пакет создаёт её без оболочки.
+Терминалы на общем сервере работают от имени rex. Пакет создаёт эту учётную запись без оболочки.
 
 Terra 6.1
 Terra 6.1
@@ -22427,7 +22463,7 @@ That isn’t one of the repository’s worktrees.
 Это не рабочее дерево данного репозитория.
 
 That isn’t an SSH address: ssh://you@host
-Неверный адрес SSH. Используйте формат ssh://you@host.
+Неверный адрес SSH. Используйте формат ssh://you@host
 
 That isn’t the backup’s password.
 Пароль не подходит к этой копии.
@@ -23189,7 +23225,7 @@ The login server isn’t running.
 Сервер входа не запущен.
 
 The login server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Для сервера входа нужен systemd, но на этом компьютере он не запущен. Документация Rex описывает настройку с OpenRC.
+Для сервера входа нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
 
 The login server takes its place.
 Его заменит сервер входа.
@@ -23555,7 +23591,7 @@ The shared server isn’t running.
 Общий сервер не запущен.
 
 The shared server needs systemd, which doesn't run that machine. Rex's documentation says how to set it up with OpenRC.
-Для общего сервера нужен systemd, но на этом компьютере он не запущен. Документация Rex описывает настройку с OpenRC.
+Для общего сервера нужен systemd, но на этом компьютере он не запущен. В документации Rex описана настройка с помощью OpenRC.
 
 The shared server takes its place, in a /run/rex cleared of what the login server left. Each account’s own server keeps running.
 Rex удалит из /run/rex файлы сервера входа и запустит вместо него общий сервер. Серверы отдельных учётных записей продолжат работу.
@@ -23960,7 +23996,7 @@ This display reports no modes.
 Экран не сообщил ни одного режима.
 
 This ends every session on the shared server, and every program running in them.
-Все сеансы на общем сервере и все запущенные в них программы завершатся.
+Завершатся все сеансы на общем сервере и все запущенные в них программы.
 
 This event
 Это событие
@@ -28583,7 +28619,7 @@ Elsewhere
 В другом окне
 
 Not shown
-Не показана
+Не показано
 
 olo-termd isn’t running.
 olo-termd не запущен.
@@ -31273,6 +31309,9 @@ sudo отклонил команду
 {} left Token Manager.
 {} больше не в Token Manager.
 
+{} lets commands add, edit, move and restore items without asking again.
+Если выбрать «{}», команды смогут добавлять, изменять, переносить и восстанавливать записи без повторного запроса.
+
 {} likely from {}
 С {1} вероятно: {0}
 
@@ -32889,6 +32928,27 @@ Event
 
 New Event
 Новое событие
+
+It ends before it starts.
+Событие заканчивается раньше, чем начинается.
+
+It stops repeating before it starts.
+Повторение заканчивается до начала события.
+
+Start Day
+Дата начала
+
+Start Time
+Время начала
+
+End Day
+Дата окончания
+
+End Time
+Время окончания
+
+Repeats Until
+Повторять до
 
 Change
 Изменить
@@ -38695,6 +38755,18 @@ Browser не удалось сохранить ваш выбор. Повтори
 Browser couldn’t verify {}. Reinstall Browser, then check again.
 Browser не удалось проверить {}. Установите Browser заново и повторите проверку.
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+В этой сборке Ladybird нет поддержки GPU. Чтобы использовать Browser, обновите Olo.
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser не удалось запустить отрисовку на GPU. Проверьте видеодрайвер и обновите страницу.
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser не удалось отобразить эту страницу с помощью GPU. Обновите страницу, чтобы повторить попытку.
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser не удалось показать видео с помощью GPU. Видео вернулось на исходную вкладку.
+
 Browser couldn’t verify the site’s certificate.
 Browser не удалось проверить сертификат сайта.
 
@@ -38991,9 +39063,6 @@ Free memory after 20 minutes in the background
 
 From your last session
 Из прошлого сеанса
-
-GPU unavailable. Using software rendering.
-GPU недоступен. Включена программная отрисовка.
 
 Generate Password
 Создать пароль
@@ -42094,8 +42163,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 Изменится только index.db. В хранилище останется копирование при записи.
 
-This briefly restarts kache.
-kache ненадолго перезапустится.
+Olo restarts kache if it’s running.
+Если kache работает, Olo перезапускает его.
+
+Copy-on-write is off for index.db.
+Для index.db отключено копирование при записи.
+
+Copy-on-write is on for index.db.
+Для index.db включено копирование при записи.
 
 Saved settings take effect when kache restarts.
 Сохранённые настройки вступят в силу после перезапуска kache.
@@ -42546,6 +42621,42 @@ No Ethernet adapter
 
 Plug in a USB or Thunderbolt adapter to see its settings.
 Подключите адаптер USB или Thunderbolt для просмотра настроек.
+
+No IPv4 router
+Нет роутера IPv4
+
+No default IPv4 route
+Нет маршрута IPv4 по умолчанию
+
+Repair Ethernet
+Восстановить Ethernet
+
+Move services into the order you prefer. The check mark shows the one in use.
+Расположите службы в нужном порядке. Галочкой отмечена служба, которая сейчас используется.
+
+Ethernet has no default IPv4 route.
+Для Ethernet нет маршрута IPv4 по умолчанию.
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Для Ethernet нет маршрута IPv4 по умолчанию. Сейчас используется Wi-Fi.
+
+Olo can retry automatically while this connection is active.
+Пока это подключение активно, Olo может автоматически повторить попытку.
+
+Apply or revert your changes in {} first.
+На вкладке «{}» сначала примените изменения или восстановите прежние настройки.
+
+Repair requested. The default IPv4 route is still missing.
+Восстановление запрошено. Маршрута IPv4 по умолчанию по-прежнему нет.
+
+NetworkManager didn’t allow the repair.
+NetworkManager не разрешил восстановление.
+
+Ethernet couldn’t be repaired.
+Не удалось восстановить Ethernet.
+
+DHCP router:
+Роутер (DHCP):
 
 Starting a hotspot disconnects this adapter from Wi-Fi.
 При запуске точки доступа адаптер отключится от Wi-Fi.
@@ -45136,6 +45247,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 Исходный файл сохранён в «{}» под именем «{}».
 
+The existing picture will be lost.
+Прежнее изображение будет потеряно.
+
 Replace “{}”?
 Заменить «{}»?
 
@@ -46813,8 +46927,8 @@ Remote {} → {}
 Remove Host…
 Удалить узел…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-Удалить «{}» ({}) из сохранённых узлов? Соединение с узлом закроется, а его разрешения будут отозваны. Программы на узле продолжат работу.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+Удалить «{}» ({}) и его разрешения на рабочем столе? Rex отключит этот адрес во всех профилях. Программы продолжат работу. Копии из другого сейфа могут остаться доступными.
 
 Rename Pane…
 Переименовать панель…
@@ -49055,7 +49169,7 @@ The server took too long. Try refreshing.
 Сервер не ответил вовремя. Попробуйте обновить данные.
 
 This connection ended. Open Host Tools again to check the current server.
-Соединение завершено. Чтобы проверить текущий сервер, снова откройте «Host Tools».
+Соединение завершено. Чтобы проверить текущий сервер, снова откройте «Инструменты узла».
 
 {} to {}
 от {} до {}
@@ -49646,7 +49760,7 @@ To restart:
 Для перезапуска:
 
 What went wrong:
-Причина ошибки:
+Что пошло не так:
 
 Put Back…
 Восстановить…
@@ -49703,10 +49817,10 @@ out of date
 устарел
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-Для изменения настроек {} нужны права root. Пользователь {} не может использовать sudo без пароля на этом хосте. Разблокируйте Olo Passwords или добавьте ключ, который принимает root на {}.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Разблокируйте Olo Passwords или добавьте туда ключ, который принимает root на {}.
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-Для изменения настроек {} нужны права root. Пользователь {} не может использовать sudo без пароля на этом хосте. Выберите ключ, который принимает root на {}. Если ни один ключ не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
+Для изменения настроек {} нужны права root. На этом узле {} не может использовать sudo без пароля. Выберите ключ, который принимает root на {}. Если ни один не подходит, добавьте свой открытый ключ в /root/.ssh/authorized_keys на этом компьютере и повторите попытку.
 
 Start…
 Запустить…
@@ -49718,7 +49832,7 @@ Allow…
 Разрешить…
 
 Olo Passwords has no SSH keys to offer
-В Olo Passwords нет ключей SSH
+В Olo Passwords нет доступных ключей SSH
 
 Adding {} to the rex group
 Добавление {} в группу rex
@@ -49763,7 +49877,7 @@ It starts now, and whenever the machine starts.
 Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
 
 It stays stopped, even when the machine restarts, until you start it here.
-Сервер останется остановленным даже после перезагрузки компьютера, пока вы не запустите его здесь.
+Даже после перезагрузки компьютера сервер не запустится, пока вы не запустите его здесь.
 
 New accounts get the shell they were given before, and each account Rex changed gets its own again.
 Новые учётные записи получат прежнюю оболочку, а каждая запись, изменённая Rex, получит свою исходную оболочку.
@@ -49886,7 +50000,7 @@ Your own Rex server keeps its limits.
 Ваш личный сервер Rex сохраняет свои ограничения.
 
 {} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до их завершения.
+При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до завершения.
 
 {}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
 Новые ограничения сервера Rex пользователя {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
@@ -49896,6 +50010,6354 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 Запись «{}» будет удалена из «accounts» и «defaults».
+
+Computer:
+Компьютер:
+
+Host name or IP address
+Имя хоста или IP-адрес
+
+Use the account and Remote Desktop password on the other computer.
+Используйте учётную запись и пароль удалённого рабочего стола другого компьютера.
+
+Verify the certificate
+Проверить сертификат
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Перед входом сравните этот отпечаток SHA-256 с отпечатком на удалённом компьютере.
+
+Connect Once
+Подключиться один раз
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Введите имя компьютера или IP-адрес. Укажите порт от 1 до 65535.
+
+Enter a user name or a domain and user name separated by a backslash.
+Введите имя пользователя или укажите домен и имя пользователя через обратную косую черту.
+
+Enter the Remote Desktop password.
+Введите пароль удалённого рабочего стола.
+
+Sign-in failed. Check the user name, domain and password.
+Не удалось войти. Проверьте имя пользователя, домен и пароль.
+
+The remote computer took too long to connect.
+Истекло время ожидания подключения к удалённому компьютеру.
+
+The remote computer closed the RDP connection.
+Удалённый компьютер закрыл RDP-соединение.
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Сертификат удалённого компьютера изменился. Проверьте его отпечаток перед следующей попыткой.
+
+Remote Desktop requires TLS and Network Level Authentication.
+Для удалённого рабочего стола нужны TLS и проверка подлинности на уровне сети.
+
+Couldn’t connect to the remote computer.
+Не удалось подключиться к удалённому компьютеру.
+
+The remote computer’s certificate is invalid.
+Сертификат удалённого компьютера недействителен.
+
+Check the computer name and port, then try again.
+Проверьте имя компьютера и порт, затем повторите попытку.
+
+The remote computer denied access to this account.
+Удалённый компьютер отказал этой учётной записи в доступе.
+
+Change your password on the remote computer before signing in.
+Перед входом смените пароль на удалённом компьютере.
+
+The remote computer has locked this account.
+Удалённый компьютер заблокировал эту учётную запись.
+
+The remote computer couldn’t verify this account.
+Удалённый компьютер не смог проверить эту учётную запись.
+
+The connection failed during sign-in.
+При входе произошёл сбой подключения.
+
+The remote computer took too long to sign you in.
+Истекло время ожидания входа на удалённый компьютер.
+
+0 rows
+0 строк
+
+1 face found
+Найдено 1 начертание
+
+1 family
+1 семейство
+
+1 glyph
+1 глиф
+
+1 pixel differs
+Отличается 1 пиксель
+
+1920 × 1080 px
+1920 × 1080 пикс.
+
+512 × 512 px
+512 × 512 пикс.
+
+64 × 64 px
+64 × 64 пикс.
+
+640 × 400 px
+640 × 400 пикс.
+
+A or U+0041
+A или U+0041
+
+A quoted field has text after its closing quote.
+После закрывающей кавычки в поле есть текст.
+
+A quoted field is missing its closing quote.
+В поле нет закрывающей кавычки.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+Лист вмещает до 524 288 полей и 8 МиБ текста в формате CSV.
+
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Лист вмещает до 524 288 полей и 8 МиБ текста в формате CSV или TSV.
+
+Actual Pixels
+Пиксель в пиксель
+
+Add Layer
+Добавить слой
+
+Add Row…
+Добавить строку…
+
+Add a row to “{}”
+Добавить строку в «{}»
+
+Aligning lines…
+Выравнивание строк…
+
+All Fonts
+Все шрифты
+
+Another file has replaced this database. Open it again.
+Другой файл заменил эту базу данных. Откройте её заново.
+
+Another program changed this file. Use Save As to keep both versions.
+Другая программа изменила этот файл. Чтобы оставить обе версии, выберите «Сохранить как».
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Приложения потеряют доступ к этой копии. Файл можно восстановить в разделе «Удалённые» каталога шрифтов.
+
+Arrow
+Стрелка
+
+Ascender
+Верхний выносной элемент
+
+Average
+Среднее
+
+Axis
+Ось
+
+BLOB (hex)
+BLOB (шестнадцатеричный)
+
+BLOB · {} bytes
+BLOB · {} байт
+
+Both files are empty.
+Оба файла пусты.
+
+Both files have the same bytes.
+Файлы совпадают побайтно.
+
+Both folders are empty.
+Обе папки пусты.
+
+Bring to Front
+На передний план
+
+Browse
+Данные
+
+Cells
+Ячейки
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+В ячейке может быть до 32 КиБ текста. Нулевой символ недопустим.
+
+Change {} of {}
+Изменение {} из {}
+
+Changed
+Изменено
+
+Character width
+Ширина символа
+
+Characters
+Символы
+
+Check the files in this folder. A copy remains under “{}”.
+Проверьте файлы в этой папке. Копия осталась под именем «{}».
+
+Check the value in “{}”.
+Проверьте значение в столбце «{}».
+
+Checking font…
+Проверка шрифта…
+
+Checking {} items…
+Проверка элементов · {}…
+
+Choose Left
+Выбрать слева
+
+Choose Left…
+Выбрать слева…
+
+Choose Right
+Выбрать справа
+
+Choose Right…
+Выбрать справа…
+
+Choose a CSV file up to 8 MiB.
+Выберите файл CSV размером до 8 МиБ.
+
+Choose a TrueType or OpenType font for this account.
+Выберите шрифт TrueType или OpenType для этой учётной записи.
+
+Choose a WAV file with up to 256 MiB of audio.
+Выберите WAV-файл, в котором не более 256 МиБ аудиоданных.
+
+Choose a database in the file panel.
+Выберите базу данных в окне выбора файла.
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+Выберите другой файл для PNG. В этом файле хранятся слои рисунка.
+
+Choose a different name for the SVG to keep your editable drawing.
+Задайте другое имя для SVG, чтобы сохранить редактируемый рисунок.
+
+Choose a drawing saved by Draw (.olodraw).
+Выберите рисунок, сохранённый в Draw (.olodraw).
+
+Choose a drawing tool
+Выберите инструмент рисования
+
+Choose a file name.
+Выберите имя файла.
+
+Choose a file smaller than 48 MiB.
+Выберите файл размером меньше 48 МиБ.
+
+Choose a folder for the new database.
+Выберите папку для новой базы данных.
+
+Choose a folder. “{}” is not a folder or is a link.
+Выберите папку. «{}» не является папкой или это ссылка.
+
+Choose a font for your account. Font Book can only change files in its own folders.
+Выберите шрифт для своей учётной записи. Каталог шрифтов может изменять файлы только в своих папках.
+
+Choose a font to preview without installing it.
+Выберите шрифт для просмотра без установки.
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Выберите моно- или стереофайл WAV в формате PCM или с 32-битными числами с плавающей точкой.
+
+Choose a name ending in “.{}”.
+Выберите имя с окончанием «.{}».
+
+Choose a name that no file uses yet.
+Выберите свободное имя файла.
+
+Choose a regular SQLite file.
+Выберите обычный файл SQLite.
+
+Choose a regular file or a folder.
+Выберите обычный файл или папку.
+
+Choose a regular font file up to 64 MiB.
+Выберите обычный файл шрифта размером до 64 МиБ.
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Выберите статичное изображение PNG. В Paint нельзя редактировать анимированные PNG.
+
+Choose a value type.
+Выберите тип значения.
+
+Choose a visible layer with opacity above zero to paint.
+Чтобы рисовать, выберите видимый слой с непрозрачностью выше нуля.
+
+Choose another name for the recording.
+Выберите другое имя для записи.
+
+Choose folders with at most 64 levels of subfolders.
+Выберите папки с глубиной вложения до 64 уровней.
+
+Choose one or two files or folders.
+Выберите один или два файла либо одну или две папки.
+
+Choose two files or two folders.
+Выберите два файла или две папки.
+
+Choosing a file…
+Выбор файла…
+
+Clear Layer
+Очистить слой
+
+Clear Selection
+Очистить выделенную область
+
+Clearing…
+Очистка…
+
+Click a character to copy it.
+Нажмите на символ, чтобы скопировать его.
+
+Click a shape to label it or click the page to add text.
+Щёлкните по фигуре, чтобы добавить подпись, или по странице, чтобы добавить текст.
+
+Click an object to select it or drag to move it.
+Щёлкните по объекту, чтобы выбрать его, или перетащите его в другое место.
+
+Collection
+Коллекция
+
+Column
+Столбец
+
+Columns:
+Столбцы:
+
+Compare
+Сравнить
+
+Compare Again
+Сравнить снова
+
+Compare as Files
+Сравнить как файлы
+
+Compare as Images
+Сравнить как изображения
+
+Compare the selected pair of files.
+Сравнить два выбранных файла.
+
+Compare two files
+Сравнить два файла
+
+Compare two folders
+Сравнить две папки
+
+Compare two images
+Сравнить изображения
+
+Comparing bytes · {} MiB
+Сравнение байтов · {} МиБ
+
+Comparing files…
+Сравнение файлов…
+
+Comparing folders…
+Сравнение папок…
+
+Comparing images…
+Сравнение изображений…
+
+Comparing line {}…
+Сравнение строки {}…
+
+Comparing pixels · {}%
+Сравнение пикселей · {} %
+
+Comparing “{}” · {} MiB
+Сравнение «{}» · {} МиБ
+
+Constraints
+Ограничения
+
+Copied {} in Font Book
+Скопировано {}
+
+Copy Row
+Копировать строку
+
+Couldn’t compare these items
+Не удалось сравнить эти объекты
+
+Couldn’t export “{}”.
+Не удалось экспортировать «{}».
+
+Couldn’t make a preview of these images.
+Не удалось создать предпросмотр изображений.
+
+Couldn’t open the file panel.
+Не удалось открыть окно выбора файлов.
+
+Couldn’t open “{}”.
+Не удалось открыть «{}».
+
+Couldn’t open “{}”. {}
+Не удалось открыть «{}». {}
+
+Couldn’t read
+Ошибка чтения
+
+Couldn’t read the left folder. {}
+Не удалось прочитать папку слева. {}
+
+Couldn’t read the right folder. {}
+Не удалось прочитать папку справа. {}
+
+Couldn’t read “{}” as an image. {}
+Не удалось прочитать «{}» как изображение. {}
+
+Couldn’t read “{}”. {}
+Не удалось прочитать «{}». {}
+
+Couldn’t save “{}”.
+Не удалось сохранить «{}».
+
+Count
+Количество
+
+Create Table
+Создать таблицу
+
+Create a table to start adding rows.
+Создайте таблицу, чтобы добавлять строки.
+
+Creating database…
+Создание базы данных…
+
+Cutting…
+Вырезание…
+
+Definition
+Определение
+
+Delete Row…
+Удалить строку…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Удалить строку {} из «{}»?\n\n{}\n\nОтменить удаление будет нельзя.
+
+Descender
+Нижний выносной элемент
+
+Deselect
+Снять выделение
+
+Designer
+Автор
+
+Diamond
+Ромб
+
+Difference
+Различия
+
+Differences Only
+Только различия
+
+Differences only
+Только различия
+
+Discard the SQL query?
+Удалить текст запроса SQL?
+
+Discard the unfinished edit and the SQL query?
+Отменить незавершённые правки и удалить текст запроса SQL?
+
+Discard the unfinished edit?
+Отменить незавершённые правки?
+
+Drag a handle to resize. Double-click to edit a label.
+Потяните за маркер, чтобы изменить размер. Дважды щёлкните для правки подписи.
+
+Drag an end to change where the line meets a shape.
+Перетащите конец линии, чтобы изменить точку соединения с фигурой.
+
+Drag from one shape to another to connect them.
+Проведите от одной фигуры к другой, чтобы соединить их.
+
+Drag to draw a diamond. Press Escape to select it.
+Перетащите указатель, чтобы нарисовать ромб. Нажмите Esc, чтобы выбрать его.
+
+Drag to draw a rectangle. Hold Shift for a square.
+Перетащите указатель, чтобы нарисовать прямоугольник. С Shift получится квадрат.
+
+Drag to draw an ellipse. Hold Shift for a circle.
+Перетащите указатель, чтобы нарисовать эллипс. С Shift получится круг.
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Выделите фрагмент мышью. Уточните границы выделения с помощью Shift и стрелок.
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+Рисунок
+
+Draw Line
+Линия
+
+Draw can open drawings up to 1 MiB.
+Draw открывает рисунки размером до 1 МиБ.
+
+Draw can’t open this version of the document or read all its shapes.
+Draw не поддерживает эту версию документа или не может прочитать некоторые фигуры.
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw не может записать данные в этот файл. Задайте другое имя через «Сохранить как».
+
+Draw couldn’t save the file safely here. Choose another folder.
+Draw не удалось безопасно сохранить файл здесь. Выберите другую папку.
+
+Drawing tools
+Инструменты рисования
+
+Duplicate Layer
+Создать копию слоя
+
+Edit Cell
+Изменить ячейку
+
+Edit Label…
+Изменить подпись…
+
+Edit Row…
+Изменить строку…
+
+Edit a row in “{}”
+Изменить строку в «{}»
+
+Ellipse
+Эллипс
+
+Enter a cell such as B4 or a range such as A1:C8.
+Введите адрес ячейки, например B4, или диапазон, например A1:C8.
+
+Enter a decimal number.
+Введите десятичное число.
+
+Enter a finite number.
+Введите конечное число.
+
+Enter a label
+Введите подпись
+
+Enter a table name of up to 256 bytes.
+Введите имя таблицы длиной до 256 байт.
+
+Enter a whole number.
+Введите целое число.
+
+Enter one short SELECT statement.
+Введите одну короткую инструкцию SELECT.
+
+Enter two hexadecimal digits per byte.
+Введите две шестнадцатеричные цифры на каждый байт.
+
+Exchange the left and right sides.
+Поменять местами левую и правую стороны.
+
+Export PNG
+Экспортировать в PNG
+
+Export PNG…
+Экспортировать в PNG…
+
+Export SVG
+Экспортировать в SVG
+
+Export SVG…
+Экспортировать в SVG…
+
+Exporting PNG…
+Экспорт в PNG…
+
+Exporting SVG…
+Экспорт в SVG…
+
+Face in collection
+Начертание в коллекции
+
+Family
+Семейство
+
+Files match · {}
+Файлы совпадают · {}
+
+Fill
+Заливка
+
+Fill Down
+Заполнить вниз
+
+Fill Right
+Заполнить вправо
+
+Filled
+С заливкой
+
+Filling…
+Заполнение…
+
+Find a font
+Найти шрифт
+
+Find changed and missing files, including those in subfolders.
+Найдите изменённые и недостающие файлы, в том числе в подпапках.
+
+Find character
+Найти символ
+
+Finding fonts…
+Поиск шрифтов…
+
+First difference at byte {} (0x{})
+Первое отличие в байте {} (0x{})
+
+Fit
+Вписать
+
+Fit to Window
+Вписать в окно
+
+Fixed Width
+Моноширинные
+
+Fixed width
+Фиксированная
+
+Folders match
+Папки совпадают
+
+Follow changes line by line, or see where the bytes first differ.
+Проверьте изменения по строкам или найдите первый отличающийся байт.
+
+Font Book
+Каталог шрифтов
+
+Font Book can remove and restore fonts in its own folders.
+Каталог шрифтов может удалять и восстанавливать шрифты в своих папках.
+
+Font Book couldn’t change this font.
+Каталогу шрифтов не удалось изменить этот шрифт.
+
+Font Book couldn’t locate your account’s data folder.
+Каталог шрифтов не нашёл папку данных вашей учётной записи.
+
+Font Book couldn’t open a file panel.
+Каталогу шрифтов не удалось открыть окно выбора файла.
+
+Font Book couldn’t open the confirmation window.
+Каталогу шрифтов не удалось открыть окно подтверждения.
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+Каталог шрифтов скопирует файл в папку шрифтов вашей учётной записи. Оригинал останется на месте.
+
+Font Book will move this file back into your account’s fonts folder.
+Каталог шрифтов вернёт файл в папку шрифтов вашей учётной записи.
+
+Font Info
+О шрифте
+
+Font weight
+Насыщенность
+
+Fonts
+Шрифты
+
+Formula bar
+Строка формул
+
+Full name
+Полное имя
+
+Generated
+Вычисляемый
+
+Glyphs
+Глифы
+
+Go to Cell…
+Перейти к ячейке…
+
+Go to cell
+Перейти к ячейке
+
+Hexadecimal bytes
+Байты в шестнадцатеричном виде
+
+Hidden
+Скрыт
+
+Hold Shift for a horizontal or vertical line.
+Удерживайте Shift, чтобы провести горизонтальную или вертикальную линию.
+
+Images
+Изображения
+
+Insert Row
+Вставить строку
+
+Insert a SUM formula for the selected range.
+Вставить формулу SUM для выделенного диапазона.
+
+Install Font
+Установить шрифт
+
+Install Font…
+Установить шрифт…
+
+Install “{} {}” for your account?
+Установить «{} {}» для вашей учётной записи?
+
+Integer
+Целое число
+
+Keep only the selected audio
+Оставить только выделенный фрагмент
+
+Label
+Подпись
+
+Label:
+Подпись:
+
+Large values are read-only.
+Большие значения доступны только для чтения.
+
+Layer
+Слой
+
+Layer name
+Имя слоя
+
+Layer name:
+Имя слоя:
+
+Layer {}
+Слой {}
+
+Layers
+Слои
+
+Leave blank for the column default
+Оставьте поле пустым, чтобы использовать значение столбца по умолчанию
+
+Left image
+Изображение слева
+
+Left only
+Только слева
+
+Left size
+Размер слева
+
+Left…
+Слева…
+
+Line Width
+Толщина линии
+
+Loading font…
+Загрузка шрифта…
+
+Manufacturer
+Производитель
+
+Maximum
+Максимум
+
+Minimum
+Минимум
+
+Missing row ID.
+Отсутствует идентификатор строки.
+
+Mono
+Моно
+
+My Fonts
+Мои шрифты
+
+New Canvas
+Новый холст
+
+New Database
+Новая база данных
+
+New Database…
+Новая база данных…
+
+New Recording
+Новая запись
+
+New Table…
+Новая таблица…
+
+New drawing
+Новый рисунок
+
+New table
+Новая таблица
+
+Next Change
+Следующее изменение
+
+No differences.
+Различий нет.
+
+No matching fonts
+Нет подходящих шрифтов
+
+No removed fonts
+Нет удалённых шрифтов
+
+No tables yet
+Таблиц пока нет
+
+No values have changed.
+Значения не изменились.
+
+Open Database
+Открыть базу данных
+
+Open Database…
+Открыть базу данных…
+
+Open Drawing
+Открыть рисунок
+
+Open Font
+Открыть шрифт
+
+Open WAV File
+Открыть WAV-файл
+
+Open a SQLite database to browse its tables and edit rows.
+Откройте базу данных SQLite для просмотра таблиц и изменения строк.
+
+Open a SQLite database to inspect its schema.
+Откройте базу данных SQLite для просмотра схемы.
+
+Open a SQLite database to inspect its tables, views and indexes.
+Откройте базу данных SQLite для просмотра таблиц, представлений и индексов.
+
+Open a SQLite database to run a read-only query.
+Откройте базу данных SQLite для выполнения запроса только на чтение.
+
+Open a drawing from the File menu.
+Откройте рисунок через меню «Файл».
+
+Opened file
+Открытый файл
+
+Opening database…
+Открытие базы данных…
+
+Opening drawing…
+Открытие рисунка…
+
+Opening file panel…
+Открытие окна выбора файла…
+
+Opening microphone…
+Подключение микрофона…
+
+Opening the file panel…
+Открытие окна выбора файлов…
+
+Opening “{}”…
+Открытие «{}»…
+
+Outline
+Контур
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint открывает изображения с шириной и высотой до 4096 пикселей. Общий объём данных пикселей всех слоёв не должен превышать 36 МиБ.
+
+Paint couldn’t find the file.
+В Paint не удалось найти файл.
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+В Paint не удалось завершить замену файла. Проверьте «{}» в той же папке.
+
+Paint couldn’t restore this painting.
+В Paint не удалось восстановить рисунок.
+
+Paint couldn’t save the file here. Choose another folder.
+В Paint не удалось сохранить файл здесь. Выберите другую папку.
+
+Painting
+Рисунок
+
+Pasting…
+Вставка…
+
+Path
+Путь
+
+Pixels match
+Пиксели совпадают
+
+Play the selection or start at the cursor
+Воспроизвести выделенный фрагмент или начать с позиции курсора
+
+Playback stopped because the output is unavailable.
+Воспроизведение остановлено. Устройство вывода звука недоступно.
+
+PostScript name
+Имя PostScript
+
+Press Enter to apply the label or Escape to cancel.
+Нажмите Enter, чтобы применить подпись, или Esc, чтобы отменить.
+
+Previous Change
+Предыдущее изменение
+
+Primary key {}
+Первичный ключ {}
+
+Proportional
+Пропорциональная
+
+Query
+Запрос
+
+Query results
+Результаты запроса
+
+Read-only query
+Запрос только на чтение
+
+Reading audio…
+Чтение аудиоданных…
+
+Reading database…
+Чтение базы данных…
+
+Reading folder…
+Чтение папки…
+
+Reading “{}”…
+Чтение «{}»…
+
+Ready to record
+Всё готово к записи
+
+Real
+Вещественное число
+
+Recalculate
+Пересчитать
+
+Recording stopped at 256 MiB. Save this take before starting another.
+Запись остановлена при достижении 256 МиБ. Сохраните её перед началом новой.
+
+Recording stopped because the audio could not be written fast enough.
+Запись остановлена. Не удалось записывать аудиоданные с нужной скоростью.
+
+Recording.wav
+Запись.wav
+
+Rectangle
+Прямоугольник
+
+Refresh the database to see the latest rows.
+Обновите базу данных, чтобы увидеть последние строки.
+
+Refresh the row before editing.
+Обновите строку перед редактированием.
+
+Remove Font
+Удалить шрифт
+
+Remove Font…
+Удалить шрифт…
+
+Remove Layer
+Удалить слой
+
+Remove “{} {}” from your account?
+Удалить «{} {}» из вашей учётной записи?
+
+Removed
+Удалённые
+
+Removed fonts appear here.
+Здесь появятся удалённые шрифты.
+
+Rename Layer…
+Переименовать слой…
+
+Required
+Обязательно
+
+Restore Font
+Восстановить шрифт
+
+Restore Font…
+Восстановить шрифт…
+
+Restore “{} {}” to your account?
+Восстановить «{} {}» для вашей учётной записи?
+
+Restoring recording…
+Восстановление записи…
+
+Return to the folder comparison.
+Вернуться к сравнению папок.
+
+Right image
+Изображение справа
+
+Right only
+Только справа
+
+Right size
+Размер справа
+
+Right…
+Справа…
+
+Row {}
+Строка {}
+
+Rows {} to {}
+Строки с {} по {}
+
+Run Query
+Выполнить запрос
+
+Run a read-only SELECT or WITH statement.
+Выполните инструкцию SELECT или WITH только для чтения.
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Выполните одну инструкцию SELECT или WITH. Здесь появятся результаты по 64 строки на странице.
+
+Running query…
+Выполнение запроса…
+
+SELECT …
+SELECT …
+
+SQL definitions
+Определения SQL
+
+SQL query
+Запрос SQL
+
+SQL view
+Представление SQL
+
+SQLite computes this value.
+Это значение вычисляет SQLite.
+
+SQLite could not identify this row.
+SQLite не удалось определить эту строку.
+
+SQLite could not read the columns.
+SQLite не удалось прочитать столбцы.
+
+Sample text
+Текст образца
+
+Save Drawing
+Сохранить рисунок
+
+Save Recording As
+Сохранить запись как
+
+Save Row
+Сохранить строку
+
+Save the CSV file as UTF-8 text before opening it.
+Перед открытием сохраните файл CSV в кодировке UTF-8.
+
+Saving changes…
+Сохранение изменений…
+
+Saving drawing…
+Сохранение рисунка…
+
+Schema
+Схема
+
+See both images at the same scale and mark pixels that differ.
+Сравните изображения в одном масштабе и отметьте различия.
+
+Select a range with an empty cell below it for the result.
+Выделите диапазон так, чтобы под ним была пустая ячейка для результата.
+
+Select fewer cells to copy.
+Выделите меньше ячеек для копирования.
+
+Separate columns with commas. The table gets an integer id automatically.
+Разделите столбцы запятыми. В таблицу автоматически добавится целочисленный столбец «id».
+
+Separate the columns with commas. Use one word for each column name.
+Разделите столбцы запятыми. Используйте одно слово для имени каждого столбца.
+
+Sheet
+Лист
+
+Show Difference
+Показать различия
+
+Show Formulas
+Показать формулы
+
+Show Waveform
+Показать форму волны
+
+Side by Side
+Рядом
+
+Skipped link
+Ссылка пропущена
+
+Slate
+Грифельный
+
+Sound Recorder
+Диктофон
+
+Special file
+Особый файл
+
+Specimen
+Образец
+
+Sphinx of black quartz, judge my vow.
+Съешь же ещё этих мягких французских булок да выпей чаю.
+
+Start recording from the default microphone
+Начать запись с микрофона по умолчанию
+
+Start the query with SELECT or WITH.
+Начните запрос с SELECT или WITH.
+
+Stereo
+Стерео
+
+Styles
+Начертания
+
+Sum
+Сумма
+
+Swap Sides
+Поменять местами
+
+Table name
+Имя таблицы
+
+Table name:
+Имя таблицы:
+
+Table or view
+Таблица или представление
+
+Tables
+Tables
+
+Tables and views
+Таблицы и представления
+
+Tables can’t safely save here. Choose a different folder.
+Здесь нельзя безопасно сохранить файл. Выберите другую папку.
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables сохраняет формулы в файле CSV. Другие программы могут вычислить их значения.
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables поддерживает до 65 536 строк и 1 024 столбцов.
+
+Tables with triggers are read-only.
+Таблицы с триггерами доступны только для чтения.
+
+That name is already in use. Choose a new file name.
+Это имя уже занято. Выберите другое имя файла.
+
+The WAV file contains no audio.
+В WAV-файле нет аудиоданных.
+
+The cell is outside the sheet.
+Ячейка находится за пределами листа.
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+Не удалось скопировать выделение в буфер обмена. Содержимое ячеек сохранено.
+
+The destination already has a file with that name. Font Book left both files in place.
+В папке назначения уже есть файл с таким именем. Каталог шрифтов оставил оба файла на месте.
+
+The destination changed. Choose the file again.
+Место сохранения изменилось. Выберите файл ещё раз.
+
+The destination no longer exists.
+Путь назначения больше не существует.
+
+The drawing contains a shape that can’t be saved.
+На рисунке есть фигура, которую нельзя сохранить.
+
+The file changed during comparison.
+Во время сравнения файл изменился.
+
+The file changed during the save. Check “{}” before saving again.
+Файл изменился во время сохранения. Проверьте «{}» перед повторным сохранением.
+
+The file changed during the save. Check “{}” before trying again.
+Файл изменился при сохранении. Проверьте «{}» и повторите попытку.
+
+The file changed on disk. Choose another name to keep both versions.
+Файл на диске изменился. Задайте другое имя, чтобы сохранить обе версии.
+
+The file changed on disk. Use Save As to choose where to save your changes.
+Файл на диске изменился. Выберите «Сохранить как», чтобы указать, куда сохранить изменения.
+
+The file changed while Draw was reading it. Open it again.
+Файл изменился во время чтения. Откройте его снова.
+
+The file changed while Paint was reading it. Open it again.
+Во время чтения в Paint файл изменился. Откройте его снова.
+
+The file changed while Tables was reading it. Open it again.
+Файл изменился во время чтения в Tables. Откройте его снова.
+
+The file no longer exists.
+Файл больше не существует.
+
+The font file changed. Refresh the list and try again.
+Файл шрифта изменился. Обновите список и повторите попытку.
+
+The item disappeared during comparison.
+Во время сравнения объект исчез.
+
+The microphone is off on a test desktop.
+На тестовом рабочем столе микрофон отключён.
+
+The microphone stopped sending audio.
+Микрофон перестал передавать звук.
+
+The new table already includes an id column.
+В новой таблице уже есть столбец «id».
+
+The query returned no rows.
+Запрос не вернул ни одной строки.
+
+The recording could not be restored.
+Не удалось восстановить запись.
+
+The recording ended before all the samples could be saved.
+Запись закончилась до того, как удалось сохранить все отсчёты.
+
+The recording is too large to restore.
+Запись слишком велика для восстановления.
+
+The row has changed. Refresh the table before editing it again.
+Строка изменилась. Обновите таблицу перед повторным редактированием строки.
+
+The schema has changed. Refresh the database before editing.
+Схема изменилась. Обновите базу данных перед редактированием.
+
+The table has changed since the window closed. Databases left it untouched.
+Таблица изменилась после закрытия окна. Приложение не вносило в неё изменений.
+
+The table no longer exists.
+Таблица больше не существует.
+
+The two images need more than 16 megapixels when aligned.
+После выравнивания изображений требуется более 16 мегапикселей.
+
+These folders are too large. Compare a pair of subfolders instead.
+Эти папки слишком велики. Сравните две подпапки.
+
+This WAV file contains invalid samples.
+Этот WAV-файл содержит некорректные отсчёты.
+
+This affects all {} faces in the collection.
+Это затронет все начертания коллекции ({}).
+
+This change would affect other rows. SQLite rolled it back.
+Это изменение затронуло бы другие строки. SQLite отменил его.
+
+This database has too many tables or an unusually long table name.
+В базе данных слишком много таблиц или у одной из них слишком длинное имя.
+
+This database is read-only.
+Эта база данных доступна только для чтения.
+
+This drawing exceeds the 1 MiB limit.
+Размер рисунка превышает 1 МиБ.
+
+This face has no matching character.
+В этом начертании нет нужного символа.
+
+This file changed while it was opening. Choose it again.
+Файл изменился при открытии. Выберите его ещё раз.
+
+This file doesn’t contain a readable TrueType or OpenType font.
+В файле нет шрифта TrueType или OpenType, который можно прочитать.
+
+This file is incomplete or uses a format Paint can’t read.
+Файл неполный или его формат не поддерживается в Paint.
+
+This file is read-only. Use Save As to choose another file.
+Файл доступен только для чтения. Воспользуйтесь командой «Сохранить как», чтобы выбрать другой файл.
+
+This file is read-only. Use Save As to save a copy.
+Файл доступен только для чтения. Выберите «Сохранить как», чтобы сохранить копию.
+
+This file no longer exists.
+Этот файл больше не существует.
+
+This page has 768 objects. Delete one to add another.
+На странице 768 объектов. Удалите один, чтобы добавить другой.
+
+This table has more than 256 columns.
+В этой таблице больше 256 столбцов.
+
+This table has no rows.
+В этой таблице нет строк.
+
+This table has too many definitions to show.
+У этой таблицы слишком много определений, чтобы показать их все.
+
+This table hides its row ID.
+В этой таблице скрыт идентификатор строки.
+
+Try another name or collection.
+Попробуйте другое имя или коллекцию.
+
+Type changed
+Тип изменён
+
+Type to replace NULL
+Введите значение вместо NULL
+
+Units per em
+Единиц на кегель
+
+Untitled.csv
+Без названия.csv
+
+Updating fonts…
+Обновление шрифтов…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Используйте INTEGER, REAL, TEXT, BLOB или NUMERIC.
+
+Use at most 255 columns in addition to id.
+Помимо «id» можно добавить не более 255 столбцов.
+
+Use at most 4 KiB per value and 8 KiB per row.
+Используйте не более 4 КиБ на значение и 8 КиБ на строку.
+
+Use one read-only query without parameters.
+Используйте один запрос только на чтение без параметров.
+
+Use the .wav extension for a WAV file.
+Используйте расширение .wav для файлов WAV.
+
+Use the default microphone or open a WAV file.
+Используйте микрофон по умолчанию или откройте WAV-файл.
+
+Value or formula
+Значение или формула
+
+Value type
+Тип значения
+
+Views are read-only.
+Представления доступны только для чтения.
+
+Waiting for audio…
+Ожидание звука…
+
+Waveform
+Форма волны
+
+White marks changed pixels.
+Различия отмечены белым.
+
+name TEXT, price REAL
+название TEXT, цена REAL
+
+{} differ · {} skipped
+Отличаются · {}   Пропущено · {}
+
+{} faces found
+Найдено начертаний: {}
+
+{} families
+Семейств: {}
+
+{} glyphs
+Глифов: {}
+
+{} of {} differ
+Отличаются · {} из {}
+
+{} pixels differ
+Отличающихся пикселей · {}
+
+{} selected. Trim keeps the selection.
+Выделено {}. Команда «Обрезать» оставит только этот фрагмент.
+
+{} skipped
+Пропущено: {}
+
+{} · Modified
+{} · Изменён
+
+{} · Sum {} · Count {}
+{} · Сумма {} · Количество {}
+
+{} · Unsaved
+{} · Не сохранено
+
+{}… · {} bytes
+{}… · {} байт
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+Изображение «{}» слишком велико. Выберите изображение меньше 64 МиБ и 16 мегапикселей.
+
+Paint Background
+Фон
+
+Couldn’t open these items
+Не удалось открыть эти объекты
+
+Choose up to 32 items with absolute paths.
+Выберите до 32 объектов с абсолютными путями.
+
+Closing…
+Закрытие…
+
+This file isn’t a readable SQLite database.
+Не удалось прочитать этот файл как базу данных SQLite.
+
+A pivot table groups by this column.
+Сводная таблица группирует данные по этому столбцу.
+
+A pivot table uses all the data you would delete.
+Сводная таблица использует все удаляемые данные.
+
+A pivot table uses this measure.
+Сводная таблица использует значения этого столбца.
+
+A workbook can contain up to 128 sheets.
+В книге может быть до 128 листов.
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+Для экспорта в AAC нужна libfdk-aac. Можно экспортировать файл WAV.
+
+Above and Left of Selection
+Выше и левее выделения
+
+Across
+По столбцам
+
+Activate
+Активировать
+
+Activate for This Session…
+Активировать на этот сеанс…
+
+Activate “{} {}” for this session?
+Активировать «{} {}» на этот сеанс?
+
+Active Sheet
+Активный лист
+
+Active Sheet as CSV…
+Активный лист в CSV…
+
+Active for this session
+Активен на время сеанса
+
+Add Audio Track
+Добавить аудиодорожку
+
+Add Audio Track…
+Добавить аудиодорожку…
+
+Add Chart
+Добавить диаграмму
+
+Add Column
+Добавить столбец
+
+Add Foreign Key
+Добавить внешний ключ
+
+Add Marker
+Добавить метку
+
+Add Mask
+Добавить маску
+
+Add Page
+Добавить страницу
+
+Add Row
+Добавить строку
+
+Add Shape
+Добавить фигуру
+
+Add Sheet
+Добавить лист
+
+Add Tag
+Добавить тег
+
+Add Template
+Добавить шаблон
+
+Add Track
+Добавить дорожку
+
+Add a page
+Добавить страницу
+
+Add marker
+Добавить метку
+
+Add to Collection
+Добавить в коллекцию
+
+Add to Favorites
+Добавить в избранное
+
+Add track
+Добавить дорожку
+
+Adding audio…
+Добавление звука…
+
+Adjust Axis
+Настроить ось
+
+Adjustment
+Коррекция
+
+Adjustments
+Коррекция
+
+Airbrush
+Аэрограф
+
+Align
+Выровнять
+
+Alignment
+Выравнивание
+
+All Files
+Все файлы
+
+All classes
+Все классы
+
+All collections
+Все коллекции
+
+All columns
+Все столбцы
+
+All languages
+Все языки
+
+All tags
+Все теги
+
+All unsaved edits and conflict choices in this comparison will be lost.
+Все несохранённые правки и решения конфликтов в этом сравнении будут потеряны.
+
+All weights
+Любая насыщенность
+
+Allow One Edit?
+Разрешить одно изменение?
+
+Allow One Read?
+Разрешить однократное чтение?
+
+Alternates
+Варианты
+
+Amount
+Сила
+
+An agent wants to read this document. The reply can include its contents.
+Агент хочет прочитать этот документ. Ответ может содержать данные из документа.
+
+An agent wants to run “{}” on this document. No file will be saved.
+Агент хочет выполнить команду «{}» для этого документа. Файлы не будут сохранены.
+
+Another window is updating the font collections.
+В другом окне обновляются коллекции шрифтов.
+
+Apply Changes
+Применить изменения
+
+Apply EQ
+Применить эквалайзер
+
+Apply Filters
+Применить фильтры
+
+Apply Gain
+Применить усиление
+
+Apply Mask
+Применить маску
+
+Apply Patch
+Применить патч
+
+Apply Patch…
+Применить патч…
+
+Apply Pattern
+Применить шаблон
+
+Apply Routing
+Назначить каналы
+
+Apply gain
+Применить усиление
+
+Apply these changes?
+Применить эти изменения?
+
+Approval Flow
+Порядок согласования
+
+Approved?
+Одобрено?
+
+Arabic
+Арабский
+
+Arrange
+Упорядочить
+
+Artboard
+Монтажная область
+
+Ascending
+По возрастанию
+
+Assets
+Ресурсы
+
+Audio Project
+Аудиопроект
+
+Back Up Database
+Создать резервную копию базы
+
+Back Up Database…
+Создать резервную копию базы…
+
+Bar
+Столбчатая
+
+Base
+Основа
+
+Bass
+Низкие частоты
+
+Begin Transaction
+Начать транзакцию
+
+Bilinear
+Билинейная
+
+Black point
+Точка чёрного
+
+Blend Mode
+Режим наложения
+
+Blink
+Чередование
+
+Block size
+Размер блока
+
+Blur
+Размытие
+
+Borders
+Границы
+
+Both
+Оба
+
+Both copies were kept. Check “{}”. {}
+Обе копии сохранены. Проверьте «{}». {}
+
+Brush
+Кисть
+
+Bytes {} to {}
+Байты от {} до {}
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+В CSV сохраняются только данные активного листа. Форматирование, диаграммы, правила и другие листы не сохраняются.
+
+Canvas Size
+Размер холста
+
+Canvas Size…
+Размер холста…
+
+Cell
+Ячейка
+
+Cell color
+Цвет ячейки
+
+Cell size
+Размер ячейки
+
+Cell value
+Значение ячейки
+
+Change Chart
+Изменить диаграмму
+
+Change Handles
+Изменить маркеры
+
+Change Layer
+Изменить слой
+
+Change Object
+Изменить объект
+
+Change Size
+Изменить размер
+
+Change Weight
+Изменить насыщенность
+
+Change title
+Изменить название
+
+Changed regions
+Изменённые области
+
+Channel routing
+Назначение каналов
+
+Channels
+Каналы
+
+Chart
+Диаграмма
+
+Chart Type
+Тип диаграммы
+
+Chart {}
+Диаграмма {}
+
+Charts
+Диаграммы
+
+Charts…
+Диаграммы…
+
+Check Integrity
+Проверить целостность
+
+Check the font, size and number format.
+Проверьте шрифт, размер и числовой формат.
+
+Check the list entries, limits or condition.
+Проверьте список, пределы или условие.
+
+Check the number or enter a color as #RRGGBB.
+Проверьте число или укажите цвет в формате #RRGGBB.
+
+Check these tables: {}
+Проверьте таблицы: {}
+
+Checkbox
+Флажок
+
+Checking database…
+Проверка базы данных…
+
+Checking patch context…
+Проверка контекста патча…
+
+Checking the destination…
+Проверка места назначения…
+
+Chinese
+Китайский
+
+Choose Common Ancestor
+Выбрать общего предка
+
+Choose Common Ancestor…
+Выбрать общего предка…
+
+Choose Folder…
+Выбрать папку…
+
+Choose Git File…
+Выбрать файл Git…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+Для экспорта изображения выберите PNG, JPEG, WebP, TIFF, BMP или GIF.
+
+Choose Recordings Folder
+Выбрать папку записей
+
+Choose UTF-8 text up to 8 MiB.
+Выберите текст UTF-8 размером до 8 МиБ.
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+Выберите WAV, FLAC, MP3, AAC, M4A или Ogg.
+
+Choose a File in a Git Working Tree
+Выбрать файл в рабочем дереве Git
+
+Choose a GIMP palette with up to 64 colors.
+Выберите палитру GIMP не более чем с 64 цветами.
+
+Choose a PDF file.
+Выберите PDF-файл.
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+Выберите книгу Tables, чтобы сохранить все листы, форматирование и диаграммы.
+
+Choose a UTF-8 patch.
+Выберите патч в UTF-8.
+
+Choose a UTF-8 text file.
+Выберите текстовый файл UTF-8.
+
+Choose a Value
+Выбрать значение
+
+Choose a Whisper Model
+Выбрать модель Whisper
+
+Choose a chart.
+Выберите диаграмму.
+
+Choose a column inside the selected range.
+Выберите столбец в выделенном диапазоне.
+
+Choose a column width from 16 to 2,048 points.
+Выберите ширину столбца от 16 до 2048 пунктов.
+
+Choose a common ancestor first.
+Сначала выберите общего предка.
+
+Choose a completion
+Выберите вариант дополнения
+
+Choose a delimiter that gives at most 1,024 columns.
+Выберите разделитель, дающий не более 1024 столбцов.
+
+Choose a destination other than the opposite file.
+Выберите другой путь, отличный от файла на другой стороне.
+
+Choose a destination within the sheet.
+Выберите место на листе.
+
+Choose a different file for the image. This file holds your painting’s layers.
+Выберите другой файл для изображения. В этом файле хранятся слои рисунка.
+
+Choose a different file to keep the original workbook.
+Выберите другой файл, чтобы сохранить исходную книгу.
+
+Choose a different name to keep your editable drawing.
+Выберите другое имя, чтобы сохранить редактируемый рисунок.
+
+Choose a file in a Git working tree.
+Выберите файл в рабочем дереве Git.
+
+Choose a file in this working tree.
+Выберите файл в этом рабочем дереве.
+
+Choose a file up to 24 MiB.
+Выберите файл не более 24 МиБ.
+
+Choose a font size from 5 to 96.
+Выберите размер шрифта от 5 до 96.
+
+Choose a highlight color.
+Выберите цвет выделения.
+
+Choose a larger sheet or a smaller type size.
+Выберите бумагу большего формата или уменьшите шрифт.
+
+Choose a local Whisper model
+Выбрать локальную модель Whisper
+
+Choose a local Whisper model in GGML format.
+Выберите локальную модель Whisper в формате GGML.
+
+Choose a margin from 0 to 144 points.
+Выберите поле от 0 до 144 пунктов.
+
+Choose a mono or stereo recording.
+Выберите монофоническую или стереофоническую запись.
+
+Choose a name ending in “.gpl”.
+Выберите имя с расширением «.gpl».
+
+Choose a named range.
+Выберите именованный диапазон.
+
+Choose a page range within this sheet.
+Выберите диапазон страниц этого листа.
+
+Choose a pivot table to refresh.
+Выберите сводную таблицу для обновления.
+
+Choose a recordings folder
+Выберите папку с записями
+
+Choose a row height from 12 to 1,024 points.
+Выберите высоту строки от 12 до 1024 пунктов.
+
+Choose a shape to add it to this page.
+Выберите фигуру для этой страницы.
+
+Choose a smaller print area or fewer repeating headers.
+Выберите меньшую область печати или меньше повторяющихся заголовков.
+
+Choose a smaller range or a valid cell format.
+Выберите меньший диапазон или допустимый формат ячейки.
+
+Choose a source with a header, data rows and the selected columns.
+Выберите источник с заголовком, строками данных и выбранными столбцами.
+
+Choose a supported specimen edit.
+Выберите допустимое изменение образца.
+
+Choose a unified patch for one file.
+Выберите единый патч для одного файла.
+
+Choose a unique sheet name of up to 63 characters.
+Выберите уникальное имя листа длиной до 63 символов.
+
+Choose a valid operation and text range.
+Укажите допустимое действие и диапазон текста.
+
+Choose a valid saved comparison.
+Выберите подходящее сохранённое сравнение.
+
+Choose a visible pixel layer or mask.
+Выберите видимый растровый слой или маску.
+
+Choose a visible, unlocked layer to draw.
+Для рисования выберите видимый незаблокированный слой.
+
+Choose an audio file smaller than 256 MiB.
+Выберите аудиофайл размером менее 256 МиБ.
+
+Choose an audio file to add as a track.
+Выберите аудиофайл для новой дорожки.
+
+Choose at least one column to import.
+Выберите хотя бы один столбец для импорта.
+
+Choose at least two rows and a column to sort by.
+Выберите не менее двух строк и столбец для сортировки.
+
+Choose fewer files. Together they exceed 128 MiB.
+Выберите меньше файлов. Их общий размер превышает 128 МиБ.
+
+Choose fewer groups or column labels for this pivot table.
+Выберите меньше групп или меток столбцов для этой сводной таблицы.
+
+Choose one or two files, two folders or a pair and their common ancestor.
+Выберите один или два файла, две папки или пару файлов и их общего предка.
+
+Choose two separate folders.
+Выберите две отдельные папки.
+
+Choose up to 128 repeating rows.
+Выберите до 128 повторяющихся строк.
+
+Choose up to 32 repeating columns.
+Выберите до 32 повторяющихся столбцов.
+
+Choose up to {} font files at a time.
+За раз можно выбрать до {} файлов шрифтов.
+
+Class
+Класс
+
+Clear Clipping
+Сбросить перегрузку
+
+Clear Formatting
+Очистить форматирование
+
+Clear Guides
+Удалить направляющие
+
+Clear Recent Files
+Очистить список недавних файлов
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+Щелчок создаёт угол, перетаскивание создаёт кривую. Первая точка замыкает контур. Enter оставляет его открытым.
+
+Clip
+Перегрузка
+
+Clone stamp
+Штамп
+
+Close Query Tab
+Закрыть вкладку запроса
+
+Close a query tab before opening another.
+Закройте одну из вкладок запросов, прежде чем открыть новую.
+
+Close or Open Path
+Замкнуть или разомкнуть контур
+
+Cloud
+Облако
+
+Collection or tag
+Коллекция или тег
+
+Collections
+Коллекции
+
+Color wheel
+Цветовой круг
+
+Colors per channel
+Цветов на канал
+
+Column Type
+Тип столбца
+
+Column type
+Тип столбца
+
+Combine Paths
+Объединить контуры
+
+Combining paths…
+Объединение контуров…
+
+Comma
+Запятая
+
+Commit all {} operations? You can’t undo them after they’re saved.
+Зафиксировать все операции ({})? После сохранения отменить их нельзя.
+
+Commit saves all operations together.
+При фиксации все операции сохраняются вместе.
+
+Commit this transaction before adding more changes.
+Зафиксируйте транзакцию, прежде чем добавлять изменения.
+
+Committing changes…
+Фиксация изменений…
+
+Commit…
+Зафиксировать…
+
+Common ancestor
+Общий предок
+
+Compact Database
+Сжать базу данных
+
+Compact Database…
+Сжать базу данных…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+Сжать базу данных? SQLite пересоздаст файл. Идентификаторы строк могут измениться.
+
+Compare Git Revisions…
+Сравнить версии Git…
+
+Compare Schemas
+Сравнить схемы
+
+Compare Schemas…
+Сравнить схемы…
+
+Comparing Git revisions…
+Сравнение версий Git…
+
+Comparison tools
+Инструменты сравнения
+
+Complete Word
+Дополнить слово
+
+Compressor
+Компрессор
+
+Condition
+Условие
+
+Conditional Color
+Цвет по условию
+
+Conflict {} of {} · {} unresolved
+Конфликт {} из {} · не решено {}
+
+Connect to Server
+Подключиться к серверу
+
+Connect to Server…
+Подключиться к серверу…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+Подключение доступно только для чтения и требует доверенного сертификата TLS. Пароль остаётся в памяти до отключения.
+
+Connector
+Соединитель
+
+Contrast
+Контраст
+
+Convert SVG masks, clips and filters to paths before importing.
+Перед импортом преобразуйте маски, обрезки и фильтры SVG в контуры.
+
+Convert to Path
+Преобразовать в контур
+
+Copied specimen
+Образец скопирован
+
+Copy Change to Left
+Копировать изменение влево
+
+Copy Change to Right
+Копировать изменение вправо
+
+Copy Left Image
+Копировать левое изображение
+
+Copy Merged
+Копировать видимое
+
+Copy Right Image
+Копировать правое изображение
+
+Copy Specimen
+Скопировать образец
+
+Copy a WAV recording first.
+Сначала скопируйте запись WAV.
+
+Copy a bitmap image first.
+Сначала скопируйте растровое изображение.
+
+Copy drawing objects, an image or text to paste here.
+Скопируйте объекты, изображение или текст для вставки.
+
+Copy from “{}” to “{}”
+Копировать из «{}» в «{}»
+
+Copy these changes before closing.
+Перед закрытием скопируйте изменения.
+
+Copy to Left
+Копировать влево
+
+Copy to Right
+Копировать вправо
+
+Copying image…
+Копирование изображения…
+
+Copying objects…
+Копирование объектов…
+
+Couldn’t discard the recovery copy.
+Не удалось удалить копию для восстановления.
+
+Couldn’t open this file.
+Не удалось открыть этот файл.
+
+Couldn’t read Git revision “{}”. {}
+Не удалось прочитать версию Git «{}». {}
+
+Couldn’t read the recovery folder.
+Не удалось прочитать папку восстановления.
+
+Couldn’t recover this document.
+Не удалось восстановить этот документ.
+
+Couldn’t restore this working copy.
+Не удалось восстановить рабочую копию.
+
+Couldn’t save a recovery copy.
+Не удалось сохранить копию для восстановления.
+
+Couldn’t update recent files.
+Не удалось обновить список недавних файлов.
+
+Create Chart…
+Создать диаграмму…
+
+Create Index
+Создать индекс
+
+Create Pivot Table
+Создать сводную таблицу
+
+Create file
+Создать файл
+
+Create folder
+Создать папку
+
+Crop to Selection
+Обрезать по выделению
+
+Currency
+Валюта
+
+Curves
+Кривые
+
+Custom Size…
+Другой размер…
+
+Darken
+Затемнение
+
+Dashed
+Пунктир
+
+Database tools
+Инструменты базы данных
+
+Database type:
+Тип базы данных:
+
+Database:
+База данных:
+
+Deactivate
+Деактивировать
+
+Deactivate Font…
+Деактивировать шрифт…
+
+Deactivate “{} {}”?
+Деактивировать «{} {}»?
+
+Default value
+Значение по умолчанию
+
+Define
+Задать
+
+Define Name
+Задать имя
+
+Define Name…
+Задать имя…
+
+Delete Columns
+Удалить столбцы
+
+Delete Layer
+Удалить слой
+
+Delete Node
+Удалить узел
+
+Delete Page
+Удалить страницу
+
+Delete Rows
+Удалить строки
+
+Delete Sheet
+Удалить лист
+
+Delete rows
+Удалить строки
+
+Delimited Text
+Текст с разделителями
+
+Delimiter
+Разделитель
+
+Descending
+По убыванию
+
+Desktop · {}
+Рабочий стол · {}
+
+Discard Changes…
+Отменить изменения…
+
+Discard Copy
+Удалить копию
+
+Discard all pending changes and unsaved queries?
+Отменить все ожидающие изменения и несохранённые запросы?
+
+Discard all pending changes?
+Отменить все ожидающие изменения?
+
+Discard all unsaved queries?
+Отменить все несохранённые запросы?
+
+Discard all {} pending operations?
+Отменить все ожидающие операции ({})?
+
+Discard changes?
+Отменить изменения?
+
+Discard the unsaved query in this tab?
+Отменить несохранённый запрос на этой вкладке?
+
+Discretionary ligatures
+Дополнительные лигатуры
+
+Distraction-Free Mode
+Режим без отвлечений
+
+Distribute
+Распределить
+
+Distribute Horizontally
+Распределить по горизонтали
+
+Distribute Vertically
+Распределить по вертикали
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+Перетащите узел или маркер. Двойной щелчок по ребру добавит узел, по узлу изменит его маркеры.
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+Перетащите вертикальную направляющую. Удерживайте Shift для горизонтальной или Alt для удаления.
+
+Drag around objects or Shift-click to select several.
+Обведите объекты рамкой или щёлкайте по ним с зажатой клавишей Shift.
+
+Draw Path
+Нарисовать контур
+
+Draw Shape
+Нарисовать фигуру
+
+Draw can open files up to 32 MiB.
+Draw открывает файлы до 32 МиБ.
+
+Draw couldn’t copy the selected objects.
+Draw не удалось скопировать выбранные объекты.
+
+Drop Column
+Удалить столбец
+
+Drop Index
+Удалить индекс
+
+Dropdown List
+Выпадающий список
+
+Dropping a column deletes all its values.
+При удалении столбца удаляются все его значения.
+
+Duplicate Sheet
+Дублировать лист
+
+Duplicates
+Дубликаты
+
+Edit Both Sides
+Изменить обе стороны
+
+Edit Label
+Изменить подпись
+
+Edit Mask
+Редактировать маску
+
+Edit Nodes
+Изменить узлы
+
+Edit Path
+Изменить контур
+
+Edit Range
+Изменить диапазон
+
+Edit Row
+Изменить строку
+
+Edit Schema…
+Изменить схему…
+
+Edit Specimen
+Изменить образец
+
+Edit Text…
+Изменить текст…
+
+Edit marker
+Изменить метку
+
+Edit metadata
+Изменить метаданные
+
+Edit notes
+Изменить заметки
+
+Edit or rasterize the text before painting on this layer.
+Перед рисованием на этом слое измените текст или растрируйте его.
+
+Edit “{}”
+Изменить «{}»
+
+Effects
+Эффекты
+
+Embed the linked images in the SVG before importing.
+Перед импортом внедрите связанные изображения в SVG.
+
+Encoding
+Кодировка
+
+English
+Английский
+
+Enter a branch, tag or commit.
+Введите ветку, тег или коммит.
+
+Enter a column letter, such as B.
+Введите букву столбца, например B.
+
+Enter a page size from 48 to 16384 pt.
+Задайте размер страницы от 48 до 16384 пт.
+
+Enter a server, port, database, username and password.
+Введите сервер, порт, базу данных, имя пользователя и пароль.
+
+Enter a six-digit hexadecimal color, such as #486481.
+Введите цвет из шести шестнадцатеричных цифр, например #486481.
+
+Enter a value or condition to filter by.
+Введите значение или условие фильтра.
+
+Enter text to find.
+Введите текст для поиска.
+
+Enter text, a font and a size from 1 to 512 pixels.
+Введите текст, выберите шрифт и размер от 1 до 512 пикселей.
+
+Equalizer
+Эквалайзер
+
+Eraser
+Ластик
+
+Example
+Пример
+
+Example data
+Пример данных
+
+Example notebook
+Тестовый ноутбук
+
+Example SSD
+Тестовый SSD
+
+Integrated graphics
+Встроенная графика
+
+Excel Workbook…
+Книга Excel…
+
+Exclude files and folders
+Исключить файлы и папки
+
+Exclude names
+Исключить имена
+
+Export Audio
+Экспорт звука
+
+Export Audio…
+Экспорт звука…
+
+Export CSV
+Экспорт в CSV
+
+Export CSV…
+Экспорт в CSV…
+
+Export Image
+Экспорт изображения
+
+Export Image…
+Экспорт изображения…
+
+Export JSON
+Экспорт в JSON
+
+Export JSON…
+Экспорт в JSON…
+
+Export PDF
+Экспорт в PDF
+
+Export PDF…
+Экспорт в PDF…
+
+Export Patch
+Экспортировать патч
+
+Export Patch…
+Экспортировать патч…
+
+Export filtered rows
+Экспорт отфильтрованных строк
+
+Exported {} rows.
+Экспортировано строк: {}.
+
+Exporting audio…
+Экспорт звука…
+
+Exporting drawing…
+Экспорт рисунка…
+
+Fade In
+Плавное нарастание
+
+Fade Out
+Плавное затухание
+
+Fade in
+Плавное нарастание
+
+Fade out
+Плавное затухание
+
+Families
+Семейства
+
+Favorite
+В избранном
+
+Fill Series
+Заполнить ряд
+
+Filter Families
+Фильтр семейств
+
+Filter Rows
+Фильтр строк
+
+Filter by Value
+Фильтр по значению
+
+Filter rows
+Фильтр строк
+
+Filters
+Фильтры
+
+Find and Replace
+Поиск и замена
+
+Find and Replace…
+Поиск и замена…
+
+Find recordings
+Найти записи
+
+Finding character…
+Поиск символа…
+
+Finding inputs…
+Поиск входов…
+
+Finding recordings…
+Поиск записей…
+
+Finding…
+Поиск…
+
+Finish Path
+Завершить контур
+
+Finish the current operation first.
+Сначала завершите текущую операцию.
+
+Firewall
+Межсетевой экран
+
+First Column
+Первый столбец
+
+Fit Images
+Вписать изображения
+
+Fit Project
+Показать весь проект
+
+Fit to width
+По ширине
+
+Flatten Image
+Свести изображение
+
+Flowchart
+Блок-схема
+
+Flower Study
+Этюд цветка
+
+Fold Unchanged Lines
+Свернуть неизменённые строки
+
+Follow Key
+Перейти по ключу
+
+Follow Key…
+Перейти по ключу…
+
+Font Book couldn’t copy the specimen.
+Не удалось скопировать образец из каталога шрифтов.
+
+Font Book couldn’t locate a private folder for these fonts.
+Каталог шрифтов не нашёл личную папку для этих шрифтов.
+
+Font Book will delete the temporary copy. The original stays where it is.
+Каталог шрифтов удалит временную копию. Исходный файл останется на месте.
+
+Font Inspector
+Инспектор шрифтов
+
+Font Tools
+Инструменты шрифтов
+
+Font family
+Гарнитура
+
+Font size
+Размер шрифта
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+Для AAC нужна стандартная частота дискретизации от 8 до 48 кГц.
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Для Excel используйте имена листов до 31 символа без скобок, косых черт, двоеточий, вопросительных знаков и звёздочек.
+
+Foreign key
+Внешний ключ
+
+Format Cells
+Формат ячеек
+
+Format Cells…
+Формат ячеек…
+
+Format SQL
+Форматировать SQL
+
+Freeze Panes
+Закрепить области
+
+From table
+Исходная таблица
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+С парома был виден весь город. В окнах верхних этажей отражалось солнце, над заливом рассеивались последние клочья тумана.
+
+From “{}”
+Из «{}»
+
+Gain
+Усиление
+
+Gamma × 100
+Гамма × 100
+
+Git
+Git
+
+Go to Range
+Перейти к диапазону
+
+Go to frame
+Перейти к кадру
+
+Gradient
+Градиент
+
+Grayscale
+Оттенки серого
+
+Greek
+Греческий
+
+Grid lines
+Линии сетки
+
+Group by
+Группировать по
+
+Hardness
+Жёсткость
+
+Header row
+Строка заголовков
+
+Heading
+Заголовок
+
+Headphone monitoring
+Прослушивание в наушниках
+
+Headphones disconnected.
+Наушники отключены.
+
+Hebrew
+Иврит
+
+Height:
+Высота:
+
+Hexadecimal
+Шестнадцатеричный
+
+Hide Columns
+Скрыть столбцы
+
+Hide Inspector
+Скрыть инспектор
+
+Hide Panels
+Скрыть панели
+
+Hide Rows
+Скрыть строки
+
+Highlight Whole Words
+Выделить слова целиком
+
+Highlight whole words
+Выделить слова целиком
+
+Highlights
+Света
+
+Hindi
+Хинди
+
+Hue
+Тон
+
+Ignore Case
+Игнорировать регистр
+
+Ignore Line Endings
+Игнорировать окончания строк
+
+Ignore Whitespace
+Игнорировать пробелы
+
+Ignore pattern
+Игнорировать шаблон
+
+Image Size
+Размер изображения
+
+Image Size…
+Размер изображения…
+
+Import CSV
+Импорт из CSV
+
+Import CSV…
+Импорт из CSV…
+
+Import JSON
+Импорт из JSON
+
+Import JSON…
+Импорт из JSON…
+
+Import SVG
+Импорт SVG
+
+Import SVG…
+Импорт SVG…
+
+Import Text
+Импорт текста
+
+Import Text…
+Импорт текста…
+
+Import rows
+Импорт строк
+
+Import {} rows
+Импорт строк ({})
+
+Include names
+Включить имена
+
+Input gain
+Усиление входа
+
+Input or Output
+Ввод или вывод
+
+Input unavailable
+Вход недоступен
+
+Insert Columns
+Вставить столбцы
+
+Insert Node
+Вставить узел
+
+Insert Rows
+Вставить строки
+
+Inserting here would push data off the sheet.
+При вставке данные выйдут за пределы листа.
+
+Inspect Value…
+Просмотреть значение…
+
+Inspector
+Инспектор
+
+Install Fonts
+Установить шрифты
+
+Install {} font files for your account? The originals stay where they are.
+Установить файлы шрифтов ({}) для вашей учётной записи? Оригиналы останутся на месте.
+
+Integrity Check
+Проверка целостности
+
+Internet
+Интернет
+
+Intersect
+Пересечение
+
+Invert Colors
+Инвертировать цвета
+
+Keep at least one row and column visible.
+Оставьте видимыми хотя бы одну строку и один столбец.
+
+Keep at least one sheet in the workbook.
+Оставьте в книге хотя бы один лист.
+
+Keep original in “{}”
+Сохранить оригинал в «{}»
+
+Korean
+Корейский
+
+Landscape
+Альбомная
+
+Language sample
+Образец языка
+
+Lasso
+Лассо
+
+Layer Mask
+Маска слоя
+
+Left branch
+Левая ветка
+
+Left revision
+Левая версия
+
+Left text
+Текст слева
+
+Levels
+Уровни
+
+Library
+Медиатека
+
+Lighten
+Осветление
+
+Line endings
+Окончания строк
+
+Line {}, column {} · {}
+Строка {}, столбец {} · {}
+
+Lining
+Маюскульные цифры
+
+List items
+Элементы списка
+
+Loading fonts…
+Загрузка шрифтов…
+
+Loading image…
+Загрузка изображения…
+
+Lock Alpha
+Заблокировать альфа-канал
+
+Lock Object
+Заблокировать объект
+
+Locked
+Заблокирован
+
+Lower
+Опустить
+
+Magic wand
+Волшебная палочка
+
+Margin
+Поле
+
+Marker name
+Название метки
+
+Marker {}
+Метка {}
+
+Markers
+Метки
+
+Master volume
+Общая громкость
+
+Merge Down
+Объединить с нижним
+
+Merge from Git Base
+Слить от общей базы Git
+
+Merge result
+Результат слияния
+
+Merging changes…
+Слияние изменений…
+
+Middle
+Посередине
+
+Midrange
+Средние частоты
+
+Midtones
+Средние тона
+
+Minimum gap
+Минимальная пауза
+
+Missing characters
+Отсутствующие символы
+
+Mixer
+Микшер
+
+Monospace
+Моноширинный
+
+Mountain Lake
+Горное озеро
+
+Move Columns
+Переместить столбцы
+
+Move Layer
+Переместить слой
+
+Move Left
+Сдвинуть влево
+
+Move Page
+Переместить страницу
+
+Move Right
+Сдвинуть вправо
+
+Move Rows
+Переместить строки
+
+Move Selection Here
+Переместить выделение сюда
+
+Move clip
+Переместить фрагмент
+
+Move the clip to a gap long enough to hold it.
+Переместите фрагмент в подходящий по длине промежуток.
+
+Move to Layer
+Переместить на слой
+
+Multiply
+Умножение
+
+Name, character or U+0041
+Название, символ или U+0041
+
+Named ranges
+Именованные диапазоны
+
+Navigator
+Навигатор
+
+Nearest neighbor
+Ближайший сосед
+
+Needs Review
+Требует проверки
+
+New Query Tab
+Новая вкладка запроса
+
+New Shapes
+Новые фигуры
+
+New name
+Новое имя
+
+Next Marker
+Следующая метка
+
+Next Region
+Следующая область
+
+No change selected.
+Изменение не выбрано.
+
+No conflict selected.
+Конфликт не выбран.
+
+No differences with these filters.
+С этими фильтрами различий нет.
+
+No fonts are available.
+Нет доступных шрифтов.
+
+No indexes
+Нет индексов
+
+No markers
+Нет меток
+
+No matching cells.
+Совпадений нет.
+
+No matching columns, tables or keywords.
+Нет подходящих столбцов, таблиц или ключевых слов.
+
+No matching font
+Подходящих шрифтов нет
+
+No matching recordings
+Подходящих записей нет
+
+No numeric values
+Нет чисел
+
+No objects on this layer
+На этом слое нет объектов
+
+No pending changes.
+Нет ожидающих изменений.
+
+No quiet section matches these settings.
+Нет тихих участков с такими параметрами.
+
+No tables found
+Таблицы не найдены
+
+No transcript
+Нет расшифровки
+
+Noise and silence
+Шум и тишина
+
+Noise floor
+Уровень шума
+
+Normalize
+Нормализовать
+
+Number format
+Числовой формат
+
+Numerals
+Цифры
+
+Objects
+Объекты
+
+Office Network
+Офисная сеть
+
+Oldstyle
+Минускульные цифры
+
+Opacity (%)
+Непрозрачность (%)
+
+Open Comparison
+Открыть сравнение
+
+Open Comparison…
+Открыть сравнение…
+
+Open Palette
+Открыть палитру
+
+Open Palette…
+Открыть палитру…
+
+Open Query
+Открыть запрос
+
+Open Query…
+Открыть запрос…
+
+Open Recent
+Открыть недавние
+
+Open Recording
+Открыть запись
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+Открыть копию «{}» с несохранёнными изменениями? Исходный файл останется без изменений.
+
+Open or record audio first.
+Сначала откройте или запишите звук.
+
+Open these comparison inputs?
+Открыть эти объекты для сравнения?
+
+Open two text files first.
+Сначала откройте два текстовых файла.
+
+OpenDocument Spreadsheet…
+Таблица OpenDocument…
+
+OpenType
+OpenType
+
+Opening comparison…
+Открытие сравнения…
+
+Opening input…
+Открытие входа…
+
+Operation
+Операция
+
+Optimize Database
+Оптимизировать базу данных
+
+Optimize Database…
+Оптимизировать базу данных…
+
+Outside image
+Вне изображения
+
+Overlay
+Наложение
+
+Page Setup
+Параметры страницы
+
+Page Setup…
+Параметры страницы…
+
+Page height
+Высота страницы
+
+Page width
+Ширина страницы
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+Редактор Paint и каталог шрифтов смогут использовать временную копию, пока вы не деактивируете её или не выйдете из системы.
+
+Paint couldn’t copy the image to the clipboard.
+Paint не удалось скопировать изображение в буфер обмена.
+
+Paint couldn’t save the palette. Choose another file.
+Paint не удалось сохранить палитру. Выберите другой файл.
+
+Palette
+Палитра
+
+Pan
+Сдвиг
+
+Paper
+Бумага
+
+Parent table
+Родительская таблица
+
+Paste Specimen
+Вставить образец
+
+Paste rows
+Вставить строки
+
+Pasting objects…
+Вставка объектов…
+
+Patch context differs at line {}.
+Контекст патча отличается в строке {}.
+
+Pen
+Перо
+
+Pencil
+Карандаш
+
+Pending changes
+Ожидающие изменения
+
+Pending changes · {}
+Ожидающие изменения · {}
+
+Percent
+Процент
+
+Pick color
+Пипетка
+
+Pie
+Круговая
+
+Pin Face
+Закрепить начертание
+
+Pin View
+Закрепить вид
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+Закрепите до трёх начертаний и выберите другое семейство для сравнения. В режиме «Сочетания» первое начертание используется для основного текста.
+
+Pinned Faces
+Закреплённые начертания
+
+Pinned View
+Закреплённый вид
+
+Pivot Table
+Сводная таблица
+
+Pivot Table…
+Сводная таблица…
+
+Pixel
+Пиксель
+
+Pixel Art
+Пиксельная графика
+
+Pixel Grid
+Пиксельная сетка
+
+Pixelate
+Пикселизация
+
+Place Guide
+Поставить направляющую
+
+Place Image
+Разместить изображение
+
+Place Image…
+Разместить изображение…
+
+Place the text inside the canvas.
+Разместите текст в пределах холста.
+
+Plan
+План
+
+Plan {}
+План {}
+
+Posterize
+Постеризация
+
+Preparing folder changes…
+Подготовка изменений папок…
+
+Preparing rows…
+Подготовка строк…
+
+Preparing specimen…
+Подготовка образца…
+
+Preparing the comparison…
+Подготовка сравнения…
+
+Preparing the patch…
+Подготовка патча…
+
+Preview Left to Right…
+Просмотр слева направо…
+
+Preview Right to Left…
+Просмотр справа налево…
+
+Previous Marker
+Предыдущая метка
+
+Previous Region
+Предыдущая область
+
+Print Specimen
+Напечатать образец
+
+Print area
+Область печати
+
+Printing…
+Печать…
+
+Processing audio…
+Обработка звука…
+
+Processing file…
+Обработка файла…
+
+Properties
+Свойства
+
+Proposed migration
+Предлагаемая миграция
+
+Publish
+Опубликовать
+
+Query History
+История запросов
+
+Query plan
+План запроса
+
+Query {}
+Запрос {}
+
+Queue
+Очередь
+
+Radius
+Радиус
+
+Raise
+Поднять
+
+Range name
+Имя диапазона
+
+Rasterize Text
+Растрировать текст
+
+Ratio
+Степень сжатия
+
+Reading Git branches…
+Чтение веток Git…
+
+Reading clipboard…
+Чтение буфера обмена…
+
+Reading query…
+Чтение запроса…
+
+Reading relationships…
+Чтение связей…
+
+Reading text…
+Чтение текста…
+
+Reading value…
+Чтение значения…
+
+Recent
+Недавние
+
+Record a new track at the cursor
+Записать новую дорожку с позиции курсора
+
+Recording source
+Источник записи
+
+Recording tools
+Инструменты записи
+
+Recordings
+Записи
+
+Recover
+Восстановить
+
+Recover Document
+Восстановить документ
+
+Recover Documents
+Восстановить документы
+
+Recovered changes
+Восстановленные изменения
+
+Reduce Noise
+Подавить шум
+
+Reduce noise
+Подавить шум
+
+Refresh Automatically
+Обновлять автоматически
+
+Refresh Inputs
+Обновить входы
+
+Refresh Pivot Table
+Обновить сводную таблицу
+
+Refresh automatically
+Обновлять автоматически
+
+Region {} of {} · ({}, {}) to ({}, {})
+Область {} из {} · от ({}, {}) до ({}, {})
+
+Regular expression
+Регулярное выражение
+
+Related rows
+Связанные строки
+
+Relationships
+Связи
+
+Relationships…
+Связи…
+
+Remote tables are read-only.
+Удалённые таблицы доступны только для чтения.
+
+Remove Chart
+Удалить диаграмму
+
+Remove Effects
+Удалить эффекты
+
+Remove Fonts
+Удалить шрифты
+
+Remove Fonts…
+Удалить шрифты…
+
+Remove Guide
+Убрать направляющую
+
+Remove Mask
+Удалить маску
+
+Remove Name
+Удалить имя
+
+Remove Rules
+Удалить правила
+
+Remove Silence
+Удалить тишину
+
+Remove Track
+Удалить дорожку
+
+Remove effects
+Удалить эффекты
+
+Remove from Favorites
+Убрать из избранного
+
+Remove marker
+Удалить метку
+
+Remove silence
+Удалить тишину
+
+Remove track
+Удалить дорожку
+
+Remove {} files from your account? You can restore them from Removed.
+Удалить файлы ({}) из вашей учётной записи? Их можно восстановить в разделе «Удалённые».
+
+Rename Column
+Переименовать столбец
+
+Rename Layer
+Переименовать слой
+
+Rename Page
+Переименовать страницу
+
+Rename Sheet
+Переименовать лист
+
+Rename track
+Переименовать дорожку
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Чтобы снова подключить окно, откройте Olo Rex Client (otalk) с тем же профилем.
+
+Repeat columns
+Повторять столбцы
+
+Repeat rows
+Повторять строки
+
+Replace Text
+Заменить текст
+
+Replace and keep backup
+Заменить с резервной копией
+
+Replace the selected swatch
+Заменить выбранный образец
+
+Resampling
+Интерполяция
+
+Reset Clone Source
+Сбросить источник штампа
+
+Reset Typography
+Сбросить типографику
+
+Resize Cells
+Изменить размер ячеек
+
+Resize Page
+Изменить размер страницы
+
+Resize Selection
+Масштабировать выделение
+
+Resize Selection…
+Масштабировать выделение…
+
+Resolve Conflict
+Разрешить конфликт
+
+Restore Fonts
+Восстановить шрифты
+
+Restore Fonts…
+Восстановить шрифты…
+
+Restore {} font files to your account?
+Восстановить файлы шрифтов ({}) в вашей учётной записи?
+
+Result {}
+Результат {}
+
+Review Changes…
+Проверить изменения…
+
+Review SQL…
+Проверить SQL…
+
+Review the schema changes and back up your database before running this migration.
+Перед миграцией проверьте изменения схемы и создайте резервную копию базы данных.
+
+Revise
+Доработать
+
+Right branch
+Правая ветка
+
+Right revision
+Правая версия
+
+Right text
+Текст справа
+
+Roll Back…
+Откатить…
+
+Rotate
+Повернуть
+
+Rotation
+Поворот
+
+Router
+Маршрутизатор
+
+Row
+Строка
+
+Rule
+Правило
+
+Run a SELECT to see its rows. SQLite writes go to review.
+Выполните SELECT, чтобы увидеть строки. Изменения SQLite сначала попадут на проверку.
+
+SQL completion
+Дополнение SQL
+
+SQL statement
+Инструкция SQL
+
+SQLite compacted the database.
+SQLite сжал базу данных.
+
+SQLite found no foreign keys.
+SQLite не нашёл внешних ключей.
+
+SQLite found no integrity or foreign key errors.
+SQLite не обнаружил ошибок целостности или внешних ключей.
+
+SQLite updated the query planner statistics.
+SQLite обновил статистику планировщика запросов.
+
+Sans serif
+Без засечек
+
+Saturation
+Насыщенность
+
+Save Comparison
+Сохранить сравнение
+
+Save Comparison…
+Сохранить сравнение…
+
+Save Left
+Сохранить слева
+
+Save Left As
+Сохранить слева как
+
+Save Merge Result
+Сохранить результат слияния
+
+Save Migration
+Сохранить миграцию
+
+Save Migration…
+Сохранить миграцию…
+
+Save Palette
+Сохранить палитру
+
+Save Palette…
+Сохранить палитру…
+
+Save Project As
+Сохранить проект как
+
+Save Query
+Сохранить запрос
+
+Save Query As…
+Сохранить запрос как…
+
+Save Result…
+Сохранить результат…
+
+Save Right
+Сохранить справа
+
+Save Right As
+Сохранить справа как
+
+Save Value
+Сохранить значение
+
+Save Value…
+Сохранить значение…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+Сохраните книгу Tables, чтобы оставить диаграммы, правила, настройки сводных таблиц и макет печати.
+
+Save or discard your edits before switching comparisons.
+Перед сменой сравнения сохраните или отмените правки.
+
+Save the result separately to keep both inputs and the common ancestor.
+Сохраните результат отдельно, чтобы оставить оба исходных файла и общего предка.
+
+Saved Comparison
+Сохранённое сравнение
+
+Saved PDF
+PDF сохранён
+
+Saved. Backup in “{}”.
+Сохранено. Резервная копия в «{}».
+
+Saving file…
+Сохранение файла…
+
+Saving query…
+Сохранение запроса…
+
+Scatter
+Точечная
+
+Script
+Рукописный
+
+Search column
+Столбец поиска
+
+Search table
+Поиск по таблице
+
+Select a family.
+Выберите семейство.
+
+Select a shorter section to copy.
+Выберите более короткий фрагмент для копирования.
+
+Select a shorter section to join.
+Выберите более короткий фрагмент для объединения.
+
+Select a shorter section to remove silence.
+Выберите более короткий фрагмент для удаления тишины.
+
+Select a smaller range to fill.
+Выберите меньший диапазон для заполнения.
+
+Select by color
+Выбор по цвету
+
+Select fewer cells to format.
+Выберите меньше ячеек для форматирования.
+
+Select one SQL statement to run.
+Выберите одну инструкцию SQL для выполнения.
+
+Selecting…
+Выделение…
+
+Selection only
+Только выделение
+
+Semicolon
+Точка с запятой
+
+Sent to printer
+Отправлено на принтер
+
+Set Cell
+Задать значение
+
+Set Rule
+Задать правило
+
+Set peak to −1 dB
+Установить пиковый уровень −1 дБ
+
+Shadow
+Тень
+
+Shadows
+Тени
+
+Shapes
+Фигуры
+
+Sharpen
+Повысить резкость
+
+Sheet Options…
+Параметры листа…
+
+Sheet name
+Имя листа
+
+Shorten the specimen or reduce the type size.
+Сократите образец или уменьшите шрифт.
+
+Show All Columns
+Показать все столбцы
+
+Show All Rows
+Показать все строки
+
+Show Inspector
+Показать инспектор
+
+Show Line Numbers
+Показать номера строк
+
+Show Object
+Показать объект
+
+Show Query Plan
+Показать план запроса
+
+Show line numbers
+Показать номера строк
+
+Show rulers
+Показать линейки
+
+Show {} families
+Показать семейств: {}
+
+Skipped columns use their SQLite defaults.
+В пропущенных столбцах используются значения SQLite по умолчанию.
+
+Smooth or Corner
+Сгладить или заострить
+
+Smoothing
+Сглаживание
+
+Smudge
+Размазывание
+
+Solo
+Соло
+
+Some formatting could not be preserved.
+Часть форматирования не удалось сохранить.
+
+Some formulas use features outside Tables. Check the results before saving.
+В некоторых формулах используются возможности, недоступные в Tables. Проверьте результаты перед сохранением.
+
+Some text can’t be read with this encoding. Choose another encoding.
+Часть текста не читается в этой кодировке. Выберите другую.
+
+Sort Rows
+Сортировать строки
+
+Sort and Filter
+Сортировка и фильтр
+
+Sort and Filter…
+Сортировка и фильтр…
+
+Sound Recorder couldn’t recognize this audio file.
+Приложению звукозаписи не удалось распознать аудиофайл.
+
+Specimen edits appear here.
+Здесь появятся изменения образца.
+
+Specimen text
+Текст образца
+
+Split
+Разделить
+
+Spreadsheet Tools
+Инструменты таблицы
+
+Stage
+Подготовить
+
+Start or End
+Начало или конец
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+Начните имя с буквы или подчёркивания. Адрес ячейки нельзя использовать как имя.
+
+Stroke
+Обводка
+
+Stylistic alternates
+Стилистические варианты
+
+Subtract
+Вычесть
+
+Summarize by
+Итоговая функция
+
+Swap Colors
+Поменять цвета местами
+
+Swap channels
+Поменять каналы местами
+
+Synchronize
+Синхронизировать
+
+Synchronize Scrolling
+Синхронная прокрутка
+
+Synchronize scrolling
+Синхронная прокрутка
+
+Syntax Highlighting
+Подсветка синтаксиса
+
+Syntax highlighting
+Подсветка синтаксиса
+
+System font
+Системный шрифт
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+Контрольные суммы таблиц совпадают
+
+Tables omits macros and links to other workbooks.
+Tables пропускает макросы и ссылки на другие книги.
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables открывает данные ячеек. Часть рисунков, фильтров и параметров страницы пропускается.
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables пропустил имена, ссылающиеся на формулы или неподдерживаемые диапазоны.
+
+Tablet pressure
+Нажим пера
+
+Tabular
+Табличные
+
+Templates
+Шаблоны
+
+Temporary
+Временные
+
+Text Style
+Стиль текста
+
+Text color
+Цвет текста
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+Можно сравнить до 100 000 строк по 16 КиБ.
+
+Thai
+Тайский
+
+That playback stream has ended. Refresh the inputs.
+Поток воспроизведения завершён. Обновите входы.
+
+The AAC encoder couldn’t finish this recording.
+Кодировщик AAC не смог завершить обработку записи.
+
+The backup is ready.
+Резервная копия готова.
+
+The channel count or sample rate changes partway through this file.
+Число каналов или частота дискретизации меняется в середине файла.
+
+The clipboard did not accept the recording.
+Не удалось скопировать запись в буфер обмена.
+
+The clipboard doesn’t contain a valid range.
+В буфере обмена нет допустимого диапазона.
+
+The clipboard has no text or table that fits this sheet.
+В буфере обмена нет текста или таблицы, которые поместятся на этом листе.
+
+The database server took too long to respond.
+Сервер базы данных не ответил вовремя.
+
+The decoded recording would exceed 256 MiB.
+После декодирования запись превысит 256 МиБ.
+
+The destination folder is missing.
+Папка назначения отсутствует.
+
+The edit history is too large for one project.
+История изменений слишком велика для одного проекта.
+
+The encoder couldn’t finish the audio file.
+Кодировщик не смог завершить запись аудиофайла.
+
+The encoder couldn’t open this format at the recording’s sample rate.
+Кодировщик не поддерживает этот формат при частоте дискретизации записи.
+
+The encoder couldn’t write all the audio samples.
+Кодировщик не смог записать все звуковые отсчёты.
+
+The file changed. Check “{}” before exporting again.
+Файл изменился. Проверьте «{}» перед повторным экспортом.
+
+The files changed on disk. Save a copy before refreshing.
+Файлы на диске изменились. Перед обновлением сохраните копию.
+
+The font collections file is full.
+Файл коллекций шрифтов заполнен.
+
+The image is incomplete or too complex for Draw.
+Изображение неполное или слишком сложное для Draw.
+
+The library already contains a copy of this font data.
+В библиотеке уже есть копия данных этого шрифта.
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+Слияние превышает 8 МиБ или 10 000 конфликтов.
+
+The merged text exceeds 8 MiB.
+Объединённый текст превышает 8 МиБ.
+
+The new column references the parent table’s primary key.
+Новый столбец ссылается на первичный ключ родительской таблицы.
+
+The page range is outside the specimen.
+Указанных страниц нет в образце.
+
+The pasted range would extend past the sheet.
+Вставляемый диапазон выйдет за пределы листа.
+
+The patch exceeds 20 MiB.
+Патч превышает 20 МиБ.
+
+The patched file exceeds 8 MiB.
+Файл после применения патча превышает 8 МиБ.
+
+The print area has no visible cells.
+В области печати нет видимых ячеек.
+
+The repeating headers fill the page. Choose fewer rows or columns.
+Повторяющиеся заголовки занимают всю страницу. Выберите меньше строк или столбцов.
+
+The replacement would make a cell too long.
+После замены текст в ячейке будет слишком длинным.
+
+The result is empty or too complex. The original shapes are unchanged.
+Результат пуст или слишком сложен. Исходные фигуры не изменены.
+
+The result is too complex for this page.
+Результат слишком сложен для этой страницы.
+
+The schemas match.
+Схемы совпадают.
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+Не удалось установить защищённое соединение. Проверьте имя сервера, сертификат и данные для входа.
+
+The selected group column is empty.
+Выбранный столбец группировки пуст.
+
+The selection is already at the edge.
+Выделение уже у края.
+
+The selection is no longer available.
+Выделение больше недоступно.
+
+The selection is silent.
+В выделенном фрагменте нет звука.
+
+The selection is too large for this page.
+Выделение слишком велико для этой страницы.
+
+The selection would be outside the canvas.
+Выделение окажется за пределами холста.
+
+The series exceeds the numeric range.
+Ряд выходит за пределы числового диапазона.
+
+The server could not complete this read-only request.
+Сервер не смог выполнить запрос на чтение.
+
+The source sheet is missing.
+Исходный лист не найден.
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+Текст будет слишком мелким. Отключите «По ширине» или уменьшите область печати.
+
+The transcript is too long for this project.
+Расшифровка слишком длинная для этого проекта.
+
+The value in {} doesn’t meet the validation rule.
+Значение в {} не соответствует правилу проверки.
+
+The workbook exceeds 24 MiB.
+Размер книги превышает 24 МиБ.
+
+There are no changes to export.
+Нет изменений для экспорта.
+
+There are no files to copy in this direction.
+Нет файлов для копирования в этом направлении.
+
+This Sound Recorder project is damaged or incomplete.
+Проект звукозаписи повреждён или неполон.
+
+This comparison changed. Read it again.
+Сравнение изменилось. Прочитайте его ещё раз.
+
+This document is unavailable.
+Этот документ недоступен.
+
+This drawing exceeds the 32 MiB limit.
+Рисунок превышает ограничение в 32 МиБ.
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+Кодировщику нужна libsndfile 1.2 или новее. Можно экспортировать файл WAV.
+
+This file has no supported audio track.
+В файле нет поддерживаемых аудиодорожек.
+
+This font family is unavailable.
+Это семейство шрифтов недоступно.
+
+This font has damaged tables. Open it in Font Info to review them.
+В шрифте есть повреждённые таблицы. Проверьте их в разделе «О шрифте».
+
+This project has no room for another take.
+В проекте нет места для новой записи.
+
+This recording contains invalid samples.
+Запись содержит недопустимые звуковые отсчёты.
+
+This recording contains no audio.
+В записи нет звука.
+
+This selection cannot take another effect.
+К выделенному фрагменту нельзя добавить ещё один эффект.
+
+This text layer is too large. Reduce the size or shorten the text.
+Текстовый слой слишком велик. Уменьшите размер или сократите текст.
+
+This version is read-only.
+Эта версия доступна только для чтения.
+
+This version of Tables can’t read that workbook format.
+Эта версия Tables не читает такой формат книги.
+
+This workbook contains too many cells.
+В книге слишком много ячеек.
+
+This workbook has an invalid sheet, format or range.
+В книге недопустимый лист, формат или диапазон.
+
+This workbook has too many names.
+В книге слишком много имён.
+
+This workbook is incomplete or damaged.
+Эта книга неполна или повреждена.
+
+This workbook is too large to open in Tables.
+Книга слишком велика для открытия в Tables.
+
+Threshold
+Порог
+
+Threshold · {}
+Порог · {}
+
+To table
+Целевая таблица
+
+To “{}”
+В «{}»
+
+Tolerance
+Допуск
+
+Tool Options
+Параметры инструмента
+
+Top Row
+Верхняя строка
+
+Total
+Итого
+
+Track
+Дорожка
+
+Track mix
+Сведение дорожки
+
+Track name
+Название дорожки
+
+Track volume
+Громкость дорожки
+
+Track {}
+Дорожка {}
+
+Tracker couldn’t read this project.
+Tracker не смог прочитать проект.
+
+Tracks
+Дорожки
+
+Transaction
+Транзакция
+
+Transcribe
+Расшифровать
+
+Transcribe…
+Расшифровать…
+
+Transcribing locally…
+Расшифровка на устройстве…
+
+Transcription needs audio at 8 kHz or higher.
+Для расшифровки нужен звук с частотой от 8 кГц.
+
+Transform
+Преобразовать
+
+Transform Selection
+Преобразовать выделение
+
+Treble
+Высокие частоты
+
+Turkish
+Турецкий
+
+Two files have the same name or font data. Choose one copy.
+В двух файлах совпадают имена или данные шрифта. Выберите одну копию.
+
+Ukrainian
+Украинский
+
+Undo this resolution to choose another version.
+Отмените это решение, чтобы выбрать другую версию.
+
+Unfinished edit
+Незавершённая правка
+
+Unfreeze Panes
+Снять закрепление
+
+Unified Diff
+Единое сравнение
+
+Union
+Объединение
+
+Unique
+Уникальное
+
+Unlock alpha or rasterize the text before moving selected pixels.
+Перед перемещением выделенных пикселей разблокируйте альфа-канал или растрируйте текст.
+
+Unpin
+Открепить
+
+Unpin Face
+Открепить начертание
+
+Unpin a face before adding another.
+Открепите одно начертание, прежде чем добавить другое.
+
+Unsaved documents are available.
+Есть несохранённые документы.
+
+Update query planner statistics for this database?
+Обновить статистику планировщика запросов для этой базы данных?
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+Обновлено файлов: {} из {}. Остановка на «{}».\n{}
+
+Updating database…
+Обновление базы данных…
+
+Use .olorec for a Sound Recorder project.
+Для проекта звукозаписи используйте .olorec.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Чтобы сохранить все листы и форматы, используйте .olotables. Один лист без форматирования можно сохранить в .csv.
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Чтобы сохранить все листы и форматы, используйте .olotables. Один лист без форматирования можно также сохранить в .csv или .tsv.
+
+Use Base
+Использовать основу
+
+Use Both
+Использовать оба
+
+Use Color
+Применить цвет
+
+Use Import Text to choose the file’s character encoding.
+Выберите кодировку файла в разделе «Импорт текста».
+
+Use Left
+Использовать левую
+
+Use Right
+Использовать правую
+
+Use Selection
+Использовать выделение
+
+Use a .{} file name for this export.
+Для экспорта укажите имя файла с расширением .{}.
+
+Use a pattern of at most 1,024 bytes.
+Используйте шаблон до 1024 байт.
+
+Use an .olotables name to save the workbook, or choose an export format.
+Сохраните книгу с расширением .olotables или выберите формат экспорта.
+
+Use for Body
+Для основного текста
+
+Use shorter filename filters.
+Сократите фильтры имён файлов.
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+Укажите поля до 144 пунктов, до 128 строк и 32 столбцов.
+
+Validation
+Проверка данных
+
+Validation…
+Проверка данных…
+
+Value format
+Формат значения
+
+Values
+Значения
+
+Vertical Bar
+Вертикальная черта
+
+Wait for Compare to finish aligning the text.
+Дождитесь окончания выравнивания текста.
+
+Web Application
+Веб-приложение
+
+Weight
+Насыщенность
+
+Whisper found no speech in this mix.
+Whisper не обнаружил речи в этом миксе.
+
+White
+Белый
+
+White point
+Точка белого
+
+Whitespace
+Пробелы
+
+Width:
+Ширина:
+
+Workbook
+Книга
+
+Working tree
+Рабочее дерево
+
+Workstation
+Рабочая станция
+
+Write “{}”
+Записать «{}»
+
+Writing {} of {} · {}
+Запись {} из {} · {}
+
+Writing…
+Запись…
+
+Yes, No
+Да, Нет
+
+Zoom in, then drag to pan.
+Увеличьте масштаб и перетащите холст.
+
+Zoom to Selection
+Увеличить выделение
+
+Zoom · {}%
+Масштаб · {} %
+
+pause
+пауза
+
+track
+дорожка
+
+tracks
+дорожки
+
+{} isn’t a date.
+{} не содержит дату.
+
+{} isn’t a number.
+{} не содержит число.
+
+{} of {} operations completed. “{}” · {}
+Выполнено {} из {} операций. «{}» · {}
+
+{} operations
+Операций {}
+
+{} operations completed.
+Выполнено операций {}.
+
+{} regions
+Областей {}
+
+{} tracks
+Дорожек {}
+
+{} · Window {} · Tab {}
+{} · Окно {} · Вкладка {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · Листов {}
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\nБудет выполнено операций {}. Сохранятся резервные копии всех заменённых файлов ({}). Остановка не отменит выполненные операции.
+
+{}… ({} bytes in all)
+{}… (всего {} байт)
+
+“{}” changed after it was opened. Review the comparison again.
+«{}» изменился после открытия. Снова проверьте сравнение.
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+«{}» защищён, связан с другим файлом или не является обычным файлом. Сохраните копию в другом месте.
+
+36 pt / 16 pt
+36 пт / 16 пт
+
+A foreign key refers to a missing column.
+Внешний ключ ссылается на отсутствующий столбец.
+
+A foreign key refers to a missing table.
+Внешний ключ ссылается на отсутствующую таблицу.
+
+A number is not finite.
+Число не является конечным.
+
+Allow Native Controls?
+Доступ к компонентам
+
+Allow “{}” to use {} in this window?
+Разрешить «{}» использовать {} в этом окне?
+
+Broad wash
+Широкая размывка
+
+Brush presets
+Наборы кистей
+
+Check the cell value.
+Проверьте значение ячейки.
+
+Check the size and encoding of the imported values.
+Проверьте размер и кодировку импортированных значений.
+
+Choose Use Sample to keep a proof in your draft.
+Выберите «Применить образец», чтобы оставить пробу в черновике.
+
+Choose a BLOB.
+Выберите BLOB.
+
+Choose a UTF-8 SQL file.
+Выберите файл SQL в кодировке UTF-8.
+
+Choose a column.
+Выберите столбец.
+
+Choose a complete value.
+Выберите полное значение.
+
+Choose a destination column.
+Выберите целевой столбец.
+
+Choose a destination folder.
+Выберите целевую папку.
+
+Choose a file action.
+Выберите действие с файлом.
+
+Choose a filter column.
+Выберите столбец для фильтрации.
+
+Choose a nonempty cell.
+Выберите непустую ячейку.
+
+Choose a read-only SELECT without locks or file operations.
+Выберите SELECT только для чтения без блокировок и операций с файлами.
+
+Choose a read-only query.
+Выберите запрос только для чтения.
+
+Choose a relationship for this table.
+Выберите связь для этой таблицы.
+
+Choose a row with a complete foreign key.
+Выберите строку с полным внешним ключом.
+
+Choose a row.
+Выберите строку.
+
+Choose a search column.
+Выберите столбец для поиска.
+
+Choose a single SELECT without session variables or escape sequences.
+Выберите один SELECT без переменных сеанса и управляющих последовательностей.
+
+Choose a sort column.
+Выберите столбец для сортировки.
+
+Choose a table with at most 256 visible columns.
+Выберите таблицу с 256 видимыми столбцами или меньше.
+
+Choose a table, index or row change.
+Выберите изменение таблицы, индекса или строки.
+
+Choose a table.
+Выберите таблицу.
+
+Choose a width on the toolbar to adjust the brush.
+Выберите ширину кисти на панели инструментов.
+
+Choose an editable column.
+Выберите доступный для изменения столбец.
+
+Choose an editable row.
+Выберите доступную для изменения строку.
+
+Choose at most 256 columns.
+Выберите не более 256 столбцов.
+
+Choose up to 256 columns.
+Выберите не более 256 столбцов.
+
+Clean edge
+Чёткий край
+
+Compact Viewer
+Компактный просмотр
+
+Compare Languages
+Сравнить языки
+
+Compare Numbers
+Сравнить цифры
+
+Connect to View
+Подключиться для просмотра
+
+Couldn’t open Rex
+Не удалось открыть Rex
+
+Discard…
+Отменить…
+
+Editorial Pair
+Заголовок и текст
+
+Enter a name.
+Введите имя.
+
+Fine ink
+Тонкое перо
+
+Generated columns are read-only.
+Вычисляемые столбцы доступны только для чтения.
+
+Give each column a short, nonempty name.
+Задайте каждому столбцу короткое непустое имя.
+
+Import a smaller batch of rows.
+Импортируйте меньше строк за раз.
+
+Index lookup
+Поиск по индексу
+
+Ink and wash
+Тушь и размывка
+
+Invalid decimal value.
+Недопустимое десятичное значение.
+
+Invalid text value.
+Недопустимое текстовое значение.
+
+Make the window larger to see the computer and account.
+Увеличьте окно, чтобы увидеть компьютер и учётную запись.
+
+Map at least one column.
+Сопоставьте хотя бы один столбец.
+
+Map each destination column only once.
+Каждый целевой столбец можно сопоставить только один раз.
+
+Move the contents of {} before expanding the pivot table.
+Переместите содержимое ячейки {} перед расширением сводной таблицы.
+
+Open a database.
+Откройте базу данных.
+
+Open the original SQLite table to inspect a large value.
+Для просмотра большого значения откройте исходную таблицу SQLite.
+
+Open this Rex tool?
+Открыть этот инструмент Rex?
+
+Paste fewer rows at a time.
+Вставляйте меньше строк за раз.
+
+Paste up to 1 MiB at a time.
+Вставляйте не более 1 МиБ за раз.
+
+Paste up to 1,024 rows and 256 columns at a time.
+Вставляйте не более 1 024 строк и 256 столбцов за раз.
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+Переменные окружения PostgreSQL переопределяют параметры подключения. Удалите их перед подключением.
+
+Presets
+Наборы
+
+Proofs
+Пробы
+
+Recovered changes can only be copied.
+Восстановленные изменения можно только скопировать.
+
+Recovered copy of “{}”
+Восстановленная копия «{}»
+
+Refresh the row.
+Обновите строку.
+
+Remote Desktop needs a complete sign-in form and session bar.
+Для удалённого рабочего стола нужны полная форма входа и панель сеанса.
+
+Remove comments and use the server’s identifier quotes.
+Удалите комментарии и используйте принятые на сервере кавычки для идентификаторов.
+
+Select a BLOB or text value.
+Выберите BLOB или текстовое значение.
+
+Select complete rows that haven’t been deleted.
+Выберите полные строки, которые не были удалены.
+
+Session Color…
+Цвет сеанса…
+
+Show 1 family
+Показать 1 семейство
+
+Show Edit Shortcuts
+Показать панель правки
+
+Show Layer Colors
+Показать цвета над слоями
+
+Show Presets
+Показать наборы
+
+Show Proofs
+Показать пробы
+
+Show Toolbox
+Показать инструменты
+
+Subquery
+Подзапрос
+
+Tabular Numbers
+Табличные цифры
+
+Tabular numbers apply to pinned faces too.
+Табличные цифры применяются и к закреплённым начертаниям.
+
+Temporary index
+Временный индекс
+
+The backup took too long. Try again when the database is idle.
+Резервное копирование заняло слишком много времени. Повторите попытку, когда база освободится.
+
+The controls can connect to a database and run queries you choose.
+Вы можете подключиться к базе данных и выполнить выбранные запросы.
+
+The controls can connect to a remote desktop you choose.
+Вы можете подключиться к выбранному удалённому рабочему столу.
+
+The controls can preview fonts and ask to install or remove them.
+Вы можете просмотреть шрифты. Для их установки или удаления потребуется подтверждение.
+
+The controls can record audio when you press Record. The app receives display choices only.
+Нажмите «Записать», чтобы записать звук. Приложение получает только параметры отображения.
+
+The controls can request a screenshot.
+Вы можете запросить снимок экрана.
+
+The controls can show local folders and file details.
+Вы можете просматривать локальные папки и сведения о файлах.
+
+The controls show running programs and their resource use.
+Здесь видны запущенные программы и используемые ими ресурсы.
+
+The database is busy. Try the backup again.
+База данных занята. Повторите резервное копирование.
+
+The file contains no rows.
+Файл не содержит строк.
+
+The filter column no longer exists.
+Столбец фильтра больше не существует.
+
+The key column no longer exists.
+Ключевой столбец больше не существует.
+
+The migration script is too large.
+Сценарий миграции слишком велик.
+
+The night ferry
+Ночной паром
+
+The parent key is incomplete.
+Родительский ключ неполный.
+
+The paste extends beyond the editable rows on this page.
+Вставляемые данные выходят за пределы редактируемых строк этой страницы.
+
+The paste extends beyond the last column.
+Вставляемые данные выходят за последний столбец.
+
+The pending changes are full.
+Достигнут предел ожидающих изменений.
+
+The previous pivot range is unknown. Create a new pivot table.
+Предыдущий диапазон сводной таблицы неизвестен. Создайте новую сводную таблицу.
+
+The row is unchanged or too large.
+Строка не изменилась или слишком велика.
+
+The schema is too large to compare.
+Схема слишком велика для сравнения.
+
+The table changed. Refresh the database.
+Таблица изменилась. Обновите базу данных.
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+У таблиц нет общих столбцов. Перед изменением схемы задайте явное преобразование данных.
+
+This change would break a foreign key.
+Это изменение нарушит ограничение внешнего ключа.
+
+This database has too many relationships to draw.
+В базе слишком много связей для диаграммы.
+
+This document action isn’t available.
+Это действие с документом недоступно.
+
+This edit isn’t available.
+Это изменение недоступно.
+
+This file is too large. Choose a smaller file.
+Файл слишком велик. Выберите файл поменьше.
+
+This statement would change other rows.
+Эта инструкция изменит и другие строки.
+
+Use Sample
+Применить образец
+
+Use hexadecimal bytes in $blob.
+В $blob задайте байты в шестнадцатеричном виде.
+
+Use one statement of at most 32 KiB.
+Используйте одну инструкцию размером не более 32 КиБ.
+
+Use one write without parameters or RETURNING.
+Используйте одну инструкцию записи без параметров и RETURNING.
+
+View Once
+Посмотреть один раз
+
+View only
+Только просмотр
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+Здесь можно просматривать папки, создавать, перемещать и удалять файлы. Приложение получает только настройки отображения.
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+Здесь можно открывать, редактировать и сохранять документы. Приложение получает только выбранные инструменты и параметры отображения.
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+«{}» может открыть терминал в профиле Rex этого приложения. Общие настройки останутся закрытыми. Приложение не увидит ваши сеансы и выбранные параметры.
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+«{}» откроет общие настройки рабочего стола и может открыть терминал в профиле Rex этого приложения. Приложение не увидит ваши хосты и выбранные параметры.
+
+{n} layers
+one: {n} слой
+few: {n} слоя
+many: {n} слоёв
+other: {n} слоя
+
+{n} pages
+one: {n} страница
+few: {n} страницы
+many: {n} страниц
+other: {n} страницы
+
+{n} objects
+one: {n} объект
+few: {n} объекта
+many: {n} объектов
+other: {n} объекта
+
+Open Result Query
+Открыть запрос результата
+
+Open a SQLite database to run queries and review changes.
+Откройте базу данных SQLite, чтобы выполнять запросы и проверять изменения.
+
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+Во всех окнах теперь используется версия {}. Чтобы восстановить версию {}, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+
+App Update
+Обновление приложения
+
+App Versions…
+Версии приложения…
+
+Binary file ({} bytes)
+Двоичный файл ({} байт)
+
+Both you and Olo changed this item. Choose which version to keep.
+Вы и Olo изменили этот элемент. Выберите, какую версию оставить.
+
+Cancel Edit
+Отменить правку
+
+Checking the app and your layers…
+Проверка приложения и ваших слоёв…
+
+Choose a version of {}
+Выберите версию «{}»
+
+Choose how to handle the older layer.
+Выберите, что делать со старым слоем.
+
+Closing the comparison…
+Закрытие сравнения…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+Если закрыть окно проверки, объединённый текст будет потерян. Запущенное приложение не изменится.
+
+Combined source
+Объединённый исходный код
+
+Comparison closed.
+Сравнение закрыто.
+
+Current version
+Текущая версия
+
+Discard Combined Source?
+Отбросить объединённый код?
+
+Included with Olo
+В составе Olo
+
+Join Clips
+Объединить клипы
+
+Layer · {}
+Слой · {}
+
+Letter case
+Регистр букв
+
+No file in this version.
+В этой версии файла нет.
+
+No update is available.
+Обновлений нет.
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo объединила изменения в разных строках файла {}. Проверьте результат перед обновлением.
+
+Olo found local source edits. Review how they combine with the update.
+Olo обнаружил локальные правки исходного кода. Проверьте, как они объединятся с обновлением.
+
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo восстановил версию {} и её слои. Чтобы снова обновить приложение, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+
+Open Edit Source to see the whole file.
+Чтобы увидеть весь файл, выберите «Изменить исходный код».
+
+Personal layer
+Личный слой
+
+Preparing both versions…
+Подготовка обеих версий…
+
+Previous version
+Предыдущая версия
+
+Proposed version
+Предлагаемая версия
+
+Removed in this version.
+Удалено в этой версии.
+
+Restore Previous Version?
+Восстановить предыдущую версию?
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+Восстановите приложение и его слои в том виде, в каком они были до обновления. Более поздние правки сохранятся в истории исходного кода. Документы останутся на месте.
+
+Restore version {}
+Восстановить версию {}
+
+Restore version {} and its layers in every window? Your documents stay in place.
+Восстановить версию {} и её слои во всех окнах? Документы останутся на месте.
+
+Restoring the previous version…
+Восстановление предыдущей версии…
+
+Review canceled.
+Проверка отменена.
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+Некоторые слои созданы для более ранней версии. Попробуйте их с этим обновлением или отключите. Olo сохранит их исходный код.
+
+Stop Comparing
+Остановить сравнение
+
+The app stayed on its current version. Check the details in Overview.
+У приложения осталась текущая версия. Подробности на вкладке «Обзор».
+
+The comparison uses example data.
+Для сравнения используются примеры данных.
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+Автор слоя не указал, совместим ли он с этой версией. Попробуйте слой в новом приложении или выключите его.
+
+The proposed app did not pass its checks.
+Предложенная версия приложения не прошла проверку.
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+Предложенная версия сохраняет локальные изменения исходного кода. При запуске приложения встроенные службы могут запросить разрешение.
+
+The update asks for {}. You choose what to allow.
+Обновление запрашивает {}. Вы сами решаете, что разрешить.
+
+The update includes this layer. You can turn it off and check the update again.
+Этот слой входит в обновление. Его можно выключить и снова проверить обновление.
+
+The update no longer asks for {}.
+Обновление больше не запрашивает {}.
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+Уже установлена версия приложения из комплекта Olo. Предыдущие правки можно просмотреть в разделе «Изменить исходный код».
+
+This app changed. Refresh the review before continuing.
+Приложение изменилось. Обновите список изменений, прежде чем продолжить.
+
+This app’s publisher or original source has changed. Check its source before updating.
+Изменился издатель или исходный код приложения. Проверьте код перед обновлением.
+
+This change would interrupt {}.
+Это изменение прервёт работу {}.
+
+This layer was written for version {}.
+Этот слой создан для версии {}.
+
+This layer was written for versions {} through {}.
+Этот слой создан для версий с {} по {}.
+
+This layer will be off. Its source and settings stay in your profile.
+Слой будет выключен. Его исходный код и настройки останутся в вашем профиле.
+
+Try Layer
+Попробовать слой
+
+Update App?
+Обновить приложение?
+
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Обновить все открытые окна с версии {} до {}? Чтобы позже вернуться к прежней версии, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+
+Update to version {}
+Обновить до версии {}
+
+Updating the open windows…
+Обновление открытых окон…
+
+Use Combined
+Принять объединение
+
+Use Update
+Принять обновление
+
+Version {} is active.
+Сейчас используется версия {}.
+
+Version {} is available from Olo.
+В Olo доступна версия {}.
+
+What changed
+Изменения
+
+You already turned this layer off. It will stay off.
+Вы уже отключили этот слой. Он останется отключённым.
+
+Your app
+Ваше приложение
+
+Your documents stayed open.
+Документы остались открытыми.
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+Сейчас у вас версия {}. В Olo входит версия {}. Просмотрите изменения здесь или выберите «Позже», чтобы оставить свою версию.
+
+{} checks passed. No permissions changed.
+Проверок пройдено: {}. Разрешения не изменились.
+
+Save the open documents before replacing this editor.
+Перед заменой редактора сохраните открытые документы.
+
+Select at least one visible cell.
+Выберите хотя бы одну видимую ячейку.
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+Чтобы снова открыть некоторые несохранённые документы, нужно разрешение. Отмените закрытие и проверьте доступ для сохранения документов или откажитесь от изменений.
+
+Copy an image to paste here.
+Скопируйте изображение, чтобы вставить его сюда.
+
+Enter a font weight from 1 to 1000.
+Введите насыщенность шрифта от 1 до 1000.
+
+Paste as Image
+Вставить как изображение
+
+Agent’s proposal
+Предложение агента
+
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Ответьте на вопросы агента в терминале. Чтобы вернуться к проверке, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+
+Ask an Agent…
+Спросить агента…
+
+Ask for a Revision…
+Попросить внести правки…
+
+Cancel Request
+Отменить запрос
+
+Cancel the update request?
+Отменить запрос на обновление?
+
+Changes to this app
+Изменения в приложении
+
+Check for Reply
+Проверить, есть ли ответ
+
+Describe what you’d like the agent to change.
+Опишите, что агенту нужно изменить.
+
+Hide Code
+Скрыть код
+
+Keep Waiting
+Подождать ещё
+
+Olo can keep your changes with this update.
+При этом обновлении Olo может сохранить ваши изменения.
+
+Only you can approve the update.
+Только вы можете одобрить обновление.
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+Сравни мои изменения с новой версией. Если возникнут конфликты, спроси меня, прежде чем решать, что сохранить, доработать или убрать. Объясни результат простыми словами.
+
+Preparing the update for an agent…
+Подготовка обновления для агента…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+Изучите предложение и сравните две версии. Изменения ещё не внесены.
+
+Review with an agent
+Проверить вместе с агентом
+
+Show Code
+Показать код
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+Для некоторых изменений нужно принять решение. Агент поможет сохранить их, адаптировать или не включать в это обновление.
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+Агент больше не может ответить на этот запрос. Приложение останется без изменений.
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+Агент спросит вас о конфликтах и предложит обновление. Вы решите, применять ли его.
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+Предложение агента не прошло проверку. Попросите внести правки или оставьте текущую версию.
+
+The update needs your input.
+Для обновления нужно ваше решение.
+
+This proposal is out of date. Refresh the review before continuing.
+Это предложение устарело. Обновите данные для проверки, прежде чем продолжить.
+
+Waiting for your agent
+Ожидание ответа агента
+
+Your changes
+Ваши изменения
+
+Your instructions
+Ваши инструкции
+
+Access Not Saved
+Доступ не сохранён
+
+Access changed. Review the current permissions.
+Доступ изменился. Проверьте действующие разрешения.
+
+Access revoked.
+Доступ отозван.
+
+Access updated.
+Доступ обновлён.
+
+Add {}
+Добавлять {}
+
+Align Bottom
+По нижнему краю
+
+Align Middle
+По центру по вертикали
+
+Align Top
+По верхнему краю
+
+Allow This Edit?
+Разрешить это изменение?
+
+Allow This Read?
+Разрешить чтение?
+
+Allow activity readings?
+Разрешить чтение данных об активности?
+
+Allow in This Window
+Разрешить в этом окне
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+Разрешить приложению «{}» при каждом входе управлять «{}» с этим сертификатом?
+
+Allow “{}” to use {}?
+Разрешить «{}» использовать {}?
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+Разрешить приложению «{}» при каждом входе просматривать экран «{}» с этим сертификатом?
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+Если выбрать «Всегда разрешать», приложение сможет делать снимки экрана в любом своём окне, в том числе при запуске.
+
+Always Allow applies to all current and future windows of this app.
+«Всегда разрешать» действует во всех открытых и будущих окнах этого приложения.
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+У разрешения «Всегда разрешать» нет срока действия. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Если выбрать «Всегда разрешать», любой локальный клиент этой учётной записи сможет читать все документы, открытые в {}, сейчас и при следующих запусках. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Если выбрать «Всегда разрешать», любой локальный клиент этой учётной записи сможет применять «{}» ко всем документам, открытым в {}, сейчас и при следующих запусках. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Always Allow lets “{}” open this tool each time you choose it.
+Если выбрать «Всегда разрешать», приложение «{}» сможет открывать этот инструмент каждый раз, когда вы его выбираете.
+
+Always Allow…
+Всегда разрешать…
+
+Always allowed
+Всегда разрешено
+
+App permissions
+Разрешения приложения
+
+CPU, memory and process readings
+Данные о процессоре, памяти и процессах
+
+Change {}
+Изменять {}
+
+Choose Permission…
+Выбрать разрешение…
+
+Control {}
+Управление {}
+
+Copy Change
+Копировать изменение
+
+Copy text to the clipboard
+Копировать текст в буфер обмена
+
+Couldn’t save this permission.
+Не удалось сохранить это разрешение.
+
+Couldn’t save this permission. Olo will ask again.
+Не удалось сохранить это разрешение. Olo спросит снова.
+
+Delete {}
+Удалять {}
+
+Duplicate Page
+Дублировать страницу
+
+Fields “{}”
+Поля «{}»
+
+Layer “{}”
+Слой «{}»
+
+Command:
+Команда:
+
+Host default
+Папка по умолчанию на узле
+
+Run this command?
+Выполнить эту команду?
+
+Live process monitoring
+Наблюдение за процессами в реальном времени
+
+Loading permissions…
+Загрузка разрешений…
+
+Lock Layer
+Заблокировать слой
+
+OTalk Access
+Доступ OTalk
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk не удалось сохранить выбор. Повторите попытку или пока выберите «Разрешить».
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk скроет эти элементы управления. Чтобы продолжить работу с несохранёнными документами, снова разрешите доступ.
+
+Olo will ask again before allowing this access.
+Прежде чем разрешить этот доступ, Olo снова спросит вас.
+
+Olo will ask before opening this tool again. Existing windows stay open.
+Перед следующим открытием этого инструмента Olo запросит разрешение. Открытые окна останутся открытыми.
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo отключит сеансы, использующие это разрешение, и в следующий раз спросит снова.
+
+On behalf of “{}”
+От имени «{}»
+
+Open {} in Rex
+Открыть {} в Rex
+
+Read Documents
+Чтение документов
+
+Read {}
+Читать {}
+
+Review canceled. Access is unchanged.
+Проверка отменена. Доступ не изменился.
+
+Revoke
+Отозвать
+
+Revoke Access?
+Отозвать доступ?
+
+Revoke Access…
+Отозвать доступ…
+
+Revoke “{}” for “{}”?
+Отозвать разрешение «{}» у приложения «{}»?
+
+Revoke…
+Отозвать…
+
+Revoking access…
+Отзыв доступа…
+
+Screenshot countdown
+Отсчёт до снимка экрана
+
+Take Now
+Снять сейчас
+
+Taking the screenshot in {n} seconds.
+one: Снимок экрана через {n} секунду.
+few: Снимок экрана через {n} секунды.
+many: Снимок экрана через {n} секунд.
+other: Снимок экрана через {n} секунды.
+
+Show a picture of the active window in this OTalk window?
+Показать снимок активного окна в этом окне OTalk?
+
+Show a picture of the screen under the pointer in this OTalk window?
+Показать в этом окне OTalk снимок экрана, на котором находится указатель?
+
+Screenshot previews
+Предпросмотр снимков экрана
+
+Select Layer
+Выбрать слой
+
+Select Page
+Выбрать страницу
+
+Show notices
+Показывать уведомления
+
+Take a screenshot?
+Сделать снимок экрана?
+
+The app says “{}”
+Сообщение приложения «{}»
+
+The countdown lasts {n} seconds.
+one: Обратный отсчёт длится {n} секунду.
+few: Обратный отсчёт длится {n} секунды.
+many: Обратный отсчёт длится {n} секунд.
+other: Обратный отсчёт длится {n} секунды.
+
+This app requests no permissions.
+Это приложение не запрашивает разрешений.
+
+This permission changed. Review it again.
+Это разрешение изменилось. Проверьте его ещё раз.
+
+Trust this certificate?
+Доверять этому сертификату?
+
+Use {} controls
+Использовать элементы управления {}
+
+Use {} from {}
+Использовать {} из {}
+
+View {}
+Просмотр {}
+
+Waiting for confirmation…
+Ожидание подтверждения…
+
+You can review the picture before copying or saving it.
+Перед копированием или сохранением можно проверить снимок.
+
+You’ll still need your password.
+Пароль по-прежнему потребуется.
+
+entries
+записи
+
+projects
+проекты
+
+{} ({}) requests “{}”
+{} ({}) запрашивает разрешение «{}»
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+«Разрешить» действует здесь, пока вы не закроете это окно или не измените приложение. «Всегда разрешать» действует для всех элементов управления {} в этом приложении, в том числе в новых окнах и после обновлений. Отозвать разрешение можно в разделе «Проверить доступ».
+
+“{}” can inspect processes, open files and environment variables your account can read.
+«{}» может просматривать процессы, открытые файлы и переменные окружения, доступные для чтения вашей учётной записи.
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+«{}» может видеть загрузку процессора, использование памяти, имена и идентификаторы ваших процессов.
+
+“{}” will show a screenshot of the active window.
+«{}» покажет снимок активного окна.
+
+“{}” will show a screenshot of the screen under the pointer.
+«{}» покажет снимок экрана, на котором находится указатель.
+
+Olo will stop live monitoring and close the process inspectors.
+Olo остановит наблюдение в реальном времени и закроет окна просмотра процессов.
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo отменит обратный отсчёт. Окна предпросмотра снимков экрана останутся открытыми.
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Отложенное изменение схемы затрагивает эту таблицу. В окне «Проверить изменения» скопируйте нужные правки. Отмените последующие операции, затем зафиксируйте изменение схемы.
+
+Commit this operation? You can’t undo it after it’s saved.
+Зафиксировать эту операцию? После сохранения отменить её нельзя.
+
+Discard this pending operation?
+Отменить эту ожидающую операцию?
+
+Exported 1 row.
+Экспортирована 1 строка.
+
+Import 1 row
+Импортировать 1 строку
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+При объединении этих слоёв изображение изменится. Команда «Свести изображение» сохраняет видимый результат и удаляет скрытые слои.
+
+This text is too long for one layer. Split it into shorter sections.
+Текст слишком длинный для одного слоя. Разбейте его на части поменьше.
+
+This would split the pivot table. Insert or move rows or columns outside it.
+Это действие разделит сводную таблицу. Вставляйте или перемещайте строки и столбцы за пределами таблицы.
+
+The font file changed. Reopen it to update this preview.
+Файл шрифта изменился. Чтобы обновить предпросмотр, откройте файл заново.
+
+Checks passed.
+Проверки пройдены.
+
+Review record access again after accepting this change.
+После принятия этого изменения ещё раз проверьте доступ к записям.
+
+The app requests new access.
+Приложение запрашивает дополнительные права доступа.
+
+Data changes
+Изменения данных
+
+Your request
+Ваш запрос
+
+Added items
+Добавленные элементы
+
+Removed items
+Удалённые элементы
+
+Reordered
+Порядок изменён
+
+The example shows the same text.
+В примере отображается тот же текст.
+
+Proposed
+Предложено
+
+No new permissions requested.
+Новые разрешения не запрошены.
+
+Enabled
+Включён
+
+Requires {}
+Требуется {}
+
+Used by {}
+Используется в {}
+
+Requested access
+Запрошенный доступ
+
+No personal layers are installed.
+Личные слои не установлены.
+
+Enable “{}”
+Включить «{}»
+
+Disable “{}”
+Отключить «{}»
+
+Back to Layers
+К списку слоёв
+
+Choose Check to test this change.
+Чтобы протестировать изменение, выберите «Проверить».
+
+Review the results.
+Проверьте результаты.
+
+Resolve the conflicts first.
+Сначала разрешите конфликты.
+
+Draft
+Черновик
+
+Recovered draft
+Восстановленный черновик
+
+Reviewing layer changes…
+Проверка изменений в слоях…
+
+Preparing a preview…
+Подготовка предпросмотра…
+
+Loading revision…
+Загрузка версии…
+
+Opening the guide…
+Открытие руководства…
+
+Check the latest edit.
+Проверьте последнюю правку.
+
+Preview without your records
+Предпросмотр без ваших записей
+
+Safe start command copied.
+Команда безопасного запуска скопирована.
+
+Preparing layer…
+Подготовка слоя…
+
+Layer exported.
+Слой экспортирован.
+
+Finish the current edit before asking for a change.
+Завершите текущую правку, прежде чем запрашивать изменение.
+
+Enter a layer name.
+Введите имя слоя.
+
+Couldn’t create a layer ID. Try again.
+Не удалось создать идентификатор слоя. Повторите попытку.
+
+Installed source
+Установленный исходный код
+
+Revision history
+История версий
+
+Safe start
+Безопасный запуск
+
+New access
+Новые права доступа
+
+Rules
+Правила
+
+New Layer
+Новый слой
+
+Export Layer…
+Экспортировать слой…
+
+Discard Draft…
+Отбросить черновик…
+
+Enable Layer
+Включить слой
+
+Disable Layer
+Отключить слой
+
+Move Earlier
+Поднять
+
+Move Later
+Опустить
+
+Duplicate Layer…
+Создать копию слоя…
+
+Remove Layer…
+Удалить слой…
+
+Copy Safe Start Command
+Скопировать команду безопасного запуска
+
+Check first.
+Сначала «Проверить».
+
+OTalk skipped checks for disabled layers.
+OTalk пропустил проверки отключённых слоёв.
+
+Active checks passed.
+Активные проверки пройдены.
+
+Sort the pivot table and the rows around it separately.
+Сортируйте сводную таблицу и строки вокруг неё по отдельности.
+
+Change Request
+Запрос на изменение
+
+Inconclusive
+Нет однозначного результата
+
+OTalk tried the same steps in both versions with sample data.
+OTalk выполнил одинаковые действия в обеих версиях на примере тестовых данных.
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk проверил дополнительные действия в предложенной версии на тестовых данных.
+
+Base app
+Базовое приложение
+
+Current app
+Текущее приложение
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+Файлы на диске изменились. Перед «Сравнить снова» выберите «Повторить», затем «Сохранить как…».
+
+What should change in {}?
+Что нужно изменить в {}?
+
+Request for {}
+Запрос для {}
+
+Requested change
+Запрошенное изменение
+
+Describe what should change and how to check it.
+Опишите, что нужно изменить и как проверить результат.
+
+Ask with Rex
+Спросить через Rex
+
+Save here for later
+Сохранить здесь на потом
+
+Your records and notes stay out of the prompt.
+Записи и заметки не включаются в запрос к агенту.
+
+No reply yet. Your request is saved here.
+Ответа пока нет. Ваш запрос сохранён здесь.
+
+Edit canceled.
+Редактирование отменено.
+
+Request cleared.
+Текст запроса очищен.
+
+Request saved.
+Запрос сохранён.
+
+Request saved here.
+Запрос сохранён здесь.
+
+Write a request of up to 16 KiB.
+Введите запрос размером до 16 КиБ.
+
+Checking for a reply…
+Проверка ответа…
+
+Saving the request…
+Сохранение запроса…
+
+The app changed since you asked. Review your request before asking again.
+После вашего запроса приложение изменилось. Проверьте запрос перед повторной отправкой.
+
+Opening the agent picker…
+Открытие окна выбора агента…
+
+Choose an agent in Rex.
+Выберите агента в Rex.
+
+Choose an agent in Rex. Your request is saved here.
+Выберите агента в Rex. Ваш запрос сохранён здесь.
+
+Rex couldn’t open. Your request is saved here.
+Не удалось открыть Rex. Ваш запрос сохранён здесь.
+
+Request not saved. {}
+Запрос не сохранён. {}
+
+Check canceled.
+Проверка отменена.
+
+The review is still open.
+Окно проверки по-прежнему открыто.
+
+Review the reply before accepting it.
+Проверьте ответ, прежде чем принять его.
+
+The reply failed its checks. The app is unchanged.
+Ответ не прошёл проверку. Приложение не изменилось.
+
+The reply changed. Refresh the review.
+Ответ изменился. Обновите окно проверки.
+
+Refresh Review
+Обновить проверку
+
+Applying the reply…
+Применение ответа…
+
+The reply is no longer available.
+Ответ больше недоступен.
+
+Apply canceled.
+Применение отменено.
+
+Close Preview
+Закрыть предпросмотр
+
+Opening the preview windows…
+Открытие окон предпросмотра…
+
+Closing the preview…
+Закрытие предпросмотра…
+
+Preview open
+Предпросмотр открыт
+
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Если управление у приложения «Экраны агентов», выберите «Отпустить управление» и повторите попытку.
+
+Couldn’t close the preview. {}
+Не удалось закрыть предпросмотр. {}
+
+Preview closed.
+Предпросмотр закрыт.
+
+Preview canceled.
+Предпросмотр отменён.
+
+Couldn’t open the preview windows. {}
+Не удалось открыть окна предпросмотра. {}
+
+No source files changed.
+Исходные файлы не изменились.
+
+Changed files
+Изменённые файлы
+
+Preview screen “{}”
+Экран предпросмотра «{}»
+
+The two windows use sample records.
+В обоих окнах показаны примеры записей.
+
+Game
+Игра
+
+Expression is nested too deeply
+Слишком много уровней
+
+Expression is too long
+Слишком длинное выражение
+
+Personal server
+Личный
+
+Shared server mode
+Общий
+
+Login server mode
+Для входа
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+Сервер входа допускает только учётные записи из файла. В /etc/rex/accounts.jsonc будут добавлены следующие записи:
+
+Set Up Account Items {}
+Настроить {}
+
+Their sessions will run as {}, with that account’s own files and rights.
+Сеансы будут запущены от имени {} с файлами и правами этой учётной записи.
+
+"{}" is taken out of "accounts" and "defaults"
+«{}» будет удалено из «accounts» и «defaults»
+
+Rex Sidebar
+Боковая панель Rex
+
+Olo’s bridge
+Мост Olo
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+Слой «{}» создан для версии {}. Попросите агента проверить его с версией {}.
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+Слой «{}» создан для версий с {} по {}. Попросите агента проверить его с версией {}.
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Агент может адаптировать ваши изменения, сохранить нужные части или исключить их. Вы решаете, одобрить ли результат.
+
+The app changed. Copy your edits before discarding this draft.
+Приложение изменилось. Скопируйте свои правки, прежде чем удалить этот черновик.
+
+Resume Request…
+Возобновить запрос…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Помоги мне снова включить «{}» в версии {}. При необходимости адаптируй этот слой и проверь, что остальные мои изменения по-прежнему работают.
+
+Access…
+Доступ…
+
+Add Selected…
+Добавить выбранное…
+
+Add from Passwords
+Добавить из Passwords
+
+Add from Passwords…
+Добавить из Passwords…
+
+All Entries
+Все записи
+
+All hosts
+Все узлы
+
+All sessions
+Все сеансы
+
+All trusted hosts and sessions
+Все доверенные узлы и сеансы
+
+Always
+Всегда
+
+Check host identity
+Проверить подлинность узла
+
+Choose items here, then approve the selection in Passwords.
+Выберите записи здесь и подтвердите выбор в Passwords.
+
+Connect to this host over SSH
+Подключиться к узлу по SSH
+
+Create a secret or add items from Passwords.
+Создайте секрет или добавьте записи из Passwords.
+
+Delete Entries?
+Удалить записи?
+
+Deleted
+Удалено
+
+Deleted entry
+Удалённая запись
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+При удалении записей доступ к ним отзывается. Оригиналы останутся в Passwords. Узлы без подключения получат изменения при синхронизации.
+
+Edit Secrets
+Изменить секреты
+
+Enter a secret value.
+Введите значение секрета.
+
+Keep the name within 256 bytes.
+Имя не должно превышать 256 байт.
+
+Keep the secret value within 64 KiB.
+Значение секрета не должно превышать 64 КиБ.
+
+Remove hidden control characters from the name.
+Удалите из имени скрытые управляющие символы.
+
+Entries {} · Hosts synced {}
+Записей {} · Узлов синхронизировано {}
+
+Entry added
+Добавление
+
+Entry deleted
+Удаление
+
+Entry edited
+Изменение
+
+Entry shared
+Открытие доступа
+
+Entry updated from Passwords
+Обновление из Passwords
+
+Entry {} of {}. Leave the value blank to keep it.
+Запись {} из {}. Оставьте поле пустым, чтобы сохранить значение.
+
+Expired
+Срок истёк
+
+Expires
+Срок действия
+
+Grant revoked
+Отзыв доступа
+
+Helper disabled
+Помощник отключён
+
+Host Sync
+Синхронизация узлов
+
+Host disabled
+Узел отключён
+
+Host enabled
+Узел включён
+
+How long should access last?
+На какой срок открыть доступ?
+
+In memory
+В памяти
+
+Leave the value blank to keep it.
+Оставьте поле пустым, чтобы сохранить значение.
+
+Lifetime
+Срок доступа
+
+Linked updates paused
+Обновление связанных записей приостановлено
+
+List selection
+Выделение
+
+Loading Passwords…
+Загрузка Passwords…
+
+New Secret
+Новый секрет
+
+New Secret…
+Новый секрет…
+
+New entries stay private until you share them.
+Новые записи видны только вам, пока вы не откроете к ним доступ.
+
+Next expiration
+Ближайшее истечение срока
+
+No changes yet
+Изменений пока нет
+
+No expiration
+Бессрочно
+
+No hosts
+Нет узлов
+
+No items available from Passwords
+Нет доступных записей в Passwords
+
+No matching grants
+Нет подходящих разрешений
+
+No matching sessions or hosts
+Нет подходящих сеансов или узлов
+
+No secrets yet
+Секретов пока нет
+
+Not shared
+Нет общего доступа
+
+Offline
+Не в сети
+
+One host
+Один узел
+
+One session
+Один сеанс
+
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Новое разрешение действует только для этого сеанса. Оно истечёт при завершении сеанса или перезапуске его сервера Rex.
+
+Open Olo Passwords to update linked entries.
+Откройте Olo Passwords, чтобы обновить связанные записи.
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Программы могут читать эти секреты без повторного запроса. Узел без подключения сохраняет доступ, пока не истечёт срок разрешения или узел не получит ваше уведомление об отзыве.
+
+Protected
+Под защитой
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+После перезапуска защищённые узлы могут восстановить общие разрешения для всех сеансов. Узлам с хранением в памяти нужно один раз подключиться к рабочему столу. Доступ отдельного сеанса заканчивается при перезапуске Rex.
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Отозвать весь доступ к выбранным записям? Узлы без подключения применят изменения при синхронизации.
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+Отозвать выбранные разрешения? Остальные останутся в силе. Узлы без подключения получат изменения при синхронизации.
+
+Revoked
+Отозвано
+
+Search access
+Поиск по разрешениям
+
+Search entries
+Поиск по записям
+
+Search history
+Поиск по истории
+
+Search hosts
+Поиск по узлам
+
+Secret value
+Значение секрета
+
+Secrets Vault
+Сейф секретов
+
+Select one session or a group. You’ll review access before sharing.
+Выберите сеанс или группу. Вы сможете проверить права перед выдачей доступа.
+
+Selected Entries
+Выбранные записи
+
+Share Secrets
+Открыть доступ к секретам
+
+Share Secrets?
+Открыть доступ к секретам?
+
+Share the selection with this destination?
+Открыть выбранные записи этому получателю?
+
+Share with
+Кому открыть доступ
+
+Share with All Hosts
+Открыть доступ всем узлам
+
+Some hosts still need to sync. Check Host Sync.
+Не все узлы синхронизированы. Откройте раздел «Синхронизация узлов».
+
+Storage unknown
+Способ хранения неизвестен
+
+Sync status
+Синхронизация
+
+Sync failed
+Сбой синхронизации
+
+Sync pending
+Ожидание синхронизации
+
+Synced
+Синхронизировано
+
+This entry stays in this app’s vault.
+Запись останется в сейфе этого приложения.
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+Доступ получат и будущие сеансы на всех доверенных узлах с включённым помощником, в том числе на тех, которые вы добавите позже.
+
+This includes future sessions on this host.
+Доступ получат и будущие сеансы на этом узле.
+
+Type of change
+Изменение
+
+Unavailable host
+Узел недоступен
+
+Unavailable session
+Сеанс недоступен
+
+Unlock Passwords to update linked entries.
+Разблокируйте Passwords, чтобы обновить связанные записи.
+
+Unlock Passwords to review linked entries before resuming access.
+Перед возобновлением доступа разблокируйте Passwords и проверьте связанные записи.
+
+Unlock the screen to use the vault.
+Разблокируйте экран, чтобы пользоваться сейфом.
+
+Until revoked
+До отзыва
+
+Update the host helper
+Обновить помощник узла
+
+Updated from Passwords
+Обновлено из Passwords
+
+Updating the vault…
+Обновление сейфа…
+
+Waiting for approval in Passwords…
+Ожидание подтверждения в Passwords…
+
+Who can use these entries?
+Кто может пользоваться этими записями?
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+Вы можете управлять личным сейфом этого приложения. Только вы можете добавлять записи из Passwords. Приложение не может читать их или передавать Rex.
+
+{} selected of {}
+Выбрано {} из {}
+
+{} · Changes pending
+{} · Есть несинхронизированные изменения
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+Изменилась запись или права доступа к ней. Сохраните личную копию изменений или закройте это окно и снова выберите «Изменить».
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Изменилась запись или права доступа к ней. Закройте окно и снова выберите «Изменить», чтобы увидеть последнюю версию.
+
+Check the name, the value and when sharing ends.
+Проверьте имя, значение и срок доступа.
+
+Couldn’t open or save the vault.
+Не удалось открыть или сохранить сейф.
+
+Couldn’t verify the encrypted vault.
+Не удалось проверить зашифрованный сейф.
+
+Each new entry needs a value. These copies start with no access grants.
+Для каждой новой записи нужно значение. При создании копий разрешения на доступ не выдаются.
+
+Edit this entry in Passwords.
+Измените эту запись в Passwords.
+
+Link to Vault
+Связать с сейфом
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+Связать {} с сейфом секретов Rex? Rex сохранит зашифрованные копии и будет обновлять их при изменениях. Вы сами выберете в Rex узлы с доступом к ним.
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+Связать {} с сейфом секретов приложения OTalk «{}»? Его личный сейф сохранит зашифрованные копии и будет обновлять их при изменениях.
+
+Linked password
+Связанный пароль
+
+Removed host {}
+Удалённый узел {}
+
+That entry is already in the vault.
+Эта запись уже есть в сейфе.
+
+The host or session changed. Choose it again.
+Узел или сеанс изменился. Выберите его заново.
+
+The selection changed. Review it and try again.
+Выбор изменился. Проверьте его и повторите попытку.
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+Срок доступа истёк до вашего подтверждения. Выберите «Проверить», чтобы задать новое время окончания доступа.
+
+The selection is too large for the vault.
+Выбрано слишком много данных для этого сейфа.
+
+The vault refused this request.
+Сейф отклонил запрос.
+
+Unlock the login keyring to open the vault.
+Чтобы открыть сейф, разблокируйте связку ключей для входа.
+
+Wait for the current vault change to finish.
+Дождитесь завершения текущего изменения в сейфе.
+
+“{}” in “{}”
+«{}» в «{}»
+
+Add Another
+Добавить ещё
+
+Custom…
+Свой срок…
+
+Minutes
+Минуты
+
+Hours
+Часы
+
+Days
+Дни
+
+Enter a number from 1 to {}.
+Введите число от 1 до {}.
+
+Entry {} of {}.
+Запись {} из {}.
+
+Remove Entry
+Убрать запись
+
+{n} entries
+one: {n} запись
+few: {n} записи
+many: {n} записей
+other: {n} записи
+
+{n} grants
+one: {n} разрешение
+few: {n} разрешения
+many: {n} разрешений
+other: {n} разрешения
+
+{n} selected fields
+one: {n} выбранное поле
+few: {n} выбранных поля
+many: {n} выбранных полей
+other: {n} выбранного поля
+
+Edit {n} Custom Entries…
+one: Изменить {n} свою запись…
+few: Изменить {n} свои записи…
+many: Изменить {n} своих записей…
+other: Изменить {n} своей записи…
+
+Pause Access…
+Приостановить доступ…
+
+Resume Access…
+Возобновить доступ…
+
+Pause pending
+Пауза ожидает синхронизации
+
+Access paused
+Доступ приостановлен
+
+Access resumed
+Доступ возобновлён
+
+Pause Access?
+Приостановить доступ?
+
+Resume Access?
+Возобновить доступ?
+
+Pause Access
+Приостановить доступ
+
+Resume Access
+Возобновить доступ
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+Эти узлы потеряют доступ при следующей синхронизации. Разрешения останутся в сейфе.
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Программы этих сеансов снова смогут читать записи с действующими разрешениями, в том числе для всех узлов. Для связанных записей разблокируйте Passwords.
+
+Pause and Remove
+Приостановить и удалить
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Приостановить доступ к сейфу для «{}» ({})? Сейчас Rex не может выполнить синхронизацию. Исходный узел может использовать копии до истечения срока их действия или следующей синхронизации.
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Приостановить доступ к сейфу для «{}» ({}) в этом профиле и удалить адрес из всех клиентов Rex на этом компьютере? Rex дождётся подтверждения от узла. Программы продолжат работу.
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex сохранил адрес. Проверьте исходный узел в разделе «Синхронизация узлов». Удалите его, когда увидите «Доступ приостановлен».
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Удалить «{}» ({}) с этого рабочего стола? Копии из сейфа могут работать и без подключения. Чтобы сначала прекратить общий доступ, приостановите его в исходном профиле OTalk и дождитесь сообщения «Доступ приостановлен» в разделе «Синхронизация узлов».
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+Проверьте учётную запись SSH и сохранённый адрес. Для синхронизации снова подключитесь к исходному серверу.
+
+Check the host helper and use the OTalk profile that first synced this host.
+Проверьте вспомогательную программу на узле и используйте профиль OTalk, который первым синхронизировал этот узел.
+
+{n} hosts
+one: {n} узел
+few: {n} узла
+many: {n} узлов
+other: {n} узла
+
+The vault closed and cleared this draft.
+Сейф закрылся и удалил этот черновик.
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Если выбрать «Всегда разрешать», этот вопрос больше не появится для полей, которые вы выберете в этом приложении. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Link the Passwords fields I select
+Связывать выбранные мной поля из Passwords
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+В следующий раз при связывании полей Passwords снова запросит разрешение. Существующие связи и доступ хостов не изменятся.
+
+Couldn’t remember this choice. No fields were linked.
+Не удалось сохранить выбор. Поля не связаны.
+
+Link Selected
+Связать выбранные
+
+Linking selected fields…
+Связывание выбранных полей…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Вы разрешили связывать поля из Passwords. Изменить решение можно в разделе «Проверить доступ».
+
+Paused after restore
+Приостановлено после восстановления
+
+The host had a different copy. Review the grants before you resume access.
+На узле была другая копия. Перед возобновлением доступа проверьте выданные разрешения.
+
+Rex paused access after a restore. Open Host Sync to review it.
+После восстановления Rex приостановил доступ. Проверьте его в разделе «Синхронизация узлов».
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+Выбранные записи будут удалены из сейфа этого приложения. Исходные записи останутся в Passwords.
 
 This account has an unanswered reset request. Confirm before discarding it.
 Для этого аккаунта есть запрос на сброс без ответа. Подтвердите, что хотите удалить запрос.
@@ -49936,6 +56398,39 @@ This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords не удалось синхронизировать эти изменения, так как у двух элементов одинаковый идентификатор.
 
+Private Preview
+Приватный предпросмотр
+
+Copy fields from {n} records into a private preview of “{}”?
+one: Скопировать поля из {n} записи в приватный предпросмотр «{}»?
+few: Скопировать поля из {n} записей в приватный предпросмотр «{}»?
+many: Скопировать поля из {n} записей в приватный предпросмотр «{}»?
+other: Скопировать поля из {n} записи в приватный предпросмотр «{}»?
+
+Draft {}
+Черновик {}
+
+OTalk links only
+только связи
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Запустится только этот черновик. Копия останется в памяти, пока вы не закроете изолированное окно. В нём используются локальные идентификаторы и образцы текста. Оно ничего не отправляет и не сохраняет изменения.
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+Применить это сопоставление к «{}»? От него зависит, какие записи использует приложение. Проверьте права доступа отдельно.
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+В широком невысоком окне кнопки «Previous» и «Next» остаются над списком. Billing группирует записи по неделе начала работы и показывает по 100 записей на странице. Чтобы перейти к другой неделе, очистите черновик или завершите оформление счёта.
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+В календаре отмечены сохранённые выезды. Введите место, чтобы увидеть даты выездов туда. В поле даты «Date» нажмите Alt+Down, выберите дату стрелками и нажмите Enter. Чтобы отменить выбор, нажмите Escape.
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+Исправьте вид, количество особей или заметку прямо в записи. Если сохранённая запись наблюдения изменилась, Fieldbook оставит ваш черновик и отключит кнопки сохранения «Save Changes» и удаления «Remove».
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Нажмите Ctrl+N, чтобы добавить наблюдение. Чтобы сохранить его, нажмите Enter в поле ввода или Ctrl+S, пока форма видна.
+
 No SSH key available
 Нет доступных ключей SSH
 
@@ -49948,6 +56443,81 @@ Start or unlock your SSH agent and check that it has a key for {}.
 Lets apps ask Olo Passwords for logins and SSH keys.
 Приложения могут запрашивать у Olo Passwords данные для входа и ключи SSH.
 
+Allow “{}” ({}) to forward your SSH agent to {}?
+Разрешить приложению «{}» ({}) перенаправить ваш SSH-агент на {}?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Все программы, запущенные под этой учётной записью на удалённом узле, могут получить список ваших открытых ключей с их именами и запрашивать подписи. Закрытые ключи остаются на этом компьютере.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+«Разрешить один раз» действует только для этого подключения. «Всегда разрешать» действует и при следующих подключениях этого приложения к этой учётной записи. Отозвать разрешение можно в разделе «Проверить доступ».
+
+SSH agent for {}
+SSH-агент для {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Откройте Olo Passwords и выберите его для SSH и Git в разделе «Настройки ▸ Безопасность ▸ Менеджер паролей».
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+В профиле Rex этого приложения откроется окно «Перенаправление SSH-агента». Для перенаправления нужно отдельное разрешение в Passwords для этого приложения и удалённой учётной записи.
+
+SSH Agent Forwarding…
+Перенаправление SSH-агента…
+
+SSH Agent Forwarding
+Перенаправление SSH-агента
+
+Verified SSH account
+Проверенная учётная запись SSH
+
+Choose a saved SSH host.
+Выберите сохранённый узел SSH.
+
+Connect to this host to verify the SSH account.
+Подключитесь к этому узлу, чтобы проверить учётную запись SSH.
+
+Rex is verifying the SSH account…
+Rex проверяет учётную запись SSH…
+
+Turn on “{}” in Host Permissions.
+В разделе «Разрешения узла» включите «{}».
+
+SSH agent forwarding is unavailable in this window.
+В этом окне нельзя перенаправить SSH-агент.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Перенаправление отключено. Запросите в Passwords разрешение для этого приложения использовать ваш SSH-агент в этой учётной записи.
+
+Waiting for your choice in Passwords…
+Ожидание вашего ответа в Passwords…
+
+Allowed for this connection only.
+Разрешено только для этого подключения.
+
+Allowed for this account, including when this app reconnects.
+Разрешено для этой учётной записи, в том числе при повторном подключении этого приложения.
+
+The SSH agent is available on this host.
+SSH-агент доступен на этом узле.
+
+The SSH agent is not available on this host right now.
+Сейчас SSH-агент недоступен на этом узле.
+
+Stopping SSH agent forwarding…
+Остановка перенаправления SSH-агента…
+
+Request Access…
+Запросить доступ…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo прекратит перенаправление SSH-агента на эту учётную запись. Терминал останется открытым.
+
+First row
+Первая строка
+
+Last row
+Последняя строка
+
 Olo couldn’t confirm whether {} received your typing.
 Olo не удалось подтвердить, получил ли {} введённый текст.
 
@@ -49959,3 +56529,261 @@ Token Manager on this host is newer. Update Olo on this computer.
 
 This version of Olo can’t manage Token Manager on this host.
 Эта версия Olo не может управлять Token Manager на этом хосте.
+
+Renaming on this drive could replace another file.
+При переименовании на этом диске можно перезаписать другой файл.
+
+Writing {}
+Запись в {}
+
+Couldn’t remove the file. {}
+Не удалось удалить файл. {}
+
+Kache’s settings in {} changed. Check them again.
+Настройки Kache в {} изменились. Проверьте их снова.
+
+Couldn’t restart {}. {}
+Не удалось перезапустить {}. {}
+
+Couldn’t start {}. {}
+Не удалось запустить {}. {}
+
+{} failed to start. Run “{}” to see why.
+Не удалось запустить {}. Чтобы узнать причину, выполните команду «{}».
+
+RPM Fusion’s repository couldn’t be reached: no network.
+Репозиторий RPM Fusion недоступен из-за отсутствия подключения к сети.
+
+Markdown document
+Документ Markdown
+
+OpenDocument presentation
+Презентация OpenDocument
+
+{} source
+Исходный код на {}
+
+{} (start shown)
+{} (показано начало)
+
+PowerPoint presentation
+Презентация PowerPoint
+
+OpenDocument spreadsheet
+Таблица OpenDocument
+
+Excel spreadsheet
+Таблица Excel
+
+{n} slides
+one: {n} слайд
+few: {n} слайда
+many: {n} слайдов
+other: {n} слайда
+
+{n} sheets
+one: {n} лист
+few: {n} листа
+many: {n} листов
+other: {n} листа
+
+{n} glyphs
+one: {n} глиф
+few: {n} глифа
+many: {n} глифов
+other: {n} глифа
+
+{} audio
+Аудио {}
+
+MPEG-4 file
+Файл MPEG-4
+
+Matroska file
+Файл Matroska
+
+{} video, {} × {}
+Видео {}, {} × {}
+
+Archive (no preview for this format)
+Архив (для этого формата нет предпросмотра)
+
+{}, protected by a password
+{} (защита паролем)
+
+{} unpacked
+{} после распаковки
+
+{} archive
+Архив {}
+
+Disc image
+Образ диска
+
+Compressed file
+Сжатый файл
+
+mastered to {} cd/m²
+мастеринг при {} кд/м²
+
+Album cover
+Обложка альбома
+
+This archive can’t be read ({}).
+Не удалось прочитать архив ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab дополняет имя. Выберите его клавишами ↑↓.
+
+Enter a host name after “rex://”.
+Введите имя хоста после «rex://».
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker не смог проверить, тот ли объект сейчас называется «{}».
+
+A different item now has the name “{}”.
+Теперь имя «{}» принадлежит другому объекту.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo не может проверить настройки выделенного ядра для системных служб. Настройки останутся без изменений.
+
+The processor list for system services is out of date.
+Список процессоров для системных служб устарел.
+
+Pause requested
+Запрос на приостановку
+
+Resume requested
+Запрос на возобновление
+
+Revocation requested
+Запрос на отзыв доступа
+
+Sharing requested
+Запрос на открытие доступа
+
+Session end
+Конец сеанса
+
+Until this session ends
+До конца этого сеанса
+
+No later than {}
+Не позднее {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager не смог прочитать настройки этого подключения.
+
+These settings changed elsewhere. Choose Revert to load them.
+Эти настройки изменились в другом месте. Чтобы загрузить новые настройки, нажмите «Восстановить».
+
+Olo can’t save this change without losing an IPv4 address label.
+Olo не может сохранить это изменение без потери метки IPv4-адреса.
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo не может изменить IP-адрес или маршрутизатор без потери других сохранённых адресов.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Если выбрать «{}», ваша версия сохранится, а запрос останется открытым. Чтобы больше не получать ответы, выберите «{}», затем «{}».
+
+To request a change to this layer, choose “{}”, then “{}”.
+Чтобы запросить изменение этого слоя, выберите «{}», затем «{}».
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+Микрофон «{}» не записал ни звука. Убедитесь, что выбран нужный микрофон и он включён.
+
+The recording is silent. Check that the microphone is on.
+В записи нет звука. Убедитесь, что микрофон включён.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo обнаружил звук, но не смог измерить громкость вашего голоса. Попробуйте говорить несколько секунд.
+
+Olo couldn’t try this setting. {}
+Olo не удалось проверить эту настройку. {}
+
+Tuned for calls
+Настроено для звонков
+
+Tuned for recording
+Настроено для записи
+
+Rename Anyway
+Всё равно переименовать
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+Переименовать «{}» в «{}»? Если другой файл получит это имя раньше, Tracker может его заменить.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+Переименовать «{}» в «{}»? Tracker не может определить, тот ли это объект, который вы переименовали.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+Переименовать «{}» в «{}»? Tracker не может определить, тот ли это объект, который вы переименовали. Если другой файл получит это имя раньше, Tracker может его заменить.
+
+The item or its folder changed. Try renaming it again.
+Объект или его папка изменились. Попробуйте переименовать объект ещё раз.
+
+Your swipe was too short. Try again.
+Движение было слишком коротким. Повторите попытку.
+
+Center your finger on the sensor.
+Приложите палец к центру сканера.
+
+Lift your finger and try again.
+Поднимите палец и повторите попытку.
+
+That finger is already enrolled.
+Отпечаток этого пальца уже зарегистрирован.
+
+The sensor has no room for more fingerprints.
+В сканере нет места для новых отпечатков.
+
+The fingerprint sensor was disconnected.
+Сканер отпечатков пальцев отключён.
+
+Choose from Passwords…
+Выбрать из Passwords…
+
+Passwords couldn’t provide this login.
+Приложение Passwords не смогло предоставить эти данные для входа.
+
+Choose a Login
+Выбрать данные для входа
+
+Choose a saved login for “{}” ({}).
+Выберите сохранённые данные для входа в «{}» ({}).
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+Разрешить приложению «{}» ({}) войти с помощью данных «{}» из сейфа «{}»?
+
+Enter a server, port, database and username.
+Укажите сервер, порт, базу данных и имя пользователя.
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+Приложение «Базы данных» открывает подключения только для чтения с доверенным сертификатом TLS. Введите пароль или выберите сохранённые данные для входа. Passwords проверяет разрешение при каждом подключении.
+
+Saved logins
+Сохранённые данные для входа
+
+Review Saved Logins…
+Проверить сохранённые данные для входа…
+
+Passwords couldn’t list this app’s login permissions.
+Приложение Passwords не смогло показать разрешения на вход для этого приложения.
+
+Passwords couldn’t revoke this permission.
+Приложение Passwords не смогло отозвать это разрешение.
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+Passwords снова запросит разрешение, прежде чем приложение воспользуется данными для входа. Данные останутся в Passwords.
+
+This app has no saved login permissions.
+У этого приложения нет разрешений на использование сохранённых данных для входа.
+
+Passwords has more than one password for this archive. Type the one you want to use.
+В Passwords сохранено несколько паролей для этого архива. Введите нужный пароль.
+
+Swipe your finger across the sensor.
+Проведите пальцем по сканеру.
+
+Swipe the same finger again.
+Проведите тем же пальцем еще раз.

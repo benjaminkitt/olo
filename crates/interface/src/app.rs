@@ -62,6 +62,13 @@ pub fn on_compositor_lost(f: impl Fn() + Send + Sync + 'static) {
     *LOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
 }
 
+/// The display thread can end before the app's looper takes the notice.
+/// Its handler will need the views that the app is still restoring.
+#[cfg(target_os = "linux")]
+pub(crate) fn reconnects() -> bool {
+    !crate::session_ended() && !is_quitting() && LOST.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// Has `f` run (on the app's looper) whenever a display comes, goes or
 /// changes: [`displays`] lists them then.
 pub fn on_displays_changed(f: impl Fn() + Send + Sync + 'static) {
@@ -339,7 +346,19 @@ pub fn all_windows(f: impl Fn(&mut WindowCx) + Send + Sync + 'static) {
 /// offscreen is no window of the program's here: nobody sees it.
 /// For a worker or a service's thread, never a looper: it blocks.
 pub fn ask_windows<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> Vec<T> {
-    ask_windows_with(wait, move |cx, reply| {
+    window_answers(wait, f).0
+}
+
+/// Like [`ask_windows`], but returns `None` if any window looper is
+/// still busy at the deadline. A window that closes or returns `None`
+/// leaves no entry in a complete answer.
+pub fn ask_windows_complete<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> Option<Vec<T>> {
+    let (answers, complete) = window_answers(wait, f);
+    complete.then_some(answers)
+}
+
+fn window_answers<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx) -> Option<T> + Send + Sync + 'static) -> (Vec<T>, bool) {
+    collect_answers(wait, move |cx, reply| {
         if let Some(answer) = f(cx) {
             let _ = reply.send(answer);
         }
@@ -349,7 +368,13 @@ pub fn ask_windows<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut
 /// Like [`ask_windows`], but a window can send its answer after a
 /// pending draw. A window that closes drops its sender.
 pub fn ask_windows_with<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx, std::sync::mpsc::Sender<T>) + Send + Sync + 'static) -> Vec<T> {
-    let Some(shared) = shared() else { return Vec::new() };
+    collect_answers(wait, f).0
+}
+
+fn collect_answers<T: Send + 'static>(wait: std::time::Duration, f: impl Fn(&mut WindowCx, std::sync::mpsc::Sender<T>) + Send + Sync + 'static) -> (Vec<T>, bool) {
+    use std::sync::mpsc::RecvTimeoutError;
+
+    let Some(shared) = shared() else { return (Vec::new(), true) };
     debug_assert!(!Looper::on_looper_thread(), "a looper must not wait on the others");
     let f = std::sync::Arc::new(f);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -361,10 +386,15 @@ pub fn ask_windows_with<T: Send + 'static>(wait: std::time::Duration, f: impl Fn
     drop(tx);
     let deadline = std::time::Instant::now() + wait;
     let mut all = Vec::new();
-    while let Ok(answer) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        all.push(answer);
+    // Each looper holds a sender until it has visited all its windows.
+    // A deferred reply keeps its own sender until it finishes or closes.
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok(answer) => all.push(answer),
+            Err(RecvTimeoutError::Disconnected) => return (all, true),
+            Err(RecvTimeoutError::Timeout) => return (all, false),
+        }
     }
-    all
 }
 
 /// Order a subsequent window query after pointer events the compositor has sent.
@@ -634,6 +664,7 @@ impl WindowSpec {
             fullscreen: self.fullscreen,
             foreign_parent: self.foreign_parent.clone(),
             opener: None,
+            independent: false,
             session_lock_output: self.session_lock_output,
             background: self.background,
             decorations: WindowDecorations::Server,
@@ -770,6 +801,17 @@ pub const DISPLAY_RT_PRIORITY: u32 = 9;
 /// Opens a window on a looper of its own (see [`AppCx::open_window`]).
 /// From any thread of a running program.
 pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    open_on_looper(None, options, build)
+}
+
+/// Open a dialog on its own looper over a particular window. If the
+/// parent has closed, the dialog opens on its own unless it closes with
+/// its parent, in which case it never opens.
+pub fn open_window_over<V: View>(parent: WindowId, options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    open_on_looper(Some(parent), options, build)
+}
+
+fn open_on_looper<V: View>(parent: Option<WindowId>, options: WindowSpec, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
     let id = display().next_window_id();
     // (BeOS named a window's thread "w>" and its title.)
     let name = format!("w>{}", options.title);
@@ -788,9 +830,22 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
         // running long; its program ended only stuck, 30 s).
         crate::guard_ui_thread(WINDOW_RT_PRIORITY);
         let title = options.title.clone();
+        let mut params = options.params();
+        if let Some(parent) = parent
+            && !params.no_parent
+            && params.foreign_parent.is_none()
+        {
+            params.opener = Some(parent);
+            params.independent = true;
+            if params.kind == WindowKind::Normal && params.dialog.is_none() {
+                params.kind = WindowKind::Floating;
+            }
+        }
         // (A window that can't be opened gives its count back: `Asked`.)
-        if let Err(e) = crate::window::open(looper, id, options.params(), title, build, Some(asked)) {
-            tracing::error!("a window couldn't be opened: {e:#}");
+        if let Err(e) = crate::window::open(looper, id, params, title, build, Some(asked)) {
+            if !e.is::<crate::display::ParentClosed>() {
+                tracing::error!("a window couldn't be opened: {e:#}");
+            }
             looper.quit();
             return;
         }
@@ -1027,30 +1082,122 @@ mod quit_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    fn in_own_program() -> bool {
+    fn in_own_process() -> bool {
         // Each app gets one display for the lifetime of its process.
         let thread = std::thread::current();
         let test = thread.name().unwrap();
-        let invocation = test_invocation::Invocation { marker: "OLO_TEST_LATE_CLIPBOARD", test, args: &["--exact", test] };
-        if !invocation.is_child() {
-            let dir = tempfile::tempdir_in("/var/tmp").unwrap();
-            let mut child = invocation
-                .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
-                .env("OLO_HEADLESS", "1")
-                .env("HOME", dir.path())
-                .env("XDG_RUNTIME_DIR", dir.path())
-                .env("TMPDIR", dir.path())
-                .spawn()
-                .unwrap();
-            assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
-            return false;
+        let invocation = test_invocation::Invocation { marker: "OLO_TEST_DISPLAY_QUIT", test, args: &["--exact", test] };
+        if invocation.is_child() {
+            return true;
         }
-        true
+        let dir = tempfile::tempdir_in("/var/tmp").unwrap();
+        let mut child = invocation
+            .prepare(std::process::Command::new(std::env::current_exe().unwrap()).env_clear())
+            .env("OLO_HEADLESS", "1")
+            .env("HOME", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("TMPDIR", dir.path())
+            .spawn()
+            .unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
+        false
+    }
+
+    #[test]
+    fn a_disconnect_during_restore_keeps_each_open_draft() {
+        use crate::IntoElement as _;
+        use std::sync::mpsc;
+
+        if !in_own_process() {
+            return;
+        }
+        struct Draft(&'static str);
+        impl View for Draft {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> crate::Element {
+                assert_eq!(self.0, "already open", "the display is gone");
+                crate::div().into_element()
+            }
+
+            fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
+                Some(self.0.to_owned())
+            }
+        }
+
+        let (send, saved) = mpsc::channel();
+        run("olo.test-drafts", move |_| {
+            on_compositor_lost(move || {
+                let send = send.clone();
+                std::thread::spawn(move || {
+                    let replies = ask_windows_complete(Duration::from_secs(2), |cx| cx.save_state());
+                    send.send(replies).unwrap();
+                    quit();
+                });
+            });
+            let open = |text: &'static str| open_window(WindowSpec::new("Untitled", 240., 160.), move |_| Draft(text));
+            let first = open("already open");
+            let (ready, built) = mpsc::channel();
+            first.with(move |_| ready.send(()).unwrap());
+            built.recv_timeout(Duration::from_secs(2)).unwrap();
+
+            // Lose the display after the first document opens. The app
+            // can only take the notice once it finishes requesting windows.
+            display().post(|on| {
+                on.client.with_common(|common| common.callbacks.compositor_lost.take().unwrap()());
+                on.stop();
+            });
+            display().wait_until_ended(Some(Duration::from_secs(2)));
+            let _second = open("second draft");
+            let _third = open("third draft");
+            let discarded = open("closed");
+            discarded.close();
+        });
+        let mut drafts = saved.try_recv().unwrap().unwrap();
+        drafts.sort();
+        assert_eq!(drafts, ["already open", "second draft", "third draft"]);
+    }
+
+    #[test]
+    fn quit_waits_for_the_display_client_to_release_its_driver() {
+        if !in_own_process() {
+            return;
+        }
+        use std::sync::mpsc;
+
+        // A driver can take longer to unload than the compositor gets
+        // to answer. The process must still be running when it finishes.
+        struct Driver(mpsc::Receiver<()>, mpsc::Sender<bool>);
+        impl Drop for Driver {
+            fn drop(&mut self) {
+                let returned = self.0.recv_timeout(Duration::from_millis(500)).is_ok();
+                self.1.send(returned).unwrap();
+            }
+        }
+
+        let (returned, after_run) = mpsc::channel();
+        let (result, released) = mpsc::channel();
+        quit_limit_for_tests(Duration::from_millis(50));
+        run("olo.slow-display-drop", move |app| {
+            // A platform callback belongs to the display client and goes
+            // with it, just as the GPU context does on Wayland.
+            display().post(move |on| {
+                let driver = Driver(after_run, result);
+                on.client.with_common(|common| {
+                    common.callbacks.keyboard_layout_change = Some(Box::new(move || {
+                        let _ = &driver;
+                    }));
+                });
+            });
+            app.quit();
+        });
+        let _ = returned.send(());
+        assert_eq!(released.recv_timeout(Duration::from_secs(3)), Ok(false), "run returned while the display was still unloading its driver");
     }
 
     #[test]
     fn quit_honours_a_late_clipboard_handoff() {
-        if !in_own_program() {
+        if !in_own_process() {
             return;
         }
         quit_limit_for_tests(Duration::from_secs(1));
@@ -1066,7 +1213,7 @@ mod quit_tests {
     }
 
     fn after_quit_without_workers<T>(test: impl FnOnce() -> T) -> Option<T> {
-        if !in_own_program() {
+        if !in_own_process() {
             return None;
         }
         run("olo.late-clipboard", |app| app.quit());

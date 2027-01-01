@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "databases",
+  "publisher": "olo",
+  "version": 4,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Databases (otalk)",
+  "icon": "otalk-databases",
+  "operations": [],
+  "access": []
+}

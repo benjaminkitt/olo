@@ -29,7 +29,7 @@ use std::{
     os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -44,8 +44,10 @@ const DUMP: Duration = Duration::from_secs(10);
 
 pub struct Watchdog {
     epoch: Instant,
-    /// When app_server last answered (ms after `epoch`).
-    answered: Arc<AtomicU64>,
+    path: Option<PathBuf>,
+    /// The ping thread owns the time of its last reply (ms after `epoch`).
+    /// If it never starts or exits, it can no longer vouch for app_server.
+    answered: Weak<AtomicU64>,
     /// The app_server watched, and since when (or since the computer
     /// last woke, or the kernel last held it for a sleep).
     pid: i32,
@@ -122,45 +124,64 @@ fn ping(path: &PathBuf) -> bool {
 }
 
 impl Watchdog {
-    #[cfg(test)]
     pub(super) fn idle() -> Self {
         let now = Instant::now();
-        Self { epoch: now, answered: Arc::new(AtomicU64::new(0)), pid: 0, since: now, aborted: None, asleep: Duration::ZERO, said_held: false }
+        Self { epoch: now, path: None, answered: Weak::new(), pid: 0, since: now, aborted: None, asleep: Duration::ZERO, said_held: false }
     }
 
     pub fn start(path: PathBuf) -> Watchdog {
-        let epoch = Instant::now();
+        let mut watch = Self::idle();
+        watch.path = Some(path);
+        watch.asleep = asleep();
+        watch.start_monitor(watch.epoch);
+        watch
+    }
+
+    fn new_monitor(&mut self, now: Instant) -> Arc<AtomicU64> {
+        self.since = now;
         let answered = Arc::new(AtomicU64::new(0));
-        let a = answered.clone();
-        std::thread::Builder::new()
-            .name("watchdog".into())
-            .spawn(move || {
-                // (Above every other of Olo's threads: it gets to look
-                // whatever they do.)
-                olo_system::realtime::promote_if_wanted(olo_protocol::performance::SUPERVISOR_RT_PRIORITY, "the watchdog");
-                // (The session's whole program: small, and what brings
-                // the rest back.)
-                olo_system::realtime::keep_in_memory("the session");
-                loop {
-                    std::thread::sleep(EVERY);
-                    if ping(&path) {
-                        a.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-                    }
+        self.answered = Arc::downgrade(&answered);
+        answered
+    }
+
+    fn start_monitor(&mut self, now: Instant) {
+        let Some(path) = self.path.clone() else { return };
+        let epoch = self.epoch;
+        let answered = self.new_monitor(now);
+        if let Err(e) = std::thread::Builder::new().name("watchdog".into()).spawn(move || {
+            // (Above every other of Olo's threads: it gets to look
+            // whatever they do.)
+            olo_system::realtime::promote_if_wanted(olo_protocol::performance::SUPERVISOR_RT_PRIORITY, "the watchdog");
+            // (The session's whole program: small, and what brings
+            // the rest back.)
+            olo_system::realtime::keep_in_memory("the session");
+            loop {
+                std::thread::sleep(EVERY);
+                if ping(&path) {
+                    answered.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
                 }
-            })
-            .ok();
-        Watchdog { epoch, answered, pid: 0, since: epoch, aborted: None, asleep: asleep(), said_held: false }
+            }
+        }) {
+            crate::log(format!("could not start the app_server watchdog: {e}"));
+        }
+    }
+
+    fn last_reply(&self) -> Option<Instant> {
+        Some(self.epoch + Duration::from_millis(self.answered.upgrade()?.load(Ordering::Relaxed)))
     }
 
     pub(super) fn answered_after(&self, at: Instant) -> bool {
-        let answered = self.epoch + Duration::from_millis(self.answered.load(Ordering::Relaxed));
+        let Some(answered) = self.last_reply() else { return false };
         self.pid > 0 && self.aborted.is_none() && answered > at.max(self.since)
     }
 
     /// Report a timeout so the session can check its own listener
     /// before asking app_server to dump core.
     pub fn timeout(&mut self, pid: i32) -> Option<Duration> {
-        let now = Instant::now();
+        self.timeout_at(pid, Instant::now(), asleep(), held_for_sleep)
+    }
+
+    fn timeout_at(&mut self, pid: i32, now: Instant, slept: Duration, held_for_sleep: fn(i32) -> Option<String>) -> Option<Duration> {
         if pid != self.pid {
             self.pid = pid;
             self.since = now;
@@ -168,7 +189,6 @@ impl Watchdog {
         }
         // Woken: silence before the sleep isn't app_server's, nor is the
         // time it takes to wake; it's given `HANG` from now.
-        let slept = asleep();
         if slept > self.asleep + Duration::from_millis(500) {
             if pid > 0 && self.aborted.is_none() {
                 crate::log(format!("the computer slept {} s: app_server's silence counts from now", (slept - self.asleep).as_secs()));
@@ -188,7 +208,14 @@ impl Watchdog {
             }
             return None;
         }
-        let answered = self.epoch + Duration::from_millis(self.answered.load(Ordering::Relaxed));
+        let Some(answered) = self.last_reply() else {
+            // The session already wakes for maintenance. Retry at most
+            // once per ping interval. Count silence from the new start.
+            if now.duration_since(self.since) >= EVERY {
+                self.start_monitor(now);
+            }
+            return None;
+        };
         let quiet = now.duration_since(answered.max(self.since));
         if quiet > HANG
             && let Some(wchan) = held_for_sleep(pid)
@@ -210,7 +237,7 @@ impl Watchdog {
 
     pub fn abort(&mut self, quiet: Duration) {
         let pid = self.pid;
-        if pid <= 0 {
+        if pid <= 0 || self.answered.strong_count() == 0 {
             return;
         }
         crate::log(format!("app_server {pid} has not answered for {}s; ending it (it will be restarted)", quiet.as_secs()));
@@ -223,6 +250,35 @@ impl Watchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_watchdog_does_not_blame_the_server() {
+        let mut watch = Watchdog::idle();
+        let check = |watch: &mut Watchdog, now| watch.timeout_at(i32::MAX, now, Duration::ZERO, |_| None);
+        let mut now = watch.epoch;
+        assert_eq!(check(&mut watch, now), None);
+
+        // A failed launch drops the monitor before its first ping.
+        drop(watch.new_monitor(now));
+        now += HANG + EVERY;
+        assert_eq!(check(&mut watch, now), None);
+
+        // The new monitor gets its own deadline. A server that stays
+        // silent with the monitor running still times out.
+        let monitor = watch.new_monitor(now);
+        assert_eq!(check(&mut watch, now + HANG), None);
+        assert_eq!(check(&mut watch, now + HANG + EVERY), Some(HANG + EVERY));
+
+        // A reply from a monitor that then exits cannot authorize a
+        // listing repair or make the next silence the server's fault.
+        let since = now;
+        now += HANG + EVERY;
+        monitor.store(now.duration_since(watch.epoch).as_millis() as u64, Ordering::Relaxed);
+        assert!(watch.answered_after(since));
+        drop(monitor);
+        assert!(!watch.answered_after(since));
+        assert_eq!(check(&mut watch, now + HANG + EVERY), None);
+    }
 
     #[test]
     fn time_asleep_only_grows() {

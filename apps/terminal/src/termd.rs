@@ -143,6 +143,7 @@ struct Shell {
     shared: Arc<io::Shared>,
     master: OwnedFd,
     pid: libc::pid_t,
+    program: bool,
     grid: Grid,
     writer: mpsc::Sender<Vec<u8>>,
     attached: Attached,
@@ -301,6 +302,8 @@ struct CarriedShell {
     grid: Grid,
     title: Option<String>,
     replay: Vec<u8>,
+    #[serde(default)]
+    program: bool,
 }
 
 /// What a Terminal attaching (or this daemon, back from an upgrade) is fed
@@ -316,7 +319,7 @@ fn replay_of<L: EventListener>(term: &mut Term<L>, title: Option<&str>, shared: 
     replay
 }
 
-fn new_shell(st: &mut State, id: u64, pty: pty::Pty, grid: Grid, replay: Option<&[u8]>, title: Option<String>) {
+fn new_shell(st: &mut State, id: u64, pty: pty::Pty, grid: Grid, replay: Option<&[u8]>, title: Option<String>, program: bool) {
     let pty::Pty { master, pid } = pty;
     let attached: Attached = Arc::new(Mutex::new(None));
     let title = Arc::new(Mutex::new(title));
@@ -345,7 +348,7 @@ fn new_shell(st: &mut State, id: u64, pty: pty::Pty, grid: Grid, replay: Option<
         Err(e) => log(format!("shell {id}: {e}")),
     }
     st.seq += 1;
-    st.shells.insert(id, Shell { seq: st.seq, term, shared, master, pid, grid, writer, attached, title, left_by: Mutex::new(None), output, kept: 0 });
+    st.shells.insert(id, Shell { seq: st.seq, term, shared, master, pid, program, grid, writer, attached, title, left_by: Mutex::new(None), output, kept: 0 });
 }
 
 /// Read a shell's output into its emulator, and on to the Terminal
@@ -547,6 +550,9 @@ fn attach(st: &mut State, conn: u64, id: u64, grid: Grid) {
     {
         old.send(Frame::new(wire::DETACHED, id, Vec::new()));
     }
+    if shell.program {
+        outbox.send(Frame::new(wire::PROGRAM, id, shell.pid.to_le_bytes().to_vec()));
+    }
     outbox.send(frame);
     *out = Some(outbox);
     drop(out);
@@ -659,7 +665,7 @@ fn handle(st: &St, conn: u64, f: Frame) {
                     // welcome, if the person asked for one.
                     let welcome = (before.is_none() && spawn.command.is_none() && spawn.restore.is_none() && olo_xdg::terminal_welcome_path().is_file())
                         .then(|| welcome(spawn.grid.cols, spawn.grid.rows, std::env::var("SHELL").ok().as_deref()));
-                    new_shell(&mut s, f.id, p, spawn.grid, before.as_deref().or(welcome.as_deref()), None);
+                    new_shell(&mut s, f.id, p, spawn.grid, before.as_deref().or(welcome.as_deref()), None, spawn.command.is_some());
                     attach(&mut s, conn, f.id, spawn.grid);
                 }
                 Err(e) => {
@@ -677,7 +683,7 @@ fn handle(st: &St, conn: u64, f: Frame) {
             }
             pty::set_cloexec(fd.as_raw_fd(), true);
             log(format!("took over shell {} from Terminal", adopt.pid));
-            new_shell(&mut s, f.id, pty::Pty { master: fd, pid: adopt.pid }, adopt.grid, Some(adopt.replay.as_bytes()), adopt.title);
+            new_shell(&mut s, f.id, pty::Pty { master: fd, pid: adopt.pid }, adopt.grid, Some(adopt.replay.as_bytes()), adopt.title, false);
             attach(&mut s, conn, f.id, adopt.grid);
         }
         wire::ATTACH => {
@@ -1300,7 +1306,7 @@ fn upgrade(st: &St, binary: &Binary, listener: &UnixListener, lock: &File) {
         let mut term = sh.term.lock();
         let title = sh.title.lock().unwrap().clone();
         let replay = replay_of(&mut term, title.as_deref(), &sh.shared);
-        carried.shells.push(CarriedShell { id, fd: sh.master.as_raw_fd(), pid: sh.pid, grid: sh.grid, title, replay });
+        carried.shells.push(CarriedShell { id, fd: sh.master.as_raw_fd(), pid: sh.pid, grid: sh.grid, title, replay, program: sh.program });
     }
     let fds: Vec<RawFd> = carried.shells.iter().map(|c| c.fd).chain([carried.listener, carried.lock]).collect();
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -1652,7 +1658,7 @@ fn main() {
             s.env = c.env;
             for sh in c.shells {
                 match pty::Pty::adopt(sh.fd, sh.pid) {
-                    Ok(p) => new_shell(&mut s, sh.id, p, sh.grid, Some(&sh.replay), sh.title),
+                    Ok(p) => new_shell(&mut s, sh.id, p, sh.grid, Some(&sh.replay), sh.title, sh.program),
                     Err(e) => log(format!("lost shell {}: {e}", sh.id)),
                 }
             }

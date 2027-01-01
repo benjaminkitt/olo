@@ -1202,14 +1202,30 @@ fn unmet(code: &otalk_lang::emit::Code, pc: usize, sides: Option<(Value, Value)>
         match v {
             Value::Bool(..) | Value::Int(..) | Value::Num(..) | Value::Duration(..) | Value::Date(..) | Value::Time(..) | Value::None => format!("{v:?}"),
             Value::Text(_, s) => format!("text of {} characters", s.chars().count()),
+            Value::List(_, l) if l.len() == 1 => "a list of 1 item".into(),
             Value::List(_, l) => format!("a list of {} items", l.len()),
             _ => "a private value".into(),
         }
     }
-    let say = match sides {
-        Some((a, b)) => format!("The comparison was false. The left side was {} and the right side was {}.", scalar(&a), scalar(&b)),
+    let mut say = match &sides {
+        Some((a, b)) => format!("The comparison was false. The left side was {} and the right side was {}.", scalar(a), scalar(b)),
         None => "The assertion was false.".into(),
     };
+    // An order check can fail with two lists of the same length. Point
+    // to the first differing index without echoing the text of either
+    // item. Bound the work even when a check compares a long record set.
+    if let Some((Value::List(_, left), Value::List(_, right))) = sides {
+        for (i, (a, b)) in left.iter().zip(right.iter()).take(64).enumerate() {
+            let (Value::Text(_, a), Value::Text(_, b)) = (a, b) else { break };
+            if a.len() > 256 || b.len() > 256 {
+                break;
+            }
+            if a != b {
+                say.push_str(&format!(" The lists first differ at index {i}."));
+                break;
+            }
+        }
+    }
     let at = code.spans[pc - 1];
     Err(Stop { say, at, func: code.name.clone(), expected: true, limit: false })
 }

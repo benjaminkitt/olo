@@ -1,0 +1,8 @@
+{
+  "editor.name": "Aufnahme",
+  "scale.name": "Skalierung der Wellenform",
+  "scale.options.0": "Voller Bereich",
+  "scale.options.1": "An Spitzen anpassen",
+  "scale.options.2": "Leise Stellen betonen",
+  "scale-label.content": "Wellenform"
+}

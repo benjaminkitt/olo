@@ -1,0 +1,29 @@
+[Unit]
+Description=Protected OTalk Secrets Vault for UID %i
+Requires=olo-rex-vault@%i.socket
+After=olo-rex-vault@%i.socket
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/olo-rex-vault vault-service %i
+LoadCredentialEncrypted=vault.key:/etc/credstore.encrypted/olo-rex-vault-%i
+StateDirectory=olo-rex-vault-%i olo-rex-vault-floor-%i
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+LimitMEMLOCK=128K
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes

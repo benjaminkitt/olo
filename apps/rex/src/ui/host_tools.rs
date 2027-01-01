@@ -2,6 +2,7 @@
 //! tool name. Resolve the current workspace and recheck its permissions
 //! here, before entering a native chooser or a command provider.
 
+mod forwarding;
 mod inspection;
 
 use super::{HostConnState, HubState, RexWindow, WinRole, app_hub, keymap, preferences, routes, sign_in};
@@ -25,6 +26,7 @@ pub(super) struct Reported {
     pinned: bool,
     blocked: bool,
     event: String,
+    forwarding: Option<olo_kit::WindowHandle<forwarding::Panel>>,
 }
 
 impl Reported {
@@ -37,17 +39,22 @@ impl Reported {
 enum Action {
     Command(&'static str),
     Preferences(&'static str, &'static str),
+    Account,
     Restart,
     Edit,
     Routes,
     Temporary(olo_rex_client::tunnel::approved::Lifetime),
     Agent,
+    Forwarding,
     SignIn,
     Inspect(inspection::Topic),
     Server { update: bool },
 }
 
 const TOOLS: &[(&str, &str, Action)] = &[
+    ("host-hosts", "Hosts and Ports…", Action::Preferences("rex", "hosts")),
+    ("host-remote-access", "Remote Access…", Action::Preferences("rex", "remote-access")),
+    ("host-account", "Set Up This Host’s Account…", Action::Account),
     ("host-switch", "Switch Hosts…", Action::Command("client.host.switch")),
     ("host-add", "Add Host…", Action::Command("client.host.add")),
     ("host-connect", "Connect to Host…", Action::Command("client.host.connect")),
@@ -62,6 +69,7 @@ const TOOLS: &[(&str, &str, Action)] = &[
     ("host-idle", "10 Minutes Idle…", Action::Temporary(routes::TEN_IDLE)),
     ("host-stop-forward", "Stop Forwarding a Port…", Action::Command("client.host.close_port_forward")),
     ("host-agent", "SSH Agent…", Action::Agent),
+    ("host-ssh-forwarding", "SSH Agent Forwarding…", Action::Forwarding),
     ("host-pair", "Pair a Device…", Action::Command("client.pair_device")),
     ("host-sign-in", "Sign In…", Action::SignIn),
     ("host-details", "Running Server…", Action::Inspect(inspection::Topic::Build)),
@@ -171,7 +179,8 @@ impl Facts {
             return false;
         }
         match name {
-            "host-add" => true,
+            "host-add" | "host-hosts" | "host-remote-access" | "host-ssh-forwarding" => true,
+            "host-account" => has("remote"),
             "host-switch" => has("multiple") && !has("pinned"),
             "host-connect" => has("remote") && (has("offline") || has("failed") || has("retry")),
             "host-disconnect" => has("remote") && !has("offline"),
@@ -226,6 +235,7 @@ impl RexWindow {
         if self.presentation.last_host_tools.current(revision, &self.active_host, self.active_session.as_deref(), pinned, blocked) {
             return;
         }
+        self.refresh_forwarding();
         let event = self.host_tool_facts().event();
         let previous = &mut self.presentation.last_host_tools;
         let new_host = previous.host != self.active_host;
@@ -251,6 +261,13 @@ impl RexWindow {
             return;
         }
         match action {
+            Action::Account => {
+                if let Some(hub) = app_hub()
+                    && super::far_host(&hub, &self.active_host)
+                {
+                    super::open_account(&hub, &self.active_host);
+                }
+            }
             Action::Command(command) => {
                 // Unknown names must not resolve to commands registered by a server.
                 if keymap::action_spec(command).is_some() {
@@ -275,6 +292,7 @@ impl RexWindow {
                     super::Feedback::start(self.id).problem(title, why);
                 }
             }
+            Action::Forwarding => self.open_forwarding(cx),
             Action::SignIn => {
                 if let Some((host, message)) = app_hub().and_then(|hub| hub.plugin_sign_in(&self.active_host)) {
                     sign_in::network_login(host, &message);

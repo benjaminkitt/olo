@@ -7,14 +7,14 @@ use std::{
     io::ErrorKind,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc::{Sender, channel},
     },
     time::{Duration, Instant},
 };
 
 use olo_kit::{Messenger, Proxy, undo::Purpose};
-use olo_protocol::{Client, ClientError, Event, EventKind, ModePreview, OutputConfig, Reply, Request, Settings};
+use olo_protocol::{Client, ClientError, Event, EventKind, ModePreview, OutputConfig, OutputEdit, Reply, Request, Settings};
 
 use crate::{Msg, PanelMsg};
 
@@ -24,8 +24,12 @@ pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk
 /// one accepted, including an answer received after the panel closes.
 pub(super) type Preview = Arc<Mutex<Option<(OutputConfig, Option<ModePreview>)>>>;
 
-struct Revert {
-    target: crate::display::Restore,
+// An upgrade waits for replies already on their way, never for the
+// person to answer an open confirmation.
+static ANSWERING: AtomicUsize = AtomicUsize::new(0);
+
+struct Answer {
+    target: crate::display::Decision,
     preview: Preview,
     until: Instant,
     _pending: Sender<()>,
@@ -34,11 +38,11 @@ struct Revert {
 enum Out {
     Settings { before: Box<Settings>, settings: Box<Settings>, purpose: Purpose, edit: u64 },
     ReadSettings,
-    Output(String, OutputConfig, Option<Preview>),
-    Revert(Revert),
+    Output { name: String, attachment: Option<[u8; 16]>, config: OutputConfig, token: Option<(Preview, Instant)>, refresh_only: bool, source: Option<[u8; 16]> },
+    Answer(Answer),
     Caffeinated(bool),
     Mode(olo_protocol::power_mode::Mode),
-    Brightness(String, f32),
+    Brightness(String, Option<[u8; 16]>, f32),
     KeyboardBacklight(f32),
     StartScreenSaver,
     Identify,
@@ -64,6 +68,7 @@ type Recorded = Arc<olo_sync::Mutex<Option<Option<String>>>>;
 
 impl Server {
     pub fn start(proxy: Proxy) -> Server {
+        olo_kit::upgrade_waits_while(|| ANSWERING.load(Ordering::Acquire) != 0);
         let server = Self::writer(proxy.clone(), Recorded::default());
         watch(proxy, server.clone());
         server
@@ -185,27 +190,40 @@ impl Server {
         self.queue(Out::LoadKeyboardLayout);
     }
 
-    pub fn configure_output(&self, name: &str, config: OutputConfig) {
-        self.queue(Out::Output(name.to_owned(), config, None));
+    pub fn configure_output(&self, name: &str, attachment: Option<[u8; 16]>, config: OutputConfig) {
+        self.queue(Out::Output { name: name.to_owned(), attachment, config, token: None, refresh_only: false, source: None });
     }
 
-    pub fn preview_output(&self, name: &str, config: OutputConfig, preview: Preview) {
-        self.queue(Out::Output(name.to_owned(), config, Some(preview)));
+    pub fn mirror_output(&self, name: &str, attachment: Option<[u8; 16]>, config: OutputConfig, source: Option<[u8; 16]>) {
+        self.queue(Out::Output { name: name.to_owned(), attachment, config, token: None, refresh_only: false, source });
     }
 
-    pub(super) fn revert_output(&self, target: crate::display::Restore, preview: Preview) {
+    pub fn preview_output(&self, name: &str, attachment: Option<[u8; 16]>, config: OutputConfig, preview: Preview, refresh_only: bool) {
+        let until = Instant::now() + Duration::from_secs(crate::display::KEEP_SECS);
+        self.queue(Out::Output { name: name.to_owned(), attachment, config, token: Some((preview, until)), refresh_only, source: None });
+    }
+
+    pub(super) fn answer_preview(&self, target: crate::display::Decision, preview: Preview) {
         // Display may be the last window. Keep the app alive while the
-        // writer restores the old mode, even if another change is ahead
+        // writer delivers Keep or Revert, even if another change is ahead
         // of it. A stalled writer must not keep a windowless app alive.
         let until = Instant::now() + Duration::from_secs(3);
         let running = olo_kit::expect_window();
         let (pending, done) = channel();
-        self.queue(Out::Revert(Revert { target, preview, until, _pending: pending }));
-        if let Err(e) = std::thread::Builder::new().name("display-revert".into()).spawn(move || {
+        ANSWERING.fetch_add(1, Ordering::AcqRel);
+        let finish = || {
+            if ANSWERING.fetch_sub(1, Ordering::AcqRel) == 1 {
+                olo_kit::upgrade_may_be_free();
+            }
+        };
+        self.queue(Out::Answer(Answer { target, preview, until, _pending: pending }));
+        if let Err(e) = std::thread::Builder::new().name("display-answer".into()).spawn(move || {
             let _ = done.recv_timeout(until.saturating_duration_since(Instant::now()));
+            finish();
             drop(running);
         }) {
-            tracing::warn!("Waiting for the display to revert: {e}");
+            finish();
+            tracing::warn!("Waiting for the display choice: {e}");
         }
     }
 
@@ -230,8 +248,8 @@ impl Server {
     }
 
     /// A display's brightness, by connector.
-    pub fn set_output_brightness(&self, name: &str, level: f32) {
-        self.queue(Out::Brightness(name.to_owned(), level));
+    pub fn set_output_brightness(&self, name: &str, attachment: Option<[u8; 16]>, level: f32) {
+        self.queue(Out::Brightness(name.to_owned(), attachment, level));
     }
 
     pub fn set_keyboard_backlight(&self, level: f32) {
@@ -261,7 +279,7 @@ fn supersedes(next: &Out, out: &Out) -> bool {
         }
         (Out::ReadSettings, Out::ReadSettings) => true,
         (Out::KeyboardBacklight(_), Out::KeyboardBacklight(_)) => true,
-        (Out::Brightness(a, _), Out::Brightness(b, _)) => a == b,
+        (Out::Brightness(a, aa, _), Out::Brightness(b, ba, _)) => a == b && aa == ba,
         _ => false,
     }
 }
@@ -341,7 +359,8 @@ impl Drop for Warning {
 
 fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Option<Refusal> {
     let mut preview = None;
-    let mut revert = None;
+    let mut decision = None;
+    let mut deadline = None;
     let mut purpose = Purpose::Do;
     let req = match out {
         Out::ReadSettings => Request::GetSettings,
@@ -349,9 +368,15 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
             purpose = action;
             Request::EditSettings { before, settings }
         }
-        Out::Output(name, config, token) => {
+        Out::Output { name, attachment, config, token, refresh_only, source } => {
+            // A queued preview cannot outlive the question. Closing an
+            // unresponsive writer also releases its trial at the server.
+            let token = token.map(|(token, until)| {
+                deadline = attachment.map(|_| until);
+                token
+            });
             let mode_preview = if let Some(question) = &token
-                && config.mode.is_some()
+                && (config.mode.is_some() || (attachment.is_some() && config.hdr == Some(true)))
             {
                 let previous = question.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, mode)| *mode);
                 match previous {
@@ -368,16 +393,18 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
                 None
             };
             preview = token;
-            Request::ConfigureOutput { name, config, mode_preview }
+            OutputEdit::Configure { config, preview: mode_preview, refresh_only, source }.request(name, attachment)
         }
-        Out::Revert(change) => {
+        Out::Answer(change) => {
             let applied = change.preview.lock().unwrap_or_else(|e| e.into_inner()).take()?;
-            revert = Some((change, applied));
-            Request::Outputs
+            let request = change.target.request(applied.1)?;
+            deadline = Some(change.until);
+            decision = Some((change, applied));
+            request
         }
         Out::Mode(mode) => Request::SetPowerMode { mode },
         Out::Caffeinated(on) => Request::SetCaffeinated { on, minutes: None, lid: false },
-        Out::Brightness(name, level) => Request::SetOutputBrightness { name, level },
+        Out::Brightness(name, attachment, level) => OutputEdit::Brightness { level }.request(name, attachment),
         Out::KeyboardBacklight(level) => Request::SetKeyboardBacklight { level },
         Out::StartScreenSaver => Request::StartScreenSaver,
         Out::Identify => Request::IdentifyOutputs,
@@ -386,27 +413,25 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
     };
     for attempt in 0..2 {
         if client.is_none() {
-            let connection = match &revert {
-                Some((change, _)) => Client::connect_until(change.until),
+            let connection = match deadline {
+                Some(until) => Client::connect_until(until),
                 None => Client::connect(),
             };
             *client = Some(connection.inspect_err(|e| tracing::warn!("Connecting to app_server: {e}")).ok()?);
         }
-        // The read also supports older servers. A different writer can
-        // still intervene, so app_server checks the preview on Revert.
         let connection = client.as_mut()?;
-        if let Some((change, _)) = &revert {
-            connection.set_deadline(change.until);
+        if let Some(until) = deadline {
+            connection.set_deadline(until);
         }
         let mut answer = connection.request(&req);
-        let mut restored = None;
-        if let (Some((change, (applied, mode_preview))), Ok(Reply::Outputs { outputs })) = (&revert, &answer)
-            && let Some(request) = change.target.revert(outputs, applied, *mode_preview)
+        let mut response = None;
+        if let (Some((change, (applied, mode_preview))), Ok(Reply::Outputs { outputs })) = (&decision, &answer)
+            && let Some(request) = change.target.legacy_revert(outputs, applied, *mode_preview)
         {
             answer = connection.request(&request);
-            restored = Some(request);
+            response = Some(request);
         }
-        if revert.is_some() && connection.clear_deadline().is_err() {
+        if deadline.is_some() && connection.clear_deadline().is_err() {
             *client = None;
         }
         match answer {
@@ -416,7 +441,7 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
             }
             Ok(Reply::Ok) => {
                 if let Some(preview) = preview
-                    && let Request::ConfigureOutput { config, mode_preview, .. } = &req
+                    && let Request::ConfigureOutput { config, mode_preview, .. } | Request::EditOutput { edit: OutputEdit::Configure { config, preview: mode_preview, .. }, .. } = &req
                 {
                     *preview.lock().unwrap_or_else(|e| e.into_inner()) = Some((config.clone(), *mode_preview));
                 }
@@ -424,8 +449,8 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
             }
             Ok(_) => return None,
             Err(ClientError::Server(reason)) => {
-                let output = match restored.unwrap_or(req) {
-                    Request::ConfigureOutput { name, .. } | Request::SetOutputBrightness { name, .. } => Some(name),
+                let output = match response.unwrap_or(req) {
+                    Request::ConfigureOutput { name, .. } | Request::SetOutputBrightness { name, .. } | Request::EditOutput { name, .. } | Request::KeepOutputPreview { name, .. } => Some(name),
                     _ => None,
                 };
                 return Some(Refusal { reason, purpose, output, preview });
@@ -438,7 +463,9 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
                     ClientError::Io(e) => matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::NotConnected),
                     _ => false,
                 };
-                if !closed || attempt != 0 {
+                // A replacement socket cannot own the old question.
+                let guarded = matches!(&req, Request::EditOutput { edit: OutputEdit::Configure { preview: Some(_), .. }, .. } | Request::KeepOutputPreview { .. });
+                if !closed || attempt != 0 || guarded {
                     tracing::warn!("Sending a change to app_server: {e}");
                     break;
                 }
@@ -595,8 +622,8 @@ fn only_a_closed_connection_repeats_a_change() {
     });
     // With no pane left, the application must receive each warning once.
     let writer = Server::writer(proxy, Recorded::default());
-    writer.configure_output("DP-1", OutputConfig::default());
-    writer.configure_output("DP-1", OutputConfig { enabled: Some(false), ..Default::default() });
+    writer.configure_output("DP-1", None, OutputConfig::default());
+    writer.configure_output("DP-1", None, OutputConfig { enabled: Some(false), ..Default::default() });
     writer.set_mode(olo_protocol::power_mode::Mode::Performance);
     writer.set_settings_for(Settings { otalk_enabled: Some(true), ..Settings::default() }, Settings::default(), Purpose::Undo);
     writer.identify_outputs();

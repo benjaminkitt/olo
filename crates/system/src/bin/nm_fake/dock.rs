@@ -128,7 +128,7 @@ impl Model {
     }
 
     pub(super) fn v6(&self, i: usize) -> bool {
-        self.connected(i) && self.devices[i].details.v6
+        self.connected(i) && (self.devices[i].details.v6 || self.devices[i].route == Route::Ipv6)
     }
 
     pub(super) fn domains(&self, i: usize) -> Vec<String> {
@@ -357,7 +357,11 @@ impl Model {
                 lease: Lease { address: "10.80.0.17".into(), gateway: "10.80.0.1".into(), dns: vec!["10.80.0.1".into()] },
                 default_metric: 101,
                 external: false,
+                route: Route::Present,
+                version: 0,
+                attempts: 0,
                 reapplied: 0,
+                last_reapply: None,
                 details: Details { ifindex: 5, expiry: Some(seconds() + 3600), ..Details::default() },
             });
             self.activate(n, i).expect("a second Ethernet adapter");
@@ -379,7 +383,11 @@ impl Model {
             lease: Lease { address: "10.86.0.2".into(), gateway: String::new(), dns: Vec::new() },
             default_metric: 0,
             external: true,
+            route: Route::Present,
+            version: 0,
+            attempts: 0,
             reapplied: 0,
+            last_reapply: None,
             details: Details { ifindex: 7, absent: true, ..Details::default() },
         });
         self.add(tun_settings(self.next + 1, "test0", "10.86.0.2"), String::new());

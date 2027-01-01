@@ -60,6 +60,7 @@ pub fn small_of(e: &Entry) -> Option<crate::thumbs::Of> {
     match e.kind {
         olo_kit_base::files::Kind::Image => Some(crate::thumbs::Of::Picture),
         olo_kit_base::files::Kind::Video => Some(crate::thumbs::Of::Video),
+        kind if kind.is_project() && !e.broken && e.downloading.is_none() => Some(crate::thumbs::Of::Project(kind)),
         _ => None,
     }
 }
@@ -305,6 +306,66 @@ fn at_separator(line: &str, b: usize, last: bool, fits: impl Fn(&str) -> bool) -
 /// short with "…").
 pub fn wrap_lines(text: &str, font: &Font, width: Pixels, rows: usize) -> Vec<SharedString> {
     wrap(text, font, width, rows).into_iter().map(|(l, _)| l).collect()
+}
+
+/// Keep a project's trailing measurements together when they fit a line.
+/// Get Info and the column preview both show the full summary to agents.
+pub(super) fn project_lines(kind: fs::Kind, summary: &str, width: Pixels, rows: usize) -> Vec<SharedString> {
+    if rows == 0 {
+        return Vec::new();
+    }
+    let shown = style::one_line(summary);
+    let summary: &str = shown.as_ref();
+    let font = style::ui_font(FontWeight::NORMAL);
+    let fits = |text: &str| style::text_width(SharedString::new(text), style::PLAIN_SIZE, font.clone()) <= width;
+    if rows == 1 || fits(summary) {
+        return vec![SharedString::new(summary)];
+    }
+
+    // Only split off fields the editor supplies. Sheet names can contain
+    // their own middle dots, as can either name in a saved comparison.
+    let fields = match kind {
+        fs::Kind::Workbook | fs::Kind::Drawing | fs::Kind::Recording => 2,
+        fs::Kind::Painting => 1,
+        _ => 0,
+    };
+    let mut head = summary;
+    let mut facts = None;
+    for (at, separator) in summary.rmatch_indices(" · ").take(fields) {
+        let tail = &summary[at + separator.len()..];
+        if !fits(tail) {
+            break;
+        }
+        head = &summary[..at];
+        facts = Some(tail);
+    }
+    let mut lines = Vec::new();
+    let mut wrapper = olo_kit::text_system().line_wrapper(font, px(style::PLAIN_SIZE));
+    let mut start = 0;
+    let breaks = rows - 1 - usize::from(facts.is_some());
+    for end in wrapper.wrap_line(&[LineFragment::text(head)], width).take(breaks) {
+        lines.push(SharedString::new(head[start..end.ix].trim()));
+        start = end.ix;
+    }
+    lines.push(SharedString::new(head[start..].trim()));
+    if let Some(tail) = facts {
+        lines.push(SharedString::new(tail));
+    }
+    lines
+}
+
+/// A long final line can still show both ends of a comparison.
+pub(super) fn paint_project(g: &mut Painter, lines: &[SharedString], at: Point<Pixels>, align: Align, width: Pixels, leading: f32, ink: Hsla) -> Option<Bounds<Pixels>> {
+    let (first, rest) = lines.split_first()?;
+    let font = style::ui_font(FontWeight::NORMAL);
+    let mut draw = |line: &SharedString, y| style::label_fit_middle(g, at.x, y, align, line, style::PLAIN_SIZE, font.clone(), ink, width);
+    let mut bounds = draw(first, at.y);
+    let mut y = at.y;
+    for line in rest {
+        y += px(leading);
+        bounds = bounds.union(&draw(line, y));
+    }
+    Some(bounds)
 }
 
 /// `v` on the device pixel grid of the window this looper is working
@@ -866,10 +927,17 @@ impl Spring {
 /// what it renames.
 pub struct Rename {
     pub path: PathBuf,
+    /// The item as it appeared when the field opened, including a link itself.
+    pub(super) ident: Option<(u64, u64)>,
     pub field: Child<TextField>,
-    /// An unchanged single-line field must preserve the file's line breaks.
-    original: Option<String>,
+    /// The file name or trusted application name the field started with,
+    /// including its original spaces and line breaks.
+    original: String,
+    refused: Option<String>,
     link: bool,
+    /// What the field showed when it opened. A worker must not reinterpret
+    /// an application label as a file name after OTalk is switched off.
+    pub edits_label: bool,
     launcher_generation: Option<u64>,
 }
 
@@ -883,10 +951,7 @@ impl Rename {
         let may_switch = crate::launchers::may_be(&path) && entry.and_then(|e| e.launcher.as_ref()).is_none_or(|l| l.entry.is_otalk());
         let launcher_generation = may_switch.then(olo_xdg::experimental::generation);
         let original = shown.map_or_else(|| fs::leaf_name(&path), str::to_owned);
-        let (name, original) = match style::one_line(&original) {
-            std::borrow::Cow::Borrowed(_) => (original, None),
-            std::borrow::Cow::Owned(name) => (name, Some(original)),
-        };
+        let name = style::one_line(&original);
         let stem = match name.rfind('.') {
             Some(i) if i > 0 && shown.is_none() => i,
             _ => name.len(),
@@ -897,7 +962,22 @@ impl Rename {
             f.set_selection(0..stem, cx);
         });
         field.focus(cx);
-        Rename { path, field, original, link, launcher_generation }
+        Rename { path, ident: entry.and_then(|e| e.ident), field, original, refused: None, link, edits_label: shown.is_some(), launcher_generation }
+    }
+
+    /// Leave the rejected name selected so a keystroke can replace it.
+    pub fn retry(&mut self, typed: String, cx: &mut WindowCx) {
+        self.field.update(cx, |field, cx| {
+            field.set_text(typed.as_str(), cx);
+            field.set_selection(0..typed.len(), cx);
+        });
+        self.refused = Some(typed);
+    }
+
+    /// Leaving the field should not repeat the same failed request.
+    /// Return can still retry it after the destination changes.
+    pub fn retry_unchanged(&self, cx: &WindowCx) -> bool {
+        self.refused.as_deref().is_some_and(|name| self.field.read(cx).text() == name)
     }
 
     /// Changing OTalk can switch Edit Name between the file and the app.
@@ -906,14 +986,16 @@ impl Rename {
     }
 
     pub fn text(&self, cx: &WindowCx) -> String {
-        let field = self.field.read(cx);
-        let text = field.text();
-        if let Some(original) = &self.original
-            && style::one_line(original) == text
-        {
-            return original.clone();
-        }
-        text.to_owned()
+        let text = self.field.read(cx).text();
+        if style::one_line(&self.original) == text { self.original.clone() } else { text.to_owned() }
+    }
+
+    /// Return only an edit that changes the name. Compare the exact text
+    /// first so accepting a name with spaces at either end leaves it alone.
+    pub fn changed_text(&self, cx: &WindowCx) -> Option<String> {
+        let text = self.text(cx);
+        let typed = text.trim();
+        (text != self.original && !typed.is_empty() && typed != self.original).then_some(text)
     }
 
     /// The field, over `l`'s label, its text on the label's baseline:
@@ -927,7 +1009,8 @@ impl Rename {
     /// room on both sides. A longer name scrolls inside the field.
     pub fn element_within(&self, cx: &WindowCx, l: &ItemLayout, origin: Point<Pixels>, right: Option<Pixels>) -> Element {
         use olo_kit::{IntoElement as _, ParentElement as _, Styled as _};
-        let text = self.text(cx);
+        // The field shows spaces where the file name has line breaks.
+        let text = self.field.read(cx).text().to_owned();
         let measure = if text.is_empty() { "M".to_owned() } else { text };
         let w = style::text_width(measure, style::PLAIN_SIZE, name_font(self.link));
         let f = l.field(w);

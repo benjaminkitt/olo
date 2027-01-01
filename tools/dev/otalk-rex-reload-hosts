@@ -37,6 +37,11 @@ def exercise(session, title, intent, invoke, *, check, wait_for, save_report, rp
     def states():
         return {h["id"]: h["connected"] for h in invoke("inventory")["hosts"]}
 
+    def action(command, key):
+        reply = intent("RunRexActionIntent", action=dict(id="client.host." + command, args=dict(host=key)))
+        check(reply["result"] == "actions" and len(reply["results"]) == 1, f"Unexpected {command} result. {reply}")
+        return reply["results"][0]
+
     def host(key, label, bridge):
         ip, port = bridge.server_address
         check(ip == "127.0.0.1", "Expected a private listener.")
@@ -62,8 +67,7 @@ def exercise(session, title, intent, invoke, *, check, wait_for, save_report, rp
               "Both hosts should connect at startup without grants.")
         wait_for("both private servers to connect", lambda: states() == {"local": True, first: True, second: True}
                  and len(clients(remote)) == len(clients(quiet)) == 1, 15)
-        reply = intent("RunRexActionIntent", action=dict(id="client.host.disconnect", args=dict(host=second)))
-        check(reply["results"] == [{"disconnected": second}], "Disconnect chose the wrong host.")
+        check(action("disconnect", second) == {"disconnected": second}, "Disconnect chose the wrong host.")
         expected = {"local": True, first: True, second: False}
         wait_for("Cove to disconnect", lambda: states() == expected and not clients(quiet), 10)
         # Leave this listener open without accepting. Even a short-lived
@@ -111,13 +115,13 @@ def exercise(session, title, intent, invoke, *, check, wait_for, save_report, rp
             wait_for("the previous client to leave the private server", lambda: not clients(remote), 10)
 
         @contextmanager
-        def resume():
-            again = threading.Thread(target=bridge.serve_forever, args=(.05,), daemon=True)
+        def resume(listener=bridge):
+            again = threading.Thread(target=listener.serve_forever, args=(.05,), daemon=True)
             again.start()
             try:
                 yield
             finally:
-                bridge.shutdown()
+                listener.shutdown()
                 again.join()
 
         # Keep the server running but pause new connections. End only the
@@ -153,6 +157,29 @@ def exercise(session, title, intent, invoke, *, check, wait_for, save_report, rp
                      and not ports["tunnels"](remote, sid), 15)
             verify()
             check(not ports["tunnels"](remote, sid), "The removed request reopened a port.")
+            print("Checked removal while Meridian was offline.", flush=True)
+
+            # Leave Maps selected while its host is offline. Both commands
+            # must use Cove without selecting it or reopening Meridian.
+            maps = wait_for("Maps on Meridian", lambda: next((s for s in invoke("inventory")["sessions"]
+                            if s["host"] == first and s["id"] == sid and s["window_id"]), None), 10)
+            intent("OpenRexSessionIntent", session=dict(host=first, id=sid))
+            check(invoke("inventory")["current"] == maps, "Expected Maps before disconnecting Meridian.")
+            check(action("disconnect", first) == {"disconnected": first}, "Disconnect missed Meridian.")
+            session.find("“Meridian” is disconnected.", title, role="Label")
+            wait_for("Meridian to disconnect", lambda: not clients(remote), 10)
+            with resume(other):
+                connected = action("connect", second)
+                check(connected["host"] == second and connected["endpoint"] == hosts[1]["endpoint"]
+                      and len(clients(quiet)) == 1 and not clients(remote) and invoke("inventory")["current"] is None,
+                      "Connect changed the selection or reached the wrong server.")
+                check(action("disconnect", second) == {"disconnected": second}, "Disconnect missed Cove.")
+                wait_for("Cove to disconnect again", lambda: not clients(quiet), 10)
+            session.find("“Meridian” is disconnected.", title, role="Label")
+            check(action("connect", first)["host"] == first, "Reconnect missed Meridian.")
+            wait_for("the same Maps tab to return", lambda: invoke("inventory")["current"] == maps, 10)
+            verify()
         save_report("reload-hosts", dict(same_servers=True, new_client=True, original_tunnel_reused=True, same_port=True,
-                                        round_trips=3, reconnect_attempts=0, replacement_session=True, removal_honored=True))
-        print("Checked removal while Meridian was offline.", flush=True)
+                                        round_trips=3, reconnect_attempts=0, replacement_session=True, removal_honored=True,
+                                        explicit_host_while_offline=True, same_tab=True))
+        print("Checked Connect and Disconnect from the offline Maps session.", flush=True)

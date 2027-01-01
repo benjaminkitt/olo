@@ -83,7 +83,7 @@ impl Request {
         let owner = cx.view_handle();
         let request = self.clone();
         // Only clicking the named action confirms. Escape and Return cancel.
-        olo_kit::widgets::alert::open_protected_alert(title, "warning", &message, &[verb, "Cancel"], move |answer| {
+        olo_kit::widgets::alert::open_protected_alert_over(cx.window_id(), title, "warning", &message, &[verb, "Cancel"], move |answer| {
             if answer == Some(0) {
                 let (request, edit) = (request.clone(), edit.clone());
                 owner.update(move |w, cx| request.submit(edit, w, cx));

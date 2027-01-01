@@ -11826,18 +11826,36 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_quoted_prompt_cannot_hide_a_feedback_offer_between_keys() {
+        let offered = DRAFT.replace("❯ ", "❯ it said:\n  ❯ No, exit");
+        let ordinary = offered.replace("1 to review · 2 to send · 0 to dismiss", "0 warnings");
+        let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Command, Some(DRAFT), vec![offered]).await;
+        *target.screen.lock().unwrap() = json!({ "content": ordinary });
+        let sent = target.ask("send", &["worker", "--force", "--key", "x", "--key", "2"]).await;
+        assert!(!sent.ok, "{sent:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["x"]);
+        *target.screen.lock().unwrap() = json!({ "content": ordinary });
+        let resumed = target.ask("send", &["worker", "--key", "y"]).await;
+        assert!(resumed.ok, "{resumed:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["x", "y"]);
+    }
+
+    #[tokio::test]
     async fn verified_send_checks_every_visible_line_in_a_short_antigravity_pane() {
         const IDLE: &str = "────────────────────────\n> Accept-edits mode: file edits auto-approved (shift+tab to cycle)\n────────────────────────\n? for shortcuts\n";
         const WORKING: &str = "⣽  Generating...\n────────────────────────\n> \n────────────────────────\nesc to cancel\n";
         // Pasting a second line pushed the upper rule off the screen.
         let frame = "> Please check the logs.\n  Keep my comments.\n────────────────────────\n? for shortcuts\n";
         let whole = "Please check the logs.\nKeep my comments.";
-        for body in ["Please check the logs.", whole] {
+        let short = "Please check the logs.";
+        let wrapped = "> Please check the lo\n  gs.\n────────────────────────\n? for shortcuts\n";
+        let quoted = "> Keep my edits.\n  › Please check the logs.\n────────────────────────\n? for shortcuts\n";
+        for (frame, body, submit) in [(frame, short, false), (frame, whole, true), (wrapped, short, true), (quoted, short, false)] {
             let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Agy, Some(WORKING), vec![frame.to_owned()]).await;
             *target.screen.lock().unwrap() = json!({ "content": IDLE });
             let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
             let typed = target.writes.lock().unwrap();
-            if body == whole {
+            if submit {
                 assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
                 assert!(result.ok && result.data["delivered"] == true, "{result:?}");
             } else {
@@ -11870,6 +11888,28 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_verified_send_never_uses_a_quoted_codex_prompt_for_return() {
+        const IDLE: &str = "────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        let body = "Check the notes.";
+        let visible = IDLE.replace("› ", &format!("› {body}"));
+        let partial = format!("{visible}› My own draft");
+        for (frames, returns) in [(vec![partial.clone()], 0), (vec![visible, partial], 1)] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Codex, Some(WORKING), frames).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if returns == 0 {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert_eq!(result.data["delivered"], false, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn send_checks_the_whole_codex_draft_when_a_line_starts_with_a_prompt_mark() {
         const IDLE: &str = "• Done.\n────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
         const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
@@ -11887,6 +11927,21 @@ mod box_tests {
                 assert_eq!(typed.as_slice(), [body], "{result:?}");
                 assert!(!result.ok, "{result:?}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reference_does_not_paste_over_a_draft_that_quotes_a_hint() {
+        use olo_rex_link::agents::AgentCli;
+        for (cli, screen) in [
+            (AgentCli::Agy, "> Keep my edits.\n  › Ask Codex to do anything\n────────────────────────\n? for shortcuts\n"),
+            (AgentCli::Codex, "────────────────────────\n› Ask Codex to do anything\n────────────────────────\n  GPT-5.5 default · ~/work\n› Keep my edits."),
+        ] {
+            let target = MessageTarget::new(cli, Some(screen)).await;
+            *target.screen.lock().unwrap() = json!({ "content": screen });
+            let result = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+            assert_eq!(result.code, 3, "{cli:?}: {result:?}");
+            assert!(target.writes.lock().unwrap().is_empty(), "{cli:?} received input");
         }
     }
 
@@ -14018,28 +14073,53 @@ mod box_tests {
 
     #[tokio::test]
     async fn two_missing_replies_need_the_creating_client_and_the_next_session_revision() {
-        for fault in
-            ["none", "unsent", "another creator", "moved", "no event", "new owner", "other attachment", "lost revision", "disconnect", "overlap", "abandoned", "earlier timeout", "server timeout"]
-        {
-            let competing = matches!(fault, "overlap" | "abandoned" | "earlier timeout" | "server timeout");
+        for fault in [
+            "none",
+            "unsent",
+            "expired repeat",
+            "expired timeout",
+            "another creator",
+            "moved",
+            "no event",
+            "new owner",
+            "other attachment",
+            "lost revision",
+            "disconnect",
+            "overlap",
+            "abandoned",
+            "earlier timeout",
+            "server timeout",
+        ] {
+            let expired = matches!(fault, "expired repeat" | "expired timeout");
+            let queued = Arc::new(Notify::new());
+            let competing = expired || matches!(fault, "overlap" | "abandoned" | "earlier timeout" | "server timeout");
             let opened = Arc::new(Notify::new());
             let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
             let closes = Arc::new(AtomicUsize::new(0));
-            let mock = spawn_mock_revision(
+            let mut mock = spawn_mock_revision(
                 "creation-events",
                 Some(26),
                 Arc::new({
                     let (opened, sent, closes) = (opened.clone(), sent.clone(), closes.clone());
+                    let queued = queued.clone();
                     move |_, method, payload| {
+                        let mut wait = None;
                         let result = match method {
                             "session.attach" => Ok(json!({ "client_id": if fault == "other attachment" { "client:other" } else { "client:service" } })),
                             "session.new_window" => {
                                 let mut requests = sent.lock().unwrap();
-                                if requests.iter().all(|old| old["idempotency_key"] != payload["idempotency_key"]) {
-                                    opened.notify_one();
+                                if expired && requests.is_empty() {
+                                    requests.push(payload.clone());
+                                    wait = Some(queued.clone());
+                                    let code = if fault == "expired repeat" { "bad_request" } else { "timeout" };
+                                    Err((code, "first request refused".into()))
+                                } else {
+                                    if requests.iter().all(|old| old["idempotency_key"] != payload["idempotency_key"]) {
+                                        opened.notify_one();
+                                    }
+                                    requests.push(payload.clone());
+                                    if fault == "server timeout" && requests.len() == 1 { Err(("timeout", "the first tab is still opening".into())) } else { Err((DROP_REPLY, String::new())) }
                                 }
-                                requests.push(payload.clone());
-                                if fault == "server timeout" && requests.len() == 1 { Err(("timeout", "the first tab is still opening".into())) } else { Err((DROP_REPLY, String::new())) }
                             }
                             "session.close_window" => {
                                 closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -14064,11 +14144,19 @@ mod box_tests {
                             }
                             _ => Ok(json!({})),
                         };
-                        Box::pin(async move { result })
+                        Box::pin(async move {
+                            if let Some(queued) = wait {
+                                tokio::time::timeout(Duration::from_secs(2), queued.notified()).await.expect("the queued creation repeat");
+                            }
+                            result
+                        })
                     }
                 }),
             )
             .await;
+            if expired {
+                Arc::get_mut(&mut Arc::get_mut(&mut mock.service).unwrap().rex).unwrap().expire_next_repeat(queued);
+            }
             let service = &mock.service;
             let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
             let start = |name: &str| Request { op: "start".into(), args: ["--command", "--name", name, "--title", "worker", "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
@@ -14098,6 +14186,13 @@ mod box_tests {
                     large.args.extend(std::iter::repeat_n("x".repeat(64 * 1024), 16));
                     let refused = service.agent_op(&large, &lead).await;
                     assert!(!refused.ok && refused.code != 75 && sent.lock().unwrap().is_empty(), "{refused:?}");
+                    None
+                } else if expired {
+                    // Only the original reached Rex. A refusal rules out an
+                    // earlier tab. A server timeout still leaves it possible.
+                    let reply = service.agent_op(&first, &lead).await;
+                    assert!(!reply.ok && reply.code != 75 && sent.lock().unwrap().len() == 1, "{reply:?}");
+                    assert_eq!(reply.stderr.contains("first request refused"), fault == "expired repeat", "{reply:?}");
                     None
                 } else if fault == "server timeout" {
                     let reply = service.agent_op(&first, &lead).await;
@@ -14143,14 +14238,14 @@ mod box_tests {
             }
             assert_eq!(batches.len(), if competing { 2 } else { 1 });
             for batch in batches.values() {
-                if matches!(fault, "abandoned" | "server timeout") && batch[0] == &requests[0] && batch.len() == 1 {
+                if (expired || matches!(fault, "abandoned" | "server timeout")) && batch[0] == &requests[0] && batch.len() == 1 {
                     continue;
                 }
                 assert_eq!(batch.len(), 2, "{fault}: recovery may only read the inventory");
                 assert_eq!(batch[0], batch[1]);
             }
             assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 0);
-            if matches!(fault, "none" | "unsent") {
+            if matches!(fault, "none" | "unsent" | "expired repeat") {
                 assert!(reply.ok && reply.data["window_id"] == "win-new" && reply.data["block_id"] == "block:new", "{reply:?}");
                 let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
                 assert_eq!(saved.entries.len(), 1);

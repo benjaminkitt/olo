@@ -1202,12 +1202,13 @@ fn letting_a_host_go_in_a_test_leaves_the_accounts_folders_alone() {
 ///    subsequent backoff.
 #[test]
 fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
+    let scratch = crate::test_dir::with_limit("rex-handoff-", 88);
     let hub = RexHub::test_offline(|_| {});
     let pool = Arc::new(SshSessionPool::default());
     // Unreachable local port with an explicit non-existent agent socket so
     // spawned tasks never query live Passwords or touch ~/.config/olo/rex.json.
     let mut target = olo_rex_client::SshTarget::parse("ssh://tester@127.0.0.1:1").unwrap();
-    target.agent_socket = Some(PathBuf::from("/var/tmp/olo-test-no-agent.sock"));
+    target.agent_socket = Some(scratch.path().join("no-agent.sock"));
     // (No SSH config of the account's is read: none of its ProxyCommands started.)
     target.config_file = Some(PathBuf::from("/dev/null"));
     let ep = RexEndpoint::Ssh { target: target.clone(), pool: pool.clone(), askpass: None };
@@ -1309,6 +1310,159 @@ fn give_the_agent_revokes_on_remove_replace_and_hands_off_shared_target() {
     });
 }
 
+#[test]
+fn a_replacement_cannot_inherit_an_agent_settings_plan_or_its_clicks() {
+    use crate::{asks, carry};
+    use olo_rex_panels::carry::CarryAsk;
+
+    let _turn = crate::account::tests::turn();
+    let hub = RexHub::test_offline(|_| {});
+    let add = |address: &str| hub.add_host_as("lab".into(), "Build".into(), address.into(), false, false, false);
+    add("ssh://old.invalid");
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    let old = carry::current().unwrap().host_instance_id;
+    // A synthetic inspection lets us test a completed plan without a
+    // transport, settings writes or a live account.
+    assert!(carry::edit("lab", old, |slot| {
+        *slot = carry::demo_shown("lab", "Build");
+        slot.host_instance_id = old;
+    }));
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    assert!(carry::current().unwrap().plan.is_some());
+    add("ssh://new.invalid");
+    assert!(asks::carry_page().is_null());
+    assert!(asks::show_carry(&hub, Some("lab")).is_ok());
+    let shown = carry::current().unwrap();
+    assert!(shown.plan.is_none());
+    let new = shown.host_instance_id;
+    assert_ne!(new, old);
+    for action in [CarryAsk::Tab(1), CarryAsk::Check, CarryAsk::Apply, CarryAsk::Forget { items: None }] {
+        assert!(asks::carry_ask(&hub, "lab", old, action).is_err());
+    }
+    assert_eq!(asks::carry_page()["tab"], 0);
+    assert!(asks::carry_ask(&hub, "lab", new, CarryAsk::Tab(1)).is_ok());
+    assert_eq!(asks::carry_page()["tab"], 1);
+    hub.remove_host_as("lab", false, false);
+    assert!(asks::carry_page().is_null());
+}
+
+#[test]
+fn account_copy_retires_an_unattended_plan_and_keeps_other_hosts_independent() {
+    use crate::{account, asks, carry};
+    let _turn = account::tests::turn();
+    let hub = RexHub::test_offline(|_| {});
+    for key in ["lab", "build"] {
+        hub.add_host_as(key.into(), key.into(), format!("ssh://{key}.invalid"), false, false, false);
+    }
+    assert!(asks::show_account(&hub, Some("lab")));
+    let instance = account::current().unwrap().host_instance_id;
+    // Copy waits behind another task. Agent Settings cannot slip in
+    // before it starts, and stopping the queue releases the comparison.
+    let step = account::tests::hold_step(&hub);
+    assert!(account::run_on(&hub, &[account::Item::Carry], "lab", instance));
+    assert_eq!(account::current().unwrap().queue, [account::Item::Carry]);
+    let queued = asks::show_carry(&hub, Some("lab")).unwrap_err();
+    assert!(queued.0.contains(olo_kit::words::tr("Queued")));
+    assert!(account::stop_for(&hub, "lab", instance));
+    hub.rt.block_on(async {
+        let ended = tokio::time::timeout(Duration::from_secs(3), step).await.expect("the earlier step did not stop");
+        assert!(ended.unwrap_err().is_cancelled());
+    });
+    let revision = hub.state.lock().unwrap().hosts.get_mut("lab").unwrap().begin_carry_read();
+    asks::show_carry(&hub, Some("lab")).unwrap();
+    // The new comparison failed. An older account read can still report
+    // the account, but it cannot restore the old settings summary.
+    {
+        let mut st = hub.state.lock().unwrap();
+        let report = olo_rex_client::ready::Account { codex: Some("new".into()), ..Default::default() };
+        st.update_account("lab", instance, report, (revision, Some(Default::default())), None, None);
+        let latest = st.host_stands("lab").unwrap();
+        assert_eq!(latest.account.unwrap().codex.as_deref(), Some("new"));
+        assert!(latest.carried.is_none());
+    }
+
+    // No client is watching this comparison. The private runtime never
+    // polls the worker, so Copy remains pending without contacting a host.
+    assert!(carry::edit("lab", instance, |slot| {
+        *slot = carry::demo_shown("lab", "Lab");
+        slot.host_instance_id = instance;
+    }));
+    let endpoint = RexEndpoint::parse("ssh://you@lab.invalid", Arc::new(SshSessionPool::default()), None).unwrap();
+    hub.state.lock().unwrap().hosts.get_mut("lab").unwrap().endpoint = Some(endpoint);
+    assert!(account::run_on(&hub, &[account::Item::Carry], "lab", instance));
+    assert!(account::current().unwrap().doing(account::Item::Carry).is_some());
+    assert!(carry::current().is_none());
+    let copying = asks::show_carry(&hub, Some("lab")).unwrap_err();
+    assert!(copying.0.contains(olo_kit::words::tr("Copying…")));
+    assert!(carry::forget(&hub, "lab", None).is_err());
+    asks::show_carry(&hub, Some("build")).unwrap();
+    assert_eq!(carry::current().unwrap().key, "build");
+    hub.add_host_as("lab".into(), "Replacement".into(), "ssh://other.invalid".into(), false, false, false);
+    assert!(account::current().is_none());
+    asks::show_carry(&hub, Some("lab")).unwrap();
+    assert_ne!(carry::current().unwrap().host_instance_id, instance);
+    carry::close();
+}
+
+#[test]
+fn replacing_an_account_cancels_its_queue_and_discards_late_reports() {
+    use crate::{account, asks};
+    let _turn = account::tests::turn();
+    let (sent, feedback) = std::sync::mpsc::channel();
+    let hub = RexHub::test_offline(move |notice| {
+        if let HubNotice::Said(message) = notice {
+            sent.send(message).unwrap();
+        }
+    });
+    // No transport is created. The first step stays pending while the
+    // user edits the address of this saved host.
+    let add = |address: &str| hub.add_host_as("lab".into(), "Build".into(), address.into(), false, false, false);
+    add("ssh://old.invalid");
+    assert!(asks::show_account(&hub, Some("lab")));
+    let old = account::current().unwrap().host_instance_id;
+    let step = account::tests::hold_step(&hub);
+    assert!(account::run_on(&hub, &[account::Item::Repos], "lab", old));
+    assert_eq!(account::current().unwrap().queue, [account::Item::Repos]);
+    let old_status = || {
+        hub.set_pool("lab", old, Err("Old host is unavailable".into()));
+        hub.set_backup("lab", old, Err("Old host is unavailable".into()));
+    };
+    old_status();
+    add("ssh://new.invalid");
+    let stands = || hub.state.lock().unwrap().host_stands("lab").unwrap();
+    let fresh = stands();
+    assert!(fresh.pool.is_none() && fresh.backup.is_none());
+    hub.rt.block_on(async {
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(3), step).await.expect("old step was left running");
+        assert!(joined.unwrap_err().is_cancelled());
+    });
+    assert_eq!(feedback.try_iter().count(), 1, "the interruption should be reported once");
+    assert!(asks::account_page(&hub).is_null());
+    assert!(asks::show_account(&hub, Some("lab")));
+    let new = account::current().unwrap().host_instance_id;
+    assert_ne!(old, new);
+    assert!(!account::current().unwrap().busy());
+    // Release the replacement's refresh first. The old answer arrives
+    // afterward and must not replace the new account's details.
+    let report = |id, name: &str| {
+        let account = olo_rex_client::ready::Account { codex: Some(name.into()), ..Default::default() };
+        hub.state.lock().unwrap().update_account("lab", id, account, (0, None), None, None);
+    };
+    report(new, "new");
+    hub.set_pool("lab", new, Ok(Default::default()));
+    hub.set_backup("lab", new, Ok(Default::default()));
+    report(old, "old");
+    old_status();
+    let latest = stands();
+    assert_eq!(latest.pool, Some(Ok(Default::default())));
+    assert_eq!(latest.backup, Some(Ok(Default::default())));
+    assert_eq!(asks::account_page(&hub)["stands"]["account"]["codex"], "new");
+    assert!(!account::run_on(&hub, &[account::Item::Repos], "lab", old));
+    assert_eq!(account::current().unwrap().ran, 0);
+    hub.remove_host_as("lab", false, false);
+    assert!(asks::account_page(&hub).is_null());
+}
+
 /// A connected host reached over SSH, as Tracker reaches it: the
 /// tests' own hosts (`HostRuntime::test_connected`) have no endpoint.
 fn host_over_ssh(key: &str, label: &str, instance: u64, conn: u64) -> HostRuntime {
@@ -1373,12 +1527,14 @@ fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
             let mut state = hub.state.lock().unwrap();
             state.hosts.insert(key.host_key.clone(), host);
             state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+            state.subagents.register(child_of("work", "b1", "/launch"));
         }
         let pin = HostPin::MustMatch(hub.tracker_pin("work"));
         let state = hub.state.clone();
         let server = tokio::spawn(async move {
             let active = json!({"foreground":{"pid":12,"name":"vim","cwd":"/live"}, "child":{"pid":11,"name":"sh","cwd":"/shell"}});
-            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (active, true)] {
+            let gone = json!({"foreground":{"pid":12,"name":"vim","cwd":"/cached (deleted)"}, "child":{"pid":11,"name":"sh","cwd":"/launch (deleted)"}});
+            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (gone, false), (active, true)] {
                 let (ask, answer) = wire.recv().await.unwrap();
                 assert_eq!(ask["method"], "com.superlogical.terminal.process");
                 assert_eq!(ask["payload"]["session_id"], "s1");
@@ -1389,11 +1545,75 @@ fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
                 answer.send(reply).unwrap();
             }
         });
-        for path in [Some("live"), Some("cached"), None] {
+        for path in [Some("live"), Some("cached"), Some("~"), None] {
             let opened = hub.tracker_place(&key, pin).await;
             assert_eq!(opened, path.map(|p| TrackerPlace::There(format!("rex://work/{p}"))));
         }
         tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn open_in_tracker_distinguishes_a_stalled_host_from_a_stalled_local_folder_check() {
+    let home = crate::test_dir::new("rex-tracker-");
+    if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+        let literal = home.path().join("Project (deleted)");
+        std::fs::create_dir(&literal).unwrap();
+        cmd.env_clear().env("HOME", home.path()).current_dir(literal);
+    })
+    .is_some()
+    {
+        return;
+    }
+    let literal = std::env::current_dir().unwrap();
+    let hub = RexHub::test_offline(|_| {});
+    let rt = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = BlockKey { host_key: "local".into(), session_id: "s".into(), block_id: "b".into() };
+        let silent = BlockKey { block_id: "silent".into(), ..key.clone() };
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.host_instance_id = 12;
+        host.control = Some(ctrl);
+        {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert(key.host_key.clone(), host);
+            for target in [&key, &silent] {
+                let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+                pane.pwd = "/cached".into();
+                st.blocks.insert(target.clone(), Arc::new(Mutex::new(pane)));
+            }
+        }
+        let pin = HostPin::MustMatch(hub.tracker_pin("local"));
+        let foreground = json!({"pid":std::process::id(),"name":"program","cwd":literal});
+        let server = tokio::spawn(async move {
+            for i in 0..3 {
+                let (call, answer) = wire.recv().await.unwrap();
+                assert_eq!(call["method"], "com.superlogical.terminal.process");
+                if call["payload"]["block_id"] == "silent" {
+                    continue;
+                }
+                let mut reply = json!({"foreground":foreground});
+                if i > 0 {
+                    reply["child"] = json!({"pid":1,"name":"sh","cwd":"/shell"});
+                }
+                answer.send(reply).unwrap();
+            }
+        });
+        assert_eq!(hub.tracker_place(&key, pin).await, Some(TrackerPlace::Here(literal)));
+
+        // Hold the sole worker until Tracker decides. The live shell is
+        // still known even when the foreground inode can't be checked.
+        let (release, hold) = std::sync::mpsc::channel();
+        let occupied = tokio::task::spawn_blocking(move || hold.recv_timeout(Duration::from_secs(6)));
+        let both = async { tokio::join!(hub.tracker_place(&key, pin), hub.tracker_place(&silent, pin)) };
+        let (opened, fallback) = tokio::time::timeout(Duration::from_secs(4), both).await.unwrap();
+        release.send(()).unwrap();
+        occupied.await.unwrap().unwrap();
+        assert_eq!(opened, Some(TrackerPlace::Here("/shell".into())));
+        assert_eq!(fallback, Some(TrackerPlace::Here("/cached".into())));
+        tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
     });
 }
 
@@ -3509,12 +3729,12 @@ fn a_reflowed_codex_edit_still_needs_the_same_files_at_the_final_check() {
                 due
             };
             hub.inner.agent_look(&key);
-            let (owner, pid) = {
+            let (owner, pid, epoch) = {
                 let mut pane = block.lock().unwrap();
                 let pending = pane.watch.pending.as_mut().unwrap();
                 assert_eq!(pending.due, deadline, "{case}");
                 pending.due = Instant::now();
-                (pane.frame.owner, pane.agent_pid())
+                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
             };
             let mut remote = BlockRuntime::new(56, 24, &TerminalTheme::default());
             remote.terminal.vt_write(reply.as_bytes());
@@ -3544,7 +3764,7 @@ fn a_reflowed_codex_edit_still_needs_the_same_files_at_the_final_check() {
                 std::future::pending::<()>().await;
             };
             tokio::time::timeout(Duration::from_secs(3), async {
-                tokio::select! { _ = hub.inner.agent_send(&key, &block, &ctrl, owner, pid) => (), _ = server => unreachable!() }
+                tokio::select! { _ = hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch) => (), _ = server => unreachable!() }
             })
             .await
             .expect("the final screen check stalled");
@@ -4026,13 +4246,13 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
                 block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::TRUST).as_bytes());
             }
             hub.inner.agent_look(&key);
-            let (owner, screen) = {
+            let (owner, screen, epoch) = {
                 let mut pane = block.lock().unwrap();
                 pane.watch.pending.as_mut().unwrap().due = Instant::now();
-                (pane.frame.owner, pane.agent_screen().1)
+                (pane.frame.owner, pane.agent_screen().1, pane.input_epoch)
             };
             let task = async {
-                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None);
+                let send = hub.inner.agent_send(&key, &block, &ctrl, owner, None, epoch);
                 let server = async {
                     let (request, answer) = wire.recv().await.unwrap();
                     assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
@@ -4089,12 +4309,12 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             pane.terminal.vt_write(question.as_bytes());
         }
         hub.inner.agent_look(&key);
-        let (owner, pid) = {
+        let (owner, pid, epoch) = {
             let mut pane = block.lock().unwrap();
             let pending = pane.watch.pending.as_mut().expect("the question 35 rows above the footer");
             assert_eq!(pending.question, "Do you want to proceed?");
             pending.due = Instant::now();
-            (pane.frame.owner, pane.agent_pid())
+            (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
         };
         let screen = block.lock().unwrap().agent_screen().1;
         let server = async {
@@ -4105,7 +4325,7 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             answer.send(json!({})).unwrap();
         };
         tokio::time::timeout(Duration::from_secs(3), async {
-            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server)
+            tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server)
         }).await.expect("the question at the end of the countdown was never answered");
         HELP.lock().unwrap().remove(&key);
     });
@@ -4129,7 +4349,7 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
         let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
         let mut outcomes = Vec::new();
         for next in [draft, chooser, field("my new draft"), format!("Which project?\r\n{}", field("")), field(""), field(&says)] {
-            let (owner, pid) = {
+            let (owner, pid, epoch) = {
                 let mut pane = block.lock().unwrap();
                 pane.process = Some(demo_process("claude"));
                 pane.terminal.resize(90, 40, 8, 16).unwrap();
@@ -4137,7 +4357,7 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
                 let past = Instant::now() - going().quiet - Duration::from_secs(1);
                 pane.watch = crate::agent::Watch::new(past);
                 pane.watch.looked(Some(Agent::Claude), &field(""), &help, auto_approve_after(), past);
-                (pane.frame.owner, pane.agent_pid())
+                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
             };
             let server = async {
                 let (request, answer) = wire.recv().await.unwrap();
@@ -4145,7 +4365,9 @@ fn keep_it_going_rechecks_the_same_agent_before_return() {
                 block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{next}").as_bytes());
                 answer.send(json!({})).unwrap();
             };
-            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid), server) }).await.expect("the idle prompt never got its message");
+            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server) })
+                .await
+                .expect("the idle prompt never got its message");
             let sent = tokio::time::timeout(Duration::from_millis(400), wire.recv()).await;
             if let Ok(Some((request, answer))) = sent {
                 assert_eq!(request["payload"]["args"]["data"], "\r");
@@ -4621,10 +4843,16 @@ fn a_stale_host_action_cannot_change_desktop_screen_tools() {
     hub.state.lock().unwrap().hosts.insert("box".into(), host);
     let refused = |op| {
         let (tx, rx) = std::sync::mpsc::channel();
-        hub.change_host("box", HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        let job = hub.change_host_for("box", None, HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        assert!(job.is_none());
         rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap_err()
     };
     let desktop = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+    // An old action must not learn the replacement’s status or reach it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stale = hub.change_host_for("box", Some(u64::MAX), HostThing::Screens, HostOp::Update, move |result| tx.send(result).unwrap());
+    assert!(stale.is_none());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("This host isn’t reached over SSH."));
     for op in [HostOp::Install, HostOp::Update, HostOp::Remove] {
         assert_eq!(refused(op), desktop);
     }
@@ -4648,6 +4876,165 @@ fn a_stale_host_action_cannot_change_desktop_screen_tools() {
     assert_eq!(refused(HostOp::Update), desktop);
     hub.state.lock().unwrap().hosts.get_mut("box").unwrap().screens_conn_id += 1;
     assert_eq!(refused(HostOp::Update), olo_kit::words::tr("This host isn’t reached over SSH."));
+
+    // A default chosen on the previous host cannot reach the new SSH
+    // endpoint. A stale action must fail before scheduling a worker.
+    let previous = hub.state.lock().unwrap().hosts["box"].host_instance_id;
+    let fresh = host_over_ssh("box", "Replacement", previous + 1, 2);
+    hub.state.lock().unwrap().hosts.insert("box".into(), fresh);
+    let (tx, rx) = std::sync::mpsc::channel();
+    hub.screens_default("box", previous, true, move |result| tx.send(result).unwrap());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("This host isn’t reached over SSH."));
+}
+
+#[test]
+fn replacing_a_host_cancels_its_pending_screen_install() {
+    let hub = RexHub::test_offline(|_| {});
+    let key = "installer.invalid";
+    hub.state.lock().unwrap().hosts.insert(key.into(), host_over_ssh(key, "First", u64::MAX, 1));
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let job = hub.change_host_for(key, Some(u64::MAX), HostThing::Screens, HostOp::Install, move |result| {
+        let _ = send.send(result);
+    });
+    assert!(job.is_some());
+
+    // Replace the host before the private runtime first polls the install.
+    // No connection opens and no result should reach the new Host window.
+    hub.add_host_as(key.into(), "Second".into(), "ssh://second.invalid".into(), false, false, false);
+    hub.rt.block_on(async {
+        let reply = tokio::time::timeout(Duration::from_secs(2), receive).await.expect("the old install remained active");
+        assert!(reply.is_err(), "the retired installer still reported {reply:?}");
+    });
+}
+
+#[test]
+fn an_unrelated_host_change_leaves_the_new_screen_install_cancelable() {
+    let hub = RexHub::test_offline(|_| {});
+    let key = "cancel.invalid";
+    hub.state.lock().unwrap().hosts.insert(key.into(), host_over_ssh(key, "First", u64::MAX, 1));
+    // Bridge has no remote action. Replace the host before its status
+    // check so the old operation finishes without a connection.
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let _ = hub.change_host_for(key, Some(u64::MAX), HostThing::Bridge, HostOp::Update, move |_| {
+        let _ = send.send(());
+    });
+    hub.add_host_as(key.into(), "Second".into(), "ssh://second.invalid".into(), false, false, false);
+    let install = hub.rt.spawn(std::future::pending::<()>());
+    let request = next_screen_operation();
+    let (stop, _wait) = tokio::sync::watch::channel(None);
+    let current = {
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut(key).unwrap();
+        host.screens_install = Some(ScreenInstall { task: install.abort_handle(), request, stop });
+        host.screens_doing = Some(("Installing".into(), 0.5));
+        host.host_instance_id
+    };
+    // A duplicate request cannot displace the task that Cancel owns.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let duplicate = hub.change_host_for(key, Some(current), HostThing::Screens, HostOp::Update, move |result| tx.send(result).unwrap());
+    assert!(duplicate.is_none());
+    assert_eq!(rx.try_recv().unwrap().unwrap_err(), olo_kit::words::tr("Wait for it to finish, then try again."));
+    hub.rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(2), receive).await.expect("the old action never finished").unwrap();
+        assert!(!hub.cancel_screens(key, u64::MAX, request, || panic!("stale Cancel refreshed the replacement")));
+        assert!(hub.state.lock().unwrap().host_stands(key).unwrap().screens_doing.is_some());
+        assert!(hub.cancel_screens(key, current, request, || {}), "Cancel lost the new install");
+        assert!(hub.state.lock().unwrap().host_stands(key).unwrap().screens_doing.is_none());
+        assert!(!hub.cancel_screens(key, current, request, || panic!("a second Cancel started another check")));
+        let ended = tokio::time::timeout(Duration::from_secs(2), install).await.expect("the install never stopped");
+        assert!(ended.unwrap_err().is_cancelled());
+    });
+}
+
+#[test]
+fn a_desktop_report_interrupts_screen_install_and_an_old_cancel_leaves_the_next_one_alone() {
+    use crate::screens_sock::LiveHostScreens;
+    use olo_rex_link::screen_wire::HostScreenStatus;
+    use tokio::sync::oneshot;
+
+    let hub = RexHub::test_offline(|_| {});
+    let key = "interrupted.invalid";
+    let host = HostRuntime::test_connected(key, HashMap::new());
+    let (instance, connection) = (host.host_instance_id, host.screens_conn_id);
+    hub.state.lock().unwrap().hosts.insert(key.into(), host);
+    let live = |conn_id, desktop_managed| LiveHostScreens {
+        host_instance_id: instance,
+        conn_id,
+        has_follow_snapshot: true,
+        status: Some(HostScreenStatus { desktop_managed, ..Default::default() }),
+        ..Default::default()
+    };
+    // Hold a transfer independently of the host status stream. The host
+    // has no transport, and the held future must be dropped on interruption.
+    let start = || {
+        let request = next_screen_operation();
+        let (began, started) = oneshot::channel();
+        let (finish, held) = oneshot::channel();
+        let (answer, reply) = oneshot::channel();
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut(key).unwrap();
+        let work = async move {
+            let _ = began.send(());
+            let _ = held.await;
+            Ok(())
+        };
+        let _ = hub.install_screens(host, request, work, move |result| {
+            let _ = answer.send(result);
+        });
+        (request, started, finish, reply)
+    };
+    hub.rt.block_on(async {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut previous = 0;
+            for phase in ["queued", "live", "probe", "disconnect"] {
+                let (request, started, finish, reply) = start();
+                if phase != "queued" {
+                    started.await.unwrap();
+                }
+                assert!(!hub.cancel_screens(key, instance, previous, || panic!("a stale cancel refreshed the host")));
+                {
+                    let mut state = hub.state.lock().unwrap();
+                    let host = state.hosts.get_mut(key).unwrap();
+                    if phase != "queued" {
+                        host.screens_doing = Some(("Installing".into(), 0.25));
+                    }
+                    host.update_screen_tools(None, Some(&live(connection + 1, true)));
+                    assert_eq!(host.screen_operation(), request);
+                    assert!(host.screens_doing.is_some());
+                    match phase {
+                        "probe" => {
+                            let probe = crate::host_screens::read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true}"#);
+                            host.update_screen_tools(probe, Some(&live(connection, false)));
+                        }
+                        "disconnect" => {}
+                        _ => {
+                            host.update_screen_tools(None, Some(&live(connection, true)));
+                        }
+                    }
+                }
+                let why = if phase == "disconnect" {
+                    let _ = hub.detach_host(key);
+                    ScreenStop::Disconnected
+                } else {
+                    ScreenStop::Desktop
+                };
+                {
+                    let state = hub.state.lock().unwrap();
+                    let host = &state.hosts[key];
+                    assert!(host.screens_doing.is_none() && host.screen_operation() == 0, "{phase} still showed progress");
+                }
+                assert_eq!(reply.await.unwrap(), Err(why.message()), "{phase}");
+                assert!(finish.send(()).is_err(), "{phase} still owns the transfer");
+                let mut state = hub.state.lock().unwrap();
+                let host = state.hosts.get_mut(key).unwrap();
+                assert!(host.screens_install.is_none());
+                host.screens = None;
+                previous = request;
+            }
+        })
+        .await
+        .expect("an interrupted screen install never finished");
+    });
 }
 
 #[test]
@@ -4887,7 +5274,7 @@ fn select_honors_source_tab_click_while_create_pending_and_guard_reorders_retroa
 }
 
 #[test]
-fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects_timeout() {
+fn cwd_resolution_prefers_live_keeps_shell_fallback_and_filters_deleted() {
     let proc_snap = TerminalProcessSnapshot {
         foreground: Some(olo_rex_client::ProcessInfo { pid: 222, name: "vim".into(), cwd: Some("/work/sub".into()), ..Default::default() }),
         child: Some(olo_rex_client::ProcessInfo { pid: 111, name: "zsh".into(), cwd: Some("/work".into()), ..Default::default() }),
@@ -4919,12 +5306,12 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         // Live host lookup beats stale cached `g.pwd`, keeping distinct shell fallback.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
         assert_eq!(got, vec!["/live/fg", "/live/shell"]);
 
         // Explicit `cwd` skips live lookup and cached `g.pwd` entirely.
         let mut called = false;
-        let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], Duration::from_secs(1), || {
+        let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], || {
             called = true;
             async { Some(vec!["/live/cd/dir".into()]) }
         })
@@ -4932,16 +5319,12 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
         assert_eq!(got, vec!["/explicit/dir"]);
         assert!(!called);
 
-        // Timed-out live lookup falls back to cached candidates cleanly within deadline.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_millis(20), || async {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            Some(vec!["/too/late".into()])
-        })
-        .await;
-        assert_eq!(got, vec!["/cached/fallback"]);
+        // A confirmed unlink cannot send a new tab to a replacement.
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], || async { Some(Vec::new()) }).await;
+        assert!(got.is_empty());
 
         // Empty live lookup falls back to cached candidates.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { None }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], || async { None }).await;
         assert_eq!(got, vec!["/cached/fallback"]);
     });
 }
@@ -5399,7 +5782,6 @@ fn test_inner_with_state(state: Arc<Mutex<HubState>>, rt: &tokio::runtime::Runti
         run_approvals: crate::bridge_run::RunApprovals::new(|| {}, || {}),
         keeping: Mutex::new(HashMap::new()),
         agents_following: Mutex::new(HashMap::new()),
-        screens_putting: Mutex::new(HashMap::new()),
         screens_service,
         rt_handle: rt.handle().clone(),
         ui_ready,
@@ -6426,12 +6808,12 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         let folder = host_here(label).unwrap();
         assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
     }
-    // Both agent requests require an authenticated client. Valid
-    // arguments alone cannot use the offline bridge to reach a pane.
-    assert_eq!(call("olo.targets", json!({"json":true})), None);
-    assert_eq!(call("olo.tell", json!({"target":"rex-agent://Studio/block:fixture","text":"Hello","wait":0,"json":true})), None);
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
+    // Only the agent bridge can verify the sender on its live control
+    // connection. The offline handler must leave both requests alone.
+    assert_eq!(call("olo.targets", json!({"json":true})), None);
+    assert_eq!(call("olo.tell", json!({"target":"rex-agent://Studio/block:same","text":"Test","wait":0,"json":true})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {
         for args in [json!({}), json!({"args":[]})] {
             let answer = call(entry.id, args).unwrap_or_else(|| panic!("{} had no reply", entry.id));

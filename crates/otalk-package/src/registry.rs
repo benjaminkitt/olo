@@ -65,7 +65,14 @@ impl Registry {
     /// callers without an observer receive `None`.
     pub fn observe(&self, app: &str) -> Result<Option<LiveInputs>> {
         crate::app_id(app)?;
+        if self.staging {
+            return Ok(None);
+        }
         OBSERVER.get().map(|read| read(&self.root, app)).transpose().context("Cannot read the live schema, record versions and grants. Try the preview again.")
+    }
+
+    fn coordinator(&self) -> Option<&'static Coordinator> {
+        COORDINATOR.get().filter(|_| !self.staging)
     }
 }
 
@@ -159,6 +166,7 @@ pub struct Event {
 #[derive(Clone, Debug)]
 pub struct Registry {
     root: PathBuf,
+    staging: bool,
 }
 
 /// Saving advances only the editor that made the save. A cloned editor
@@ -437,7 +445,14 @@ impl Draft {
 
 impl Registry {
     pub fn new(profile_root: impl AsRef<Path>) -> Self {
-        Self { root: profile_root.as_ref().to_owned() }
+        Self { root: profile_root.as_ref().to_owned(), staging: false }
+    }
+
+    /// Build a new profile before the host publishes its directory. The
+    /// installer owns the record store here. No window can vote on it yet.
+    pub fn in_staging(folder: &tempfile::TempDir) -> Result<Self> {
+        ensure!(fs::read_dir(folder.path())?.next().is_none(), "Start the installation in an empty folder.");
+        Ok(Self { root: folder.path().canonicalize()?, staging: true })
     }
 
     pub fn user() -> Result<Self> {
@@ -542,6 +557,18 @@ impl Registry {
         self.restore(&status, &status.revision, false)
     }
 
+    /// Return the publisher's original package for the active installation
+    /// that produced this draft. An edited source may have the same app
+    /// ID as a bundled app without ever having installed that release.
+    pub fn installed_base(&self, draft: &Draft) -> Result<Package> {
+        let id = &draft.base.manifest.id;
+        let live = self.check_current(id, draft.expected.as_deref(), draft.generation)?.context("Install the app before opening it.")?;
+        ensure!(live.installed && live.enabled, "Enable {id} before opening it.");
+        let revision = self.read_revision(id, &live.revision)?;
+        ensure!(draft.published == revision.snapshot.published, "The installed release changed. Reopen {id}.");
+        self.published(id, &revision.snapshot.published)
+    }
+
     /// A repair session must still open if a personal source object is lost.
     pub fn base(&self, id: &str) -> Result<Draft> {
         let status = self.status(id)?;
@@ -560,6 +587,19 @@ impl Registry {
     /// Undo or Redo. Older drafts can refer to declarations in that source.
     pub fn parent_revision(&self, id: &str, revision: &str) -> Result<Option<String>> {
         Ok(self.read_revision(id, revision)?.parent)
+    }
+
+    /// Return the prior revision only if turning off this one layer
+    /// was the whole change. Compare stored package and layer digests
+    /// so a renamed layer or a replacement asset counts as an edit.
+    pub fn before_disabling(&self, app: &str, revision: &str, layer: &str) -> Result<Option<(String, LiveInputs)>> {
+        let mut current = self.read_revision(app, revision)?;
+        let Some(parent) = current.parent else { return Ok(None) };
+        if !current.snapshot.disabled.remove(layer) {
+            return Ok(None);
+        }
+        let previous = self.read_revision(app, &parent)?;
+        Ok((current.snapshot == previous.snapshot && current.host == previous.host && current.dependencies == previous.dependencies).then_some((parent, previous.inputs)))
     }
 
     pub fn rollback(&self, id: &str) -> Result<Draft> {

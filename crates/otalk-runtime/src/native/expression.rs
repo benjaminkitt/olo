@@ -39,7 +39,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 }
             }
             let text: String = chars[start..i].iter().collect();
-            let n = text.parse::<f64>().map_err(|_| format!("“{text}” isn't a number"))?;
+            let n = text.parse::<f64>().map_err(|_| format!(/* words */ "“{text}” isn’t a number"))?;
             out.push(Tok::Num(n));
         } else if c.is_alphabetic() || c == 'π' {
             if c == 'π' {
@@ -58,8 +58,8 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 '÷' | '/' => '/',
                 '−' | '-' => '-',
                 '+' | '%' | '^' | '!' | '(' | ')' => c,
-                ',' => return Err("use . for decimals".into()),
-                _ => return Err(format!("“{c}” isn't understood")),
+                ',' => return Err(/* words */ "use . for decimals".into()),
+                _ => return Err(format!(/* words */ "“{c}” isn’t understood")),
             };
             out.push(Tok::Op(op));
             i += 1;
@@ -117,13 +117,13 @@ impl Parser<'_> {
             } else if self.eat('/') {
                 let d = self.unary(depth)?;
                 if d == 0.0 {
-                    return Err("Can’t divide by zero".into());
+                    return Err(/* words */ "Can’t divide by zero".into());
                 }
                 v /= d;
             } else if self.eat('%') {
                 let d = self.unary(depth)?;
                 if d == 0.0 {
-                    return Err("Can’t divide by zero".into());
+                    return Err(/* words */ "Can’t divide by zero".into());
                 }
                 v %= d;
             } else if self.starts_factor() {
@@ -151,7 +151,7 @@ impl Parser<'_> {
         // Every recursive path comes through power, including a chain
         // of functions without parentheses such as sin cos tan 1.
         if depth >= MAX_DEPTH {
-            return Err("Expression is nested too deeply".into());
+            return Err(/* words */ "Expression is nested too deeply".into());
         }
         let base = self.postfix(depth)?;
         if self.eat('^') {
@@ -182,7 +182,7 @@ impl Parser<'_> {
                 let v = self.expr(depth + 1)?;
                 // DeskCalc accepts a missing final parenthesis in "sin(30".
                 if !self.eat(')') && self.peek().is_some() {
-                    return Err("Missing )".into());
+                    return Err(/* words */ "Missing )".into());
                 }
                 Ok(v)
             }
@@ -193,16 +193,16 @@ impl Parser<'_> {
                     "e" => Ok(std::f64::consts::E),
                     f if FUNCTIONS.contains(&f) => {
                         if self.peek().is_none() {
-                            return Err(format!("{f} of what?"));
+                            return Err(format!(/* words */ "{f} of what?"));
                         }
                         let x = self.power(depth + 1)?;
                         self.apply(f, x)
                     }
-                    other => Err(format!("“{other}” isn't known")),
+                    other => Err(format!(/* words */ "“{other}” isn’t known")),
                 }
             }
-            Some(Tok::Op(c)) => Err(format!("Unexpected “{c}”")),
-            None => Err("Incomplete expression".into()),
+            Some(Tok::Op(c)) => Err(format!(/* words */ "Unexpected “{c}”")),
+            None => Err(/* words */ "Incomplete expression".into()),
         }
     }
 
@@ -214,7 +214,7 @@ impl Parser<'_> {
             "tan" => {
                 let c = exact_trig((x * to_rad).cos());
                 if c == 0.0 {
-                    return Err("tan is undefined there".into());
+                    return Err(/* words */ "tan is undefined there".into());
                 }
                 exact_trig((x * to_rad).sin()) / c
             }
@@ -236,7 +236,7 @@ impl Parser<'_> {
             _ => unreachable!(),
         };
         if v.is_nan() {
-            return Err(format!("{f} is undefined there"));
+            return Err(format!(/* words */ "{f} is undefined there"));
         }
         Ok(v)
     }
@@ -249,7 +249,7 @@ fn exact_trig(v: f64) -> f64 {
 
 fn factorial(v: f64) -> Result<f64, String> {
     if v < 0.0 || v.fract() != 0.0 {
-        return Err("! needs a whole number".into());
+        return Err(/* words */ "! needs a whole number".into());
     }
     if v > 170.0 {
         return Ok(f64::INFINITY);
@@ -259,21 +259,21 @@ fn factorial(v: f64) -> Result<f64, String> {
 
 pub(super) fn eval(text: &str, degrees: bool) -> Result<f64, String> {
     if text.len() > MAX_BYTES {
-        return Err("Expression is too long".into());
+        return Err(/* words */ "Expression is too long".into());
     }
     let toks = lex(text)?;
     if toks.is_empty() {
-        return Err("Nothing to calculate".into());
+        return Err(/* words */ "Nothing to calculate".into());
     }
     let mut p = Parser { toks: &toks, at: 0, degrees };
     let v = p.expr(0)?;
     // DeskCalc ignores extra trailing closing parentheses.
     while p.eat(')') {}
     if p.at < toks.len() {
-        return Err("Unexpected input".into());
+        return Err(/* words */ "Unexpected input".into());
     }
     if v.is_nan() {
-        return Err("Not a number".into());
+        return Err(/* words */ "Not a number".into());
     }
     Ok(v)
 }

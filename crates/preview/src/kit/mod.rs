@@ -1959,9 +1959,10 @@ impl PreviewView {
                     let _ = g.paint_image(at, olo_kit::Corners::default(), image.clone(), 0, false);
                 }
                 style::frame_rect(g, at, style::c(p.shadow).opacity(0.5));
-                let name = match words.get(i).map(String::as_str).filter(|w| !w.is_empty()) {
-                    Some(w) => format!("Page {} of {n}: {w}", i + 1),
-                    None => format!("Page {} of {n}", i + 1),
+                let page = olo_kit::tr!("Page {} of {}", i + 1, n);
+                let name = match words.get(i).filter(|w| !w.is_empty()) {
+                    Some(w) => olo_kit::tr!("{}: {}", page, w),
+                    None => page,
                 };
                 agent::record(g, agent::Node { role: "Image", name: Some(name.into()), bounds: at, enabled: true, ..Default::default() });
             }
@@ -2556,7 +2557,7 @@ impl PreviewView {
         let tabs = canvas(move |g, b| {
             drawn.borrow_mut().clear();
             let p = theme::palette();
-            g.paint_quad(olo_kit::fill(b, style::c(p.panel_background)));
+            style::fill_rect(g, b, style::c(p.panel_background));
             let mut x = b.left() + px(m::SPACING);
             for (k, name) in names.iter().enumerate() {
                 let w = f32::from(style::text_width(name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 24.0;
@@ -3169,7 +3170,7 @@ impl PreviewView {
                 let ib = style::snap(g, Bounds::new(ar.origin, size(px(w.min(side)), px(h.min(side)))));
                 g.paint_quad(olo_kit::fill(Bounds::new(point(ib.left() + px(1.0), ib.top() + px(2.0)), ib.size), style::c(p.drop_shadow)));
                 let _ = g.paint_image(ib, olo_kit::Corners::default(), img.clone(), 0, false);
-                agent::record(g, agent::Node { role: "Image", name: Some("Cover".into()), bounds: ib, enabled: true, ..Default::default() });
+                agent::record(g, agent::Node { role: "Image", name: Some(olo_kit::tr!("Album cover").into()), bounds: ib, enabled: true, ..Default::default() });
             }
             None => {
                 let b = style::snap_centred(g, ar.center(), side * 0.7, side * 0.7);
@@ -3660,6 +3661,54 @@ mod tests {
     }
 
     #[test]
+    fn document_links_open_single_slash_file_urls_at_the_absolute_path() {
+        use olo_kit::lint::{DRAWN_GUARD, drawn};
+        use olo_xdg::open::Target;
+        use std::path::Path;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let (send, opened) = std::sync::mpsc::channel();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 580., 400.), move |cx| {
+            let mut preview = PreviewView::new_pending(made_up("Report.md"), 1, false, cx);
+            preview.rich.update(cx, |page, _| page.opened = Some(send));
+            let blocks = crate::doc::parse_markdown(concat!(
+                "# Report\n\n",
+                "[Single](file:/fixtures/April%20notes.txt)\n\n",
+                "[Triple](file:///fixtures/April%20notes.txt)\n\n",
+                "[Escaped](FiLe:/fixtures/May%23one%3F.txt?view=1#section)\n\n",
+                "[Relative](next.txt#section)\n\n",
+                "[Other](file://elsewhere.invalid/fixtures/June.txt)\n\n",
+                "[Invalid](file:/fixtures/July%2G.txt)\n\n",
+                "[Heading](#report)",
+            ));
+            preview.show_body(1, Body::Rich { blocks, note: String::new() }, cx);
+            preview
+        });
+        olo_kit::lint::until_drawn(&window, "the last document link", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Link" && n.name.as_ref().map(SharedString::as_str) == Some("Heading")));
+        let click = |label: &'static str| {
+            let link = drawn(&window, move |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Link" && n.name.as_ref().map(SharedString::as_str) == Some(label))).expect(label);
+            let at = link.bounds.center();
+            for down in [true, false] {
+                drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), 1)).recv_timeout(DRAWN_GUARD).unwrap();
+            }
+        };
+        for (label, path) in [("Single", "/fixtures/April notes.txt"), ("Triple", "/fixtures/April notes.txt"), ("Escaped", "/fixtures/May#one?.txt"), ("Relative", "/made/up/next.txt")] {
+            click(label);
+            let target = opened.recv_timeout(DRAWN_GUARD).unwrap();
+            assert!(matches!(&target, Target::Path(p) if p == Path::new(path)), "{label} opened {target:?}");
+        }
+        // The desktop opener rejects these URLs before choosing a handler.
+        for (label, url) in [("Other", "file://elsewhere.invalid/fixtures/June.txt"), ("Invalid", "file:/fixtures/July%2G.txt")] {
+            click(label);
+            let target = opened.recv_timeout(DRAWN_GUARD).unwrap();
+            assert!(matches!(&target, Target::Url(u) if u == url), "{label} opened {target:?}");
+        }
+        click("Heading");
+        assert!(opened.try_recv().is_err());
+        window.close();
+    }
+
+    #[test]
     fn find_selects_the_original_letters_in_plain_text() {
         check_case_changes(false);
     }
@@ -4063,22 +4112,53 @@ mod tests {
         assert!(!scrolls, "the last row needs scrolling");
     }
 
+    #[test]
+    fn slide_images_name_the_page_in_german_and_keep_the_slide_text() {
+        crate::test_language::in_language("de", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 360.0, 520.0), |cx| {
+                let mut preview = PreviewView::new_pending(made_up("Notes.pptx"), 1, false, cx);
+                let slides = Body::Pages {
+                    pages: vec![None, None],
+                    page_size: (16.0, 9.0),
+                    note: String::new(),
+                    want: std::sync::mpsc::channel().0,
+                    every: true,
+                    words: vec!["Open {1}".into(), String::new()],
+                    px: Default::default(),
+                };
+                preview.show_body(1, slides, cx);
+                preview
+            });
+            let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            window.close();
+            let names = nodes.into_iter().filter(|n| n.role == "Image").filter_map(|n| n.name).collect::<Vec<_>>();
+            assert_eq!(names, ["Seite 1 von 2: Open {1}", "Seite 2 von 2"]);
+        });
+    }
+
     /// A sheet whose name has a line break in it (a workbook can name one
     /// so) has its tab drawn on one line, a space for the break, and
     /// agents read it so. The tabs panicked drawing it.
     #[test]
     fn a_sheet_named_across_lines_has_its_tab_on_one_line() {
-        let _lint = olo_kit::lint::Lint::new();
-        let sheet = |name: &str| (name.to_owned(), Arc::new(vec![vec!["a".to_owned()]]));
-        let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], limited: false, note: String::new() };
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+        let mut lint = olo_kit::lint::Lint::new();
+        let options = olo_kit::WindowOptions::new("Preview", 480.0, 320.0);
+        let build = |cx: &mut Cx<PreviewView>| {
+            let sheet = |name: &str| (name.to_owned(), Arc::new(vec![vec!["a".to_owned()]]));
+            let book = Body::Table { sheets: vec![sheet("Q1\nsales"), sheet("Q2")], limited: false, note: String::new() };
             let mut v = PreviewView::new_pending(made_up("book.xlsx"), 1, false, cx);
             v.show_body(1, book, cx);
             v
-        });
+        };
+        let window = olo_kit::open_window(options.clone(), build);
         let tabs = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect::<Vec<_>>();
         window.close();
         assert_eq!(tabs, ["Q1 sales", "Q2"]);
+
+        // Both captions sit inside the sheet strip, which sets its own top inset.
+        let findings = lint.window(&options, build);
+        assert!(findings.iter().all(|f| !matches!(f.kind.as_str(), "window-edge" | "tab")), "{findings:?}");
     }
 
     /// A video plays the file its facts and poster were read from, though

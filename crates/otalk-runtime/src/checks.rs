@@ -152,6 +152,9 @@ fn hit<'a>(parent: Option<Hit<'a>>, n: &'a Node) -> Option<Hit<'a>> {
 fn options(n: &Node) -> &[J] {
     let key = match n.kind.as_str() {
         "ActivityBrowser" => "sections",
+        "MonitorModel" if n.children.iter().any(|child| child.kind == "MonitorNavigation" && child.props.get("hidden") != Some(&J::Bool(true)) && child.props.get("away") != Some(&J::Bool(true))) => {
+            "sections"
+        }
         "Breakdown" if n.children.is_empty() => "labels",
         "Choices" => "options",
         _ => return &[],
@@ -184,6 +187,7 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 || matching_labels(options(n), first).next().is_some()
                 || (n.kind == "ToggleMatrix" && toggle_matrix::matches(n, first).next().is_some())
         }))),
+        Step::ScreenEnabled => Ok(Value::bool(vm.screen.click_target(Lookup::Name, first, 0, "press").is_some())),
         Step::ScreenCount => Ok(Value::int(
             visible(vm)
                 .map(|n| {
@@ -229,7 +233,7 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if toggle {
                     return true;
                 }
-                if n.kind == "ActivityBrowser" {
+                if matches!(n.kind.as_str(), "ActivityBrowser" | "MonitorModel") {
                     return option && n.props.get("section").and_then(J::as_str) == Some(first);
                 }
                 let selected = n.props.get(if n.kind == "Breakdown" { "selected" } else { "chosen" }).and_then(J::as_u64);
@@ -246,11 +250,67 @@ pub(crate) fn observe(vm: &mut Vm, name: Step, first: &str) -> Res {
                 if (role(&n.kind) || n.props.get("role").and_then(J::as_str) == Some(first)) && !n.label().is_empty() {
                     names.push(Value::text(n.label()));
                 }
+                // A resource tile normally takes its visible heading from
+                // its source. Keep an explicit caption when the app gave one.
+                if n.kind == "ResourceTile"
+                    && role("ResourceTile")
+                    && n.label().is_empty()
+                    && let Some(source) = n.props.get("source").and_then(J::as_str).filter(|s| !s.is_empty())
+                {
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + source.len())?;
+                    names.push(Value::text(source));
+                }
                 if n.kind == "ToggleMatrix" {
                     toggle_matrix::names(vm, n, first, &mut names)?;
                 }
-                if role("ListItem") && n.kind == "Breakdown" {
-                    names.extend(options(n).iter().filter_map(J::as_str).filter(|s| !s.is_empty()).map(Value::text));
+                // Only the app's declared options belong to the check.
+                // The protected view owns the selection and any grants.
+                if n.kind == "VaultLink" && role("VaultLink") {
+                    let edge = n.props.get("position").and_then(J::as_str).unwrap_or("bottom");
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + edge.len())?;
+                    names.push(Value::text(edge));
+                }
+                if n.kind == "VaultAction"
+                    && role("VaultAction")
+                    && let Some(action) = n.props.get("action").and_then(J::as_str)
+                {
+                    vm.items(names.len() + 1)?;
+                    vm.charge(40 + action.len())?;
+                    names.push(Value::text(action));
+                }
+                if n.kind == "VaultNavigation" && role("VaultPage") {
+                    let pages = n.props.get("pages").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default();
+                    vm.items(names.len() + pages.len())?;
+                    vm.spend(pages.len())?;
+                    for page in pages.iter().filter_map(J::as_str) {
+                        vm.charge(40 + page.len())?;
+                        names.push(Value::text(page));
+                    }
+                }
+                if n.kind == "VaultLifetime" && role("VaultDuration") {
+                    let minutes = n.props.get("minutes").and_then(J::as_array).map(Vec::as_slice).unwrap_or_default();
+                    let options = ["custom", "always"].into_iter().filter(|&flag| n.props.get(flag) == Some(&J::Bool(true)));
+                    let count = minutes.len() + options.clone().count();
+                    vm.items(names.len() + count)?;
+                    vm.spend(count)?;
+                    vm.charge(60 * count)?;
+                    names.extend(minutes.iter().filter_map(J::as_u64).map(|n| Value::text(n.to_string())));
+                    names.extend(options.map(Value::text));
+                }
+                // Flat lists, section menus and choices expose their entries
+                // as labels on a single node. Use the same order as click.
+                if role(if n.kind == "Choices" { "Option" } else { "ListItem" }) {
+                    let labels = options(n);
+                    if !labels.is_empty() {
+                        vm.items(names.len() + labels.len())?;
+                        vm.spend(labels.len())?;
+                        for text in labels.iter().filter_map(J::as_str).filter(|s| !s.is_empty()) {
+                            vm.charge(40 + text.len())?;
+                            names.push(Value::text(text));
+                        }
+                    }
                 }
                 if role("Label")
                     && let Some(label) = empty_label(n)
@@ -434,7 +494,9 @@ impl Runtime {
                     self.key(first, false)?;
                 }
             }
-            Step::ScreenHas | Step::ScreenCount | Step::ScreenValue | Step::ScreenText | Step::ScreenNumber | Step::ScreenNames | Step::ScreenChecked => return observe(&mut self.vm, name, first),
+            Step::ScreenHas | Step::ScreenEnabled | Step::ScreenCount | Step::ScreenValue | Step::ScreenText | Step::ScreenNumber | Step::ScreenNames | Step::ScreenChecked => {
+                return observe(&mut self.vm, name, first);
+            }
             Step::PutFile => {
                 self.vm.charge(first.len() + second.len())?;
                 self.sandbox.files.insert(first.into(), second.into());
@@ -489,6 +551,7 @@ impl Runtime {
         }
         if let Some((event, value)) = &action.event {
             self.event(event, std::slice::from_ref(value))?;
+            action.after_key(|| self.render(self.vm.size.0, self.vm.size.1))?;
         }
         if let Some((id, args)) = &action.callback {
             self.invoke(*id, args)?;
@@ -534,6 +597,15 @@ pub struct InputFocus {
 
 // A generated position can belong to different fields in conditional branches.
 type FieldKey = (String, Option<(u32, u32)>);
+
+/// A comparison keeps unfinished text separate from the app's model.
+/// A date also keeps the day where its month picker will reopen.
+pub struct InputDraft {
+    pub key: String,
+    pub origin: Option<(u32, u32)>,
+    pub text: String,
+    pub date_cursor: Option<String>,
+}
 
 struct CountDraft {
     text: String,
@@ -716,6 +788,17 @@ fn selected_row(list: &Node) -> Option<&Node> {
 }
 
 impl InputFocus {
+    /// A comparison takes over unfinished edits after the last simulated
+    /// action. Keyboard focus and open menus belong to the real window.
+    pub fn into_drafts(self) -> Vec<InputDraft> {
+        let counts = self.counts.into_iter().map(|((key, origin), draft)| InputDraft { key, origin, text: draft.text, date_cursor: None });
+        let dates = self.dates.into_iter().filter_map(|((key, origin), entry)| {
+            let (text, cursor) = entry.into_invalid()?;
+            Some(InputDraft { key, origin, text, date_cursor: Some(cursor) })
+        });
+        counts.chain(dates).collect()
+    }
+
     fn active_list(&self) -> Option<&str> {
         if let Some(FocusTarget::List(key)) = &self.target { Some(key) } else { None }
     }
@@ -975,6 +1058,7 @@ pub struct InputAction {
     /// A navigation key can request another slice of an on-demand list.
     pub rows: Option<(String, Range<usize>)>,
     follow_up: Option<Arc<ListTarget>>,
+    default_button: Option<Box<Node>>,
     commit: Commit,
 }
 
@@ -1037,6 +1121,17 @@ impl InputAction {
     /// Resolve a direct preview command against the current callback table.
     pub fn invoke(id: u64, args: Vec<J>) -> Self {
         Self { callback: Some((id, args)), ..Self::default() }
+    }
+
+    /// The window saw Enter first. It may have closed a confirmation,
+    /// disabled the action or put another button in its place.
+    pub fn after_key(&mut self, render: impl FnOnce() -> Res<View>) -> Res<()> {
+        if self.callback.is_some()
+            && let Some(button) = self.default_button.take()
+        {
+            self.callback = render()?.same_default(&button).and_then(Node::press_action).map(|id| (id, vec![]));
+        }
+        Ok(())
     }
 
     /// Return can send both actions of a list item. Only the first one
@@ -1149,21 +1244,22 @@ impl View {
         self.click(Lookup::Key, key, 1, false, focus)
     }
 
-    fn click(&self, lookup: Lookup, name: &str, at: i64, double: bool, focus: &mut InputFocus) -> Res<InputAction> {
-        if at <= 0 {
-            return stop("Click positions start at one.");
-        }
-        let press = if double { "double_press" } else { "press" };
-        let steps = &focus.steps;
-        let selected = lookup.select((at - 1) as usize, |by| {
-            visible_with(self, None, hit).flat_map(move |(n, hit)| {
+    fn click_target(&self, lookup: Lookup, name: &str, position: usize, press: &str) -> Option<(&Node, Option<Hit<'_>>, Option<usize>)> {
+        lookup.select(position, |by| {
+            // A disabled group can still contain a readable page. Its
+            // keyboard focus does not make it an enabled control.
+            let controls = visible_with(self, (None, true), |(parent, enabled), n| (hit(parent, n), enabled && n.props.get("disabled") != Some(&J::Bool(true))));
+            controls.filter_map(|(n, (hit, enabled))| enabled.then_some((n, hit))).flat_map(move |(n, hit)| {
                 let clickable = match n.kind.as_str() {
-                    "ActivityBrowser" => false,
+                    "ActivityBrowser" | "MonitorModel" => false,
                     "DataTable" | "Breakdown" | "Choices" | "ToggleMatrix" => n.callbacks.contains_key(press),
                     _ if n.is_input() => n.callbacks.contains_key("change") || n.multiline() && !n.unavailable(),
                     "Text" if matches!(hit, Some(Hit::Cell { .. })) => true,
                     "ListItem" if matches!(hit, Some(Hit::Item(list)) if list.kind == "Breakdown") => true,
-                    _ => !n.callbacks.is_empty() || steps.contains_key(&n.key),
+                    // A live Stepper can enable a draft step before the
+                    // next render gives the button a press callback.
+                    "Button" if matches!(hit, Some(Hit::Stepper(_))) => !n.unavailable(),
+                    _ => !n.callbacks.is_empty(),
                 };
                 // Each matching option occupies a click position before
                 // the next control. Disabled options occupy none.
@@ -1175,8 +1271,15 @@ impl View {
                 let cells = matrix.into_iter().flat_map(move |n| toggle_matrix::cells(n, name, matches!(by, Lookup::Name))).map(move |(row, column)| (n, Some(Hit::Toggle { row, column }), None));
                 choices.map(move |i| (n, hit, Some(i))).chain(control).chain(cells)
             })
-        });
-        let Some((n, hit, choice)) = selected else { return stop("The check could not find an enabled control to click.") };
+        })
+    }
+
+    fn click(&self, lookup: Lookup, name: &str, at: i64, double: bool, focus: &mut InputFocus) -> Res<InputAction> {
+        if at <= 0 {
+            return stop("Click positions start at one.");
+        }
+        let press = if double { "double_press" } else { "press" };
+        let Some((n, hit, choice)) = self.click_target(lookup, name, (at - 1) as usize, press) else { return stop("The check could not find an enabled control to click.") };
         focus.menu = None;
         if !double && let Some(action) = focus.draft_step(&n.key) {
             return Ok(action);
@@ -1228,7 +1331,7 @@ impl View {
         }
         let (event, args) = if let Some(index) = choice {
             match n.kind.as_str() {
-                "ActivityBrowser" => ("change", vec![J::from(name)]),
+                "ActivityBrowser" | "MonitorModel" => ("change", vec![J::from(name)]),
                 "Breakdown" => ("select", vec![J::from(index)]),
                 "Choices" if n.props.get("chosen").and_then(J::as_u64) == Some(index as u64) => return Ok(InputAction::default()),
                 _ => ("change", vec![J::from(index)]),
@@ -1628,11 +1731,23 @@ impl View {
         // An entry suppresses releases for presses the window never saw.
         let event = if down && editing && !listens() { None } else { Some((if down { "key" } else { "key_up" }, args)) };
         let commit = if shortcut { Commit::Shortcut } else { Commit::Callback };
-        (InputAction { event, callback, commit, rows, ..InputAction::default() }, target)
+        let default_button = target.filter(|_| listens()).map(|node| Box::new(node.clone()));
+        (InputAction { event, callback, commit, rows, default_button, ..InputAction::default() }, target)
     }
 
     fn default_button(&self) -> Option<&Node> {
         self.tab_stops().find(|n| n.kind == "Button" && n.props.get("kind").and_then(J::as_str) == Some("main"))
+    }
+
+    /// A replacement must wait for a fresh press, even when it reuses
+    /// the same ID. Callback numbers themselves can change on each render.
+    pub fn same_default(&self, pressed: &Node) -> Option<&Node> {
+        self.default_button().filter(|current| {
+            current.same_control(pressed)
+                && current.text() == pressed.text()
+                && current.label() == pressed.label()
+                && current.callbacks.contains_key("press") == pressed.callbacks.contains_key("press")
+        })
     }
 }
 
@@ -1801,7 +1916,7 @@ impl Node {
         })
     }
 
-    fn unavailable(&self) -> bool {
+    pub(crate) fn unavailable(&self) -> bool {
         ["hidden", "away", "disabled", "secret"].iter().any(|&key| self.props.get(key) == Some(&J::Bool(true)))
     }
 

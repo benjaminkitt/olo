@@ -1519,9 +1519,14 @@ mod tests {
                 w.meta().placed.set(true);
                 state.space.map_element(w.clone(), (0, 0), false);
             }
+            // The first tab stays on screen while the second waits to draw
+            // at the new size. Open the bundle before either client answers.
+            state.sync_groups();
+            state.set_frame(&windows[0], Rectangle::new((0, 0).into(), (480, 320).into()), false);
             let front = &windows[1];
             assert!(state.put_in_group(front, &windows[0], None));
             state.sync_groups();
+            assert!(front.tab_only() && !windows[0].tab_only());
             let ids = state.bundle_frame(front).unwrap().candidates(None).unwrap();
             state.bundle_tabs(front, &ids).unwrap();
             let focused = state.focused_bundle().expect("the bundle has the keyboard");

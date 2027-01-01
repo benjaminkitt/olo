@@ -9,6 +9,19 @@ fn app() -> Result<Package> {
     Package::create("counter", "Counter", "workshop")
 }
 
+#[test]
+fn release_notes_follow_the_current_rule_even_if_the_catalog_is_older() -> Result<()> {
+    let mut prior = app()?;
+    prior.files.insert("spec.md".into(), b"## Controls\n- Choose a color. {paint}\n- Save your work. {save}\n".to_vec());
+    let mut next = prior.clone();
+    next.files.insert("spec.md".into(), b"## Controls\n- Choose [red](ink). {paint}\n- Save your work. {save}\n- Copy the page. {copy}\n- Use `first()`. {impl}\n".to_vec());
+    next.files.insert("catalogs/en.json".into(), br#"{"spec.paint":"Choose red.","spec.copy":"Delete the page."}"#.to_vec());
+    next.files.insert("catalogs/fr.json".into(), br#"{"spec.paint":"Choisissez le rouge.","spec.copy":"Supprimez la page."}"#.to_vec());
+    assert_eq!(next.release_notes(&prior, "fr"), ["Choisissez le rouge.", "Copy the page."]);
+    assert_eq!(next.release_notes(&prior, "en"), ["Choose red.", "Copy the page."]);
+    Ok(())
+}
+
 fn checked(source: &Effective) -> Result<Proof> {
     Ok(Proof::new(&source.compile(&[])?))
 }

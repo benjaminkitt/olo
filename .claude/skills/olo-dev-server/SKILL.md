@@ -127,8 +127,10 @@ for the release checks, upgrade hold and host notifications. Reserve full
 tests and builds with `jato cargo` for the actual release. Let the release
 pipeline do that work once.
 
-For an authorized publication from a commit on `origin/main`, run
-`tools/publish-release.sh NOTES.md` in the background. Set
+For an authorized publication from a commit on `origin/main`, follow
+[Preparing a release](../../../docs/HACKING.md#preparing-a-release).
+Run `tools/publish-release.sh NOTES.md --review` in the background.
+At step 3a, use the archive and verifier named in the log. Set
 `OLO_NO_HOST_UPGRADE=1` to leave this host alone. The script selects an
 available container runtime or a separate machine, then builds, checks
 and publishes the release. Follow the log in the reported work directory

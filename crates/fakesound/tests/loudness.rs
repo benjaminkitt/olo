@@ -119,6 +119,29 @@ fn a_sound_of_a_set_loudness() {
     }
     let soon = Duration::from_secs(5);
 
+    // Notifications can start before the server publishes its socket.
+    // The first chime should still find the speaker and put its volume back.
+    {
+        let parked = dir.path().join("other");
+        let _server = Server::start(&parked, &[("FAKESOUND_VOLUME", "10"), ("FAKESOUND_HARDWARE", "1")]);
+        assert!(!socket.exists());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                std::fs::rename(&parked, &socket).unwrap();
+            });
+            let lent = audio::lend_first_output_if(|speaker| {
+                assert!(speaker.hardware && !speaker.muted && speaker.level < 0.2);
+                Some(0.25)
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(audio::output().unwrap().level, 0.25);
+            drop(lent);
+            assert!((audio::output().unwrap().level - 0.1).abs() < 0.001);
+        });
+    }
+
     // The output at 44%: the stream at 56.8% of it, a quarter in all.
     {
         let server = Server::start(&socket, &[("FAKESOUND_VOLUME", "44")]);
@@ -159,5 +182,34 @@ fn a_sound_of_a_set_loudness() {
         assert_eq!(audio::output().unwrap().level, 0.5, "the second volume should still be in effect");
         drop(second);
         assert!(server.says("set to 25.0% (it was 50.0%)", soon), "{}", server.all());
+    }
+    // The server can restart during login. Its replacement publishes
+    // the same speaker name and index, at its own quarter volume.
+    {
+        let lent = {
+            let _original = Server::start(&socket, &[("FAKESOUND_VOLUME", "10"), ("FAKESOUND_HARDWARE", "1")]);
+            let lent = audio::lend_output(0.25).unwrap();
+            assert_eq!(audio::output().unwrap().level, 0.25);
+            lent
+        };
+        let _replacement = Server::start(&socket, &[("FAKESOUND_VOLUME", "25"), ("FAKESOUND_HARDWARE", "1")]);
+        drop(lent);
+        assert_eq!(audio::output().unwrap().level, 0.25, "the old chime changed the replacement server's volume");
+    }
+    // Rebind the address between inspecting a quiet speaker and
+    // adjusting it. The new server's zero volume must stay silent.
+    {
+        let _original = Server::start(&socket, &[("FAKESOUND_VOLUME", "10"), ("FAKESOUND_HARDWARE", "1")]);
+        let mut replacement = None;
+        let lent = audio::lend_output_if(|speaker| {
+            assert!(speaker.hardware && !speaker.muted && speaker.level < 0.2);
+            replacement = Some(Server::start(&socket, &[("FAKESOUND_VOLUME", "0"), ("FAKESOUND_HARDWARE", "1")]));
+            Some(0.25)
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(audio::output().unwrap().level, 0.0, "an earlier output's level overrode silence");
+        drop(lent);
+        drop(replacement);
     }
 }

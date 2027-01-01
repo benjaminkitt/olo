@@ -666,12 +666,7 @@ impl MainView {
             return panel("warning", olo_kit::words::tr(title), olo_kit::words::tr(message).into(), buttons, short(cx), &self.panel_scroll);
         }
         let previous = a.recovery == Panel::Previous;
-        let mut message = match (&a.lock.finger, &a.lock.key_note) {
-            (Finger::Listening(s), Some(_)) if s == "Touch ID or enter your password" => olo_kit::words::tr("Touch ID, touch your security key, or enter your password").into(),
-            (Finger::Listening(s), _) => s.clone(),
-            (_, Some(k)) => k.clone(),
-            _ => olo_kit::tr!("Enter the password for “{}” to unlock it.", a.lock.user()),
-        };
+        let mut message = a.lock.reader_hint().unwrap_or_else(|| olo_kit::tr!("Enter the password for “{}” to unlock it.", a.lock.user()));
         if a.reload_failed {
             let why = olo_kit::words::tr("Passwords couldn’t reopen the vault after the update.");
             message = format!("{why} {message}");
@@ -1436,6 +1431,11 @@ fn header(title: &str, category: ItemCategory, vault: &str, action: Option<Butto
     let (face_title, face_sub) = (title.clone(), sub.clone());
     let face = canvas(move |g, b| {
         let p = theme::palette();
+        if g.has_ext() {
+            // The icon occupies the square before the title, even when
+            // the action wraps below it.
+            olo_kit::review::band(g, Bounds { origin: b.origin, size: size(px(x), px(x)) });
+        }
         icons::paint(g, Bounds { origin: b.origin + point(px(inset), px(inset)), size: size(px(48.0), px(48.0)) }, icon(category));
         if !beside_title {
             let room = (b.right() - b.left() - px(x + inset)).max(px(0.0));

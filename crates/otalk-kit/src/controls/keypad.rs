@@ -3,11 +3,11 @@
 use super::{Node, Props as _, Window, gestures};
 use crate::inputs::Inputs;
 use olo_kit::{
-    ClickEvent, Cx, Element, FontWeight, InteractiveElement as _, KeyDownEvent, Menu, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, ViewRef, WindowCx, agent, canvas, control_canvas,
-    div, menu,
+    ClickEvent, Corner, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, MouseButton, MouseDownEvent, ParentElement as _, Styled as _, ViewRef, WindowCx, agent,
+    canvas, control_canvas, div, menu, metrics as m,
     palette::{self, Palette, Rgba},
     px, style, theme,
-    widgets::TextField,
+    widgets::{Button, TextField},
 };
 use otalk_lang::library::{MAX_CONTEXT_ITEMS, valid_context_label};
 use otalk_runtime::View;
@@ -25,7 +25,7 @@ fn visible(n: &Node) -> bool {
 // Only a single readout with an optional keypad can size its window
 // from the number of rows. A readout in another view is an ordinary field.
 fn calculator(view: &View) -> Option<(&Node, Option<&Node>)> {
-    let mut roots = view.nodes.iter().filter(|n| visible(n) && !matches!(n.kind.as_str(), "Title" | "Commands"));
+    let mut roots = view.nodes.iter().filter(|n| visible(n) && !matches!(n.kind.as_str(), "Title" | "WindowStyle" | "Commands"));
     let panel = roots.next().filter(|n| n.kind == "Panel" && !n.flag("disabled"))?;
     if roots.next().is_some() {
         return None;
@@ -141,10 +141,76 @@ pub(crate) fn shortcut(w: &mut Window, event: &KeyDownEvent, cx: &mut Cx<Window>
     enabled_edit(&w.controls.inputs.menu(cx), &command) && w.controls.inputs.command(&command, cx)
 }
 
-pub(crate) fn context(w: &mut Window, commands_key: &str, press: &MouseDownEvent, cx: &mut Cx<Window>) {
-    if press.button != MouseButton::Right {
-        return;
+// Both popups dispatch app commands to the view that opened them. Only
+// the window's context menu has an additional set of host commands.
+fn command_listener(w: &Window, node: &Node, cx: &Cx<Window>, host: impl Fn(&mut Window, &str, &mut Cx<Window>) + 'static) -> impl Fn(&str, &mut WindowCx) + 'static {
+    let parent = node.key.clone();
+    let caption = gestures::caption(node).to_owned();
+    let revision = w.revision_id();
+    let available = items(node).filter_map(|n| Some((n.key.clone(), gestures::caption(n).to_owned(), n.flag("selected"), event(n)?))).collect::<Vec<_>>();
+    cx.listener(move |w: &mut Window, command: &str, cx| {
+        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
+        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
+            return;
+        }
+        if let Some(key) = command.strip_prefix("otalk:") {
+            let Some((_, label, selected, event)) = available.iter().find(|(id, ..)| id == key) else { return };
+            if !items(current).any(|n| n.kind == "Button" && n.key == key) {
+                return;
+            }
+            let item = gestures::PopupButton { parent: parent.clone(), kind: "Commands", caption: caption.clone(), tab: None, label: label.clone().into(), selected: *selected, event };
+            w.invoke_guarded(key, event, vec![], gestures::Guard::Button(Box::new(item)), cx);
+        } else {
+            host(w, command, cx);
+        }
+    })
+}
+
+/// The parent only needs to redraw the button when this changes.
+pub(crate) fn sample_heading(view: &View) -> Option<(&str, &str, bool)> {
+    let node = view.command_menu()?;
+    let mut buttons = items(node).filter(|item| item.kind == "Button").peekable();
+    buttons.peek()?;
+    Some((node.key.as_str(), gestures::caption(node), buttons.any(|button| event(button).is_some())))
+}
+
+/// A comparison pane can expose only its simulated app's Commands.
+/// The parent supplies a distinct button ID for each side.
+pub(crate) fn sample_button(w: &Window, id: &'static str, room: f32, cx: &mut Cx<Window>) -> Option<Element> {
+    // Button::max_width reserves the two insets and 12 pt of text.
+    if !room.is_finite() || room < 2. * m::CONTROL_PAD + 12. {
+        return None;
     }
+    let (parent, caption, enabled) = sample_heading(w.component_view()?)?;
+    let parent = parent.to_owned();
+    let caption = caption.to_owned();
+    let revision = w.revision_id();
+    let mut button = Button::new(caption.clone()).menu();
+    // Only a plain button can fit a long caption and keep the full tip.
+    if button.natural_width() > room {
+        button = Button::new(caption.clone()).max_width(room);
+    }
+    let open = cx.listener(move |w: &mut Window, click: &ClickEvent, cx| {
+        if !click.standard_click() {
+            return;
+        }
+        cx.stop_propagation();
+        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
+        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
+            return;
+        }
+        let popup = append_commands(Menu::new(caption.clone()), current);
+        if !popup.items.iter().any(|item| matches!(item, menu::MenuItem::Action(action) if action.enabled)) {
+            return;
+        }
+        let choose = command_listener(w, current, cx, |_, _, _| {});
+        let bounds = cx.listener_bounds();
+        menu::popup(cx, popup, bounds, Corner::BottomLeft, choose);
+    });
+    Some(button.id(id).enabled(enabled).on_click(open).into_element())
+}
+
+pub(crate) fn context(w: &mut Window, commands_key: &str, at: olo_kit::Point<olo_kit::Pixels>, cx: &mut Cx<Window>) {
     let Some(view) = w.component_view() else { return };
     let Some(node) = view.command_menu().filter(|n| n.key == commands_key) else { return };
     // Right-clicking the inset blurs the field before the menu opens.
@@ -158,31 +224,28 @@ pub(crate) fn context(w: &mut Window, commands_key: &str, press: &MouseDownEvent
     {
         entry.focus(cx);
     }
-    let parent = node.key.clone();
-    let caption = gestures::caption(node).to_owned();
-    let popup = menu(node, &w.controls.inputs, cx);
+    let original = menu(node, &w.controls.inputs, cx);
+    // In DeskCalc and Screenshot this popup is the app's only menu.
+    // Keep host commands separate from the app's own button IDs.
+    let changes = w.popup_changes(cx);
+    let mut popup = original.clone();
+    if let Some(shown) = &changes {
+        popup = shown.append(popup, None);
+    }
     let field = focused(w, cx);
-    let revision = w.revision_id();
-    let original = popup.clone();
-    let available = items(node).filter_map(|n| Some((n.key.clone(), gestures::caption(n).to_owned(), n.flag("selected"), event(n)?))).collect::<Vec<_>>();
-    let choose = cx.listener(move |w: &mut Window, command: &str, cx| {
-        let Some(current) = w.component_view().and_then(View::command_menu) else { return };
-        if w.revision_id() != revision || current.key != parent || gestures::caption(current) != caption {
-            return;
-        }
-        if let Some(key) = command.strip_prefix("otalk:") {
-            let Some((_, label, selected, event)) = available.iter().find(|(id, ..)| id == key) else { return };
-            if !items(current).any(|n| n.kind == "Button" && n.key == key) {
-                return;
-            }
-            let item = gestures::PopupButton { parent: parent.clone(), kind: "Commands", caption: caption.clone(), tab: None, label: label.clone().into(), selected: *selected, event };
-            w.invoke_guarded(key, event, vec![], gestures::Guard::Button(Box::new(item)), cx);
+    let choose = command_listener(w, node, cx, move |w, command, cx| {
+        if let Some(shown) = &changes
+            && command.starts_with("authoring:")
+            && let Some(now) = w.popup_changes(cx)
+            && let Some(command) = shown.current_command(command, &now)
+        {
+            olo_kit::View::command(w, command, cx);
         } else if field.is_some() && focused(w, cx) == field && enabled_edit(&original, command) && enabled_edit(&w.controls.inputs.menu(cx), command) {
             w.controls.inputs.command(command, cx);
         }
     });
     cx.stop_propagation();
-    menu::context_menu(cx, popup, press.position, choose);
+    menu::context_menu(cx, popup, at, choose);
 }
 
 // Keep the end of the expression in view, including its last operand.
@@ -346,16 +409,16 @@ fn face(key: Key, p: &Palette, down: bool, hovered: bool) -> (Rgba, Rgba, Rgba) 
 pub(super) fn key(n: &Node, cx: &mut Cx<Window>, inputs: &Inputs, math: bool) -> Element {
     let full = if n.string("label").is_empty() { n.label() } else { n.string("label") };
     let label = style::one_line(full).into_owned();
-    let pressed = n.flag("selected") || inputs.flashed(&label);
+    let pushed = n.flag("selected") || inputs.flashed(&label);
     let role = role(n, math);
-    let paint = style::key((&label, pressed, role));
+    let paint = style::key((&label, pushed, role));
     let single = n.callbacks.contains_key("press");
     let double = n.callbacks.contains_key("double_press");
     let enabled = !n.flag("disabled") && (single || double || gestures::enabled(n));
     let target = n.key.clone();
     let button = control_canvas(move |g, b, state| {
         let p = theme::palette();
-        let down = state.pressed || pressed;
+        let down = state.pressed || pushed;
         let (top, bottom, ink) = face(role, &p, down, state.hovered);
         let base = if role == Key::Result { top } else { p.control_background };
         let inner = style::inset(g, b, 1.);
@@ -366,7 +429,9 @@ pub(super) fn key(n: &Node, cx: &mut Cx<Window>, inputs: &Inputs, math: bool) ->
         } else {
             style::bevel(g, inner, style::c(p.shine), style::shade(&p, base, 1.2));
         }
-        let offset = if down { px(1.) } else { px(0.) };
+        // As on a kit button, only the pointer moves the label.
+        // A typed or selected key keeps the sunken face and the row's baseline.
+        let offset = if state.pressed && !pushed { style::hairline(g) } else { px(0.) };
         let size = (f32::from(b.size.height) * 0.42).clamp(10., 28.).round();
         let c = b.center();
         let room = (b.size.width - px(4.)).max(px(0.));
@@ -522,6 +587,57 @@ mod tests {
     }
 
     #[test]
+    fn keypad_labels_stay_level_until_a_pointer_press_and_return_on_release() {
+        let _lint = lint::Lint::new();
+        let hub = open_source(
+            r#"app Numbers {
+                state line = "2+3"
+                view {
+                    Panel {
+                        Readout(id: "display") {
+                            Field(line, id: "entry", name: "Expression", focus: true, change: t => line = t)
+                        }
+                        Keypad(columns: 3) {
+                            Button("3", press: () => line += "3")
+                            Button("+", selected: true, press: () => line += "+")
+                            Button("=", name: "Equals", press: () => line = "5")
+                        }
+                    }
+                }
+            }"#,
+        );
+        let window = &hub.windows[&1];
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            // A single row as tall as the compact keys below an update notice.
+            lint::drawn(window, move |cx| {
+                cx.set_headless_scale(scale);
+                cx.resize_window(olo_kit::size(px(266.), px(123.)));
+            });
+            lint::until_drawn(window, "the compact keypad", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending() && (f32::from(cx.viewport_size().height) - 123.).abs() < 1.);
+            let nodes = lint::nodes(window);
+            let key = nodes.iter().find(|n| n.name.as_deref() == Some("Equals")).unwrap();
+            let at = point(px(key.x + key.width / 2.), px(key.y + key.height / 2.));
+            let press = |down| lint::drawn(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let position = || {
+                let ink = lint::drawn(window, review::drawn_text);
+                let label = |key: &str| ink.iter().find(|text| text.label == key).unwrap();
+                let baseline = label("3").baseline;
+                assert_eq!(baseline, label("+").baseline, "{scale}× {ink:?}");
+                let equals = label("=");
+                ((equals.left * scale).round(), ((equals.baseline - baseline) * scale).round())
+            };
+            let (x, y) = position();
+            assert_eq!(y, 0.);
+            press(true);
+            let shift = style::line_pixels(scale);
+            assert_eq!(position(), (x + shift, shift), "{scale}×");
+            press(false);
+            assert_eq!(position(), (x, y), "{scale}×");
+        }
+        window.close();
+    }
+
+    #[test]
     fn keypad_changes_and_typing_share_undo_without_echoing_into_the_app() {
         let _lint = lint::Lint::new();
         let hub = open();
@@ -633,7 +749,8 @@ mod tests {
         lint::drawn(window, |cx| cx.update_main_view(|w: &mut Window, cx| w.invoke("next", "press", vec![], cx)).unwrap());
         lint::until_drawn(window, "the changed caption", |w, _| w.component_node("paste").is_some_and(|n| n.label() == "Use 2"));
         assert!(lint::drawn(window, |cx| menu::choose_shown(cx, "otalk:paste")));
-        popup(window);
+        lint::drawn(window, |cx| cx.headless_key("shift-f10")).recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(lint::drawn(window, |cx| menu::shown(cx).unwrap().find_action("otalk:compact").is_some()));
         assert!(lint::drawn(window, |cx| menu::choose_shown(cx, "otalk:compact")));
         lint::until_drawn(window, "the display alone", |w, cx| !cx.resize_pending() && w.component_view().and_then(rows) == Some(0));
         assert!(lint::nodes(window).iter().any(|n| n.role == "TextInput" && n.focused && n.name.as_deref() == Some("Expression")));

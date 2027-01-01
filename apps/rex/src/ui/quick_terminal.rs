@@ -67,6 +67,8 @@ pub struct PinnedWorkspace {
     source: Option<WinId>,
     #[serde(skip)]
     drag: bool,
+    #[serde(skip)]
+    opening: std::sync::Weak<std::sync::Mutex<Option<Opening>>>,
 }
 
 impl crate::NewWorkspace {
@@ -113,6 +115,14 @@ impl PinnedWorkspace {
 
     pub(super) fn quick(&self) -> bool {
         self.quick
+    }
+
+    // A delayed mount can arrive after the command timed out. Take only
+    // its own reservation. The next launch may already have another.
+    pub(super) fn acknowledge(&self, id: WinId, sender: tokio::sync::oneshot::Sender<u64>) -> bool {
+        let Some(opening) = self.opening.upgrade() else { return false };
+        let Some(_ticket) = opening.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
+        sender.send(id.0).is_ok()
     }
 
     pub(super) fn tab(&self) -> &str {
@@ -400,6 +410,16 @@ impl Opening {
         }
         Some(Self { quick, target })
     }
+
+    // The command owns its reservation until the view mounts, or until
+    // the command fails or is dropped. An old response must never clear
+    // the reservation for a window opened in the meantime.
+    fn pin(self, address: Address, source: Option<WinId>, drag: bool) -> (PinnedWorkspace, Arc<std::sync::Mutex<Option<Self>>>) {
+        let quick = self.quick;
+        let opening = Arc::new(std::sync::Mutex::new(Some(self)));
+        let pin = PinnedWorkspace { address, quick, source, drag, opening: Arc::downgrade(&opening) };
+        (pin, opening)
+    }
 }
 
 impl Drop for Opening {
@@ -429,8 +449,9 @@ fn present(source: Option<WinId>, ticket: Opening, drag: bool) -> ProviderRun {
             None if opening.quick => create_tab().await?,
             None => return Err("Choose a tab.".into()),
         };
-        let pin = PinnedWorkspace { address, quick: opening.quick, source, drag };
+        let (pin, reservation) = opening.pin(address, source, drag);
         let id = crate::alternate::open_workspace(pin.state()).await?;
+        drop(reservation);
         Ok(json!({"window": id}))
     })
 }
@@ -504,7 +525,7 @@ pub(super) fn return_tab(address: &Address, source: Option<WinId>) {
             windows::raise_panel(&cx.view_handle());
         });
     } else if let Some(pin) = owner.filter(|pin| address.select(pin)) {
-        let mut state = PinnedWorkspace { address: address.clone(), quick: false, source: None, drag: false }.state();
+        let mut state = PinnedWorkspace { address: address.clone(), quick: false, source: None, drag: false, opening: Default::default() }.state();
         state.pinned = None;
         let current = move || address.available(&the_hub().state.lock().unwrap_or_else(|e| e.into_inner()), &pin);
         olo_kit::proxy().send(crate::NewWorkspace::restore(Some(state)).while_current(current));
@@ -820,7 +841,7 @@ mod tests {
     use olo_rex_client::{SessionView, WindowView};
 
     fn pinned() -> PinnedWorkspace {
-        PinnedWorkspace { address: Address::new("lab", "work", "editor"), quick: false, source: Some(WinId(9)), drag: true }
+        PinnedWorkspace { address: Address::new("lab", "work", "editor"), quick: false, source: Some(WinId(9)), drag: true, opening: Default::default() }
     }
 
     #[test]
@@ -862,7 +883,9 @@ mod tests {
         assert_eq!(preferences().target, Some(original));
         assert!(matches!(repeat, ProviderRun::Ready(Ok(Value::Null))));
         assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
-        drop(opening);
+        // The isolated desk has no window launcher. A failed launch must
+        // release both the quick shortcut and the requested tab.
+        assert!(desk.hub.rt.block_on(opening.finish()).is_err());
         assert!(matches!(toggle(None), ProviderRun::Pending(_)));
 
         let detached = detach(source, &target.host, &target.session, &target.tab, false);
@@ -870,6 +893,76 @@ mod tests {
         assert!(matches!(detach(source, &target.host, &target.session, &target.tab, false), ProviderRun::Ready(Err(_))));
         tab_command("quick.use", source, &target);
         assert_eq!(preferences().target, Some(pinned().address));
+    }
+
+    #[test]
+    fn a_visible_quick_terminal_can_hide_and_reopen_before_the_first_command_returns() {
+        use super::super::client_tests::{Desk, select_copy_test_pane};
+
+        let Some(desk) = Desk::open_otalk("ui::quick_terminal::tests::a_visible_quick_terminal_can_hide_and_reopen_before_the_first_command_returns") else { return };
+        let _pane = select_copy_test_pane(&desk);
+        let target = Address::new("work", "S", "W");
+        CHOICES.write().unwrap().target = Some(target.clone());
+        let launch = || {
+            let (pin, pending) = Opening::reserve(true, Some(target.clone())).unwrap().pin(target.clone(), None, false);
+            let mut request = crate::NewWorkspace::restore(Some(pin.state()));
+            let (send, opened) = tokio::sync::oneshot::channel();
+            request.opened = Some(send);
+            (request, pending, opened)
+        };
+
+        struct Panel(TerminalSurface);
+        impl View for Panel {
+            type Message = ();
+
+            fn body(&mut self, _: &mut olo_kit::Cx<Self>) -> Element {
+                self.0.element()
+            }
+
+            fn window_closing(&mut self, cx: &mut olo_kit::Cx<Self>) {
+                self.0.close(cx);
+            }
+        }
+
+        let mount = |request, saved: Option<String>| {
+            let panel = olo_kit::open_window(WindowOptions::new("Quick Terminal", 880., 380.), move |cx| Panel(TerminalSurface::new(cx, saved.as_deref(), request)));
+            let (closed, done) = std::sync::mpsc::channel();
+            panel.looper().on_end(move || {
+                let _ = closed.send(());
+            });
+            (panel, done)
+        };
+
+        // A timed-out command reaches the window after its replacement
+        // has reserved the same tab. It must not leave a second panel.
+        let (late, expired, receiver) = launch();
+        drop(receiver);
+        drop(expired);
+        let (request, pending, mut opened) = launch();
+        let (_, late_close) = mount(Some(late), None);
+        late_close.recv_timeout(Duration::from_secs(5)).expect("the expired request left a duplicate window");
+        assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
+
+        // Hold the caller until the user has already hidden the panel
+        // and started opening it again.
+        let saved = serde_json::to_string(request.state.as_ref().unwrap()).unwrap();
+        let (panel, done) = mount(Some(request), None);
+        olo_kit::lint::drawn(&panel, |_| ());
+        assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
+        done.recv_timeout(Duration::from_secs(5)).expect("the shortcut should dismiss the mounted terminal");
+        let reopening = toggle(None);
+        assert!(matches!(reopening, ProviderRun::Pending(_)));
+        assert!(opened.try_recv().is_ok(), "the dismissed panel did open");
+        drop(pending);
+        assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
+        drop(reopening);
+
+        // A desktop reload brings the pinned view back without a caller.
+        let (restored, gone) = mount(None, Some(saved));
+        olo_kit::lint::drawn(&restored, |_| ());
+        assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
+        gone.recv_timeout(Duration::from_secs(5)).expect("the restored terminal should hide too");
+        assert!(matches!(toggle(None), ProviderRun::Pending(_)));
     }
 
     #[test]

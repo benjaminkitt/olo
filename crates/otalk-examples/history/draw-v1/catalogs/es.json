@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Dibujo",
+  "snap.label": "Ajustar a la cuadrícula",
+  "tool.name": "Herramienta de dibujo",
+  "tool.options.0": "Seleccionar",
+  "tool.options.1": "Rectángulo",
+  "tool.options.2": "Elipse",
+  "tool.options.3": "Rombo",
+  "tool.options.4": "Línea",
+  "tool.options.5": "Flecha",
+  "tool.options.6": "Texto"
+}

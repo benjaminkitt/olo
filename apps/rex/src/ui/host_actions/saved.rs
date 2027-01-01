@@ -113,7 +113,7 @@ pub(in crate::ui) async fn activate(window: WinId, id: &str, action: HostAction)
     let (title, message, verb) = action.question(&choice, &saved);
     // The launcher displays an error for a failed activation. Closing the
     // question is a successful dismissal, with no further action.
-    if !approved(&Permit::default(), title, &message, verb).await? {
+    if !approved(window, &Permit::default(), title, &message, verb).await? {
         return Ok(());
     }
     if read_record(&choice).await? != saved || !current(false) {

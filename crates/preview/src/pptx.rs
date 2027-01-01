@@ -1591,7 +1591,8 @@ pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
         return send(Update::Failed("This presentation has no slides.".into()));
     }
     let (want, wanted) = mpsc::channel::<usize>();
-    let note = format!("PowerPoint presentation, {n} slide{}", if n == 1 { "" } else { "s" });
+    let count = olo_kit_base::words::count(n as u64, "1 slide", "{n} slides");
+    let note = super::load::counted(olo_kit_base::words::tr("PowerPoint presentation"), &count);
     let words = (0..n).map(|i| deck.words(i)).collect();
     let px = Arc::new(AtomicU64::new(0));
     send(Update::Body(Body::Pages { pages: vec![None; n], page_size: deck.size, note, want, every: true, words, px: px.clone() }));

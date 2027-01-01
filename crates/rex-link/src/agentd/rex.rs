@@ -45,6 +45,9 @@ pub enum RexErr {
     Timeout,
     /// This request exceeded the advertised limit before it entered the send queue.
     RequestTooLarge(String),
+    /// Only the repeat expired in the local queue. The first request
+    /// still has its own outcome on the same connection.
+    RepeatExpired,
     Protocol(String),
 }
 
@@ -55,6 +58,7 @@ impl std::fmt::Display for RexErr {
             Self::Closed(why) => write!(f, "the Rex server's connection ended: {why}"),
             Self::Timeout => f.write_str("the Rex server didn't answer in time"),
             Self::RequestTooLarge(what) => f.write_str(what),
+            Self::RepeatExpired => f.write_str("the retry expired before it could be sent"),
             Self::Protocol(what) => write!(f, "the Rex server said something unexpected: {what}"),
         }
     }
@@ -127,8 +131,11 @@ pub struct Rex {
     pub(super) answer_within: Duration,
 }
 
-async fn upgraded(socket: &Path, path: &str, protocol: &str) -> Result<WebSocketStream<UnixStream>, RexErr> {
-    let stream = tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(socket)).await.map_err(|_| RexErr::Timeout)?.map_err(|e| RexErr::Closed(format!("{}: {e}", socket.display())))?;
+async fn opened(socket: &Path) -> Result<UnixStream, RexErr> {
+    tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(socket)).await.map_err(|_| RexErr::Timeout)?.map_err(|e| RexErr::Closed(format!("{}: {e}", socket.display())))
+}
+
+async fn upgraded(stream: UnixStream, path: &str, protocol: &str) -> Result<WebSocketStream<UnixStream>, RexErr> {
     let req = http::Request::builder()
         .uri(format!("ws://localhost{path}"))
         .header("Host", "localhost")
@@ -149,12 +156,17 @@ impl Rex {
     /// name) and begins: the answers to what is asked come back through
     /// the handle, everything else through the events.
     pub async fn connect(socket: &Path) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>), RexErr> {
-        let mut ws = upgraded(socket, "/api/control", CONTROL).await?;
+        Self::connect_on(socket, opened(socket).await?, "Olo agents", true).await
+    }
+
+    /// Keep the connection whose peer the vault verified before the handshake.
+    pub async fn connect_on(socket: &Path, stream: UnixStream, name: &str, observe: bool) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>), RexErr> {
+        let mut ws = upgraded(stream, "/api/control", CONTROL).await?;
         let hello = json!({
             "type": "hello",
             "api_revision": API_REVISION,
             "api_min_revision": 1,
-            "client": { "kind": "service", "platform": "linux", "name": "Olo agents", "version": env!("CARGO_PKG_VERSION") },
+            "client": { "kind": "service", "platform": "linux", "name": name, "version": env!("CARGO_PKG_VERSION") },
         });
         ws.send(Message::Text(hello.to_string().into())).await.map_err(|e| RexErr::Closed(e.to_string()))?;
         let welcome = tokio::time::timeout(Duration::from_secs(5), async {
@@ -186,7 +198,7 @@ impl Rex {
         let control_pid = ws.get_ref().peer_cred().ok().and_then(|peer| peer.pid()).filter(|pid| *pid > 0);
         let (tx, rx) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
-        tokio::spawn(run(ws, rx, events_tx));
+        tokio::spawn(run(ws, rx, events_tx, observe));
         Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid, keyed_creation, creation_owner, answer_within: ANSWER_WITHIN }), events))
     }
 
@@ -205,6 +217,28 @@ impl Rex {
         let Ok(ours) = std::fs::metadata(root.join("self/ns/pid")) else { return false };
         let Ok(peer) = std::fs::metadata(root.join(format!("{pid}/ns/pid"))) else { return false };
         (peer.dev(), peer.ino()) == (ours.dev(), ours.ino())
+    }
+
+    /// Let one queued retry miss its sending deadline without delaying
+    /// the rest of the private connection or sleeping through the timeout.
+    #[cfg(test)]
+    pub(super) fn expire_next_repeat(&mut self, queued: Arc<tokio::sync::Notify>) {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let control = std::mem::replace(&mut self.tx, tx);
+        tokio::spawn(async move {
+            let mut queued = Some(queued);
+            while let Some(mut message) = rx.recv().await {
+                if let Out::Call { send_by: Some(deadline), .. } = &mut message
+                    && let Some(ready) = queued.take()
+                {
+                    *deadline = tokio::time::Instant::now();
+                    ready.notify_one();
+                }
+                if control.send(message).is_err() {
+                    break;
+                }
+            }
+        });
     }
 
     /// One request and its answer's payload.
@@ -254,7 +288,9 @@ impl Rex {
         };
         match answer {
             Ok(created) => Ok(created),
+            Err(RexErr::RepeatExpired) => pending.await,
             Err(error) => match pending.await {
+                Err(RexErr::RepeatExpired) => Err(error),
                 Err(other) if other.rules_out_creation() => Err(error),
                 other => other,
             },
@@ -389,7 +425,7 @@ impl Rex {
         let ticket = self.call("data.connect", json!({ "session_id": session, "block_id": block, "data_ref_id": "terminal", "subprotocol": TERMINAL })).await?;
         let ticket = ticket["ticket"].as_str().ok_or_else(|| RexErr::Protocol("data.connect gave no ticket".into()))?;
         let raw = unbase64url(ticket).filter(|t| t.len() == 16).ok_or_else(|| RexErr::Protocol("a ticket that isn't 16 bytes".into()))?;
-        let mut ws = upgraded(&self.socket, "/api/data", TERMINAL).await?;
+        let mut ws = upgraded(opened(&self.socket).await?, "/api/data", TERMINAL).await?;
         let mut hello = vec![0x01u8];
         hello.extend_from_slice(&raw);
         ws.send(Message::Binary(hello.into())).await.map_err(|e| RexErr::Closed(e.to_string()))?;
@@ -450,13 +486,17 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceiver<Out>, events: mpsc::UnboundedSender<Event>) {
+async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceiver<Out>, events: mpsc::UnboundedSender<Event>, observe: bool) {
     let mut pending: HashMap<String, oneshot::Sender<Result<Value, RexErr>>> = HashMap::new();
     let why = loop {
         tokio::select! {
             out = rx.recv() => match out {
                 Some(Out::Call { id, body, reply, send_by }) => {
-                    if reply.is_closed() || send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                        let _ = reply.send(Err(RexErr::RepeatExpired));
                         continue;
                     }
                     pending.insert(id, reply);
@@ -480,7 +520,9 @@ async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceive
                             let Some(reply) = v["id"].as_str().and_then(|id| pending.remove(id)) else { continue };
                             let _ = reply.send(answer(&mut v));
                         }
-                        Some("event") => {
+                        // A vault lookup only needs responses and the
+                        // connection ending. Never collect agent activity.
+                        Some("event") if observe => {
                             let mut inner = v["payload"].take();
                             let kind = inner["type"].as_str().unwrap_or_default().to_owned();
                             let mut payload = inner["payload"].take();

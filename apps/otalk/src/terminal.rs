@@ -1,8 +1,11 @@
 //! A profile serves reports while Rex waits for approval. Changes run in
 //! order. The sandbox and preview never receive this socket.
 
+mod tools;
+pub use tools::launch_tool;
+
+use crate::wire::connected;
 use std::io::Read;
-use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -42,6 +45,9 @@ pub fn listen(profile: &Profile) -> Result<()> {
     crate::profile::remove_socket(&path)?;
     let listener = UnixListener::bind(path)?;
     activation::until_quit(&listener, guard)?;
+    if tools::personal(&profile.root) {
+        return tools::serve_tools(listener);
+    }
     let _ = serve(listener, report, terminal_automation::submit_until)?;
     Ok(())
 }
@@ -118,43 +124,6 @@ fn perform<S>(stream: &UnixStream, listener: &UnixListener, until: Instant, subm
     serde_json::to_value(result).map_err(|e| e.to_string())
 }
 
-/// Check for a full hangup, optionally waiting for a provider. A caller
-/// can finish writing and still read its reply. The listener shuts down
-/// when the last workspace exits, even if Rex stays to serve the clipboard.
-fn connected(caller: &UnixStream, listener: &impl AsRawFd, wait: Option<(&UnixStream, Instant)>) -> Result<(), String> {
-    let descriptors = [caller.as_raw_fd(), listener.as_raw_fd(), wait.map_or(-1, |(signal, _)| signal.as_raw_fd())];
-    let mut fds = descriptors.map(|fd| libc::pollfd { fd, events: 0, revents: 0 });
-    loop {
-        let millis = if let Some((_, until)) = wait {
-            let remaining = until.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err("Rex didn’t finish in time. Check the workspace before trying again.".into());
-            }
-            remaining.as_millis().clamp(1, i32::MAX as u128) as i32
-        } else {
-            0
-        };
-        // SAFETY: The borrowed descriptors stay open. poll ignores a negative
-        // descriptor when there is no completion signal to wait for.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, millis) } < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error.to_string());
-        }
-        if fds[0].revents != 0 {
-            return Err("The caller disconnected.".into());
-        }
-        if fds[1].revents != 0 {
-            return Err("The Rex workspace closed.".into());
-        }
-        if wait.is_none() || fds[2].revents != 0 {
-            return Ok(());
-        }
-    }
-}
-
 fn read_intent(input: impl Read) -> Result<Intent> {
     let mut bytes = Vec::new();
     input.take(LIMIT + 1).read_to_end(&mut bytes)?;
@@ -180,6 +149,7 @@ pub fn call(profile: &Profile, verb: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::AsRawFd;
 
     #[test]
     fn caller_can_finish_writing_but_hangup_ends_the_wait() {

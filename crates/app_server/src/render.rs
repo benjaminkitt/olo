@@ -338,34 +338,13 @@ where
     let scale = output.current_scale().fractional_scale();
     let capturing = CAPTURING.with(std::cell::Cell::get);
     let layers = placed_layers(output, |l| crate::rescue::shows_layer(l) && !left_out(capturing, l.namespace()));
-    let mut out = Vec::new();
     // A surface alone (`tree`): the Overlay layer's with its menus below.
     let tree = |renderer: &mut R, out: &mut Vec<_>, surface: &WlSurface, at: Point<f64, Logical>| {
         let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, surface, at.to_physical(scale).to_i32_round(), scale, 1.0, Kind::Unspecified);
         out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
     };
     let t = std::time::Instant::now();
-    // The Overlay layer, its menus over each surface with their shadows
-    // under them (`shell::shadow`), as Smithay draws a layer and its
-    // popups but for the shadows: drawn whole, its menus had none
-    // (Astra's review, 2026-11-28).
-    for (l, at) in on_layers(&layers, &[Layer::Overlay]) {
-        let start = std::time::Instant::now();
-        let location = at.to_physical(scale).to_i32_round();
-        for (popup, offset) in smithay::desktop::PopupManager::popups_for_surface(l.wl_surface()) {
-            let from = (offset - popup.geometry().loc).to_f64().to_physical(scale).to_i32_round();
-            let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, popup.wl_surface(), location + from, scale, 1.0, Kind::Unspecified);
-            out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
-            if let Some(shown) = crate::shell::shadow::casts(popup.wl_surface()) {
-                let rect = Rectangle::new(location + from + shown.loc.to_physical_precise_round(scale), shown.size.to_physical_precise_round(scale));
-                let shadow = crate::shell::shadow::elements(renderer, popup.wl_surface(), rect, scale, 1.0);
-                out.extend(shadow.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Element(Wrap::from(crate::shell::WindowRenderElement::Tab(e))))));
-            }
-        }
-        let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, l.wl_surface(), location, scale, 1.0, Kind::Unspecified);
-        out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
-        slow_elements(start, || format!("layer {}", l.namespace()));
-    }
+    let mut out = overlay_elements(renderer, &layers, scale);
     for (menu, at) in crate::shell::layer_menus(output, &crate::shell::MENU_LAYERS) {
         tree(renderer, &mut out, &menu, at);
         // Its shadow, under it (`shell::shadow`), as a window's menu has.
@@ -469,6 +448,37 @@ where
         tree(renderer, &mut out, l.wl_surface(), *at);
     }
     part("gather: lower layers", t);
+    out
+}
+
+/// The Overlay layer's surfaces among `layers`, front first, the menus of
+/// each over it with their shadows under them (`shell::shadow`), as
+/// Smithay draws a layer and its popups but for the shadows: drawn whole,
+/// its menus had none (Astra's review, 2026-11-28). They go over the
+/// windows, one filling the display too.
+fn overlay_elements<R>(renderer: &mut R, layers: &[PlacedLayer], scale: f64) -> Vec<OutputRenderElements<R, WindowRenderElement<R>>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    let mut out = Vec::new();
+    for (l, at) in on_layers(layers, &[Layer::Overlay]) {
+        let start = std::time::Instant::now();
+        let location = at.to_physical(scale).to_i32_round();
+        for (popup, offset) in smithay::desktop::PopupManager::popups_for_surface(l.wl_surface()) {
+            let from = (offset - popup.geometry().loc).to_f64().to_physical(scale).to_i32_round();
+            let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, popup.wl_surface(), location + from, scale, 1.0, Kind::Unspecified);
+            out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
+            if let Some(shown) = crate::shell::shadow::casts(popup.wl_surface()) {
+                let rect = Rectangle::new(location + from + shown.loc.to_physical_precise_round(scale), shown.size.to_physical_precise_round(scale));
+                let shadow = crate::shell::shadow::elements(renderer, popup.wl_surface(), rect, scale, 1.0);
+                out.extend(shadow.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Element(Wrap::from(crate::shell::WindowRenderElement::Tab(e))))));
+            }
+        }
+        let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, l.wl_surface(), location, scale, 1.0, Kind::Unspecified);
+        out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
+        slow_elements(start, || format!("layer {}", l.namespace()));
+    }
     out
 }
 
@@ -872,10 +882,22 @@ where
         }
         return (elements, Color32F::new(r, g, b, a));
     }
+    // A display added during the show can have no saver layer yet, or
+    // none at all with an older saver. Only the private client may draw.
+    if let Some(owner) = crate::saver::cover_on(output) {
+        let layers = placed_layers(output, |l| l.layer() == Layer::Overlay && smithay::reexports::wayland_server::Resource::client(l.wl_surface()).is_some_and(|c| c.id() == owner));
+        return (overlay_elements(renderer, &layers, output.current_scale().fractional_scale()), Color32F::BLACK);
+    }
     // (In Rescue a full-screen window is put away with the rest. While its
     // workspace slides, it slides with the rest: `space_elements`.)
     if let Some(window) = crate::shell::shown_fullscreen(space, output).filter(|_| !crate::swipe::sliding(&output.name())) {
-        let scale = output.current_scale().fractional_scale().into();
+        let fraction = output.current_scale().fractional_scale();
+        let scale = fraction.into();
+        // Screenshot's region picker, the palette. (Deskbar and the
+        // banners, on the Top layer, stay under it.)
+        let capturing = CAPTURING.with(std::cell::Cell::get);
+        let layers = placed_layers(output, |l| l.layer() == Layer::Overlay && crate::rescue::shows_layer(l) && !left_out(capturing, l.namespace()));
+        let overlay = overlay_elements(renderer, &layers, fraction);
         // (Its menus drawn as every window's are, with their shadows, then
         // the window: drawn whole, its own context menu had none: Astra's
         // review, 2026-11-29.)
@@ -886,7 +908,7 @@ where
         let mut front = Vec::new();
         let mut menus = Vec::new();
         if let Some(region) = space.output_geometry(output) {
-            for w in crate::shell::above_fullscreen(space, &window) {
+            for w in crate::shell::above_fullscreen(space, &window, region) {
                 let Some(bbox) = space.element_bbox(w) else { continue };
                 if !region.overlaps(with_menu_shadow(bbox)) {
                     continue;
@@ -903,6 +925,7 @@ where
         let elements = custom_elements
             .into_iter()
             .map(OutputRenderElements::from)
+            .chain(overlay)
             .chain(menus)
             .chain(front)
             .chain(window_render_elements.into_iter().map(|e| OutputRenderElements::Window(Wrap::from(e))))

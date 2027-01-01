@@ -41,14 +41,23 @@ impl Extra {
         // A shared default such as Find Previous can be the alternative
         // for the corresponding Rex command. Even clearing either entry
         // in Keyboard preferences counts as an explicit choice.
-        let shared = self.owner.and_then(|id| id.strip_prefix("rex.")).map(|suffix| format!("app.{suffix}"));
+        // Older workspaces used Close for Close Window and abbreviated
+        // Previous Tab. Both have since gained their own shared commands.
+        let shared = match self.owner {
+            Some("app.close" | "app.close-window") => Some("app.close-window".to_owned()),
+            Some("rex.prev-tab") => Some("app.previous-tab".to_owned()),
+            owner => owner.and_then(|id| id.strip_prefix("rex.")).map(|suffix| format!("app.{suffix}")),
+        };
         if self.owner.is_some_and(|id| profile.shortcuts.contains_key(id)) || shared.as_ref().is_some_and(|id| profile.shortcuts.contains_key(id)) {
             return false;
         }
         match used.get(&first) {
             None => true,
             Some(Some(id)) if Some(*id) == shared.as_deref() => {
-                let menu = self.owner.and_then(app_keys::by_id).and_then(|entry| action_spec(entry.command));
+                let menu = match *id {
+                    "app.close-window" => action_spec("client.window.close"),
+                    _ => self.owner.and_then(app_keys::by_id).and_then(|entry| action_spec(entry.command)),
+                };
                 menu.is_some_and(|spec| action_spec(&self.binding.action).is_some_and(|other| spec.id == other.id))
             }
             Some(_) => false,

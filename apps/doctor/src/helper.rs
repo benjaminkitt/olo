@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::fix::Step;
 
+mod follower;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ToHelper {
     Run { id: u64, steps: Vec<Step> },
@@ -96,20 +98,62 @@ pub fn run_steps_keeping(steps: &[Step], progress: &mut dyn FnMut(String)) -> Ra
 }
 
 fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &dyn Fn() -> bool) -> Ran {
+    run_on(steps, progress, closed, std::path::Path::new("/"), follower::manage, Step::run_recorded)
+}
+
+fn run_on(
+    steps: &[Step],
+    progress: &mut dyn FnMut(String),
+    closed: &dyn Fn() -> bool,
+    root: &std::path::Path,
+    mut service: impl FnMut(follower::Action) -> Result<bool, String>,
+    mut ordinary: impl FnMut(&Step, &mut dyn FnMut(String), &dyn Fn() -> bool) -> Result<crate::fix::Inverse, String>,
+) -> Ran {
     // (A request that holds a step no longer done is refused whole,
     // before its first step: `fix::refused`.)
+    if !crate::kept_core::ready(root, steps) {
+        return Ran { results: vec![Err(crate::kept_core::protected().into())], ..Ran::default() };
+    }
+    // Older Undo requests carry the sweep first. Restore the file
+    // before moving any threads, including when the write fails.
+    let requested = steps;
+    let ordered;
+    let steps = match steps {
+        [sweep @ Step::KeepOffCores { .. }, file @ (Step::WriteFile { .. } | Step::RemoveFile { .. })] => {
+            ordered = [file.clone(), sweep.clone()];
+            &ordered[..]
+        }
+        _ => steps,
+    };
     if let Some(why) = crate::fix::refused(steps) {
         return Ran { results: vec![Err(why.to_owned())], ..Ran::default() };
     }
+    if closed() {
+        return Ran::default();
+    }
+    let mut update = match follower::Update::prepare(steps, root, &mut service) {
+        Ok(update) => update,
+        Err(why) => return Ran { results: vec![Err(why)], ..Ran::default() },
+    };
     let mut results = Vec::with_capacity(steps.len());
     let mut done = Vec::new();
-    for s in steps {
+    for (index, s) in steps.iter().enumerate() {
         let what = s.describe();
         progress(what.clone());
         if closed() {
             break;
         }
-        match s.run_recorded(&mut |p| progress(format!("{what}: {p}")), closed) {
+        if (index == 0 && !crate::kept_core::ready(root, requested)) || !crate::kept_core::ready_for_step(root, steps[..index].last(), s) {
+            results.push(Err(crate::kept_core::protected().into()));
+            break;
+        }
+        let mut report = |p: String| progress(format!("{what}: {p}"));
+        let result = match &mut update {
+            _ if matches!(s, Step::SetFileNoCow { .. }) => s.record_index(&mut report, &mut done, olo_system::btrfs::rewrite_recorded),
+            Some(update) => update.apply(s, &mut done, &mut service, || ordinary(s, &mut report, closed)),
+            None => ordinary(s, &mut report, closed),
+        };
+        match result {
             Ok(inverse) => {
                 done.push(inverse);
                 results.push(Ok(()));
@@ -119,6 +163,9 @@ fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &d
                 break;
             }
         }
+    }
+    if let Some(update) = update {
+        update.finish(&mut done, closed(), results.iter().any(Result::is_err));
     }
     let (undo, kept) = crate::fix::undo_of(done);
     Ran { results, undo, kept }
@@ -497,6 +544,105 @@ mod tests {
         // The reader owns the last sender. A zombie also has a /proc entry.
         assert!(matches!(replies.recv_timeout(HANG_GUARD), Err(std::sync::mpsc::RecvTimeoutError::Disconnected)));
         assert!(!std::path::Path::new(&format!("/proc/{pid}")).try_exists().unwrap(), "the reader left a child to reap");
+    }
+
+    #[test]
+    fn a_kept_core_sweep_requires_its_own_file_operation() {
+        use olo_system::cores;
+
+        let scratch = crate::test_dir::new("doctor-kept-order-");
+        let root = scratch.path();
+        let file = crate::kept_core::conf_path(root);
+        let cpus = root.join(cores::CPU_DIR.trim_start_matches('/'));
+        std::fs::create_dir_all(&cpus).unwrap();
+        std::fs::write(cpus.join("online"), "0-9").unwrap();
+        let online: Vec<_> = (0..10).collect();
+        let text = cores::system_conf(&online, &[9]);
+        let run = |steps: &[Step]| {
+            let mut sweeps = Vec::new();
+            let ran = run_on(
+                steps,
+                &mut |_| {},
+                &|| false,
+                root,
+                |_| panic!("unexpected service operation"),
+                |step, _, _| {
+                    match step {
+                        Step::KeptCoreSettings { before, after, .. } => crate::kept_core::apply(root, before.as_deref(), after.as_deref())?,
+                        Step::WriteFile { content, .. } => crate::kept_core::apply(root, None, Some(content))?,
+                        Step::RemoveFile { .. } => crate::kept_core::apply(root, Some(&text), None)?,
+                        Step::KeepOffCores { on, .. } => {
+                            assert_eq!(file.exists(), *on);
+                            sweeps.push(*on);
+                        }
+                        _ => panic!("unexpected repair"),
+                    }
+                    Ok(crate::fix::Inverse::default())
+                },
+            );
+            (ran.results, sweeps)
+        };
+        let on = Step::KeepOffCores { kept: vec![9], on: true };
+        let off = Step::KeepOffCores { kept: vec![9], on: false };
+        let denied = || (vec![Err(crate::kept_core::protected().to_owned())], Vec::<bool>::new());
+        assert_eq!(run(std::slice::from_ref(&on)), denied());
+        let modern = crate::kept_core::steps(true, &[9], &online, root).unwrap();
+        assert_eq!(run(&modern), (vec![Ok(()), Ok(())], vec![true]));
+        assert_eq!(run(std::slice::from_ref(&off)), denied());
+        let (undo, _) = crate::fix::undo_of(modern.iter().map(Step::inverse).collect());
+        assert_eq!(run(&undo), (vec![Ok(()), Ok(())], vec![false]));
+        let legacy = Step::WriteFile { path: cores::SYSTEM_CONF.into(), content: text.clone(), mode: 0o644 };
+        assert_eq!(run(&[legacy, on]), (vec![Ok(()), Ok(())], vec![true]));
+        assert_eq!(run(&[off, Step::RemoveFile { path: cores::SYSTEM_CONF.into() }]), (vec![Ok(()), Ok(())], vec![false]));
+    }
+
+    #[test]
+    fn a_stale_kept_core_undo_cannot_move_programs_before_the_file_check() {
+        use olo_system::cores;
+        use std::path::Path;
+        let folder = crate::test_dir::new("doctor-old-kept-");
+        let root = folder.path();
+        let cpus = root.join(cores::CPU_DIR.trim_start_matches('/'));
+        std::fs::create_dir_all(&cpus).unwrap();
+        std::fs::write(cpus.join("online"), "0-9").unwrap();
+        // An earlier Doctor recorded its sweep as the first Undo step.
+        let undo = [Step::KeepOffCores { kept: vec![9], on: false }, Step::RemoveFile { path: cores::SYSTEM_CONF.into() }];
+        let change = |steps: &[Step]| {
+            run_on(
+                steps,
+                &mut |_| {},
+                &|| false,
+                root,
+                |_| panic!("unexpected service operation"),
+                |step, _, _| match step {
+                    Step::RemoveFile { path } if path == Path::new(cores::SYSTEM_CONF) => Err("write refused".into()),
+                    _ => panic!("the sweep ran before a successful write"),
+                },
+            )
+        };
+        let online: Vec<_> = (0..10).collect();
+        let original = cores::system_conf(&online, &[9]);
+        let replacement = cores::system_conf(&online, &[8]);
+        crate::kept_core::apply(root, None, Some(&original)).unwrap();
+        assert_eq!(change(&undo).results, [Err("write refused".to_owned())]);
+        let changed = run_on(
+            &undo,
+            &mut |_| crate::kept_core::apply(root, Some(&original), Some(&replacement)).unwrap(),
+            &|| false,
+            root,
+            |_| panic!("unexpected service operation"),
+            |_, _, _| panic!("a different Kept Core selection was overwritten"),
+        );
+        assert!(changed.results[0].is_err());
+        assert_eq!(change(&undo).results, [Err(crate::kept_core::protected().to_owned())]);
+        let file = crate::kept_core::conf_path(root);
+        let custom = format!("{original}DefaultEnvironment=LLAMA_ARG_THREADS=7\n");
+        std::fs::write(&file, &custom).unwrap();
+        let old_fix = [Step::WriteFile { path: cores::SYSTEM_CONF.into(), content: original, mode: 0o644 }, Step::KeepOffCores { kept: vec![9], on: true }];
+        for steps in [&undo, &old_fix] {
+            assert_eq!(change(steps).results, [Err(crate::kept_core::protected().to_owned())]);
+        }
+        assert_eq!(std::fs::read_to_string(file).unwrap(), custom);
     }
 
     /// What `way` is in the environment this is run in (to find out why

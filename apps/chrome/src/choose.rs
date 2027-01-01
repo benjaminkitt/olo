@@ -468,10 +468,9 @@ impl View for Chooser {
                 let selected = windows.iter().position(|w| w.id == picked);
                 let pictures = windows.iter().filter_map(|w| self.pictures.remove(&w.id).map(|image| (w.id, image))).collect();
                 let width = picker_width(windows.len());
-                let height = cx.viewport_size().height;
                 *self = Self::new(self.browser.clone(), self.link.clone(), windows, self.answer.clone(), self.generation + 1, extension, cx);
                 (self.pictures, self.selected, self.failed) = (pictures, selected, true);
-                cx.resize_window(olo_kit::size(px(width), height));
+                olo_kit::set_fitted_width(cx, width, None);
                 cx.activate_window();
             }
             _ => return,
@@ -793,8 +792,8 @@ mod tests {
         let path = crate::host::hosts_dir().join("700-1.sock");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let host = UnixListener::bind(&path).unwrap();
-        let picker = olo_kit::open_window(WindowOptions::alert("Open Link", picker_width(3), m::LABEL_ROW), move |cx| {
-            Chooser::new(Browser { pid: 700, dir: Default::default(), argv: vec![] }, "https://example.org/".into(), pages(&[4, 3, 2]), Arc::new(Mutex::new(Choice::Cancel)), 0, true, cx)
+        let picker = olo_kit::open_window(WindowOptions::alert("Open Link", picker_width(2), m::LABEL_ROW), move |cx| {
+            Chooser::new(Browser { pid: 700, dir: Default::default(), argv: vec![] }, "https://example.org/".into(), pages(&[4, 3]), Arc::new(Mutex::new(Choice::Cancel)), 0, true, cx)
         });
         settle(&picker);
         assert!(!nodes(&picker).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Inkognitofenster"))));
@@ -812,15 +811,22 @@ mod tests {
         let text = ui.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
         assert!(text.contains("Inkognitofenster") && text.contains("Der Link konnte"), "{text}");
         let tiles: Vec<_> = ui.iter().filter(|n| n.role == "RadioButton").collect();
-        assert_eq!(tiles.iter().map(|t| t.name.as_deref().unwrap()).collect::<Vec<_>>(), ["4", "3", "2", "1"]);
+        assert_eq!(tiles.iter().map(|t| t.name.as_deref().unwrap()).collect::<Vec<_>>(), ["4", "3", "1", "2"]);
         assert_eq!(tiles[1].selected, Some(true));
-        let last = tiles[3];
-        let at = olo_kit::point(px(last.x + last.width / 2.0), px(last.y + last.height / 2.0));
+        // The new third column must stay inside the alert after the Frame fits it.
+        let (width, scale) = drawn(&picker, |cx| (f32::from(cx.viewport_size().width), cx.scale_factor()));
+        let third = tiles[2];
+        assert!(tiles[0].width >= PICTURE.0);
+        let tolerance = if scale.fract() == 0.0 { 0.0 } else { 1.0 / scale };
+        assert!((third.width - tiles[0].width).abs() <= tolerance, "the third preview was clipped");
+        assert!(third.x + third.width <= width, "the third preview runs past {width} points");
+        let at = olo_kit::point(px(third.x + third.width / 2.0), px(third.y + third.height / 2.0));
         drawn(&picker, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
         let ui = refresh(2, 1);
         assert!(ui.iter().any(|n| n.role == "RadioButton" && n.name.as_deref() == Some("1") && n.selected == Some(true)));
         key("enter");
         let ui = refresh(3, 1);
+        assert!(drawn(&picker, |cx| f32::from(cx.viewport_size().width)) < width);
         assert!(ui.iter().filter(|n| n.role == "RadioButton").all(|n| n.selected == Some(false)));
         assert!(ui.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Öffnen") && !n.enabled));
         key("enter");

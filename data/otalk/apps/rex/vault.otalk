@@ -1,0 +1,43 @@
+record VaultPlan {
+    commands: List<Text>
+    minutes: List<Int>
+    source: Bool
+    account: Bool
+}
+
+// @id vault-plan
+fn vaultPlan() -> VaultPlan for line rex.vault {
+    VaultPlan(
+        commands: ["new", "passwords", "share", "access", "revoke", "edit", "delete", "sync", "hosts", "history"],
+        minutes: [15, 60, 480, 1440, 10080],
+        source: true,
+        account: true)
+}
+// @end
+
+// @id vault-tabs
+fn vaultTabs() -> List<Text> for line rex.vault {
+    ["entries", "access", "hosts", "history"]
+}
+// @end
+
+// @id workspace-vault
+view workspaceVault(showVault: Bool) for line rex.vault {
+    let plan = vaultPlan()
+    RexVault(preview: showVault, id: "workspace-vault") {
+        VaultLink(position: "bottom", id: "nav-vault")
+        VaultNavigation(pages: vaultTabs(), id: "vault-pages")
+        VaultSearch()
+        VaultTools {
+            for command in plan.commands {
+                VaultAction(command, id: "vault-{command}")
+            }
+        }
+        VaultEntries(source: plan.source, id: "vault-entries")
+        VaultStatus()
+        PasswordPicker(account: plan.account, id: "vault-picker")
+        VaultScope(all_hosts: true, id: "vault-scope")
+        VaultLifetime(plan.minutes, always: true, custom: true, id: "vault-lifetime")
+    }
+}
+// @end

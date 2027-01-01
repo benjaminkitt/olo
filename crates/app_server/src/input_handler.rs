@@ -62,6 +62,15 @@ use smithay::{
     wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint},
 };
 
+/// A press focuses the window, but motion goes to the exact surface
+/// under the pointer. Both use the same visible stack.
+struct FullscreenHit {
+    window: crate::shell::WindowElement,
+    origin: Point<i32, Logical>,
+    target: PointerFocusTarget,
+    surface_origin: Point<i32, Logical>,
+}
+
 impl<BackendData: Backend> AnvilState<BackendData> {
     // Allow in this method because of existing usage
     #[allow(clippy::uninlined_format_args)]
@@ -1212,7 +1221,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         {
             self.key_reached(&focus);
             if let Some(surface) = focus.wl_surface().map(std::borrow::Cow::into_owned) {
-                self.follow_to_display(crate::felt::What::Key, &surface, time);
+                self.follow_to_display(crate::felt::What::Key, &surface, Some(time));
             }
         }
         action
@@ -1268,8 +1277,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     /// A key or a button press handed to `surface`'s program is followed
-    /// to the display (`felt`): `time` is the device's stamp on it.
-    fn follow_to_display(&mut self, what: crate::felt::What, surface: &crate::focus::WlSurface, time: InputTime) {
+    /// to the display. A tap has no reliable stamp for the click itself.
+    fn follow_to_display(&mut self, what: crate::felt::What, surface: &crate::focus::WlSurface, stamp: Option<InputTime>) {
         // Fork: a program that stops answering is asked about (fork/frozen.rs).
         crate::fork::frozen::touched(self, surface);
         let now = std::time::Instant::now();
@@ -1277,8 +1286,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let Some(client) = surface.client() else { return };
-        let now_us = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
-        let to_here = crate::felt::since_stamp(time.micros(), now_us);
+        let to_here = stamp.and_then(|time| crate::felt::since_stamp(time.micros(), smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros()));
         let window = self.input_window(surface);
         let app = || window.as_ref().map(|w| w.app_id()).filter(|id| !id.is_empty()).unwrap_or_else(|| "a program".to_owned());
         self.felt.pressed_in(what, client.id(), window.as_ref().map(|w| w.id()), app, to_here, now);
@@ -1410,17 +1418,36 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         true
     }
 
-    fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
+    /// A tap can arrive on lift stamped with the first contact. Send the
+    /// original time to the client, but leave the finger's rest out of
+    /// both the late input warning and the click's time to reach the app.
+    #[cfg(feature = "udev")]
+    fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) -> Option<u64>
+    where
+        B::Device: TouchDevice,
+    {
+        let device = evt.device();
+        let timed = !device.has_capability(DeviceCapability::Gesture) && !device.can_tap();
+        let time = evt.time();
+        self.device_button::<B>(&device, evt, timed);
+        timed.then_some(time.micros())
+    }
+
+    fn device_button<B: InputBackend>(&mut self, device: &B::Device, evt: B::PointerButtonEvent, timed: bool) {
         if evt.state() == smithay::backend::input::ButtonState::Pressed {
             self.security_key_taps.interrupted();
         }
-        self.pointer_button(&evt.device().id(), evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
+        self.pointer_button_timed(&device.id(), evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time(), timed);
     }
 
     /// A pointer button pressed or released by `device`: a mouse or touchpad
     /// id, `SYNTHETIC_DEVICE` for synthetic input, or `TOUCH_POINTER_DEVICE`
     /// for a finger acting as the pointer on the touch screen.
     fn pointer_button(&mut self, device: &str, button: u32, state: wl_pointer::ButtonState, time: InputTime) {
+        self.pointer_button_timed(device, button, state, time, true);
+    }
+
+    fn pointer_button_timed(&mut self, device: &str, button: u32, state: wl_pointer::ButtonState, time: InputTime, timed: bool) {
         // Escape can end a grab before the physical release. Overview and
         // Twitcher can take either event before it reaches the seat. A
         // release lets go of its own device's press only: two pointers
@@ -1504,7 +1531,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         {
             self.press_reached(&under);
             if let Some(surface) = under.wl_surface().map(std::borrow::Cow::into_owned) {
-                self.follow_to_display(crate::felt::What::Click, &surface, time);
+                self.follow_to_display(crate::felt::What::Click, &surface, timed.then_some(time));
             }
         }
     }
@@ -1612,26 +1639,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // windows aren't where they're drawn, so a press there raises
             // and focuses none, as `surface_under` gives them none.)
             let sliding = output.as_ref().is_some_and(crate::swipe::slides);
+            let mut above = None;
             if let Some(output) = output.as_ref() {
                 let output_geo = self.space.output_geometry(output).unwrap();
-                // (Not a window in front of it, which the windows below take.)
-                if !sliding
-                    && let Some(window) = crate::shell::shown_fullscreen(&self.space, output)
-                    && !self.in_front_of_fullscreen_under(output, &window, location)
-                    && let Some((_, _)) = window.surface_under(location - output_geo.loc.to_f64(), WindowSurfaceType::ALL)
-                {
-                    // In front again, as any window clicked: what was over
-                    // it (`shell::in_front_of_fullscreen`) goes behind,
-                    // its own dialogs staying over it.
-                    let window = self.raise_with_alert(&window).unwrap_or(window);
-                    if !self.has_keyboard(&window) {
-                        self.chose_window_or_workspace();
-                    }
-                    self.keep_children_above();
-                    keyboard.set_focus(self, Some(window.into()), serial);
-                    return;
-                }
-
                 // The front layer surface of `layer` at `location`, its
                 // menus too or (they're over it all: `layer_menu_under`) not.
                 let front = |layer, kind| {
@@ -1652,23 +1662,40 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         keyboard.set_focus(state, Some(layer.into()), serial);
                     }
                 };
+                // (Before a window filling the display, which is under it.)
                 if let Some(layer) = front(WlrLayer::Overlay, WindowSurfaceType::ALL) {
                     return take(self, layer);
                 }
-                // A layer surface's menu (Deskbar's, the desktop's), over
-                // the windows and the Top layer: not what is under it.
-                if self.layer_menu_under(output, location).is_some() {
-                    return;
-                }
-                if let Some(layer) = front(WlrLayer::Top, WindowSurfaceType::ALL - WindowSurfaceType::POPUP) {
-                    return take(self, layer);
+                if !sliding && let Some(full) = crate::shell::shown_fullscreen(&self.space, output) {
+                    // An input hole never exposes Deskbar or the desktop
+                    // while a full-screen window hides them.
+                    let Some(hit) = self.fullscreen_hit(output, full.clone(), output_geo.loc, location) else {
+                        return;
+                    };
+                    if hit.window == full {
+                        let window = self.raise_with_alert(&full).unwrap_or(full);
+                        if !self.has_keyboard(&window) {
+                            self.chose_window_or_workspace();
+                        }
+                        self.keep_children_above();
+                        keyboard.set_focus(self, Some(window.into()), serial);
+                        return;
+                    }
+                    above = Some((hit.window, hit.origin));
+                } else {
+                    if self.layer_menu_under(output, location).is_some() {
+                        return;
+                    }
+                    if let Some(layer) = front(WlrLayer::Top, WindowSurfaceType::ALL - WindowSurfaceType::POPUP) {
+                        return take(self, layer);
+                    }
                 }
             }
             if sliding {
                 return;
             }
 
-            if let Some((window, at)) = self.window_under(location).map(|(w, p)| (w.clone(), p)) {
+            if let Some((window, at)) = above.or_else(|| self.window_under(location).map(|(w, p)| (w.clone(), p))) {
                 if window.has_bundle() {
                     use crate::shell::deco::Part;
                     let hit = window.decoration().hit(&window.window_label(), window.content_size(), location - at.to_f64());
@@ -1679,11 +1706,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     }
                 }
                 let window = self.raise_with_alert(&window).unwrap_or(window);
-                if !self.has_keyboard(&window) {
+                let previous = keyboard.current_focus();
+                if previous.as_ref().is_none_or(|target| !target.is_of(&window)) {
                     self.chose_window_or_workspace();
                 }
                 self.keep_children_above();
                 keyboard.set_focus(self, Some(window.into()), serial);
+                if let Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) = previous {
+                    self.clicked_desktop_alert(&layer);
+                }
                 return;
             }
 
@@ -1795,41 +1826,50 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.overview.as_ref().is_some_and(|o| !o.leaving()) || crate::swipe::slides(output) {
             return layer_under(WlrLayer::Overlay).or(menu).or_else(|| layer_under(WlrLayer::Top));
         }
-        let mut under = None;
-        // (In Rescue a full-screen window is put away with the rest.)
-        let fullscreen = crate::shell::shown_fullscreen(&self.space, output);
-        // A window in front of it (a dialog) takes the pointer over itself.
-        let front = fullscreen.as_ref().and_then(|full| {
-            crate::shell::in_front_of_fullscreen(&self.space, output, full).into_iter().find_map(|w| {
-                let loc = self.render_location(&w)?;
-                w.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).map(|(surface, surf_loc)| (surface, surf_loc + loc))
-            })
-        });
-        if let Some(focus) = front {
-            under = Some(focus);
-        } else if let Some((surface, loc)) = fullscreen.and_then(|w| w.surface_under(pos - output_geo.loc.to_f64(), WindowSurfaceType::ALL)) {
-            under = Some((surface, loc + output_geo.loc));
-        } else if let Some(focus) = layer_under(WlrLayer::Overlay)
-            .or(menu)
-            // A window's menus, drawn over Deskbar (`menu_elements`).
+        // Over every window, one filling the display too, as it is drawn.
+        if let Some(focus) = layer_under(WlrLayer::Overlay) {
+            return Some(focus);
+        }
+        if let Some(full) = crate::shell::shown_fullscreen(&self.space, output) {
+            let hit = self.fullscreen_hit(output, full, output_geo.loc, pos)?;
+            return Some((hit.target, hit.surface_origin.to_f64()));
+        }
+        if let Some(focus) = menu
+            // A window's menus are drawn over Deskbar.
             .or_else(|| self.window_menu_under(pos).map(|(s, l)| (s, l.to_f64())))
             .or_else(|| layer_under(WlrLayer::Top))
         {
             return Some(focus);
-        } else if let Some(focus) =
-            self.window_under(pos).and_then(|(window, loc)| window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).map(|(surface, surf_loc)| (surface, surf_loc + loc)))
+        }
+        if let Some((window, loc)) = self.window_under(pos)
+            && let Some((surface, offset)) = window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
         {
-            under = Some(focus);
-        } else if let Some(focus) = layer_under(WlrLayer::Bottom).or_else(|| layer_under(WlrLayer::Background)) {
-            return Some(focus);
-        };
-        under.map(|(s, l)| (s, l.to_f64()))
+            return Some((surface, (loc + offset).to_f64()));
+        }
+        layer_under(WlrLayer::Bottom).or_else(|| layer_under(WlrLayer::Background))
     }
 
-    /// Whether a window in front of `full` (filling `output`) is at
-    /// `pos` (global): a click there is that window's.
-    fn in_front_of_fullscreen_under(&self, output: &Output, full: &crate::shell::WindowElement, pos: Point<f64, Logical>) -> bool {
-        crate::shell::in_front_of_fullscreen(&self.space, output, full).iter().any(|w| self.render_location(w).is_some_and(|loc| w.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).is_some()))
+    /// Only the windows drawn in front and the full-screen window itself
+    /// can accept input below the Overlay layer.
+    fn fullscreen_hit(&self, output: &Output, full: crate::shell::WindowElement, origin: Point<i32, Logical>, pos: Point<f64, Logical>) -> Option<FullscreenHit> {
+        let hit = |window: crate::shell::WindowElement, origin: Point<i32, Logical>| {
+            let (target, offset) = window.surface_under(pos - origin.to_f64(), WindowSurfaceType::ALL)?;
+            Some(FullscreenHit { window, origin, target, surface_origin: origin + offset })
+        };
+        // The compositor draws every front window’s menus above all
+        // their bodies. Even a lower window’s popup can cover the first
+        // body we hit. The full-screen window’s own menus stay below.
+        let mut body = None;
+        for window in crate::shell::in_front_of_fullscreen(&self.space, output, &full) {
+            let Some(at) = self.render_location(&window) else { continue };
+            if let Some((target, offset)) = window.menu_under(pos - at.to_f64()) {
+                return Some(FullscreenHit { window, origin: at, target, surface_origin: at + offset });
+            }
+            if body.is_none() {
+                body = hit(window, at);
+            }
+        }
+        body.or_else(|| hit(full, origin))
     }
 
     /// Where window `w`'s surfaces are, as `Space::element_under` gives it:
@@ -2382,17 +2422,26 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
         if let Some(tool) = tool {
-            let serial = SCOUNTER.next_serial();
-
             match evt.tip_state() {
                 TabletToolTipState::Down => {
+                    // A window can open or close under a hovering pen. Pick
+                    // the surface again before the tip grabs it for a stroke.
+                    let Some(location) = crate::touch_screens::fallback_output(self.space.outputs()).and_then(|output| self.touch_location_transformed(output, &evt)) else {
+                        return;
+                    };
+                    let under = self.surface_under(location);
+                    tool.motion(self, under, &tablet::tool::MotionEvent { location, serial: SCOUNTER.next_serial(), time: evt.time() });
+                    // libinput can report the first pressure on the tip
+                    // event itself. Send it in the same frame as Down.
+                    if evt.pressure_has_changed() {
+                        tool.axis(self, tablet::tool::AxisFrame { pressure: Some(evt.pressure()), ..Default::default() });
+                    }
+                    let serial = SCOUNTER.next_serial();
                     tool.down(self, &tablet::tool::DownEvent { serial, time: evt.time() });
-
-                    // change the keyboard focus
-                    self.update_keyboard_focus(self.pointer.current_location(), serial);
+                    self.update_keyboard_focus(location, serial);
                 }
                 TabletToolTipState::Up => {
-                    tool.up(self, &tablet::tool::UpEvent { serial, time: evt.time() });
+                    tool.up(self, &tablet::tool::UpEvent { serial: SCOUNTER.next_serial(), time: evt.time() });
                 }
             }
 
@@ -2596,7 +2645,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let output = self.space.outputs().find(|o| o.name() == output_name).unwrap().clone();
                 self.on_pointer_move_absolute_windowed::<B>(event, &output)
             }
-            InputEvent::PointerButton { event } => self.on_pointer_button::<B>(event),
+            InputEvent::PointerButton { event } => self.device_button::<B>(&event.device(), event, true),
             InputEvent::PointerAxis { event } => self.on_pointer_axis::<B>(event),
 
             InputEvent::GestureSwipeBegin { event, .. } => self.on_gesture_swipe_begin::<B>(event),
@@ -3051,23 +3100,25 @@ impl AnvilState<UdevData> {
         };
         // How long after the kernel stamped it (libinput's clock is the
         // monotonic one): the pointer stood still that long.
-        let stamped = event_time(&event);
-        self.handle_input_event(dh, event);
+        let stamped = self.handle_input_event(dh, event);
         if pointing {
             self.wake_under_pointer(before);
         }
         if let Some(stamped) = stamped {
             let now = std::time::Duration::from(self.clock.now()).as_micros() as u64;
-            self.timings.input(kind, std::time::Duration::from_micros(now.saturating_sub(stamped)));
+            if let Some(delay) = self.timings.input(stamped, now) {
+                delay.say(kind);
+            }
         }
         self.timings.handled(|| format!("input {kind}"), start);
         self.timings.phase("input", start);
     }
 
-    fn handle_input_event<B: InputBackend>(&mut self, dh: &DisplayHandle, event: InputEvent<B>)
+    fn handle_input_event<B: InputBackend>(&mut self, dh: &DisplayHandle, event: InputEvent<B>) -> Option<u64>
     where
         B::Device: TouchDevice,
     {
+        let stamped = event_time(&event);
         if !matches!(event, InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }) {
             self.power_activity();
         }
@@ -3178,7 +3229,7 @@ impl AnvilState<UdevData> {
             },
             InputEvent::PointerMotion { event, .. } => self.on_pointer_move::<B>(dh, event),
             InputEvent::PointerMotionAbsolute { event, .. } => self.on_pointer_move_absolute::<B>(dh, event),
-            InputEvent::PointerButton { event, .. } => self.on_pointer_button::<B>(event),
+            InputEvent::PointerButton { event, .. } => return self.on_pointer_button::<B>(event),
             InputEvent::PointerAxis { event, .. } => self.on_pointer_axis::<B>(event),
             InputEvent::TabletToolAxis { event, .. } => self.on_tablet_tool_axis::<B>(event),
             InputEvent::TabletToolProximity { event, .. } => self.on_tablet_tool_proximity::<B>(dh, event),
@@ -3221,6 +3272,7 @@ impl AnvilState<UdevData> {
                 // other events are not handled in anvil (yet)
             }
         }
+        stamped
     }
 
     fn on_pointer_move<B: InputBackend>(&mut self, _dh: &DisplayHandle, evt: B::PointerMotionEvent) {
@@ -3322,7 +3374,12 @@ impl AnvilState<UdevData> {
 
         self.absolute_mouse_motion(pointer_location, evt.time());
     }
+}
 
+// The test seat and the hardware seat deliver the same proximity,
+// axis and tip events to tablet clients.
+#[cfg(feature = "udev")]
+impl<BackendData: Backend> AnvilState<BackendData> {
     fn on_tablet_tool_axis<B: InputBackend>(&mut self, evt: B::TabletToolAxisEvent) {
         let tablet_seat = self.seat.tablet_seat();
         if evt.wheel_has_changed() && evt.wheel_delta() != 0.0 {
@@ -3401,7 +3458,10 @@ impl AnvilState<UdevData> {
             }
         }
     }
+}
 
+#[cfg(feature = "udev")]
+impl AnvilState<UdevData> {
     fn on_tablet_button<B: InputBackend>(&mut self, evt: B::TabletToolButtonEvent) {
         if evt.button_state() == smithay::backend::input::ButtonState::Pressed {
             self.security_key_taps.interrupted();
@@ -3426,20 +3486,13 @@ impl AnvilState<UdevData> {
 }
 
 /// When the kernel stamped an input event, in microseconds of the
-/// monotonic clock (libinput's): for the ones whose lateness is felt.
+/// monotonic clock. A button returns its stamp from `on_pointer_button`.
+#[cfg(feature = "udev")]
 fn event_time<B: InputBackend>(event: &InputEvent<B>) -> Option<u64> {
-    use smithay::backend::input::{Device as _, DeviceCapability, Event as _};
     Some(match event {
         InputEvent::Keyboard { event } => event.time().micros(),
         InputEvent::PointerMotion { event } => event.time().micros(),
         InputEvent::PointerMotionAbsolute { event } => event.time().micros(),
-        // Not a touchpad's (one with gestures): libinput sends a tap's
-        // click as the finger lifts, stamped when it touched (and with
-        // tap-and-drag on, only after its tap timeout): "late" by the tap
-        // itself. (Ben's log, 2026-11-13: 18 "pointer button came 104 to
-        // 160 ms late", nothing else late, the loop idle.)
-        InputEvent::PointerButton { event } if event.device().has_capability(DeviceCapability::Gesture) => return None,
-        InputEvent::PointerButton { event } => event.time().micros(),
         InputEvent::PointerAxis { event } => event.time().micros(),
         _ => return None,
     })
@@ -3654,6 +3707,10 @@ mod deliverable_tests {
         assert!(super::deliverable(&S::Key { key: 30, pressed: true }, gone));
     }
 }
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "tablet_input_tests.rs"]
+mod tablet_input_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "touch_input_tests.rs"]

@@ -47,7 +47,7 @@ pub fn at_start() {
     }
     if let Some(path) = file(settings.map(|s| s.startup_chime).unwrap_or_default()) {
         std::thread::spawn(move || {
-            if let Err(e) = play(&path) {
+            if let Err(e) = play(&path, true) {
                 tracing::warn!("the start-up sound: {e}");
             }
         });
@@ -58,13 +58,18 @@ pub fn at_start() {
 /// output's full volume, not at all muted. The output's volume is lent
 /// to it only where it must be (`olo_chime::level::lend`: a card's own
 /// volume set too low), and put back when it's done.
-fn play(path: &std::path::Path) -> Result<(), String> {
+fn play(path: &std::path::Path, login: bool) -> Result<(), String> {
     use olo_preview::audio;
-    let lent = match audio::output() {
-        Ok(o) => olo_chime::level::lend(o.level, o.muted, o.hardware).and_then(|level| audio::lend_output(level).map_err(|e| tracing::warn!("the start-up sound: {e}")).ok()),
-        Err(_) => None,
-    };
+    let level = |o: audio::Output| olo_chime::level::lend(o.level, o.muted, o.hardware);
+    let lent = if login { audio::lend_first_output_if(level) } else { audio::lend_output_if(level) };
     let result = crate::sound::play_to_end_at(path, loudness());
+    // A setup failure can also be the reason playback failed. Report
+    // it separately only if playback went ahead.
+    if let Err(e) = &lent
+        && result.is_ok()
+    {
+        tracing::warn!("the start-up sound: {e}");
+    }
     drop(lent);
     result
 }
@@ -82,7 +87,7 @@ pub fn play_now(chime: StartupChime) -> i32 {
         eprintln!("olo-notifications: the start-up sound couldn't be written");
         return 1;
     };
-    match play(&path) {
+    match play(&path, false) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("olo-notifications: {e}");

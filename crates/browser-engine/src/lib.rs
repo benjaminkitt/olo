@@ -32,12 +32,12 @@ pub struct Launch {
     pub dark: bool,
     /// The layouts the desktop reads, [`MAX_MODIFIERS`] at most.
     pub modifiers: Vec<u64>,
-    /// Browser explicitly requests software when it cannot share GPU buffers.
-    /// Older callers supplied just the layouts, with none for software.
+    /// Only an explicit software request permits an empty layout list.
+    /// Older callers can omit this field when sending GPU layouts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<bool>,
-    /// The compositor's DRM device number. Both engines can paint on this
-    /// device or fall back to software. Neither may guess a different GPU.
+    /// The compositor's DRM device number. Ladybird also accepts the
+    /// layouts from linux-dmabuf v3, which does not name the device.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gpu: Option<u64>,
     pub memory_limit_mib: u32,
@@ -332,7 +332,6 @@ pub enum Action {
     Cancel {
         download: u64,
     },
-    Fallback,
     Release {
         lease: u64,
     },
@@ -474,6 +473,7 @@ pub enum Change {
         hub: u32,
         gpu: bool,
     },
+    GpuUnsupported,
     AppGpuPaintingChanged {
         gpu_painting_enabled: bool,
     },

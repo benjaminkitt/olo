@@ -4,6 +4,8 @@
 //! `rename`, `list`, and `stop`, and is recognised as isolating by `olo-armada-core`'s
 //! `ScreenManager`.
 
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -170,13 +172,13 @@ fn look_round_trips_a_byte_path_and_refuses_to_misreport_it_in_json() {
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn headless_chrome_can_prove_the_focused_field_to_guarded_fill() {
     chrome_fill("aria", r#"<input id="email" type="email" aria-label="Your work email">"#, None);
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_finds_the_placeholder_inside_an_icon_label() {
     chrome_fill(
         "icon",
@@ -187,7 +189,7 @@ fn chrome_fill_finds_the_placeholder_inside_an_icon_label() {
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_uses_the_placeholder_over_the_icon_title() {
     chrome_fill(
         "svg",
@@ -198,13 +200,13 @@ fn chrome_fill_uses_the_placeholder_over_the_icon_title() {
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_uses_the_placeholder_over_the_tooltip() {
     chrome_fill("title", r#"<input id="email" type="email" title="Enter an address" placeholder="Your work email">"#, None);
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_recognizes_an_editable_datalist_input() {
     chrome_fill(
         "list",
@@ -215,7 +217,7 @@ fn chrome_fill_recognizes_an_editable_datalist_input() {
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_refuses_two_fields_with_the_same_displayed_name() {
     chrome_fill(
         "two",
@@ -226,7 +228,7 @@ fn chrome_fill_refuses_two_fields_with_the_same_displayed_name() {
 }
 
 #[test]
-#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome"]
+#[ignore = "live: requires an Olo Agent Screens bundle and Google Chrome or Chromium"]
 fn chrome_fill_reports_the_focused_label_and_keeps_the_value_private() {
     chrome_fill(
         "label",
@@ -255,7 +257,7 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
     use std::os::fd::AsRawFd as _;
 
     let bundled = std::env::var("OLO_TEST_SCREEN_BUNDLE").expect("set to the bundle's bin directory");
-    let chrome = std::env::var("OLO_TEST_CHROME").expect("set to the Google Chrome executable");
+    let chrome = std::env::var("OLO_TEST_CHROME").expect("set to the Google Chrome or Chromium executable");
     let tmpdir = std::env::temp_dir();
     if let Err(bytes) = check_chrome_tmpdir(&tmpdir) {
         panic!("TMPDIR is too long for Chrome's socket ({bytes} bytes, 107 at most). Use a shorter TMPDIR.");
@@ -342,17 +344,18 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
         &format!("file://{}", page.display()),
     ]);
 
-    let wait_for_window = |title: &str| {
+    let wait_for_window = |page: &str| {
+        let titles = [format!("{page} - Google Chrome"), format!("{page} - Chromium")];
         let deadline = Instant::now() + HANG_GUARD;
         loop {
             let windows: Vec<olo_protocol::WindowInfo> = serde_json::from_str(&run(&["windows", "form"])).unwrap();
             // Chrome can publish the page title before its first full
             // frame. A click in that tiny window misses the page.
-            if let Some(window) = windows.iter().find(|window| window.title == title && window.focused && window.content.is_some_and(|r| r.width >= 640 && r.height >= 400)) {
+            if let Some(window) = windows.iter().find(|window| titles.contains(&window.title) && window.focused && window.content.is_some_and(|r| r.width >= 640 && r.height >= 400)) {
                 return window.clone();
             }
             if Instant::now() >= deadline {
-                let mut details = format!("Chrome did not show {title:?}. Found {} windows.", windows.len());
+                let mut details = format!("Chrome did not show {page:?}. Found {} windows.", windows.len());
                 for window in windows {
                     let size = window.content.map_or_else(|| "none".to_owned(), |r| format!("{}x{}", r.width, r.height));
                     details.push_str(&format!("\nWindow {} {:?} focused={} content={size}", window.id, window.title, window.focused));
@@ -372,10 +375,10 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let window = wait_for_window("Garden sign-in - Google Chrome");
+    let window = wait_for_window("Garden sign-in");
     let content = window.content.unwrap();
     run(&["click", "form", &(content.x + content.width / 2).to_string(), &(content.y + content.height / 2).to_string()]);
-    wait_for_window("Garden focused - Google Chrome");
+    wait_for_window("Garden focused");
     let mut request = serde_json::json!({
         "find": { "window": window.id, "name": "Your work email", "role": "TextInput" },
         "actor": "@dana"
@@ -403,7 +406,7 @@ fn chrome_fill(tag: &str, field: &str, refusal: Option<serde_json::Value>) {
     fill.stdin.take().unwrap().write_all(value.as_bytes()).unwrap();
     let report: Report = serde_json::from_slice(&fill.wait_with_output().unwrap().stdout).unwrap();
     assert_eq!(report, Report { confirmed: value.len(), ..Report::default() });
-    wait_for_window("Garden received - Google Chrome");
+    wait_for_window("Garden received");
 }
 
 #[test]
@@ -450,6 +453,25 @@ fn real_olo_screen_isolates_same_named_screens_by_olo_screens_state() {
 
 #[test]
 fn two_agents_with_real_olo_screen_keep_same_named_screens_apart_across_list_rename_and_stop() {
+    // Stop checks for sessions without a descriptor too. Private runtime
+    // folders alone leave the host's sessions visible in /proc.
+    if std::process::id() != 1 {
+        let thread = std::thread::current();
+        let mut child = Command::new("/usr/bin/unshare")
+            .args(["--user", "--map-current-user", "--pid", "--fork", "--mount-proc", "--kill-child"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", thread.name().unwrap(), "--quiet"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let status = test_child::wait(&mut child, Instant::now() + HANG_GUARD);
+        let output = child.wait_with_output().unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(status.success() && report.contains("1 passed"), "screen isolation in private /proc ({status})\n{report}");
+        return;
+    }
+    assert_eq!(std::fs::read_link("/proc/self").unwrap(), Path::new("1"), "the test must see its own process list");
     let real_bin = PathBuf::from(env!("CARGO_BIN_EXE_olo-screen"));
     let dir = test_dir::new("os-two-agents-");
     let home = dir.path().join("home");

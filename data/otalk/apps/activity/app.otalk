@@ -49,8 +49,224 @@ app Activity {
         }
     }
 
-    view for lines activity.pages, activity.history, activity.monitor {
-        ActivityBrowser(page, sections(), name: "Activity", value: page, id: "browser",
-            change: selected => choose(selected))
+    keep showNavigation = true "Show the section list or menu"
+    keep showDetails = true "Explain each reading"
+    keep showKeys = true "Show graph legends"
+    keep monitorStyle = "all" "Overview readings"
+    keep showBusy = true "Show the busiest processes"
+    keep showPerCore = true "Graph every processor core"
+    keep showFilters = true "Show process filters"
+    keep showActions = true "Show process actions"
+
+    action restoreLayout() for line activity.layout {
+        showNavigation = true
+        showDetails = true
+        showKeys = true
+        monitorStyle = "all"
+        showBusy = true
+        showPerCore = true
+        showFilters = true
+        showActions = true
+    }
+
+    view for lines activity.pages, activity.history, activity.monitor, activity.layout {
+        Commands("Layout", id: "layout-menu") {
+            Button("All Readings", id: "all-readings", selected: monitorStyle == "all",
+                press: () => { monitorStyle = "all"; choose("Overview") })
+            Button("Network and Drives", id: "io", selected: monitorStyle == "io",
+                press: () => { monitorStyle = "io"; choose("Overview") })
+            Button("CPU and Memory", id: "compute", selected: monitorStyle == "compute",
+                press: () => { monitorStyle = "compute"; choose("Overview") })
+            Line()
+            Button("Show Navigation", id: "navigation", selected: showNavigation, press: () => showNavigation = !showNavigation)
+            Button("Show Captions", id: "captions", selected: showDetails, press: () => showDetails = !showDetails)
+            Button("Show Legends", id: "legends", selected: showKeys, press: () => showKeys = !showKeys)
+            Button("Show Busiest Processes", id: "busiest", selected: showBusy, press: () => showBusy = !showBusy)
+            Button("Show CPU Cores", id: "cores", selected: showPerCore, press: () => showPerCore = !showPerCore)
+            Button("Show Process Filters", id: "filters", selected: showFilters, press: () => showFilters = !showFilters)
+            Button("Show Process Actions", id: "actions", selected: showActions, press: () => showActions = !showActions)
+            // @anchor monitor-commands
+            Line()
+            Button("Reset Layout", id: "defaults", press: restoreLayout)
+        }
+        MonitorModel(page, sections(), name: "Activity", value: page, id: "browser", change: selected => choose(selected)) {
+            if showNavigation { MonitorNavigation(id: "pages") }
+            monitorPage(page)
+        }
     }
 }
+
+// @id monitor-page
+view monitorPage(selected: Text) for lines activity.monitor, activity.pages, activity.layout {
+    if selected == "Processes" {
+        processBrowser(showFilters, showActions)
+    } else if selected == "Supervisor" {
+        supervisorPage()
+    } else if selected == "CPU" {
+        cpuPage(showPerCore)
+    } else if selected == "Memory" {
+        memoryPage()
+    } else if selected == "Disks" {
+        disksPage()
+    } else if selected == "Network" {
+        networkPage()
+    } else if selected == "GPU" {
+        gpuPage()
+    } else if selected == "Displays" {
+        displaysPage()
+    } else if selected == "Inputs" {
+        inputsPage()
+    } else if selected == "AI" {
+        aiPage()
+    } else if selected == "Sensors" {
+        sensorsPage()
+    } else if selected == "System" {
+        systemPage()
+    } else if selected == "Graphs" {
+        graphsPage()
+    } else {
+        overview(monitorStyle, showDetails, showKeys, showBusy)
+    }
+}
+// @end
+
+// @id activity-overview
+view overview(style: Text, captions: Bool, legend: Bool, busy: Bool) for lines activity.pages, activity.layout {
+    overviewTiles(style, captions, legend)
+    if busy { BusyProcesses(rows: 6, id: "busy-processes") }
+}
+// @end
+
+// @id overview-tiles
+view overviewTiles(style: Text, captions: Bool, legend: Bool) for line activity.layout {
+    ReadingGrid(columns: 3) {
+        if style != "io" {
+            ResourceTile("CPU", legend: legend, caption: captions, id: "cpu-tile")
+            ResourceTile("Memory", legend: legend, caption: captions, id: "memory-tile")
+        }
+        if style != "compute" {
+            ResourceTile("Network", legend: legend, caption: captions, id: "network-tile")
+            ResourceTile("Disks", legend: legend, caption: captions, id: "disk-tile")
+        }
+        if style == "all" {
+            ResourceTile("GPU", legend: legend, caption: captions, id: "gpu-tile")
+            ResourceTile("Sensors", legend: legend, caption: captions, id: "sensor-tile")
+        }
+    }
+}
+// @end
+
+// @id process-browser
+view processBrowser(filters: Bool, actions: Bool) for lines activity.monitor, activity.layout {
+    ProcessTools {
+        ProcessSearch(id: "search-processes")
+        if filters { ProcessFilters(id: "process-filters") }
+        ProcessTree()
+    }
+    ProcessList(id: "process-list")
+    ProcessStatus()
+    if actions {
+        ProcessActions {
+            InspectProcess(id: "inspect-process")
+            QuitProcess()
+            ForceQuitProcess()
+        }
+    }
+}
+// @end
+
+// @id activity-supervisor
+view supervisorPage() for lines activity.monitor, activity.layout {
+    SupervisorStatus()
+    SupervisorFindings()
+    BackgroundJobs()
+}
+// @end
+
+// @id activity-cpu
+view cpuPage(perCore: Bool) for lines activity.monitor, activity.layout {
+    ProcessorUse()
+    if perCore { ProcessorCores(id: "core-load") }
+    ProcessorSpeeds()
+    IdleStates()
+    SystemLoad()
+}
+// @end
+
+// @id activity-memory
+view memoryPage() for lines activity.monitor, activity.layout {
+    MemoryUse()
+    CompressedSwap()
+    MemoryPressure()
+    MemoryCounters()
+}
+// @end
+
+// @id activity-disks
+view disksPage() for lines activity.monitor, activity.layout {
+    DriveActivity()
+    VolumeSpace()
+    StoragePressure()
+}
+// @end
+
+// @id activity-network
+view networkPage() for lines activity.monitor, activity.layout {
+    NetworkLinks()
+    NetworkPrograms()
+    NetworkConnections()
+}
+// @end
+
+// @id activity-gpu
+view gpuPage() for lines activity.monitor, activity.layout {
+    GraphicsLoad()
+    GraphicsReadings(power: true, memory: true, clock: true, temperature: true)
+    GraphicsPrograms()
+}
+// @end
+
+// @id activity-displays
+view displaysPage() for lines activity.monitor, activity.layout {
+    DisplayFrames()
+    FrameCapture()
+}
+// @end
+
+// @id activity-inputs
+view inputsPage() for lines activity.monitor, activity.layout {
+    PointerReports()
+    TouchpadReports()
+    InputCounts()
+}
+// @end
+
+// @id activity-ai
+view aiPage() for lines activity.monitor, activity.layout {
+    CommandSuggestions()
+    SuggestionLatency()
+    SuggestionTraining()
+}
+// @end
+
+// @id activity-sensors
+view sensorsPage() for lines activity.monitor, activity.layout {
+    BatteryLevel()
+    FanSpeeds()
+    SensorReadings()
+}
+// @end
+
+// @id activity-system
+view systemPage() for lines activity.monitor, activity.layout {
+    ComputerInfo()
+    ResourcePressure()
+    KernelSettings()
+}
+// @end
+
+// @id activity-graphs
+view graphsPage() for lines activity.monitor, activity.layout {
+    GraphCollection(editable: true)
+}
+// @end

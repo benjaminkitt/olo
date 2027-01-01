@@ -1,0 +1,14 @@
+// @id workspace-navigator
+view workspaceNavigator(mode: Text) for line rex.navigator {
+    Navigator(mode: mode) {
+        NavigationItem("Sessions", key: "sessions", icon: "terminal", id: "nav-sessions") {
+            HostTree(preview_rows: 4)
+            NavigationAction("Add Host…", command: "app.add_host", id: "nav-add-host")
+        }
+        NavigationItem("Activity", key: "activity", icon: "pulse", id: "nav-activity") {
+            ActivityList(preview_rows: 4, minimap: activityPaneMap)
+            NavigationAction("Show All", command: "activity.clear_filters", id: "nav-show-all")
+        }
+    }
+}
+// @end

@@ -363,7 +363,10 @@ fn a_destination_created_during_compression_keeps_its_contents() {
             fs::write(&output, b"somebody else's file").unwrap();
         }
     };
-    let result = compress(&[file], Format::Zip, &output, None, &Control::new(&stop, &mut progress));
+    let mut published = false;
+    let mut record = |_: &Path, _: Metadata| published = true;
+    let result = compress(&[file], Format::Zip, &output, None, &Control::new(&stop, &mut progress).on_published(&mut record));
+    assert!(!published, "Undo cannot take someone else's file");
     assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
     assert_eq!(fs::read(&output).unwrap(), b"somebody else's file");
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
@@ -476,10 +479,13 @@ fn one_thing_comes_out_beside_and_names_are_kept_free() {
     let out = d.join(archive_name(&[d.join("report.pdf")], Format::Zip));
     assert!(out.ends_with("report.pdf.zip"));
     let (stop, mut said) = quiet();
-    compress(&[d.join("report.pdf")], Format::Zip, &out, None, &Control::new(&stop, &mut said)).unwrap();
+    let mut published = Vec::new();
+    let mut record = |p: &Path, m: Metadata| published.push((p.to_owned(), m.ino()));
+    compress(&[d.join("report.pdf")], Format::Zip, &out, None, &Control::new(&stop, &mut said).on_published(&mut record)).unwrap();
     // report.pdf is there already: the one coming out is "report 2.pdf".
-    let made = extract(&out, d, None, &Control::new(&stop, &mut said)).unwrap();
+    let made = extract(&out, d, None, &Control::new(&stop, &mut said).on_published(&mut record)).unwrap();
     assert_eq!(made, vec![d.join("report 2.pdf")]);
+    assert_eq!(published, [(out.clone(), out.symlink_metadata().unwrap().ino()), (made[0].clone(), made[0].symlink_metadata().unwrap().ino())]);
     assert_eq!(unique(&d.join("report.pdf.zip")), d.join("report.pdf 2.zip"));
     assert_eq!(base_name(Path::new("photos.tar.gz"), Kind::Tar(Codec::Gzip)), "photos");
     assert_eq!(base_name(Path::new("x.TGZ"), Kind::Tar(Codec::Gzip)), "x");
@@ -533,6 +539,68 @@ fn raw_tar(entries: &[(&str, u8, &str, &[u8])]) -> Vec<u8> {
     }
     out.extend([0u8; 1024]);
     out
+}
+
+#[test]
+fn tar_pax_dates_survive_listing_and_extraction() {
+    let scratch = crate::test_dir::new("pax-dates-");
+    let root = scratch.path();
+    let archive = root.join("notes.tar");
+    let bytes = raw_tar(&[
+        ("PaxHeaders/notes", b'x', "", b"20 mtime=-315619200\n"),
+        ("notes/", b'5', "", b""),
+        ("PaxHeaders/old", b'x', "", b"22 mtime=-0.250000000\n"),
+        ("notes/old", b'0', "", b"letter"),
+        ("notes/epoch", b'0', "", b""),
+        ("PaxHeaders/early", b'x', "", b"23 mtime=-60.000000001\n"),
+        ("notes/early", b'0', "", b""),
+        ("notes/alias", b'1', "notes/old", b""),
+        ("PaxHeaders/overflow", b'x', "", b"32 mtime=-9223372036854775808.1\n"),
+        ("notes/overflow", b'0', "", b""),
+    ]);
+    fs::write(&archive, bytes).unwrap();
+    let (stop, mut said) = quiet();
+    let ctl = Control::new(&stop, &mut said);
+    let items = list(&archive, None, &stop).unwrap();
+    let listed = |path: &str| items.iter().find(|e| e.path.as_deref() == Some(Path::new(path))).unwrap().mtime;
+    extract(&archive, root, None, &ctl).unwrap();
+    for (name, time) in [("notes", -315_619_200), ("notes/old", -1), ("notes/epoch", 0), ("notes/early", -61)] {
+        assert_eq!(listed(name), Some(time), "{name}");
+        assert_eq!(root.join(name).metadata().unwrap().mtime(), time, "{name}");
+    }
+    assert_eq!(listed("notes/overflow"), None);
+
+    // Extract Selected rereads the original member for this link.
+    let made = extract_some(&archive, &["notes/alias".into()], "notes", root, None, &ctl).unwrap();
+    assert_eq!(made, [root.join("alias")]);
+    assert_eq!(fs::read(&made[0]).unwrap(), b"letter");
+    assert_eq!(made[0].metadata().unwrap().mtime(), -1);
+}
+
+#[test]
+fn tar_keeps_negative_dates_from_older_archives_and_writes_signed_gnu_times() {
+    let scratch = crate::test_dir::new("gnu-dates-");
+    let root = scratch.path();
+    let archive = root.join("old.tar");
+    // Earlier Olo archives encoded the last second of 1969 as u64::MAX.
+    let mut old = tar::Header::new_gnu();
+    old.set_mode(0o600);
+    old.set_size(3);
+    old.set_mtime(u64::MAX);
+    let mut writer = tar::Builder::new(File::create(&archive).unwrap());
+    writer.append_data(&mut old, "note", &b"old"[..]).unwrap();
+    writer.into_inner().unwrap();
+
+    let (stop, mut said) = quiet();
+    let ctl = Control::new(&stop, &mut said);
+    let files = extract(&archive, root, None, &ctl).unwrap();
+    assert_eq!(files[0].metadata().unwrap().mtime(), -1);
+    let new = root.join("new.tar");
+    compress(&files, Format::Tar, &new, None, &ctl).unwrap();
+    // Other tar readers use all twelve bytes of the signed field.
+    let bytes = fs::read(&new).unwrap();
+    assert_eq!(tar::Header::from_byte_slice(&bytes[..512]).as_old().mtime, [0xff; 12]);
+    assert_eq!(list(&new, None, &stop).unwrap()[0].mtime, Some(-1));
 }
 
 #[test]
@@ -1107,12 +1175,45 @@ fn a_late_placement_failure_reports_the_actual_name_for_undo() {
     fs::write(src.join(&long), "too long once numbered").unwrap();
     let zip = scratch.path().join("both.zip");
     compress(&[src.join("a.txt"), src.join(&long)], Format::Zip, &zip, None, &Control::new(&stop, &mut said)).unwrap();
-    let result = extract_some(&zip, &["a.txt".into(), long.clone()], "", &into, None, &Control::new(&stop, &mut said));
+    let mut published = Vec::new();
+    let mut record = |p: &Path, m: Metadata| published.push((p.to_owned(), m.ino()));
+    let result = extract_some(&zip, &["a.txt".into(), long.clone()], "", &into, None, &Control::new(&stop, &mut said).on_published(&mut record));
     let Err(Error::Partial { made, .. }) = result else { panic!("{result:?}") };
     assert_eq!(made, [into.join("a 2.txt")]);
+    assert_eq!(published, [(made[0].clone(), made[0].symlink_metadata().unwrap().ino())]);
     assert_eq!(fs::read(&made[0]).unwrap(), b"new");
     assert_eq!(fs::read(into.join("a.txt")).unwrap(), b"earlier");
     assert_eq!(fs::read(into.join(long)).unwrap(), b"keep");
+}
+
+#[test]
+fn replacing_an_item_during_extraction_never_gives_undo_the_replacement() {
+    let scratch = crate::test_dir::new("extract-undo-");
+    let root = scratch.path();
+    let tar = root.join("two.tar");
+    fs::write(&tar, raw_tar(&[("a/item", b'0', "", b"first"), ("b", b'0', "", b"second")])).unwrap();
+    let saved = root.join("saved");
+    let mut published = Vec::new();
+    let mut record = |path: &Path, item: Metadata| {
+        let stamp = |m: &Metadata| (m.dev(), m.ino(), m.ctime(), m.ctime_nsec());
+        assert_eq!(stamp(&item), stamp(&path.symlink_metadata().unwrap()));
+        if path == root.join("a") {
+            // Between the two placements someone keeps the first folder
+            // elsewhere and saves files at both original names.
+            fs::rename(path, &saved).unwrap();
+            fs::write(path, "replacement").unwrap();
+            fs::write(root.join("b"), "theirs").unwrap();
+        }
+        published.push((path.to_owned(), item.ino()));
+    };
+    let (stop, mut said) = quiet();
+    let made = extract_some(&tar, &["a".into(), "b".into()], "", root, None, &Control::new(&stop, &mut said).on_published(&mut record)).unwrap();
+    assert_eq!(made, [root.join("a"), root.join("b 2")]);
+    assert_eq!(published, [(made[0].clone(), saved.symlink_metadata().unwrap().ino()), (made[1].clone(), made[1].symlink_metadata().unwrap().ino())]);
+    assert_eq!(fs::read(saved.join("item")).unwrap(), b"first");
+    assert_eq!(fs::read(&made[0]).unwrap(), b"replacement");
+    assert_eq!(fs::read(root.join("b")).unwrap(), b"theirs");
+    assert_eq!(fs::read(&made[1]).unwrap(), b"second");
 }
 
 #[test]

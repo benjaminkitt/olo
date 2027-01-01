@@ -1,0 +1,22 @@
+{
+  "bar-top.label": "Sitzungsleiste oben",
+  "display.name": "Remotedesktop",
+  "resolution-label.content.case.0": "Nächste Verbindung",
+  "resolution-label.content.case.1": "Auflösung",
+  "resolution.name": "Auflösung",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Skalierung",
+  "scale.options.0": "Einpassen",
+  "scale.options.1": "Originalgröße",
+  "session-menu.label": "Sitzung",
+  "show-size.label": "Desktopgröße anzeigen",
+  "show-tips.label": "Anmeldehinweise anzeigen",
+  "size-label.content.case.0": "Künftig",
+  "size-label.content.case.1": "Größe",
+  "spec.rdp.layout": "Wählen Sie vor dem Verbinden „Nur anzeigen“, um keine Eingaben an den entfernten Desktop zu senden. Im Menü „Sitzung“ legen Sie auch die Position der Sitzungsleiste fest und schalten die Größenanzeige und die Anmeldehinweise ein oder aus.",
+  "view-only.label": "Nur anzeigen",
+  "viewer-mode.label": "Kompakte Ansicht",
+  "spec.rdp.login": "Geben Sie den Computer und den Benutzernamen an. Geben Sie dann Ihr Passwort ein oder wählen Sie einen Eintrag aus Passwords."
+}

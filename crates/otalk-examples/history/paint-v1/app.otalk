@@ -1,0 +1,39 @@
+app Paint {
+    title "Paint (otalk)"
+    icon "image"
+    width 976
+    height 648
+
+    keep tool = "brush" "Selected painting tool"
+    keep widthInPixels = "5" "Brush diameter in pixels"
+
+    view for lines paint.tools, paint.width, paint.canvas {
+        let tools = ["brush", "pixel", "line", "box", "erase", "fill", "pick", "select"]
+        let sizes = ["1", "3", "5", "9", "15", "25", "49"]
+        let current = tools.index_of(tool) ?? 0
+        let size = sizes.index_of(widthInPixels) ?? 2
+        let mode = "{tools[current]}/{sizes[size]}"
+        Panel(density: .compact) {
+            paintTools(tools, current, sizes, size)
+            PaintCanvas(mode: mode, id: "canvas", name: "Painting", value: mode,
+                change: next => tool = next)
+        }
+    }
+}
+
+// @id paint-tools
+view paintTools(tools: List<Text>, current: Int, sizes: List<Text>, size: Int) for lines paint.tools, paint.width {
+    let stroke = ["brush", "line", "box", "erase"].contains(tools[current])
+    Toolbar {
+        Choices(["Brush", "Pixel", "Line", "Rectangle", "Eraser", "Fill", "Pick color", "Select"], current,
+            name: "Tool", id: "tool", presentation: if window.wide { .segments } else { .menu },
+            change: i => tool = tools[i])
+        if stroke || tools[current] == "pixel" {
+            Text("Width", id: "width-label", align: .end)
+            Choices(["1 px", "3 px", "5 px", "9 px", "15 px", "25 px", "49 px"], if stroke { size } else { 0 },
+                name: "Stroke width", id: "size", presentation: .menu, disabled: !stroke,
+                change: i => widthInPixels = sizes[i])
+        }
+    }
+}
+// @end

@@ -8,8 +8,8 @@ and ladybird-gpu are given. It can't show frames shared as GPU buffers.
 docs/BROWSER.md has the check for a computer with two GPUs.
 
 Use --startup to check that the packaged worker accepts DMA-BUF layouts
-and switches to software if no driver can identify the desktop's GPU.
-This opens no page and needs neither a compiler nor a development key.
+without forcing CPU painting. It hides Vulkan drivers and opens no page.
+This mode needs neither a compiler nor a development key.
 """
 
 import argparse
@@ -38,8 +38,8 @@ def node(minor):
     return os.makedev(226, minor)
 
 
-# Without a match the probe can still describe the discrete GPU. The
-# compositor must paint in software, whatever the probe found.
+# The probe describes the discrete GPU if the desktop's device wasn't
+# identified. The desktop's layouts still have to reach the compositor.
 DEFAULT = GPUS["discrete"]
 UNLISTED = os.makedev(1, 3)  # /dev/null is no GPU
 LAYOUTS = list(range(256))  # Browser sends at most this many layouts.
@@ -154,7 +154,7 @@ def worker(engine, home, driver, fault, gpu, log, deadline, *, layouts=LAYOUTS):
     env["XDG_RUNTIME_DIR"] = str(runtime)
     os.mkfifo(home / "hold")
     launch = dict(backend="ladybird", root=str(engine), profile=str(home / "Profile"), private=False, agent=False,
-                  spelling=False, language="en", dark=False, modifiers=layouts, memory_limit_mib=1024)
+                  spelling=False, language="en", dark=False, software=not layouts, modifiers=layouts, memory_limit_mib=1024)
     if gpu is not None:
         launch["gpu"] = gpu
     ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -189,8 +189,7 @@ def let_go(home):
     return True
 
 
-def software(engine, home, events, deadline):
-    """Check the Hub that answered and report whether it must paint on the CPU."""
+def ready(events, deadline):
     while True:
         event = receive(events, deadline)
         if not event:
@@ -198,23 +197,29 @@ def software(engine, home, events, deadline):
         if event[0]:
             answer = json.loads(event)
             if answer["type"] == "ready":
-                break
+                return answer
+
+
+def check_hub(engine, home, events, deadline, *, software):
+    """Verify the package, private profile and painting mode requested by the adapter."""
+    answer = ready(events, deadline)
     hub = Path(f"/proc/{answer['hub']}")
     if not (engine / "libexec/ladybird-hub").samefile(hub / "exe"):
         raise RuntimeError("Another Browser package supplied the Hub")
     args = (hub / "cmdline").read_bytes().split(b"\0")
     if args[-1] or b"--profile-path=" + os.fsencode(home / "Profile") not in args:
         raise RuntimeError("Could not verify the Hub's launch arguments for the test profile")
-    forced = b"--force-cpu-painting" in args
-    if forced and answer["gpu"]:
-        raise RuntimeError("The Hub reported GPU painting after it was told to use the CPU")
-    return forced
+    if software:
+        if b"--force-cpu-painting" not in args or answer["gpu"]:
+            raise RuntimeError("The Hub did not honor the software screen")
+    elif b"--force-cpu-painting" in args:
+        raise RuntimeError("Browser forced CPU painting despite the desktop's DMA-BUF layouts")
 
 
 def startup(engine, temporary):
     # The release check uses a software desktop. Offer the linear and
-    # tiled XR24 layouts from Browser's Wayland fixture here. The worker
-    # must accept the layouts, then handle the missing device safely.
+    # tiled XR24 layouts from Browser's Wayland fixture here. The adapter
+    # tells Hub to force CPU painting when it receives no layouts.
     with tempfile.TemporaryDirectory(dir=temporary, prefix="br.") as folder:
         home = Path(folder)
         deadline = time.monotonic() + HANG_GUARD
@@ -222,31 +227,30 @@ def startup(engine, temporary):
             try:
                 with worker(engine, home, None, "no driver", node(1), log, deadline,
                             layouts=[0, 0x0100000000000009]) as (process, events):
-                    if not software(engine, home, events, deadline):
-                        raise RuntimeError("Browser allowed GPU painting without matching the desktop's GPU")
+                    check_hub(engine, home, events, deadline, software=False)
                 if process.returncode:
                     raise RuntimeError(f"The Browser worker exited with {process.returncode}")
             except Exception:
                 log.seek(0)
                 print(log.read(4096).decode(errors="replace"), flush=True)
                 raise
-        print("Browser accepted DMA-BUF layouts and used software with no matching GPU. The check opened no page.", flush=True)
+        print("Browser started Hub without forcing CPU painting. The startup check opened no page.", flush=True)
 
 
-def named(engine, home, driver, fault, gpu, until):
+def named(engine, home, driver, fault, gpu, until, layouts):
     """The GPUs that ladybird-gpu was given and the probe described."""
     deadline = time.monotonic() + HANG_GUARD
-    with open(home / "log", "wb") as log, worker(engine, home, driver, fault, gpu, log, deadline) as (process, events):
-        forced = software(engine, home, events, deadline)
+    with open(home / "log", "wb") as log, worker(engine, home, driver, fault, gpu, log, deadline, layouts=layouts) as (process, events):
+        check_hub(engine, home, events, deadline, software=not layouts)
         words = until(lambda: arguments(process.pid, "ladybird-gpu"), left(deadline))
         given = words[words.index("--gpu-device") + 1] if "--gpu-device" in words else None
-        layouts = words[words.index("--drm-format-modifiers") + 1] if "--drm-format-modifiers" in words else None
-        features = next(word.split("=", 1)[1].split(",") for word in words if word.startswith("--platform-features="))
-        if given is None:
-            if not forced or layouts is not None or "gpu_painting" in features:
-                raise RuntimeError("Ladybird enabled GPU painting or received layouts without a matching GPU")
-        elif forced or layouts != ",".join(f"{value:x}" for value in LAYOUTS):
-            raise RuntimeError("Ladybird did not receive the desktop's matching GPU and layouts together")
+        actual = [value for flag, value in zip(words, words[1:]) if flag == "--drm-format-modifiers"]
+        expected = [",".join(f"{value:x}" for value in layouts)] if layouts else []
+        if actual != expected:
+            raise RuntimeError("Ladybird did not receive the desktop's exact layouts")
+        features = next((word.split("=", 1)[1].split(",") for word in words if word.startswith("--platform-features=")), None)
+        if features is None or ("gpu_painting" in features) != (bool(layouts) and fault != "no driver"):
+            raise RuntimeError(f"Unexpected compositor features for the test driver: {features}")
         facts = until(lambda: next(iter((home / "Profile").rglob("SystemFacts.json")), None), left(deadline))
         described = (json.loads(facts.read_text())["facts"].get("gpu") or {}).get("device_identity")
         if fault in HELD:
@@ -314,17 +318,21 @@ def main():
     with tempfile.TemporaryDirectory(dir=temporary, prefix="gpu.") as directory:
         directory = Path(directory)
         driver = build(directory)
-        for number, (case, gpu, fault, *expected) in enumerate(CASES):
+        cases = [(*case, LAYOUTS) for case in CASES]
+        # With both devices visible, only an explicit software screen
+        # should disable GPU painting and send no layouts.
+        cases.append(("an explicit software screen", None, None, None, DEFAULT, []))
+        for number, (case, gpu, fault, device, probed, layouts) in enumerate(cases):
             home = directory / str(number)
             home.mkdir()
             try:
-                found = named(engine, home, driver, fault, gpu, until)
+                found = named(engine, home, driver, fault, gpu, until, layouts)
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 report(False, case, f"{error}\n{(home / 'log').read_text(errors='replace')}")
                 continue
             # The worker says so when it looked and found nothing.
             warned = "did not find the desktop's GPU" in (home / "log").read_text(errors="replace")
-            right = found == tuple(expected) and warned == (gpu is not None and expected[0] is None)
+            right = found == (device, probed) and warned == (gpu is not None and device is None)
             report(right, case, f"ladybird-gpu given {found[0]}, probe described {found[1]}")
         home = directory / "orphan"
         home.mkdir()
@@ -334,7 +342,7 @@ def main():
             said = str(error)
         report(not said, "a worker that ends as its lookup starts", said.strip() or "the lookup loaded no driver")
     if failed:
-        raise SystemExit(f"{failed} of {len(CASES) + 1} cases are wrong")
+        raise SystemExit(f"{failed} of {len(cases) + 1} cases are wrong")
 
 
 if __name__ == "__main__":

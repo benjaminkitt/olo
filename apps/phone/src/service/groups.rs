@@ -46,7 +46,9 @@ pub(super) struct Scope {
     temporary_ids: HashMap<String, Id>,
     handles: HashSet<String>,
     groups: HashSet<Id>,
-    pending: HashMap<Id, HashMap<String, (bool, GroupMessage)>>,
+    // A handle can describe only one pending message, even if the
+    // phone supplies conflicting conversation IDs.
+    pending: HashMap<String, (bool, GroupMessage)>,
 }
 
 impl Scope {
@@ -72,6 +74,28 @@ impl Scope {
         message.group.as_ref()?.conversation_id.or_else(|| self.temporary_ids.get(&message.handle).copied())
     }
 
+    /// The same handle can supply its recipients in one listing and
+    /// its conversation ID in another. Trust this link only within the
+    /// channel that saw both, and only when the addresses agree.
+    fn split_id(&self, old: &Message, full: &GroupMessage, address: &str) -> Option<Id> {
+        if !self.handles.contains(&old.handle) || self.conversation_id(old).is_some() || full.uncertain || full.recipients.len() < 2 {
+            return None;
+        }
+        let (outgoing, part) = self.pending.get(&old.handle)?;
+        let id = part.conversation_id?;
+        if part.uncertain || *outgoing != old.outgoing {
+            return None;
+        }
+        let peer = if *outgoing { part.recipients.first() } else { part.sender.as_ref() }?;
+        if old.group.is_none() && peer.address != address {
+            return None;
+        }
+        if part.sender.as_ref().zip(full.sender.as_ref()).is_some_and(|(a, b)| a.address != b.address) || part.recipients.iter().any(|p| !full.recipients.iter().any(|r| r.address == p.address)) {
+            return None;
+        }
+        Some(id)
+    }
+
     fn scope_id(&mut self, handle: &str, group: &mut GroupMessage) {
         if !self.identified
             && let Some(id) = group.conversation_id.take()
@@ -86,7 +110,7 @@ impl Service {
         let previous = self.database.replace(id);
         self.scope.same_database = previous == Some(id);
         if self.scope.same_database {
-            for group in self.threads.iter().flat_map(|t| &t.messages).filter(|m| !m.retired).filter_map(|m| m.group.as_ref()) {
+            for group in self.threads.iter().flat_map(|t| &t.messages).filter(|m| !m.retired).filter_map(|m| m.group.as_ref()).filter(|g| !g.uncertain) {
                 if let Some(id) = group.conversation_id {
                     self.scope.groups.insert(id);
                 }
@@ -137,22 +161,24 @@ impl Service {
     }
 
     fn confirm(&mut self, id: Id) {
-        if self.scope.groups.insert(id)
-            && let Some(previous) = self.scope.pending.remove(&id)
-        {
+        if self.scope.groups.insert(id) {
+            let previous: Vec<_> = self.scope.pending.extract_if(|_, (_, group)| !group.uncertain && group.conversation_id == Some(id)).collect();
+            if previous.is_empty() {
+                return;
+            }
             for (handle, (outgoing, group)) in previous {
-                // A relisted handle belongs to the old message only if
-                // the phone confirmed the same database on reconnect.
-                if group.uncertain || (!self.scope.same_database && !self.scope.handles.contains(&handle)) {
+                let Some((ti, mi)) = self.current_message(&handle) else { continue };
+                if self.threads[ti].is_group() {
                     continue;
                 }
-                let Some((ti, mi)) = self.current_message(&handle) else { continue };
+                // Group evidence invalidates the reply even if this
+                // connection cannot identify the old message.
+                self.withdraw(Some(&handle));
                 let t = &self.threads[ti];
                 let peer = if outgoing { group.recipients.first() } else { group.sender.as_ref() };
-                if t.is_group() || t.messages[mi].outgoing != outgoing || peer.is_none_or(|p| p.address != t.address) {
+                if (!self.scope.same_database && !self.scope.handles.contains(&handle)) || t.messages[mi].outgoing != outgoing || peer.is_none_or(|p| p.address != t.address) {
                     continue;
                 }
-                self.withdraw(Some(&handle));
                 let mut message = self.take_message(ti, mi);
                 message.group = Some(group);
                 self.insert_group(message);
@@ -167,7 +193,7 @@ impl Service {
         if self.seen.contains(&row.handle) {
             self.scope.requested_envelopes.remove(&row.handle);
         }
-        if row.may_have_more_recipients() && body.is_none_or(|b| b.to.is_empty()) {
+        if self.scope.pending.get(&row.handle).is_some_and(|(_, saved)| saved.uncertain) || (row.may_have_more_recipients() && body.is_none_or(|b| b.to.is_empty())) {
             self.withdraw(Some(&row.handle));
             return false;
         }
@@ -233,16 +259,15 @@ impl Service {
             self.confirm(id);
         }
         let confirmed = row.conversation_id.is_some_and(|id| self.scope.groups.contains(&id));
-        if to.len() < 2 && !confirmed {
+        let pending = self.scope.pending.contains_key(&row.handle);
+        if to.len() < 2 && (!confirmed || pending) {
             // Keep the resolved addresses, including vCards missing from
             // the listing. A matching row after a lost link can renew
             // this evidence before another body establishes the group.
             let has_peer = if outgoing { !to.is_empty() } else { sender.is_some() };
-            if let Some(id) = row.conversation_id
-                && has_peer
-            {
-                let (sent, saved) = self.scope.pending.entry(id).or_default().entry(row.handle.clone()).or_insert_with(|| (outgoing, GroupMessage { conversation_id: Some(id), ..Default::default() }));
-                saved.uncertain |= conflict || *sent != outgoing;
+            if pending || (has_peer && (conflict || row.conversation_id.is_some())) {
+                let (sent, saved) = self.scope.pending.entry(row.handle.clone()).or_insert_with(|| (outgoing, GroupMessage { conversation_id: row.conversation_id, ..Default::default() }));
+                saved.uncertain |= conflict || *sent != outgoing || (row.conversation_id.is_some() && row.conversation_id != saved.conversation_id);
                 if let Some(p) = &sender {
                     saved.uncertain |= saved.sender.as_ref().is_some_and(|old| old.address != p.address);
                     if saved.sender.is_none() || !p.name.is_empty() {
@@ -254,6 +279,9 @@ impl Service {
                     if saved.recipients.is_empty() || !p.name.is_empty() {
                         saved.recipients = vec![p.clone()];
                     }
+                }
+                if saved.uncertain {
+                    self.withdraw(Some(&row.handle));
                 }
             }
             return (if outgoing { to.into_values().next() } else { sender }, None);
@@ -323,6 +351,34 @@ impl Service {
         let Some((ti, mi)) = self.current_message(&row.handle) else { return };
         let thread = &self.threads[ti];
         let old = &thread.messages[mi];
+        let full = match (&old.group, &group) {
+            (Some(previous), None) if row.conversation_id.is_some() && direct.is_some() => Some(previous),
+            (None, Some(current)) if row.conversation_id.is_none() => Some(current),
+            _ => None,
+        };
+        if old.outgoing == outgoing
+            && let Some(full) = full
+            && let Some(id) = self.scope.split_id(old, full, &thread.address)
+        {
+            let mut complete = full.clone();
+            complete.conversation_id = Some(id);
+            if old.group.is_some() && thread.messages.len() == 1 {
+                self.scope.scope_id(&row.handle, &mut complete);
+                self.threads[ti].messages[mi].group = Some(complete);
+            } else {
+                // Only this message supplied the ID. Other groups may
+                // have the same members.
+                self.withdraw(Some(&row.handle));
+                let mut message = self.take_message(ti, mi);
+                message.group = Some(complete);
+                if let Some(body) = body.filter(|b| !b.text.is_empty()) {
+                    message.text.clone_from(&body.text);
+                }
+                self.insert_group(message);
+            }
+            self.confirm(id);
+            return;
+        }
         let Some(mut group) = group else {
             // A new connection can reuse an incoming group's handle for
             // a private message. A shorter recipient list alone proves

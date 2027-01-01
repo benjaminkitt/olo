@@ -1058,7 +1058,7 @@ pub fn settle_cells(cells: &[Rectangle<i32, Logical>], least: &[Size<i32, Logica
 }
 
 impl<BackendData: Backend> AnvilState<BackendData> {
-    pub(super) fn tile_gap(&self) -> i32 {
+    pub(crate) fn tile_gap(&self) -> i32 {
         self.settings.tiling.gap.min(200) as i32
     }
 

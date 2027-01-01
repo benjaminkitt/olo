@@ -18,13 +18,19 @@ pub(super) fn side(short: bool) -> f32 {
     if short { 2. * m::CONTROL_HEIGHT } else { 3. * m::CONTROL_HEIGHT + 2. * m::TIGHT }
 }
 
+const MIN_RAMP: f32 = 40.;
+
+pub(super) fn natural_width() -> f32 {
+    (olo_kit::widgets::ColorControl::fields_width() + m::SPACING + MIN_RAMP).max(160.)
+}
+
 pub(super) fn draw(n: &Node, flow: Flow<'_>, pick: &Selection, cx: &mut Cx<Window>) -> Element {
     let Some(color @ [r, g, b, a]) = rgba(n) else { return div().hidden() };
     if n.flag("plane") {
         return plane::draw(n, color, pick, side(flow.compact_plane()), cx);
     }
     let key = n.key.clone();
-    let width = (flow.width - olo_kit::widgets::ColorControl::fields_width() - m::SPACING).clamp(40., 260.);
+    let width = (flow.width - olo_kit::widgets::ColorControl::fields_width() - m::SPACING).clamp(MIN_RAMP, 260.);
     olo_kit::widgets::ColorControl::new(key.clone(), [r, g, b])
         .ramp_width(width)
         .enabled(n.callbacks.contains_key("change") && !n.flag("disabled"))

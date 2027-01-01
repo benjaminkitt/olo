@@ -320,6 +320,11 @@ pub enum GoMsg<E> {
     Read(PathBuf, Vec<E>),
 }
 
+enum GoError {
+    MissingHost,
+    MissingPath(String),
+}
+
 pub struct GoTo<N: Names> {
     field: Child<TextField>,
     /// Where a relative path starts (the folder of the window it was
@@ -337,7 +342,7 @@ pub struct GoTo<N: Names> {
     checking: Option<PathBuf>,
     /// The clipboard has been looked at for a path (put in, if any).
     clipboard_read: bool,
-    error: Option<String>,
+    error: Option<GoError>,
     on_go: Box<dyn Fn(PathBuf) + Send>,
     names: PhantomData<N>,
 }
@@ -511,7 +516,7 @@ impl<N: Names> GoTo<N> {
         }
         let text = self.text(cx);
         if text.trim() == olo_kit_base::tracker::REX_SCHEME {
-            self.error = Some("Enter a host name after rex://.".into());
+            self.error = Some(GoError::MissingHost);
             cx.invalidate();
             return;
         }
@@ -536,7 +541,7 @@ impl<N: Names> GoTo<N> {
                     (v.on_go)(path);
                     cx.close_window();
                 } else {
-                    v.error = Some(olo_kit_base::tr!("There’s nothing at {}.", files::display_basename(OsStr::new(&shown(&path)))));
+                    v.error = Some(GoError::MissingPath(files::display_basename(OsStr::new(&shown(&path)))));
                     cx.invalidate();
                 }
             });
@@ -592,9 +597,11 @@ impl<N: Names> View for GoTo<N> {
                 g.put_entry(&e, cx);
             }
         }));
-        let note: SharedString = match &self.error {
-            Some(e) => e.clone().into(),
-            None => "Tab completes a name; ↑↓ choose one.".into(),
+        // Keep a long path on one line, with the full message in its tip.
+        let note = match &self.error {
+            Some(GoError::MissingPath(path)) => StringView::new(olo_kit_base::tr!("There’s nothing at {}.", path)).cut(true),
+            Some(GoError::MissingHost) => StringView::new("Enter a host name after “rex://”.").wrap(true),
+            None => StringView::new("Tab completes a name. ↑↓ choose one.").dim(true).wrap(true),
         };
         div()
             .size_full()
@@ -627,7 +634,7 @@ impl<N: Names> View for GoTo<N> {
                     .flex_row()
                     .gap(px(m::SPACING))
                     .items_center()
-                    .child(div().flex_1().child(StringView::new(note).dim(self.error.is_none())))
+                    .child(div().flex_1().min_w_0().child(note))
                     .child(Button::new("Cancel").min_width(80.0).on_click(|_: &ClickEvent, cx| cx.close_window()))
                     .child(Button::new("Go").default(true).min_width(80.0).on_click(cx.listener(|g: &mut GoTo<N>, _: &ClickEvent, cx| g.go(cx)))),
             )
@@ -995,18 +1002,47 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    #[test]
+    fn a_narrow_go_to_keeps_the_hint_and_missing_host_beside_the_buttons() {
+        crate::test_language::in_language("de", || {
+            let _lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("go-to-host-");
+            let base = dir.path().to_owned();
+            let window = crate::open_window(WindowOptions::new("Go to File or Folder", 360., 200.).dialog().child(), move |cx| {
+                GoTo::<Plain>::new(base, "rex://".into(), Box::new(|_| panic!("opened an incomplete address")), cx)
+            });
+            let check = |message: &str| {
+                crate::lint::settle(&window);
+                let nodes = crate::lint::nodes(&window);
+                let shown =
+                    |role: &str, text: &str| nodes.iter().find(|n| !n.offscreen && n.role == role && n.name.as_deref() == Some(text)).unwrap_or_else(|| panic!("missing {text:?} in {nodes:?}"));
+                let label = shown("Label", message);
+                let cancel = shown("Button", "Abbrechen");
+                let go = shown("Button", "Gehe zu");
+                assert!(label.x + label.width <= cancel.x && cancel.x + cancel.width <= go.x && go.x + go.width <= 360., "{nodes:?}");
+            };
+            check("Tab ergänzt den Namen. Mit ↑↓ wählen Sie aus.");
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+            check("Geben Sie nach „rex://“ einen Hostnamen ein.");
+            window.close();
+        });
+    }
+
     /// A path with a line break in it that names nothing is said on one
     /// line.
     #[test]
     fn a_missing_path_with_a_line_break_is_said_on_one_line() {
         let _lint = crate::lint::Lint::new();
         let dir = crate::test_dir::new("go-to-line-break-");
-        let typed = format!("{}/First%0ASecond", files::file_uri(dir.path()));
+        let end = "a".repeat(120);
+        let typed = format!("{}/First%0ASecond{end}", files::file_uri(dir.path()));
         let window = open::<Plain>(dir.path().to_owned(), typed, |_| {});
         crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
         crate::lint::until_drawn(&window, "the missing path", |v, _| v.error.is_some());
-        let expected = olo_kit_base::tr!("There’s nothing at {}.", shown(&dir.path().join("First Second")));
-        assert!(crate::lint::drawn(&window, move |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == expected.as_str()))));
+        let expected = olo_kit_base::tr!("There’s nothing at {}.", shown(&dir.path().join(format!("First Second{end}"))));
+        assert!(crate::lint::drawn(&window, move |cx| {
+            cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == expected.as_str())) && cx.cut_texts().iter().any(|(_, text)| text.as_ref() == expected.as_str())
+        }));
         window.close();
     }
 

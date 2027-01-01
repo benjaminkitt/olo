@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 KEY = "host:server-update"
 OTHER = "host:other"
-PANEL = "Meridian · Olo Rex Client"
+PANEL = "Meridian · Olo Rex Client (otalk)"
 ERROR = "Couldn’t open the Rex link"
 CHANGED = "The host or its connection changed. Choose the host again."
 ROOT = Path("/work/remote")
@@ -203,6 +203,32 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         return next((w for w in session.screen() if w["title"] == caption and w["focused"] and w.get("surface")
                      and not w.get("settling") and (pid is None or w["pid"] == pid)), None)
 
+    def translated_title(original, *, selected_host=None):
+        before = settings()
+        english = original["title"]
+        words = Path("/src/data/words/de.txt").read_text().splitlines()
+        german = words[words.index(english) + 1]
+        check(session.args.client_case == ["hosts"] and before["language"] in ("", "en") and german != english,
+              "Expected the English Hosts fixture and a distinct German title.")
+
+        def still_open(caption):
+            current = wait_for(caption, lambda: window(caption), 8)
+            check(same(current, dict(original, title=caption)), "Changing language replaced the host dialog.")
+            if selected_host is None:
+                check(not any(tree.get("surface") == original["surface"] for tree in session.menu(tree=True)),
+                      "The translated server report exposed its contents.")
+            else:
+                session.find(selected_host, caption, role="Label")
+
+        try:
+            session.ipc("set_settings", settings=dict(before, language="de"))
+            still_open(german)
+        finally:
+            session.ipc("set_settings", settings=dict(settings(), language=before["language"]))
+        still_open(english)
+        check(settings()["rex"] == before["rex"], "Changing language altered the saved hosts or their permissions.")
+        record("host dialog language", dialog=english, same_surface=True, protected=selected_host is None)
+
     def workspace():
         wait_for("the original Rex window", lambda: (w := window(title, owner["pid"])) and same(w, owner), 8)
         session.pid = owner["pid"]
@@ -308,7 +334,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         session.kit("key", 57)
         session.find(field, caption, role="ComboBox", value=label)
 
-    def switch(host, label):
+    def switch(host, label, *, check_title=False):
         caption = "Choose a Host"
 
         with ThreadPoolExecutor(max_workers=1) as worker:
@@ -316,6 +342,8 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             picker = wait_for(caption, lambda: window(caption), 6)
             try:
                 choose("Host", caption, label)
+                if check_title:
+                    translated_title(picker, selected_host=host)
                 session.find(host, caption, role="Label")
                 session.click("Switch", caption)
                 session.gone(caption)
@@ -378,7 +406,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                     page()
                 record("permissions page", device_access=True, sound="Devices", notifications="Applications", sharing_guidance=True, settings_unchanged=True)
             session.click("Host Permissions…", title)
-        caption = name + " · Olo Rex Client"
+        caption = name + " · Olo Rex Client (otalk)"
         panel = wait_for(caption, lambda: window(caption, None), 10)
         check(panel["pid"] != owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Permissions must open in desktop Preferences.")
@@ -434,6 +462,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                  in log.read_bytes()[start:], 8)
         check(not any(tree.get("surface") == report["surface"] for tree in session.menu(tree=True))
               and same(window("Running Server") or {}, report), "The server report changed or exposed its contents.")
+        translated_title(report)
         session.ipc("close", id=report["id"])
         session.gone("Running Server")
         workspace()
@@ -501,6 +530,49 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                                 guard_local=guard_local, apps=apps, record=record)
         return
     local_label = invoke("inventory")["hosts"][0]["name"]
+
+    def move_to_new_host(row):
+        # A disconnected SSH record can show the chooser. Only choosing a
+        # destination would inspect a host. This profile has no destinations.
+        before = dict(initial, hosts=[row])
+        check(settings()["rex"] == before and row["endpoint"].startswith("ssh://tester@127.0.0.1:")
+              and not row["connect_at_start"] and not any(row["grants"].values()), "Expected only the private SSH record.")
+        switch(row["id"], row["label"])
+        workspace()
+        prior = {w["id"] for w in session.screen()}
+        wait_for("Move on the selected host", lambda: any(e["command"] == "host.move" and e["enabled"]
+                 for e in session.menu(menus_window=owner["surface"])["entries"]), 8)
+        check(session.menu(invoke_window=dict(surface=owner["surface"], command="host.move"))["ok"], "Move was refused.")
+        move = wait_for("the private Move Account window", lambda: window("Move Account", None), 10)
+        pid = move["pid"]
+        parent = "Olo Rex Client (otalk) Preferences"
+        pane = wait_for("the OTalk Hosts panel behind Move", lambda: next((w for w in session.screen()
+                        if w["pid"] == pid and w["title"] == parent and w.get("content") and not w.get("settling")), None), 8)
+        check(move["id"] not in prior and pid != owner["pid"] and Path(f"/proc/{pid}/exe").samefile("/target/debug/olo-preferences"),
+              "The private Preferences client did not open Move.")
+        session.pid = pid
+        session.find("No other host to move to", "Move Account", role="Label")
+        wait_for("the empty chooser to paint", lambda: session.menu(window_picture=move["surface"]).get("ready"), 6)
+        check(same(window("Move Account", pid) or {}, move), "The move changed before Add Host.")
+        session.click("Add Host…", "Move Account")
+        form = wait_for("Add Host on the same profile", lambda: window("Add Host", pid), 10)
+        session.gone("Move Account")
+        ready, field = session.find("Address", "Add Host", role="TextInput", enabled=True, focused=True)
+        check(same(ready, form) and not field.get("value") and len([w for w in session.screen() if w["title"] == "Add Host"]) == 1,
+              "Move must open one fresh Add Host form.")
+        session.find("Add", "Add Host", role="Button", enabled=False)
+        session.click("Cancel", "Add Host")
+        session.gone("Add Host")
+        check(same(wait_for("the original Hosts panel", lambda: window(parent, pid), 8), pane)
+              and settings()["rex"] == before, "Cancel changed the saved host or the Preferences panel.")
+        session.ipc("close", id=pane["id"])
+        session.gone(parent)
+        workspace()
+        switch("local", local_label)
+        selected("local", studio, studio_tab)
+        guard_local()
+        followed_by_rex([row])
+        record("host.move", empty_chooser=True, add_host=True, cancelled=True, kept_studio=True)
 
     def no_invitation():
         status = rpc("server.status")
@@ -605,7 +677,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             session.find("Name", PANEL, role="TextInput", focused=True)
             session.kit("key", 29, 30)
             session.ipc("insert_text", text="Harbor")
-            changed = "Harbor · Olo Rex Client"
+            changed = "Harbor · Olo Rex Client (otalk)"
             renamed, _ = session.find("Name", changed, role="TextInput", value="Harbor")
             check(same(renamed, dict(panel, title=changed)), "Renaming the host replaced the editor.")
             edited = [dict(records[0], label="Harbor"), records[1]]
@@ -666,20 +738,38 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                       and Path(f"/proc/{form['pid']}/exe").samefile("/target/debug/olo-preferences"),
                       "The host form is not from the private Preferences build.")
                 session.pid = form["pid"]
-                # The kit omits the value of an empty field.
+                parent = "Olo Rex Client (otalk) Preferences"
+                pane = wait_for("the Hosts list behind Add Host", lambda: next((
+                    w for w in session.screen() if w["pid"] == form["pid"] and w["title"] == parent
+                    and w.get("content") and not w.get("settling")), None))
+                check(pane["id"] not in prior, "Add Host reused an earlier Preferences window.")
+                outer, inner = pane["frame"], form["frame"]
+                check(abs((2 * outer["x"] + outer["width"]) - (2 * inner["x"] + inner["width"])) <= 2
+                      and outer["y"] < inner["y"] < outer["y"] + outer["height"],
+                      f"Add Host opened at {inner} away from Preferences at {outer}.")
+                setup = "Set Rex up there if it needs it"
                 for label in ("Address", "Name"):
                     current, field = session.find(label, caption, role="TextInput", enabled=True)
-                    check(same(form, current) and not field.get("value"), f"Expected an empty {label} field in Add Host.")
+                    check(same(form, current) and field.get("value") == "", f"Expected an empty {label} field in Add Host.")
                 session.find("Add", caption, role="Button", enabled=False)
-                check(not session.locate("Set Rex up there if it needs it", caption),
-                      "A settings-only host form offered server provisioning.")
+                check(not session.locate(setup, caption), "An empty address offered server setup.")
                 session.fill("Address", caption, "unix:///work/rex.sock")
                 session.find("Choose a network address for a saved host.", caption, role="Label")
                 session.find("Add", caption, role="Button", enabled=False)
                 session.fill("Address", caption, destination)
                 session.find("Add", caption, role="Button", enabled=True)
-                check(not session.locate("Set Rex up there if it needs it", caption),
-                      "Saving a destination should not offer server setup.")
+                if destination.startswith("ssh://"):
+                    _, toggle = session.find(setup, caption, role="CheckBox", enabled=True)
+                    check(not toggle.get("checked"), "An SSH destination opted into setup on its own.")
+                    session.click(setup, caption, "CheckBox")
+                    session.find("Add…", caption, role="Button", enabled=True)
+                    session.find(lambda n: n.get("name") == setup and n.get("checked"), caption, role="CheckBox")
+                    session.click(setup, caption, "CheckBox")
+                    session.find("Add", caption, role="Button", enabled=True)
+                    session.find("Address", caption, role="TextInput", value=destination)
+                    check(settings()["rex"] == initial, "Reviewing server setup saved the host.")
+                else:
+                    check(not session.locate(setup, caption), "A non-SSH address offered server setup.")
                 session.fill("Name", caption, "Cove")
                 button = "Add" if save else "Cancel"
                 ready, _ = session.find(button, caption, role="Button", enabled=True)
@@ -689,9 +779,54 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                 session.click(button, caption)
                 session.gone(caption)
                 # Close only the host pane that this launch opened.
-                parent = "Olo Rex Client Preferences"
-                pane = wait_for("the Hosts list", lambda: window(parent, form["pid"]), 8)
-                check(pane["id"] not in prior, "Add Host reused an earlier Preferences window.")
+                returned = wait_for("the Hosts list", lambda: window(parent, form["pid"]), 8)
+                check(same(returned, pane), "Closing Add Host switched panels.")
+                if not save:
+                    check(settings()["rex"] == initial, "Cancel saved a draft host.")
+                    # Leave Preferences open. A late activation of that panel
+                    # used to take the keyboard from the next Add Host form.
+                    session.front(title)
+                    workspace()
+                    # Start this request from the workspace. The previous
+                    # Cancel is exactly under the next one. A new window
+                    # under a stationary pointer guards that second click.
+                    session.kit("move", round(owner["content"]["x"] + 8), round(owner["content"]["y"] + 8))
+                    check(client("client.host.add") == {"requested": "add-host"}, "The second Add Host request failed.")
+                    again = wait_for("focus on the second Add Host form", lambda: window(caption, pane["pid"]), 8)
+                    check(again["id"] != form["id"], "The first Add Host form did not close.")
+                    session.pid = pane["pid"]
+                    session.find("Address", caption, role="TextInput", enabled=True, focused=True)
+                    session.kit("key", 45)  # x, without clicking the field first
+                    session.find("Address", caption, role="TextInput", value="x")
+                    session.click("Cancel", caption)
+                    session.gone(caption)
+                    returned = wait_for("the same Hosts panel after Cancel", lambda: window(parent, pane["pid"]), 8)
+                    check(same(returned, pane) and settings()["rex"] == initial, "The second Cancel changed the saved hosts or panel.")
+                    quiet()
+                    # A host saved elsewhere while Preferences is open
+                    # would disappear when this pane returns to its original list.
+                    records = set_records([host])
+                    for mode in ("cancel", "stale", "accept"):
+                        session.click("Revert", parent)
+                        question = wait_for("the protected Hosts question", lambda: window("Revert", pane["pid"]))
+                        if mode == "stale":
+                            records = set_records([dict(host, label="Cove")])
+                            session.find(lambda n: (n.get("name") or "").startswith("Cove"), parent, role="Row")
+                        # Return chooses Cancel. Tab and Space choose Revert.
+                        for key in ((28,) if mode == "cancel" else (15, 57)):
+                            check(same(window("Revert", pane["pid"]) or {}, question)
+                                  and settings()["rex"] == dict(initial, hosts=records)
+                                  and not any(t["surface"] == question["surface"] for t in session.menu(tree=True))
+                                  and same(window("Revert", pane["pid"]) or {}, question),
+                                  "Revert changed the list early or exposed its confirmation.")
+                            session.kit("key", key)
+                        session.gone("Revert")
+                        session.find("Revert", parent, role="Button", enabled=mode != "accept")
+                        if mode == "accept":
+                            wait_for("the original Hosts list", lambda: settings()["rex"] == initial)
+                        else:
+                            check(settings()["rex"] == dict(initial, hosts=records), "A canceled or stale Revert discarded a saved host.")
+                        record("preferences.hosts.revert", outcome=mode)
                 session.ipc("close", id=pane["id"])
                 session.gone(parent)
                 workspace()
@@ -713,6 +848,9 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                 quiet()
                 check(not apps(remote) and not any(w["title"] == "Sign In" for w in session.screen()),
                       "Saving a host started a connection or asked a sign-in question.")
+                if scheme == "SSH":
+                    move_to_new_host(row)
+                    quiet()
                 install([])
                 record("client.host.add", outcome="saved", scheme=scheme, endpoint_preserved=True, grants=False, automatic=False)
             add_host(True)
@@ -766,24 +904,26 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             check(settings()["rex"] == dict(initial, hosts=edited), "Opening Host Tools changed the saved hosts.")
             switch("local", local_label)
             selected("local", studio, studio_tab)
-            switch(KEY, "Harbor")
+            switch(KEY, "Harbor", check_title=True)
             selected(KEY, sid, tab)
 
             # A desktop window is separate from a server tab. Leave the first
             # workspace on the second remote session while the new one moves.
-            def check_window(w, sid):
-                tab, block = sessions[sid]
-
+            def wait_for_terminal(w, host, sid, tab):
                 def presented():
                     inventory = invoke("inventory")
                     row = inventory["current"] or {}
                     shown, nodes = session.inspect()
-                    return (inventory["frontmost"] and row.get("remote") and row["host"] == KEY
-                            and row["id"] == sid and row["window_id"] == tab and shown and shown["focused"]
-                            and same(shown, w) and any(n["role"] == "Terminal" and n.get("focused")
-                                                     and not n.get("offscreen") for n in nodes))
+                    return (inventory["frontmost"] and row.get("remote") == (host != "local") and row["host"] == host
+                            and row["id"] == sid and row["window_id"] == tab and shown and same(shown, w)
+                            and shown["focused"] and not shown.get("behind")
+                            and any(n["role"] == "Terminal" and n.get("focused") and not n.get("offscreen") for n in nodes))
 
-                wait_for("the selected window and remote terminal", presented, 10)
+                wait_for(f"the selected terminal in workspace {w['id']}", presented, 10)
+
+            def check_window(w, sid):
+                tab, block = sessions[sid]
+                wait_for_terminal(w, KEY, sid, tab)
                 remote_tab = remote("session.view", session_id=sid)
                 check(remote_tab["session_id"] == sid and remote_tab["active_window_id"] == tab
                       and [(t["window_id"], t["focused_block_id"]) for t in remote_tab["windows"]] == [(tab, block)]
@@ -1231,13 +1371,15 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             wait_for("the inspector to close", lambda: not any(w["id"] == panel["id"] for w in session.screen()))
             record("host.permissions", removed=True, host_list=True, local_unchanged=True)
 
+            # Both now show Studio. Its tab ID alone cannot tell us
+            # which desktop window has the keyboard.
             for active in (owner, extra):
                 session.ipc("activate", id=active["id"])
                 session.pid = owner["pid"]
-                wait_for("focus after host removal", lambda: same(window(title) or {}, active), 8)
-                wait_for("Studio in the surviving workspace", lambda: (row := invoke("inventory")["current"])
-                         and row["host"] == "local" and row["id"] == studio and row["window_id"] == studio_tab, 8)
-            check(len(workspaces()) == 2 and same(new_window() or {}, extra), "A workspace disappeared with its host.")
+                wait_for_terminal(active, "local", studio, studio_tab)
+            pair = workspaces()
+            check(len(pair) == 2 and all(any(same(w, old) for w in pair) for old in (owner, extra)),
+                  "Host removal changed one of the two workspace identities.")
             check(client("client.window.close") is None, "The second workspace did not close.")
             wait_for("only the Studio workspace", lambda: len(workspaces()) == 1 and same(workspaces()[0], owner), 10)
             selected("local", studio, studio_tab)

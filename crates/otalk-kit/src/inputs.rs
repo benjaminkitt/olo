@@ -183,6 +183,22 @@ struct Input {
 }
 
 impl Inputs {
+    pub(crate) fn seed_example(&mut self, drafts: Vec<otalk_runtime::InputDraft>) {
+        // Use the normal field identity and bounds. A resize can hide an
+        // entry until a later frame. The model already saw its callback.
+        for draft in drafts {
+            let role = if draft.date_cursor.is_some() { Role::DatePicker } else { Role::Stepper };
+            let field = SavedField {
+                identity: Some(Identity { origin: draft.origin, role }),
+                date: draft.date_cursor.map(|day| Box::new(date_picker::SavedDate::unfinished(day))),
+                selection: draft.text.len()..draft.text.len(),
+                draft: Some(draft.text),
+                ..Default::default()
+            };
+            self.detached.keep(&draft.key, u64::MAX, 0, Cow::Owned(field), None);
+        }
+    }
+
     pub(crate) fn update(&mut self, view: &View, saved: Option<&Snapshot>, serial: u64, cx: &mut Cx<Window>) {
         // Retry keeps the old fields editable while the replacement worker
         // checks access. Their current text, selection and focus take precedence.
@@ -362,7 +378,9 @@ impl Inputs {
                             f.set_font((count || node.flag("mono")).then(|| style::mono_font(olo_kit::FontWeight::NORMAL)), node.font_size(), cx);
                         }
                         f.set_keeps_enter(count || node.callbacks.contains_key("enter"));
-                        f.set_hint(node.string("hint").to_owned(), cx);
+                        let hint = node.string("hint");
+                        let compact = if node.kind == "Field" && !hint.is_empty() { node.string("compact_hint") } else { "" };
+                        f.set_hints(hint.to_owned(), compact.to_owned(), cx);
                         if let Some(stepper) = &mut input.stepper {
                             f.set_unlabelled(node.flag("hidden"), cx);
                             stepper.update(node, f.text(), f.is_composing());

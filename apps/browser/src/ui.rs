@@ -12,16 +12,6 @@ use std::rc::Rc;
 
 pub(super) const STATUS_LINE_THRESHOLD: f32 = 282.;
 
-// A headless app_server can be started directly, without tsession's
-// environment. It names its virtual outputs HEADLESS-1, HEADLESS-2, etc.
-static HEADLESS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-    if ["OLO_TEST_DESKTOP", "OLO_HEADLESS", "OLO_HEADLESS_RENDERER"].iter().any(|key| std::env::var_os(key).is_some()) {
-        return true;
-    }
-    let names = olo_kit::display_names();
-    !names.is_empty() && names.iter().all(|name| name.as_deref().is_some_and(|s| s.starts_with("HEADLESS-")))
-});
-
 // A local file shows its path as Tracker does. The commands socket
 // keeps the complete URL on the address button.
 pub(crate) fn address_label(address: &str) -> String {
@@ -637,14 +627,12 @@ impl Browser {
         });
         let tab = self.tab();
         let diagnostic = tab.requested && tab.visible_frame && tab.last_frame == Some(olo_kit::ExternalMemory::Bitmap);
-        let software_warning = diagnostic && !self.profile.agent && !*HEADLESS;
         let sharing = tab.state.camera || tab.state.microphone || tab.state.location || tab.capture.display.is_some();
         let preparing = self.preparing_files();
-        // Link previews and uploads share this line. Bring back the warning
-        // when they finish, even in a tile that normally hides the footer.
+        // Link previews and uploads share this line with any library error.
         let failure = self.profile.store.as_ref().and_then(|store| store.failure());
         let message = self.page.link.as_deref().filter(|_| self.showing_page()).unwrap_or(&self.status);
-        let status_line = !self.expanded() && (failure.is_some() || software_warning || (height > STATUS_LINE_THRESHOLD && (!message.is_empty() || tab.requested)));
+        let status_line = !self.expanded() && (failure.is_some() || (height > STATUS_LINE_THRESHOLD && (!message.is_empty() || tab.requested)));
         let library_warning = failure.filter(|_| status_line && message.is_empty() && preparing.is_none());
         if sharing || preparing.is_some() || status_line {
             let mut footer = div().flex().items_center().px(px(m::WINDOW_INSET)).gap(px(m::SPACING)).flex_shrink_0();
@@ -704,10 +692,6 @@ impl Browser {
                 footer = footer
                     .child(div().flex_1().min_w_0().child(StringView::new(label).size(style::DETAIL_SIZE).height(m::SMALL_BUTTON_HEIGHT).beside(style::DETAIL_SIZE).cut(true).right(true)))
                     .child(button(cx, "Stop Capture", "stop-capture").small().beside(style::DETAIL_SIZE));
-            } else if !explain && software_warning {
-                let p = theme::palette();
-                let warning = StringView::new("GPU unavailable. Using software rendering.").small(true).cut_words(true).color(style::failure_ink(&p, p.panel_background));
-                footer = footer.child(div().min_w_0().child(warning));
             } else if !explain && tab.requested && self.profile.high_resolution.load(std::sync::atomic::Ordering::Acquire) {
                 footer = footer.child(StringView::new("High resolution · 256 MiB").small(true));
             } else if !explain && diagnostic {
@@ -821,6 +805,8 @@ impl Browser {
             (tab.failure_heading(), detail)
         } else if matches!(tab.error, Some(crate::tabs::PageError::MemoryLimit)) {
             (tr("Browser could not open the page.").to_owned(), Some(tr("This page ran out of memory.").to_owned()))
+        } else if matches!(tab.error, Some(crate::tabs::PageError::Gpu)) {
+            (tr("Browser could not open the page.").to_owned(), Some(tr("Browser couldn’t display this page on the GPU. Reload the page to try again.").to_owned()))
         } else if let Some(crate::tabs::PageError::Failed(detail)) = &tab.error {
             (tr("Browser could not open the page.").to_owned(), Some(detail.clone()))
         } else {

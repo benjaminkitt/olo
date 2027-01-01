@@ -1,0 +1,29 @@
+app SoundRecorder {
+    title "Sound Recorder (otalk)"
+    icon "microphone"
+    width 720
+    height 408
+
+    keep scale = "linear" "How to draw the waveform"
+
+    view for lines recorder.scale, recorder.editor {
+        let modes = ["linear", "auto", "quiet"]
+        let index = modes.index_of(scale) ?? 0
+        Panel(density: .compact) {
+            waveformOptions(modes, index)
+            WaveEditor(mode: modes[index], id: "editor", name: "Recording", value: modes[index],
+                change: next => scale = next)
+        }
+    }
+}
+
+// @id waveform-options
+view waveformOptions(modes: List<Text>, index: Int) for line recorder.scale {
+    Toolbar {
+        Text("Waveform", id: "scale-label")
+        Choices(["Full scale", "Fit peaks", "Quiet detail"], index, id: "scale",
+            name: "Waveform scale", presentation: if window.roomy { .auto } else { .menu },
+            change: i => scale = modes[i])
+    }
+}
+// @end

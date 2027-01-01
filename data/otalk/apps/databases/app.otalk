@@ -1,0 +1,192 @@
+app Databases {
+    title "Databases (otalk)"
+    icon "otalk-databases"
+    width 960
+    height 640
+
+    keep mode = "browse" "Last database view"
+    keep compactRows = true "Fit more rows in the grid"
+    keep showTools = true "Show the database toolbar"
+    keep rowButtons = true "Show editing buttons below the records"
+    keep definitions = true "Show SQL definitions with the columns"
+    keep longEditor = false "Give the SQL editor more lines"
+    state previous = "browse"
+
+    action choose(next: Text) for lines databases.views, databases.return {
+        if next == mode || !["browse", "schema", "query"].contains(next) { return }
+        previous = mode
+        // @anchor database-view-change
+        mode = next
+    }
+
+    // @id database-arrange
+    action arrange(page: Text) for line databases.layout {
+        choose(page)
+        showTools = true
+        if page == "browse" {
+            compactRows = false
+            rowButtons = true
+        }
+        if page == "schema" { definitions = true }
+        if page == "query" { longEditor = true }
+    }
+    // @end
+
+    view for lines databases.views, databases.return, databases.layout, databases.records, databases.schema, databases.sql, databases.review, databases.login {
+        let modes = ["browse", "schema", "query"]
+        let selected = modes.index_of(mode) ?? 0
+        let page = modes[selected]
+        Commands("Layout", id: "layout-menu") {
+            // @anchor database-commands
+            Button("Data Entry", id: "data-entry", press: () => arrange("browse"))
+            Button("Schema Review", id: "schema-review", press: () => arrange("schema"))
+            Button("Query Workspace", id: "query-workspace", press: () => arrange("query"))
+            Line()
+            Button("Show Database Tools", id: "show-tools", selected: showTools, press: () => showTools = !showTools)
+            Button("Show Row Actions", id: "show-actions", selected: rowButtons, press: () => rowButtons = !rowButtons)
+            Button("Compact Rows", id: "compact-rows", selected: compactRows, press: () => compactRows = !compactRows)
+            Button("Show SQL Definitions", id: "show-definitions", selected: definitions, press: () => definitions = !definitions)
+            Button("Expand SQL Editor", id: "expand-editor", selected: longEditor, press: () => longEditor = !longEditor)
+        }
+        Workspace(density: .compact) {
+            databaseViews(modes, selected)
+            Pane(.document) {
+                DocumentModel(provider: "databases", mode: page, id: "browser", name: "Database", value: page,
+                    change: next => choose(next)) {
+                    DatabaseStart(server: true, id: "start") {
+                        SavedLogin(id: "saved-login")
+                    }
+                    if window.height >= 345 {
+                        Row {
+                            ConnectionPicker(span: if window.wide { 240.0 } else { 132.0 }, id: "connection")
+                            if showTools { databaseTools(page) }
+                        }
+                    }
+                    TransactionBar(id: "transaction")
+                    DatabaseSplit(show_tables: window.width >= 680, id: "split") {
+                        if page != "query" || window.height >= 375 { TableNavigator(id: "tables") }
+                        Column(grow: 1) {
+                            if page == "browse" { databaseRecords(compactRows, rowButtons) }
+                            if page == "schema" { databaseColumns(compactRows, definitions) }
+                            if page == "query" { databaseQuery(compactRows, queryLines(window.height, longEditor)) }
+                        }
+                    }
+                    databaseRelationships()
+                    databaseChanges()
+                }
+            }
+            // @anchor database-inspector
+        }
+    }
+}
+
+// @id database-views
+view databaseViews(modes: List<Text>, selected: Int) for lines databases.views, databases.return, databases.layout {
+    Toolbar {
+        Choices(["Browse", "Schema", "Query"], selected,
+            name: "View", id: "view-mode", presentation: if window.narrow { .menu } else { .auto },
+            change: i => choose(modes[i]))
+        if mode != previous {
+            Button("Previous View", id: "previous", press: () => choose(previous))
+        }
+        if window.wide {
+            if selected == 0 { Check(compactRows, "Compact rows", id: "density", change: on => compactRows = on) }
+            if selected == 1 { Check(definitions, "SQL definitions", id: "definition", change: on => definitions = on) }
+            if selected == 2 { Check(longEditor, "More lines", id: "more-lines", change: on => longEditor = on) }
+        }
+    }
+}
+// @end
+
+// @id database-tools
+view databaseTools(page: Text) for line databases.layout {
+    ToolStrip(name: "Database tools", id: "tools") {
+        ToolButton("open", "folder-open")
+        ToolButton("connect", "network")
+        Line()
+        if page == "browse" {
+            ToolButton("find", "query")
+            ToolButton("add-row", "new-document")
+            ToolButton("edit-row", "styled-edit")
+            ToolButton("delete-row", "trash-empty")
+        }
+        if page == "schema" {
+            ToolButton("new-table", "insert-table")
+            ToolButton("design", "styled-edit")
+            ToolButton("relationships", "network")
+            ToolButton("compare-schema", "document")
+        }
+        if page == "query" {
+            ToolButton("new-query", "new-document")
+            ToolButton("save-query", "save-document")
+            ToolButton("format", "styled-edit")
+            ToolButton("plan", "list-bullets")
+        }
+        Line()
+        ToolButton("undo", "undo")
+        ToolButton("redo", "redo")
+        ToolButton("review", "list-numbers")
+    }
+}
+// @end
+
+// @id database-records
+view databaseRecords(compact: Bool, actions: Bool) for line databases.records {
+    TableFilter(id: "filter")
+    DataGrid("records", compact: compact, id: "records")
+    Row {
+        if actions { RowActions(id: "edit-records") }
+        PageNavigation(id: "record-pages")
+    }
+}
+// @end
+
+// @id database-columns
+view databaseColumns(compact: Bool, sql: Bool) for line databases.schema {
+    DataGrid("columns", compact: compact, id: "columns")
+    if sql { SchemaDefinition(id: "definition-text") }
+}
+// @end
+
+// @id database-line-count
+fn queryLines(height: Num, expanded: Bool) -> Int for line databases.sql {
+    if height < 320 { 1 }
+    else if height < 480 { if expanded { 4 } else { 2 } }
+    else if expanded { 10 }
+    else { 5 }
+}
+// @end
+
+// @id database-query
+view databaseQuery(compact: Bool, rows: Int) for line databases.sql {
+    if window.height >= 295 { SqlTabs(id: "query-tabs") }
+    Row {
+        SqlEditor(lines: rows, id: "statement")
+        SqlActions(plan: window.width >= 560, id: "execute")
+    }
+    SqlMessages(id: "sql-messages")
+    if window.height >= 360 { ResultTabs(id: "results-tabs") }
+    DataGrid("results", compact: compact, id: "results")
+    Row { PageNavigation(id: "result-pages") }
+}
+// @end
+
+// @id database-relationships
+view databaseRelationships() for line databases.schema {
+    RelationshipInspector(id: "keys") {
+        if window.height >= 295 { RelationshipMap(id: "map") }
+        RelationshipList(id: "links")
+        RelationshipActions(id: "follow")
+    }
+}
+// @end
+
+// @id database-changes
+view databaseChanges() for line databases.review {
+    TransactionReview(id: "review") {
+        OperationList(id: "operations")
+        ChangePreview(id: "changes")
+        TransactionActions(id: "decide")
+    }
+}
+// @end

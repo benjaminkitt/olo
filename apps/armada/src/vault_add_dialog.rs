@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn escape_cancels_add_to_the_vault_without_submitting_the_item() {
-        use crate::projects::test_host::{WAIT, ask};
+        use crate::projects::test_host::ask;
         let _lint = olo_kit::lint::Lint::new();
         let (sent, asked) = std::sync::mpsc::channel();
         let window = open_window(VaultAddDialog::options(), move |cx| {
@@ -240,7 +240,7 @@ mod tests {
             cx.invalidate();
         });
         olo_kit::lint::settle(&window);
-        ask(&window, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        window.update(|_, cx| drop(cx.headless_key("escape")));
         assert_eq!(asked.recv_timeout(std::time::Duration::from_secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "Escape should close the draft");
     }
 

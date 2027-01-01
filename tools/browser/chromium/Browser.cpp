@@ -125,10 +125,16 @@ static int frameRate(const Json& cmd)
 void Page::start(const Json& cmd)
 {
     resize(cmd);
-    owner.passkeys->settings(*this, cmd);
     CefWindowInfo window;
     window.SetAsWindowless(0);
-    window.shared_texture_enabled = enableGpu();
+    if (owner.options.modifier_count) {
+        if (!enableGpu()) {
+            owner.closed(view);
+            return;
+        }
+        window.shared_texture_enabled = true;
+    }
+    owner.passkeys->settings(*this, cmd);
     CefBrowserSettings settings;
     settings.background_color = CefColorSetARGB(255, 255, 255, 255);
     settings.windowless_frame_rate = frameRate(cmd);
@@ -179,8 +185,6 @@ void Page::command(const std::string& type, const Json& cmd)
         browser->GetHost()->SetWindowlessFrameRate(frameRate(cmd));
     } else if (type == "visibility") {
         setVisible(cmd.at("visible"));
-    } else if (type == "fallback") {
-        fallback();
     } else if (type == "document_query") {
         document(cmd);
     } else if (type == "lifecycle") {

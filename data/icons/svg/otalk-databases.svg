@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<!-- Three blue drums with steel rims and a table of records. -->
+<style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}.h{fill:none;stroke:#fff;stroke-linecap:round}</style>
+<defs>
+<radialGradient id="shadow"><stop stop-opacity=".42"/><stop offset=".58" stop-opacity=".25"/><stop offset="1" stop-opacity="0"/></radialGradient>
+<linearGradient id="steel"><stop stop-color="#888f9c"/><stop offset=".24" stop-color="#fbfcff"/><stop offset=".6" stop-color="#d0d4dc"/><stop offset="1" stop-color="#828796"/></linearGradient>
+<linearGradient id="blue"><stop stop-color="#124fb9"/><stop offset=".24" stop-color="#6ab8ff"/><stop offset=".54" stop-color="#247ff0"/><stop offset="1" stop-color="#0b3fa6"/></linearGradient>
+<linearGradient id="lid" x2=".65" y2=".85"><stop stop-color="#fff"/><stop offset="1" stop-color="#c7cbd4"/></linearGradient>
+<linearGradient id="paper" x2=".7" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#dce3ef"/></linearGradient>
+<linearGradient id="head" x2=".3" y2="1"><stop stop-color="#fff391"/><stop offset="1" stop-color="#ffba0c"/></linearGradient>
+<clipPath id="card"><path d="M26 36Q26 35 27 34.75L57 27.25Q58 27 59 27.5L59.5 27.75Q60 28 60 29V51Q60 52 59 52.25L29 59.75Q28 60 27 59.5L26.5 59.25Q26 59 26 58Z"/></clipPath>
+</defs>
+<g class="from48">
+<ellipse cx="26" cy="52" rx="25" ry="8" fill="url(#shadow)"/>
+<ellipse cx="43" cy="56" rx="19" ry="4.6" fill="url(#shadow)" transform="rotate(-14 43 56)"/>
+</g>
+<path class="o" fill="url(#steel)" d="M4 12A22 7.92 0 0 1 48 12V47A22 7.92 0 0 1 4 47Z"/>
+<ellipse cx="26" cy="12" rx="22" ry="7.92" fill="url(#lid)"/>
+<path fill="url(#blue)" d="M4 13A22 7.92 0 0 0 48 13V21A22 7.92 0 0 1 4 21Z"/>
+<path fill="url(#blue)" d="M4 25A22 7.92 0 0 0 48 25V33A22 7.92 0 0 1 4 33Z"/>
+<path fill="url(#blue)" d="M4 37A22 7.92 0 0 0 48 37V45A22 7.92 0 0 1 4 45Z"/>
+<g class="from48">
+<ellipse cx="26" cy="12" rx="19.2" ry="6.5" fill="none" stroke="#fff" stroke-width=".8" stroke-opacity=".9"/>
+<path stroke="#6c7486" stroke-opacity=".7" stroke-width=".55" fill="none" d="M6.8 12A19.2 6.5 0 0 1 45.2 12"/>
+<path stroke="#13234a" stroke-opacity=".58" stroke-width="1.05" fill="none" d="M4 23A22 7.92 0 0 0 48 23M4 35A22 7.92 0 0 0 48 35"/>
+<path class="h" stroke-width=".85" stroke-opacity=".7" d="M8 18Q14 21.4 26 21.6M8 30Q14 33.4 26 33.6M8 42Q14 45.4 26 45.6"/>
+</g>
+<path class="o" fill="#986208" d="M26 36Q26 35 27 34.75L57 27.25Q58 27 59 27.5L59.5 27.75Q60 28 60 29V51Q60 52 59 52.25L29 59.75Q28 60 27 59.5L26.5 59.25Q26 59 26 58Z"/>
+<g clip-path="url(#card)">
+<path fill="#ffed93" d="M26 35L58 27L60 28L28 36Z"/>
+<g transform="matrix(1 -.25 0 1 28 36)">
+<path fill="url(#paper)" d="M0 6H32V24H0Z"/>
+<path fill="url(#head)" d="M0 0H32V7H0Z"/>
+<path class="upto24" stroke="#485265" stroke-width="2" fill="none" d="M0 7H32M0 15.5H32M12 7V24"/>
+<path class="from32" stroke="#53647c" stroke-width="1" fill="none" d="M0 7H32M0 15.5H32M9 7V24M21 7V24"/>
+<path class="h from48" stroke-width=".85" stroke-opacity=".9" d="M.7 5.9V.7H30.8"/>
+</g>
+</g>
+</svg>

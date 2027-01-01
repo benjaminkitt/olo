@@ -5,7 +5,7 @@
 # make sure you always run it in the background so you can move on with
 # work instead of waiting for a slow upload").
 #
-#   tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE]
+#   tools/publish-release.sh NOTES.md [--review] [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE]
 #   tools/publish-release.sh --choose-only
 #
 # NOTES.md: the release's notes, beginning with a concise 1-3 sentence
@@ -100,6 +100,8 @@
 #     workspace release in a Fedora 44 container. Run one job at a time
 #     so test and release compilers don't compete for memory or disk.
 #  3. Makes the files with tools/release.sh, in the same container.
+#  3a. With --review, wait up to two hours for the lead to check the
+#     exported desktop. See "Preparing a release" in docs/HACKING.md.
 #  3b. The helper Rex carries for this machine is there, and answers for
 #     agents (tools/dev/rex-carried-check: an installed Olo's own agents
 #     run it).
@@ -134,8 +136,9 @@
 #     automatically for me"). OLO_NO_HOST_UPGRADE=1 leaves the host be.
 #     What it couldn't do is said in the log and doesn't undo the publish.
 set -euo pipefail
-USAGE="usage: tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE] | --choose-only"
+USAGE="usage: tools/publish-release.sh NOTES.md [--review] [--dry-run] [--from-nothing] [--new-image] [--retry-failed=FILE] | --choose-only"
 RETRY_ARGS=()
+REVIEW=0
 CHOOSE_ONLY=0
 DRY=0
 FROM_NOTHING=0
@@ -149,6 +152,7 @@ else
     # would publish.)
     for arg in "${@:2}"; do
         case $arg in
+            --review) REVIEW=1 ;;
             --dry-run) DRY=1 ;;
             --from-nothing) FROM_NOTHING=1 ;;
             --new-image) NEW_IMAGE=1 ;;
@@ -462,6 +466,10 @@ case $fresh_rc in
     *) say "image-pins: the report ended with exit $fresh_rc" ;;
 esac
 lap "choosing"
+if [ "${OLO_NO_README_UPDATE:-}" != 1 ] && ! /usr/bin/python3 -I -c \
+    'from PIL import features; raise SystemExit(not features.check("webp"))' >> "$LOG" 2>&1; then
+    say "System Python lacks Pillow with WebP support. For the README, prepare WebP images or use a Python with Pillow to run tools/readme-changelog.py add."
+fi
 # (A command run in the machine, as its `sam`, each word quoted for its shell.)
 guest() { "$VM" ssh "$MACHINE" "$(printf '%q ' "$@")"; }
 # (Where a container's target, cargo registry, Jato and Jato's cache come
@@ -470,7 +478,10 @@ guest() { "$VM" ssh "$MACHINE" "$(printf '%q ' "$@")"; }
 # wouldn't reach this computer's cargo, and Jato's index is a memory map
 # 9p can't give: "libmdbx error 22: Invalid argument", the first dry run's
 # step 4, 2026-12-08), Jato a copy in the work folder.)
-TARGET_AT="$WORK/target"
+# A direct container needs the same empty target as the machine.
+# Keep its compiler cache across releases and only its checked downloads.
+TARGET_AT="$IMAGE_DIR/target"
+if [ -z "$MACHINE" ]; then mkdir "$TARGET_AT" || fail "couldn't create the release target"; fi
 REGISTRY_AT="$CARGO_AT/registry"
 JATO_AT=$(command -v jato)
 JATO_CACHE_AT="$WORK/jato"
@@ -582,6 +593,12 @@ CODECS_AT=${OLO_BROWSER_CODECS-$WORK/codecs}
     fail "run tools/browser/build-codecs $WORK/codecs or set OLO_BROWSER_CODECS to its output directory"
 CHROMIUM_AT=$(realpath -e "$CHROMIUM_AT")
 CODECS_AT=$(realpath -e "$CODECS_AT")
+# Check the receipts with the release commit's builders before the full
+# suite. A change to the SDK recipe invalidates the Chromium component.
+/usr/bin/python3 -I tools/browser/build-chromium --verify "$CHROMIUM_AT" >> "$LOG" 2>&1 \
+    || fail "Chromium doesn't match the release commit (see $LOG)"
+/usr/bin/python3 -I tools/browser/build-codecs --verify "$CODECS_AT" >> "$LOG" 2>&1 \
+    || fail "the Browser decoders don't match the release commit (see $LOG)"
 browser_sign_args=()
 if [[ -v OLO_BROWSER_SIGNING_PUBLIC || -v OLO_BROWSER_SIGNATURE ]]; then
     [[ ${OLO_BROWSER_SIGNING_PUBLIC:-} =~ ^[[:xdigit:]]{64}$ && -f ${OLO_BROWSER_SIGNATURE:-} ]] ||
@@ -971,6 +988,25 @@ machine_up() {
     NOFILE=$soft/$hard
     CONTAINER_OPTS+=(--ulimit "nofile=$soft:$hard")
     lap "limits"
+    # The suite ran short of memory in a 15 GiB guest. Use
+    # the Fedora guest's disposable boot disk before mounting the cache.
+    if [ "$memory" -le 16384 ]; then
+        if ! timeout -k 5 90 "$VM" ssh "$MACHINE" 'sudo -n sh -eu' >> "$LOG" 2>&1 <<'SWAP'
+volume=$(findmnt -rn -o SOURCE,FSTYPE --target /var/tmp)
+if [ "$volume" != '/dev/vda3[/var] btrfs' ]; then
+    echo "Unexpected release guest volume for /var/tmp: $volume" >&2
+    exit 1
+fi
+dir=$(mktemp -d /var/tmp/olo-release-swap.XXXXXXXX)
+btrfs filesystem mkswapfile --size 24G "$dir/swap"
+swapon "$dir/swap"
+swapon --show=NAME --noheadings --raw | grep -Fx -- "$dir/swap"
+SWAP
+        then
+            fail "couldn't activate swap on the release machine's boot disk (see $LOG)"
+        fi
+        say "enabled 24 GiB of temporary swap on the release machine's boot disk"
+    fi
     # (The kept disk: its caches as the last release left them, its targets
     # empty.)
     [ "$FROM_NOTHING" = 0 ] || say "--from-nothing: the kept caches are emptied first"
@@ -1089,9 +1125,9 @@ fi
 # time, as Jato keys a build by them.)
 suite() {
     if [ -n "$MACHINE" ]; then
-        "$VM" ssh "$MACHINE" "cd $(printf '%q' "$SRC_AT") && exec env $SUITE_ENV /usr/bin/python3 $(printf '%q' "$WORK/test-budget") --repo $(printf '%q' "$SRC_AT") $*"
+        "$VM" ssh "$MACHINE" "cd $(printf '%q' "$SRC_AT") && exec env $SUITE_ENV /usr/bin/python3 $(printf '%q' "$WORK/test-budget") --progress --repo $(printf '%q' "$SRC_AT") $*"
     else
-        /usr/bin/python3 "$WORK/test-budget" --repo "$ROOT" "$@"
+        /usr/bin/python3 "$WORK/test-budget" --progress --repo "$ROOT" "$@"
     fi
 }
 # (Where it fails, its own output, which is in the machine's /var/tmp and
@@ -1160,7 +1196,15 @@ if [ -n "$MACHINE" ]; then
     SAMPLER=$!
 fi
 release_rc=0
-IN='mkdir -p target/armadad target/rex-link target/pool-host target/diskbackup-host && jato cargo build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
+# The release machine gives Jato an empty workspace target. Build the
+# elevation files in the container's own home so Jato can see that the
+# workspace starts empty. The nested Cargo builds make their own folders.
+IN='set -eu
+    elevation="$HOME/elevation"
+    jato cargo build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir "$elevation"
+    OLO_ARMADA_ELEVATION_PAYLOADS="$elevation/release" tools/browser/release-engine --workspace
+    mkdir -p target/elevation/release
+    cp "$elevation/release/olo-armada-elevation" "$elevation/release/libolo_elevation_group.so" target/elevation/release/' \
     in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || release_rc=$?
 if [ -n "$MACHINE" ]; then
     memory_stop
@@ -1196,15 +1240,51 @@ DIGESTS=$("${release_files[@]}" 2>> "$LOG") \
     || fail "the files don't match the release or its checksums (see $LOG)"
 FILES=()
 while read -r digest name; do FILES+=("$DIST/$name"); done <<< "$DIGESTS"
-# Setup tests the guest's copy. The live upgrade and the upload use the
+# Setup tests the build's copy. The live upgrade and the upload use the
 # copy on the host. Both must match the same list of checked files.
 if [ -n "$MACHINE" ]; then
     guest cp -a "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the files couldn't be copied out of the machine (see $LOG)"
-    (cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
-        || fail "the files copied from the release machine don't match the build (see $LOG)"
+else
+    cp -a --reflink=auto "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the release files couldn't be copied (see $LOG)"
 fi
+(cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+    || fail "the copied release files don't match the build (see $LOG)"
 say "Olo $VERSION: $(du -ch "${FILES[@]}" | tail -1 | cut -f1) in ${#FILES[@]} files"
 lap "files"
+
+if [ "${REVIEW:-0}" = 1 ]; then
+    step "3a. review the packaged desktop"
+    review=$(mktemp -d "$WORK/review.XXXXXXXX")
+    # This binary knows the public key for this build. Keep it outside dist.
+    verifier="$TARGET_AT/release/olo-browser-package"
+    runner=()
+    if [ -n "$MACHINE" ]; then runner=(guest); fi
+    expected=$("${runner[@]}" sha256sum "$verifier" | cut -d' ' -f1)
+    "${runner[@]}" cp "$verifier" "$review/olo-browser-package"
+    (cd "$review" && sha256sum --strict -c - <<< "$expected  olo-browser-package") >> "$LOG" 2>&1 \
+        || fail "the Browser verifier changed during the copy (see $LOG)"
+    chmod 500 "$review/olo-browser-package"
+    # A receipt from a previous attempt cannot release this one, even
+    # when both attempts built the same commit.
+    cp "$NOTES" "$review/notes"
+    /usr/bin/python3 -I tools/release-notes-check "$review/notes" >> "$LOG" 2>&1 \
+        || fail "the release notes no longer pass their checks (see $LOG)"
+    notes_sum=$(sha256sum < "$review/notes" | cut -d' ' -f1)
+    receipt=$(printf '%s %s %s %s\n%s  notes\n%s  olo-browser-package\n%s\n' \
+        "${review##*/}" "$PUBLISH_REPO" "$TAG" "$SHA" "$notes_sum" "$expected" "$DIGESTS")
+    printf '%s\n' "$receipt" > "$review/ready"
+    say "Review $ARCHIVE with $review/olo-browser-package"
+    say "After QA passes, rename $review/ready to passed in the same directory. Create failed there to stop."
+    deadline=$((SECONDS + 7200))
+    while [ ! -f "$review/passed" ]; do
+        [ ! -e "$review/failed" ] || fail "archive review failed in $review"
+        [ "$SECONDS" -lt "$deadline" ] || fail "timed out waiting for archive review in $review"
+        sleep 2
+    done
+    [ ! -e "$review/failed" ] && cmp -s "$review/passed" - <<< "$receipt" \
+        || fail "the review doesn't match this release in $review"
+    lap "archive review"
+fi
 
 step "3b. the helper Rex carries"
 # (What an installed Olo's own agents run: a release whose native helper
@@ -1373,6 +1453,12 @@ lap "machine put away"
 step "6. its name"
 if [ "$DRY" = 0 ] && { gh release view "$TAG" --repo "$PUBLISH_REPO" > /dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; }; then
     fail "tag $TAG was published while this release was building; run publish-release.sh again so the binaries carry the new tag"
+fi
+if [ "${REVIEW:-0}" = 1 ]; then
+    cmp -s "$NOTES" "$review/notes" || fail "the release notes changed during review"
+    (cd "$review" && sha256sum --strict -c - <<< "$notes_sum  notes") >> "$LOG" 2>&1 \
+        || fail "the release notes changed during review"
+    NOTES=$review/notes
 fi
 sed "s/VERSION/$VERSION/g" "$NOTES" > "$WORK/notes.md"
 say "$TAG, \"$TITLE\""

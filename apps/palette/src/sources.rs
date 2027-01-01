@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use olo_kit::{Proxy, commands};
+use olo_kit::{
+    Proxy, WindowCx, commands,
+    window_actions::{Activation, Authoring},
+};
 use olo_protocol::{Client, Reply, Request, WindowInfo, shortcuts};
 use olo_xdg::{
     apps::{OUR_APPS, our_app, preference_panes},
@@ -110,6 +113,14 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn activation(&self, cx: &WindowCx) -> Option<Activation> {
+        let Self::Menu { target: Some(target), .. } = self else { return None };
+        if !Authoring::supports(&target.app) {
+            return None;
+        }
+        Activation::request(&target.entry.command, cx)
+    }
+
     /// The setting can change while a result is on screen or waiting for
     /// the Palette to release the keyboard. Existing windows can still
     /// come forward.
@@ -425,7 +436,7 @@ fn window_item(w: &WindowInfo, entries: &[desktop_entry::DesktopEntry]) -> Item 
         }
         None => match desktop_entry::find_among(entries, &w.app_id) {
             Some(e) => (e.name.clone(), e.icon.clone(), "", Some(format!("desktop:{}", e.id))),
-            None if is_otalk_id(&w.app_id) => (olo_kit::window_actions::Authoring::display_name(&w.title), None, "", Some(format!("wayland:{}", w.app_id))),
+            None if is_otalk_id(&w.app_id) => (Authoring::display_name(&w.title), None, "", Some(format!("wayland:{}", w.app_id))),
             None => (w.app_id.clone(), None, "", (!w.app_id.is_empty()).then(|| format!("wayland:{}", w.app_id))),
         },
     };
@@ -602,18 +613,17 @@ impl WindowCommand {
         windows.iter().any(|w| w.id == self.window && w.surface == Some(self.surface) && w.pid.and_then(|p| u32::try_from(p).ok()) == Some(pid) && w.app_id == self.app && !w.unplaced)
     }
 
-    fn invoke(&self, pid: u32, version: u64) -> bool {
+    fn invoke(&self, pid: u32, version: u64, activation: Option<String>) -> bool {
         let Ok(mut client) = Client::connect() else { return false };
         let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) else { return false };
         if !self.present(pid, &windows) || !current_otalk(version) || !matches!(client.request(&Request::Activate { id: self.window }), Ok(Reply::Ok)) {
             return false;
         }
         let commands::InWindow::Done(menus) = commands::menus_window(pid, self.surface) else { return false };
-        menus.app_id == self.app
-            && self.entry.enabled
-            && menus.entries.contains(&self.entry)
-            && current_otalk(version)
-            && matches!(commands::invoke_window(pid, self.surface, &self.entry.command), commands::InWindow::Done(true))
+        if menus.app_id != self.app || !self.entry.enabled || !menus.entries.contains(&self.entry) || !current_otalk(version) {
+            return false;
+        }
+        matches!(commands::invoke_window_with_activation(pid, self.surface, &self.entry.command, activation), commands::InWindow::Done(true))
     }
 }
 
@@ -665,18 +675,16 @@ pub fn found_menus(front: Arc<WindowInfo>) -> Found {
 /// them now).
 pub fn menus(front: &WindowInfo) -> Vec<Item> {
     let Some((pid, scoped, m)) = app_menus(front) else { return Vec::new() };
-    let app = if scoped.is_some() { olo_kit::window_actions::Authoring::display_name(&front.title) } else { our_app(&m.app_id).map(|(n, _)| n.to_owned()).unwrap_or_else(|| m.app_id.clone()) };
+    let app = if scoped.is_some() { Authoring::display_name(&front.title) } else { our_app(&m.app_id).map(|(n, _)| n.to_owned()).unwrap_or_else(|| m.app_id.clone()) };
     let icon = our_app(&m.app_id).map(|(_, i)| i.to_owned());
     m.entries
         .into_iter()
         .map(|e| {
             let path = e.path.join(" ▸ ");
             let target = scoped.map(|surface| Arc::new(WindowCommand { window: front.id, surface, app: front.app_id.clone(), entry: e.clone() }));
-            let mut item = Item::new(Kind::Command, e.label.trim_end_matches('…').to_owned(), Action::Menu { pid, command: e.command, target }).subtitle(format!("{app} ▸ {path}")).keywords(format!(
-                "{} {}",
-                e.path.join(" "),
-                app
-            ));
+            let mut item = Item::new(Kind::Command, olo_kit::words::command_name(&e.label).to_owned(), Action::Menu { pid, command: e.command, target })
+                .subtitle(format!("{app} ▸ {path}"))
+                .keywords(format!("{} {}", e.path.join(" "), app));
             item.keys = e.keys;
             item.icon = icon.clone();
             item.enabled = e.enabled;
@@ -1040,10 +1048,11 @@ const GONE_GUARD: Duration = Duration::from_secs(2);
 /// the layer has gone: the guide of places comes up only where the
 /// keyboard is, and app_server refuses it under a layer that keeps it.
 /// `front` is the window that was in front when the palette opened.
-pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync::mpsc::Receiver<()>) {
+pub fn perform(action: Action, front: Option<u64>, version: u64, gone: mpsc::Receiver<()>, activation: Option<Activation>) {
     let _ = std::thread::Builder::new().name("palette-action".into()).spawn(move || {
         // (Heard, or its sender dropped: the window has gone either way.)
         let _ = gone.recv_timeout(GONE_GUARD);
+        let activation = activation.and_then(Activation::wait);
         if !action.available(current_otalk(version)) {
             return;
         }
@@ -1078,7 +1087,7 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: std::sync
                 Ok(())
             }
             Action::Menu { pid, target: Some(target), .. } => {
-                if front == Some(target.window) && target.invoke(pid, version) {
+                if front == Some(target.window) && target.invoke(pid, version, activation) {
                     Ok(())
                 } else {
                     Err(olo_kit::words::tr("This window no longer offers that command.").to_owned())
@@ -1363,6 +1372,7 @@ mod tests {
             launcher("hours", Some(app)),
             Action::Menu { pid: 42, command: "new-window".into(), target: Some(Arc::new(target)) },
             Action::Menu { pid: 42, command: "otalk-new-app".into(), target: None },
+            Action::Menu { pid: 42, command: "otalk-app:draw".into(), target: None },
         ] {
             assert!(action.available(true));
             assert!(!action.available(false));

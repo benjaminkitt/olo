@@ -1,0 +1,22 @@
+{
+  "bar-top.label": "Barra della sessione in alto",
+  "display.name": "Desktop remoto",
+  "resolution-label.content.case.0": "Prossima connessione",
+  "resolution-label.content.case.1": "Risoluzione",
+  "resolution.name": "Risoluzione",
+  "resolution.options.0": "1280 × 800",
+  "resolution.options.1": "1600 × 900",
+  "resolution.options.2": "1920 × 1080",
+  "scale.name": "Scala",
+  "scale.options.0": "Adatta alla finestra",
+  "scale.options.1": "Pixel reali",
+  "session-menu.label": "Sessione",
+  "show-size.label": "Mostra dimensioni del desktop",
+  "show-tips.label": "Mostra suggerimenti di accesso",
+  "size-label.content.case.0": "Prossima",
+  "size-label.content.case.1": "Dimensioni",
+  "spec.rdp.layout": "Prima di connetterti, scegli “Solo visualizzazione” per bloccare l’invio di comandi al desktop remoto. Nel menu “Sessione” puoi anche scegliere la posizione della barra e se mostrare le dimensioni del desktop e i suggerimenti di accesso.",
+  "view-only.label": "Solo visualizzazione",
+  "viewer-mode.label": "Visualizzatore compatto",
+  "spec.rdp.login": "Indica il computer e il nome utente, poi digita la password o scegli le credenziali da Passwords."
+}

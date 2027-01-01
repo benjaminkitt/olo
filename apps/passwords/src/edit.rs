@@ -1167,6 +1167,18 @@ impl Editor {
         self.saving.take()
     }
 
+    /// A missing local Add might have failed before publication, or
+    /// someone might have deleted it since the draft was sealed. Let
+    /// the next Add reserve a fresh ID so it inherits no permissions.
+    pub fn restored(&mut self, vault: &crate::vault::Vault) -> bool {
+        let renamed = self.renamed(&vault.renamed);
+        if self.creation.as_ref().is_some_and(|c| c.needs_new_id(vault)) {
+            self.creation = None;
+            return true;
+        }
+        renamed
+    }
+
     /// The vaults and items that 1Password gave another id go by it, `ids`
     /// having it by the one before. Whether any is one of the draft's.
     pub fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) -> bool {

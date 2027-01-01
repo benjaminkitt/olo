@@ -56,6 +56,32 @@ fn a_focused_terminal_waits_for_its_screen_and_drops_early_keys() {
 }
 
 #[test]
+fn tab_reaches_add_host_without_typing_into_the_terminal() {
+    let Some((desk, _)) = shell("tab_reaches_add_host_without_typing_into_the_terminal") else { return };
+    desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Sessions;
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    olo_kit::lint::until_drawn(&desk.window, "a focused terminal", |v: &mut RexWindow, cx| v.focus.is_focused(cx) && v.terminal_focus.is_some());
+    let mut writes = desk.hub.test_terminal_writes("work");
+    desk.key("tab");
+    assert_eq!(writes(), [json!(["S", "B", "\t"])]);
+    desk.run("client.sidebar.filter.focus");
+    let at_footer =
+        || drawn(&desk.window, |cx| cx.agent_nodes().iter().any(|n| n.focused && n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_str() == olo_kit::words::tr("Add Host…"))));
+    for _ in 0..16 {
+        desk.key("tab");
+        if at_footer() {
+            break;
+        }
+    }
+    assert!(at_footer(), "Tab did not reach Add Host");
+    desk.key("shift-tab");
+    assert!(!at_footer());
+    desk.key("tab");
+    assert!(at_footer());
+    assert!(writes().is_empty(), "Navigating the sidebar sent keys to the shell");
+}
+
+#[test]
 fn tab_reaches_try_again_and_space_returns_to_the_same_terminal() {
     let Some((desk, block)) = shell("tab_reaches_try_again_and_space_returns_to_the_same_terminal") else { return };
     drawn(&desk.window, |cx| cx.headless_active(true));
@@ -600,8 +626,8 @@ fn copy_on_select_handles_double_clicks_a_wrapped_drag_and_release_outside_the_p
     olo_kit::lint::until_drawn(&desk.window, "fractional scale", |_, cx| cx.scale_factor() == 1.25);
     let automatic = "client.setting.terminal.selection.copy_on_select";
     edit(&desk, automatic, json!({"value":false}));
-    // A scale change can queue a new grid behind the first resize.
-    // Lay out the soft wrap only after that grid reaches the pane.
+    // The scale can change while the first grid is still in flight.
+    // Write the wrapped line at the width the drag will use.
     wait_for_grid(&desk, &block);
     let cols = {
         let mut b = block.lock().unwrap();
@@ -635,6 +661,7 @@ fn copy_on_select_handles_double_clicks_a_wrapped_drag_and_release_outside_the_p
         assert_eq!(clipboard_text().trim_end(), expected);
     }
 
+    assert_eq!(block.lock().unwrap().terminal.viewport_row_text(4), "e\u{301}nd");
     let from = cell(&desk, cols - 2, 3);
     let to = cell(&desk, 0, 4);
     left(&desk, from, true, 1);
@@ -1180,6 +1207,81 @@ fn pane_headers_copy_the_clicked_shell_without_taking_focus() {
 }
 
 #[test]
+fn pane_headers_can_move_omit_or_show_only_copy_reference() {
+    let Some((desk, _)) = shell("pane_headers_can_move_omit_or_show_only_copy_reference") else { return };
+    let (first, second) = input_split(&desk);
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    desk.hub.state.lock().unwrap().blocks[&second].lock().unwrap().title = "Build".into();
+    edit(&desk, "client.setting.interface.panes.headers", json!({"value":"always_show"}));
+    let configure = |actions: &[&str]| {
+        let panes = WorkspaceArea::new(vec![
+            PaneControl::Breadcrumbs,
+            PaneControl::FindBar,
+            PaneControl::PaneGrid { actions: actions.iter().map(|s| s.to_string()).collect(), empty: "none".into(), corner: String::new(), taskbar: vec![] },
+        ])
+        .unwrap();
+        desk.window.update(move |v, cx| {
+            v.presentation.panes = panes;
+            v.message(WinMsg::Redraw, cx);
+        });
+        drawn(&desk.window, |_| ());
+        panes.pane_header()
+    };
+    let buttons = || {
+        let key = second.clone();
+        drawn(&desk.window, move |cx| {
+            let pane = cx.window_state::<PaneVisuals>().0[&key].bounds.get();
+            let nodes = cx.agent_nodes();
+            let find = |name| {
+                nodes
+                    .iter()
+                    .find(|n| {
+                        let x = n.bounds.center().x;
+                        n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::words::tr(name)) && x > pane.left() && x < pane.right()
+                    })
+                    .map(|n| n.bounds.center())
+            };
+            (find("Split Right"), find("Copy Reference"))
+        })
+    };
+
+    let header = configure(&["pane.split.right", "pane.copy_ref"]);
+    let (right, copy) = buttons();
+    assert!(right.unwrap().x < copy.unwrap().x);
+    let glyphs = |width| header.preview(width).filter_map(|(_, glyph)| glyph).collect::<Vec<_>>();
+    assert_eq!(glyphs(400.), [Glyph::SplitRight, Glyph::Copy]);
+    assert_eq!(glyphs(230.), [Glyph::SplitRight]);
+    configure(&["pane.split.right"]);
+    assert!(matches!(buttons(), (Some(_), None)));
+    configure(&["pane.copy_ref"]);
+    let (None, Some(at)) = buttons() else { panic!("expected only Copy Reference") };
+    olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("before".into()));
+    left(&desk, at, true, 1);
+    left(&desk, at, false, 1);
+    assert_eq!(clipboard_text(), "rex-agent://id%3Awork/block:second?name=Build");
+    assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key().unwrap()).unwrap()), first);
+
+    // Moving the pane into a floating frame must respect the same choice.
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        let tab = &mut state.hosts.get_mut(&first.host_key).unwrap().sessions.get_mut(&first.session_id).unwrap().windows[0];
+        let block = tab.layers[0].blocks.pop().unwrap();
+        tab.layers[0].layout = None;
+        tab.layers.push(olo_rex_client::LayerView { layer_id: "floating".into(), kind: "floating".into(), bounds: [0.25, 0.25, 0.6, 0.5], blocks: vec![block], ..Default::default() });
+    }
+    for (actions, expected) in [(["pane.split.right"], false), (["pane.copy_ref"], true)] {
+        configure(&actions);
+        let copy = drawn(&desk.window, |cx| {
+            let nodes = cx.agent_nodes();
+            let button = |name| nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::words::tr(name)));
+            let y = button("Minimize Floating Terminal").unwrap().bounds.center().y;
+            button("Copy Reference").is_some_and(|n| n.bounds.top() <= y && n.bounds.bottom() >= y)
+        });
+        assert_eq!(copy, expected);
+    }
+}
+
+#[test]
 fn a_short_split_shows_its_notice_in_the_status_line_without_resizing() {
     let Some((desk, _)) = shell("a_short_split_shows_its_notice_in_the_status_line_without_resizing") else { return };
     input_split(&desk);
@@ -1233,14 +1335,17 @@ fn show_pane_headers_redraws_a_quiet_split_immediately() {
     redraw(&desk);
     let count = || {
         drawn(&desk.window, |cx| {
-            let label = olo_kit::words::tr("Split Right");
-            cx.agent_nodes().iter().filter(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).count()
+            let nodes = cx.agent_nodes();
+            ["Copy Reference", "Split Right"].map(|label| {
+                let label = olo_kit::words::tr(label);
+                nodes.iter().filter(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).count()
+            })
         })
     };
-    assert_eq!(count(), 0);
+    assert_eq!(count(), [0; 2]);
     for expected in [2, 0] {
         drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.execute_action("panes.headers", None, cx)).unwrap());
-        assert_eq!(count(), expected);
+        assert_eq!(count(), [expected; 2]);
     }
 }
 

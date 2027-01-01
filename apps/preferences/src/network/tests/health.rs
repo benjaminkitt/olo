@@ -11,6 +11,9 @@ use olo_kit::{
     lint::{Lint, nodes, settle},
 };
 
+#[path = "../../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 fn adapter(name: &str, kind: Kind, octet: u8) -> ObservedDevice {
     let mut device = fake_status().devices.remove(0);
     device.kind = kind;
@@ -55,7 +58,8 @@ fn adapter(name: &str, kind: Kind, octet: u8) -> ObservedDevice {
 fn snapshot(devices: Vec<ObservedDevice>, primary: Option<&str>) -> Shared {
     let mut status = fake_status();
     status.devices = devices.iter().map(|d| d.device.clone()).collect();
-    let extra = Extra { ipv4: devices.iter().filter(|d| d.device.kind == Kind::Ethernet).map(|d| (d.device.path.clone(), d.profile.clone(), nm::Addressing::default())).collect(), ..Extra::default() };
+    let extra =
+        Extra { ipv4: devices.iter().filter(|d| d.device.kind == Kind::Ethernet).map(|d| (d.device.path.clone(), d.profile.clone(), Some(nm::Addressing::default()))).collect(), ..Extra::default() };
     status.health = Arc::new(Health { primary: primary.map(|name| format!("/fake/{name}")), order: extra.conf.order.clone(), devices, available: true, ..Health::default() });
     Shared { status: Some(Ok(status)), extra, ..Shared::default() }
 }
@@ -95,6 +99,18 @@ fn service_order_follows_the_primary_and_keeps_unapplied_moves() {
         crate::lint::click(&window, "Button", "Move Down");
         update(&window, snapshot(links(), Some("enp3s0")));
         assert!(rows()[0].contains("Wi-Fi") && !rows()[0].contains("In use"), "{:?}", rows());
+        assert!(rows()[1].contains("In use") && rows()[1].contains("Ethernet"));
+        check_fields(&window, "Apply", None);
+
+        // A remembered IPv4 gateway can outlive the actual route. The
+        // same Ethernet device can still have a working IPv6 default.
+        let mut no_route = links();
+        no_route[0].v4.default = Some(false);
+        update(&window, snapshot(no_route.clone(), Some("enp3s0")));
+        assert!(rows().iter().all(|row| !row.contains("In use")), "{:?}", rows());
+        no_route[0].v6.default = Some(true);
+        no_route[0].v6.gateway = Some("fe80::1".into());
+        update(&window, snapshot(no_route, Some("enp3s0")));
         assert!(rows()[1].contains("In use") && rows()[1].contains("Ethernet"));
         check_fields(&window, "Apply", None);
 
@@ -212,6 +228,111 @@ fn ethernet_keeps_edits_only_for_the_same_dock_and_connection() {
     });
 }
 
+/// A missing GetSettings reply used to offer a DNS edit against DHCP
+/// defaults even when the connection had a manual address and MTU.
+#[test]
+fn ethernet_waits_for_saved_settings_and_keeps_the_dns_edit_on_retry() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+        let _lint = Lint::new();
+        let mut link = adapter("enp3s0", Kind::Ethernet, 20);
+        link.v4.method = Some("manual".into());
+        link.v4.dhcp = Some(false);
+        let saved = nm::Addressing { manual: true, address: "10.64.8.20/23".into(), gateway: "10.64.8.1".into(), dns: Vec::new(), ipv6: nm::Ipv6::LinkLocal, mtu: 1412 };
+        let read = |settings| {
+            let mut state = snapshot(vec![link.clone()], Some("enp3s0"));
+            state.extra.ipv4[0].2 = settings;
+            state
+        };
+        let (tx, actions) = channel();
+        static PANEL: OnceLock<Link> = OnceLock::new();
+        let panel = PANEL.get_or_init(|| Link { tx, shared: Arc::new(Mutex::new(read(None))) });
+        let window = network_window("Ethernet", panel);
+        let enabled = |button: &str| nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(button) && n.enabled);
+        let has = |value: &str| nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(value));
+        let retry = || {
+            assert!(!enabled("Apply") && enabled("Try Again"));
+            crate::lint::click(&window, "Button", "Try Again");
+            assert!(actions.try_iter().any(|r| matches!(r, Request::Refresh)));
+        };
+        assert!(!nodes(&window).iter().any(|n| n.role == "TextInput" && matches!(n.name.as_deref(), Some("DNS servers" | "MTU"))), "The panel guessed settings for an unread connection");
+        retry();
+        update(&window, read(Some(saved.clone())));
+        assert!(has("10.64.8.20/23") && has("10.64.8.1") && has("1412"));
+        enter(&window, "DNS", "192.0.2.53");
+        assert!(enabled("Apply"));
+
+        // The worker publishes a failed read while Apply is still on screen.
+        // Even a click on that old frame must not submit an edit.
+        let lost = read(None);
+        let clicks = olo_kit::lint::drawn(&window, move |cx| {
+            let at = cx.agent_nodes().iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.starts_with("Apply"))).unwrap().bounds.center();
+            *panel.shared.lock().unwrap() = lost;
+            [true, false].map(|down| cx.headless_button(at, olo_kit::MouseButton::Left, down))
+        });
+        for click in clicks {
+            click.recv_timeout(HANG_GUARD).unwrap();
+        }
+        window.update(|_, cx| cx.invalidate());
+        settle(&window);
+        assert!(!actions.try_iter().any(|r| matches!(r, Request::Addressing { .. })));
+        assert!(has("192.0.2.53") && has("1412"));
+        retry();
+        update(&window, read(Some(saved.clone())));
+        assert!(enabled("Apply") && has("192.0.2.53"));
+        crate::lint::click(&window, "Button", "Apply");
+        let writes: Vec<_> = actions.try_iter().filter(|r| matches!(r, Request::Addressing { .. })).collect();
+        let [Request::Addressing { device, profile, identity: Some(_), owner, before, ipv4 }] = writes.as_slice() else {
+            panic!("Expected a single edit of the original Ethernet connection");
+        };
+        assert_eq!(device, &link.device.path);
+        assert_eq!(Some(profile), link.profile.as_ref());
+        assert_eq!(owner, ":1.42");
+        assert_eq!(**before, saved);
+        assert_eq!(*ipv4, nm::Addressing { dns: vec!["192.0.2.53".into()], ..saved.clone() });
+
+        // Another program changed the MTU before a write could succeed.
+        // A retry must neither drop the draft nor overwrite that change.
+        update(&window, read(None));
+        retry();
+        update(&window, read(Some(nm::Addressing { mtu: 1440, ..saved })));
+        assert!(has("192.0.2.53") && !enabled("Apply") && enabled("Revert"));
+        crate::lint::click(&window, "Button", "Revert");
+        assert!(has("1440") && !has("192.0.2.53") && !enabled("Apply"));
+        window.close();
+    });
+}
+
+#[test]
+fn dns_keeps_the_applied_addresses_beside_their_connections_while_editing() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+        let _lint = Lint::new();
+        let mut wired = adapter("enp3s0", Kind::Ethernet, 20);
+        let mut wifi = adapter("wlan0", Kind::Wifi, 42);
+        wired.device.dns = vec!["192.0.2.1".into()];
+        wifi.device.dns = vec!["2001:db8::2".into()];
+        let (window, _) = show("DNS", snapshot(vec![wired.clone(), wifi.clone()], Some("wlan0")));
+        enter(&window, "DNS servers", "192.0.2.44");
+        window.with(|cx| {
+            olo_kit::words::set("fr");
+            cx.refresh();
+        });
+        update(&window, snapshot(vec![wifi.clone()], Some("wlan0")));
+        assert!(!names(&window, "Label").iter().any(|s| s == "enp3s0:"));
+        update(&window, snapshot(vec![wifi.clone(), wired], Some("wlan0")));
+        let labels = names(&window, "Label");
+        for row in [["enp3s0:", "192.0.2.1"], ["wlan0:", "2001:db8::2"]] {
+            assert!(labels.windows(2).any(|pair| pair == row), "{labels:?}");
+        }
+        assert!(nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("192.0.2.44")));
+        assert!(!labels.iter().any(|s| s == "192.0.2.44"));
+        let mut down = snapshot(vec![wifi], Some("wlan0"));
+        down.extra.conf.dns.servers = vec!["192.0.2.44".into()];
+        update(&window, down);
+        assert!(names(&window, "Label").windows(2).any(|pair| pair == ["wlan0:", "192.0.2.44"]));
+        window.close();
+    });
+}
+
 #[test]
 fn details_show_the_live_wifi_address_and_each_familys_route() {
     crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
@@ -231,9 +352,20 @@ fn details_show_the_live_wifi_address_and_each_familys_route() {
         assert!(has("Route priority:", "600") && !has("Route priority:", "123"));
         assert!(has("Internet access:", "Full") && has("Internet access:", "Limited"));
         assert!(has("IP address:", "2001:db8::42/64"));
+        // The last successful IPv4 check outlives its route. IPv6 still
+        // works, even on the same adapter and with the same check result.
+        wifi.v4.default = Some(false);
+        wifi.v4.gateway = None;
+        wifi.device.gateway = None;
+        wifi.v6.default = Some(true);
+        wifi.v6.gateway = Some("fe80::1".into());
+        wifi.v6.connectivity = Some(4);
         wifi.current_mac = wifi.permanent_mac.clone();
-        update(&window, snapshot(vec![wifi], None));
-        assert!(!names(&window, "Label").iter().any(|s| s == "Permanent MAC address:"));
+        update(&window, snapshot(vec![wifi], Some("wlan0")));
+        let labels = names(&window, "Label");
+        assert!(!labels.iter().any(|s| s == "Permanent MAC address:"));
+        let access: Vec<_> = labels.windows(2).filter(|v| v[0] == "Internet access:").map(|v| v[1].as_str()).collect();
+        assert_eq!(access, ["Last check passed", "Full"]);
         window.close();
     });
 }
@@ -303,7 +435,7 @@ fn empty_dhcp_fields_never_present_manual_examples_as_addresses() {
         wired.v4.gateway = None;
         let here = |d: &ObservedDevice, manual| {
             let mut state = snapshot(vec![d.clone()], Some("enp3s0"));
-            state.extra.ipv4[0].2.manual = manual;
+            state.extra.ipv4[0].2.as_mut().unwrap().manual = manual;
             state
         };
         let (window, _) = show("Ethernet", here(&wired, false));
@@ -322,6 +454,15 @@ fn empty_dhcp_fields_never_present_manual_examples_as_addresses() {
         assert_eq!(examples(), [true, true], "Manual entry lost the examples");
         update(&window, here(&wired, false));
         assert_eq!(examples(), [false, false]);
+        window.with(|cx| {
+            olo_kit::words::set("de");
+            cx.refresh();
+        });
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+        for hint in ["Aus dem Netzwerk", "Automatisch"] {
+            assert!(lines.iter().any(|(text, ..)| text == hint), "{hint}: {lines:?}");
+        }
+        assert!(!lines.iter().any(|(text, ..)| matches!(text.as_str(), "From the network" | "Automatic")));
         window.close();
     });
 }
@@ -475,4 +616,76 @@ fn rescan_waits_for_fresh_results_and_keeps_the_selected_network() {
         drop(requests);
         driver.join().unwrap();
     });
+}
+
+#[test]
+fn ethernet_shows_traffic_during_a_wifi_scan_and_keeps_edits_when_it_finishes() {
+    let mut scratch = None;
+    if own_program_with(std::thread::current().name().unwrap(), |child| {
+        let root = scratch.insert(test_dir::new("olo-network-")).path();
+        let stats = root.join("sys/class/net/enp3s0/statistics");
+        std::fs::create_dir_all(&stats).unwrap();
+        std::fs::write(stats.join("rx_bytes"), "8192").unwrap();
+        std::fs::write(stats.join("tx_bytes"), "4096").unwrap();
+        child.env("OLO_NET_ROOT", root).env("OLO_NM_BUS", "unix:path=/nonexistent/olo-test-bus").env("OLO_FAKE_NETWORKS", "1").env("OLO_LANGUAGE", "en");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    let (tx, actions) = channel();
+    static LINK: OnceLock<Link> = OnceLock::new();
+    let link = LINK.get_or_init(|| Link { tx, shared: Arc::default() });
+    let window = network_window("Wi-Fi", link);
+    let (requests, rx) = channel();
+    let (paint, changes) = channel();
+    let (started, scanning) = channel();
+    let (send, results) = channel();
+    let driver = std::thread::spawn(move || {
+        work(
+            rx,
+            &AtomicBool::new(false),
+            &link.shared,
+            || paint.send(()).unwrap(),
+            |_, _| {
+                started.send(()).unwrap();
+                Ok(())
+            },
+            || Ok(results.try_recv().expect("reading Ethernet counters must not request another network snapshot")),
+        );
+    });
+    let forward = || requests.send(actions.recv_timeout(HANG_GUARD).unwrap()).unwrap();
+    let redraw = || {
+        changes.recv_timeout(HANG_GUARD).expect("the network page did not refresh");
+        window.update(|_, cx| cx.invalidate());
+        settle(&window);
+    };
+    let publish = |stamp| {
+        let mut wifi = adapter("wlan0", Kind::Wifi, 42);
+        wifi.last_scan = Some(stamp);
+        let state = snapshot(vec![wifi, adapter("enp3s0", Kind::Ethernet, 20)], Some("enp3s0"));
+        send.send((state.status.unwrap().unwrap(), state.extra)).unwrap();
+        requests.send(Request::Refresh).unwrap();
+        redraw();
+    };
+
+    forward();
+    publish(1);
+    scanning.recv_timeout(HANG_GUARD).unwrap();
+    crate::lint::click(&window, "Button", "Rescan");
+    forward();
+    crate::lint::click(&window, "Tab", "Ethernet");
+    forward();
+    // No new snapshot until the panel has shown both counters.
+    redraw();
+    let traffic = olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(8192), olo_kit::files::format_size(4096));
+    assert!(names(&window, "Label").contains(&traffic));
+    enter(&window, "DNS", "192.0.2.8");
+    publish(2);
+    assert!(nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("192.0.2.8")));
+    check_fields(&window, "Apply", None);
+    window.close();
+    drop(requests);
+    driver.join().unwrap();
 }

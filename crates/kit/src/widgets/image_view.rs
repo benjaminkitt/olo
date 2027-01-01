@@ -693,7 +693,9 @@ impl ImageView {
         self.shown.set(Some(shown));
         let visible = shown.intersect(&b);
         let value = self.zoomable.then(|| if self.fitted() { format!("{} (fit)", self.percent()) } else { self.percent() }.into());
-        agent::record(g, agent::Node { role: "Image", name: Some(self.name.clone()), value, bounds: visible, enabled: true, ..Default::default() });
+        // The image name and zoom arrive before its pixels. Keep the
+        // image busy until every visible part of this revision is ready.
+        let mut busy = false;
         // A small picture (an icon, 16 × 16) floats in the panel with no
         // edge to say where it ends (a white one on the light panel isn't
         // seen at all): a hairline round it, just outside it, covering
@@ -716,6 +718,7 @@ impl ImageView {
             if d <= 1.0 + 1e-3 && dw * dh <= 2.0 * view_area.max(1.0) {
                 let mut exact = self.exact.borrow_mut();
                 if exact.as_ref().is_none_or(|e| e.revision != self.revision || e.size != whole) {
+                    busy = true;
                     self.ask(Ask::Exact(whole));
                 }
                 if let Some(e) = exact.as_mut() {
@@ -756,7 +759,10 @@ impl ImageView {
                         Some(t) => {
                             let _ = g.paint_image(tb, Corners::default(), t.clone(), 0, false);
                         }
-                        None => self.ask(Ask::Tile((tx, ty))),
+                        None => {
+                            busy = true;
+                            self.ask(Ask::Tile((tx, ty)));
+                        }
                     }
                 }
             }
@@ -765,6 +771,7 @@ impl ImageView {
                 tiles.retain(|k, _| keep.contains(k));
             }
         });
+        agent::record(g, agent::Node { role: "Image", name: Some(self.name.clone()), value, bounds: visible, enabled: true, busy, ..Default::default() });
     }
 
     /// The light checkerboard under `r` (always light: dark artwork must
@@ -941,6 +948,62 @@ impl View for ImageView {
 }
 
 #[cfg(all(test, feature = "lint"))]
+mod readiness {
+    use super::*;
+
+    #[test]
+    fn agents_see_a_busy_image_until_the_fitted_pixels_or_zoom_tiles_arrive() {
+        use crate::lint::{self, DRAWN_GUARD};
+        use std::sync::{Mutex, mpsc};
+        struct Delayed {
+            started: mpsc::Sender<()>,
+            resume: Mutex<Option<mpsc::Receiver<()>>>,
+        }
+        impl Rgba for Delayed {
+            fn size(&self) -> [usize; 2] {
+                [16, 16]
+            }
+            fn rgba(&self) -> &[u8] {
+                if let Some(resume) = self.resume.lock().unwrap().take() {
+                    self.started.send(()).unwrap();
+                    resume.recv_timeout(DRAWN_GUARD).unwrap();
+                }
+                &[255; 16 * 16 * 4]
+            }
+        }
+        struct Picture(Child<ImageView>);
+        impl View for Picture {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                self.0.element()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Picture", 320., 240.), |cx| Picture(image_view(cx, true)));
+        lint::on(&window, |cx| cx.set_headless_scale(1.));
+        lint::until_drawn(&window, "unit scale", |_, cx| cx.scale_factor() == 1.);
+        for scale in [0.5, 2.] {
+            let (started, waiting) = mpsc::channel();
+            let (release, resume) = mpsc::channel();
+            window.update(move |p, cx| {
+                p.0.update(cx, |image, cx| {
+                    let picture = Delayed { started, resume: Mutex::new(Some(resume)) };
+                    image.set_picture(Arc::new(picture), [16., 16.], cx);
+                    image.set_scale(scale, cx);
+                })
+            });
+            waiting.recv_timeout(DRAWN_GUARD).unwrap();
+            let busy = lint::drawn(&window, |cx| agent::tree(cx).nodes.into_iter().any(|n| n.role == "Image" && n.busy));
+            release.send(()).unwrap();
+            assert!(busy, "{scale}× preview was still waiting for pixels");
+            lint::until_drawn(&window, "the displayed picture", |_, cx| agent::tree(cx).nodes.into_iter().any(|n| n.role == "Image" && !n.busy));
+        }
+        window.close();
+    }
+}
+
+#[cfg(all(test, feature = "lint"))]
 #[test]
 fn the_controls_and_menu_follow_a_pinch_and_the_next_zoom_command() {
     use crate::lint::{DRAWN_GUARD, Lint, drawn};
@@ -972,11 +1035,7 @@ fn the_controls_and_menu_follow_a_pinch_and_the_next_zoom_command() {
             let v = w.0.read(cx);
             let menu = v.zoom_menu();
             let action = |name: &str| menu.find_action(name).unwrap();
-            let _ = send.send((
-                v.percent(), v.fitted(), v.actual_size(),
-                action("zoom-fit").checked, action("zoom-100").checked,
-                action("zoom-in").enabled, action("zoom-out").enabled,
-            ));
+            let _ = send.send((v.percent(), v.fitted(), v.actual_size(), action("zoom-fit").checked, action("zoom-100").checked, action("zoom-in").enabled, action("zoom-out").enabled));
         });
         Window(image)
     });
@@ -989,9 +1048,17 @@ fn the_controls_and_menu_follow_a_pinch_and_the_next_zoom_command() {
         w.0.update(cx, |v, cx| v.pinch(&pinch, cx));
     });
     check("150%", false, false, true, true);
-    window.update(|w, cx| w.0.update(cx, |v, cx| { v.zoom_command("zoom-out", cx); }));
+    window.update(|w, cx| {
+        w.0.update(cx, |v, cx| {
+            v.zoom_command("zoom-out", cx);
+        })
+    });
     check("100%", false, true, true, true);
-    window.update(|w, cx| w.0.update(cx, |v, cx| { v.zoom_command("zoom-fit", cx); }));
+    window.update(|w, cx| {
+        w.0.update(cx, |v, cx| {
+            v.zoom_command("zoom-fit", cx);
+        })
+    });
     check("100%", true, false, true, true);
     window.update(|w, cx| w.0.update(cx, |v, cx| v.set_scale(MAX_ZOOM, cx)));
     check("1600%", false, false, false, true);

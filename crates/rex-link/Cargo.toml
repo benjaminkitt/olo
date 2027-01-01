@@ -20,11 +20,14 @@ quic = ["dep:tokio", "dep:quinn", "dep:rustls", "dep:olo-pqc"]
 # (olo-rex-sync, whose zstd is C: built for hosts where zig compiles it,
 # as `quic`'s ciphers are).
 sync = ["dep:olo-rex-sync", "dep:libc"]
+# The desktop sends a signed replacement over SSH. The carried helper
+# serves it through the host's own Rex control connection.
+vault = ["dep:olo-secret-vault", "dep:zeroize", "dep:hkdf", "dep:hmac", "dep:sha2"]
 # `olo-rex-link agent`: the agents service of a host (`src/agentd`), its
 # command, and what it reads of the agents there (their processes and
 # transcripts). All Rust, no C: built for every host, whether or not zig
 # is there for the features above (`crates/rex-link-carried/build.rs`).
-agents = ["dep:tokio", "dep:tungstenite", "dep:tokio-tungstenite", "dep:futures-util", "dep:libc", "dep:regex"]
+agents = ["vault", "dep:tokio", "dep:tungstenite", "dep:tokio-tungstenite", "dep:futures-util", "dep:libc", "dep:regex"]
 # (Moving an account to another host: its key made here, the copy over
 # an SSH connection of the helper's own; Codex's daemon asked which
 # conversations it has open, over its control socket's WebSocket.)
@@ -38,6 +41,11 @@ screens = ["dep:olo-release", "dep:olo-screen-codec", "dep:olo-screen-runtime", 
 screen-process = ["dep:libc"]
 
 [dependencies]
+olo-secret-vault = { workspace = true, optional = true }
+zeroize = { version = "1", optional = true }
+hkdf = { version = "0.13", optional = true }
+hmac = { version = "0.13", features = ["zeroize"], optional = true }
+sha2 = { version = "0.11", optional = true }
 olo-files = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -100,6 +108,10 @@ required-features = ["quic"]
 # agents themselves against a made-up API (`agents_live`).
 [[test]]
 name = "agents"
+required-features = ["agents"]
+
+[[test]]
+name = "vault"
 required-features = ["agents"]
 
 [[test]]

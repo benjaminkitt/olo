@@ -73,6 +73,10 @@ impl OutputGlobal {
     ) {
         use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
+        // A headless display or a panel behind the lid can reuse this Output.
+        if let Some(attachment) = output.user_data().get::<Attachment>() {
+            attachment.id.take();
+        }
         let Some(id) = output.user_data().get::<Self>().and_then(|g| g.0.borrow_mut().take()) else { return };
         output.withdraw_bindings();
         display.disable_global::<AnvilState<B>>(id.clone());
@@ -213,8 +217,10 @@ pub struct WindowMeta {
     /// When it asked to come forward with a handed-over token, if that
     /// was before it was placed: the display goes to it once it is.
     pub asked_for: Cell<Option<std::time::Instant>>,
-    /// Put back where it was: left there at its first size, though it
-    /// hangs off the screen, as long as its tab is on it.
+    /// This window used a saved place, including one from a layout
+    /// written before slots. It stays a returning window after a resize.
+    pub(crate) used_saved_place: Cell<bool>,
+    /// Keep the initial position until the app chooses another size.
     pub put_back: Cell<bool>,
     /// The saved place it was put back from (`Placement::slot`): its tile
     /// in a tree kept across the restart (0: none).
@@ -480,6 +486,7 @@ impl WindowElement {
             returning: std::cell::RefCell::new(None),
             launch_place: RefCell::new(None),
             asked_for: Cell::new(None),
+            used_saved_place: Cell::new(false),
             put_back: Cell::new(false),
             slot: Cell::new(0),
             was: Cell::new(0),
@@ -2144,6 +2151,65 @@ pub fn display_identity(output: &Output) -> (String, String, String) {
     (p.make, p.model, p.serial_number)
 }
 
+/// The monitor's identity can arrive late. The connector name and
+/// serial number can both be reused on the next connection.
+#[derive(Default)]
+struct Attachment {
+    id: Cell<Option<[u8; 16]>>,
+}
+
+fn attachment(output: &Output) -> [u8; 16] {
+    let slot = &output.user_data().get_or_insert(Attachment::default).id;
+    if let Some(id) = slot.get() {
+        return id;
+    }
+    let mut id = [0; 16];
+    if getrandom::fill(&mut id).is_err() {
+        // Zero refuses edits. Omitting the ID would signal an older server.
+        return [0; 16];
+    }
+    slot.set(Some(id));
+    id
+}
+
+/// Only a guarded Display preview needs a Keep reply. Older clients
+/// announce a mode directly and can still ask to restore it later.
+struct DisplayTrial {
+    owner: std::rc::Weak<crate::ipc::Conn>,
+    name: String,
+    attachment: [u8; 16],
+    id: [u8; 16],
+    key: String,
+    field: TrialField,
+}
+
+enum TrialField {
+    Mode { tried: olo_protocol::Mode, saved: Option<olo_protocol::Mode>, waiting: bool },
+    Hdr(Option<bool>),
+}
+
+impl DisplayTrial {
+    fn owned_by(&self, conn: &std::rc::Rc<crate::ipc::Conn>) -> bool {
+        self.owner.ptr_eq(&std::rc::Rc::downgrade(conn))
+    }
+
+    /// Restore only the field being tried. A different choice has
+    /// already taken over if that field no longer matches.
+    fn restore(&self, display: &mut olo_protocol::DisplaySettings) -> bool {
+        if matches!(self.field, TrialField::Mode { waiting: true, .. }) {
+            // Nothing has left the Output while it awaits identification.
+            return true;
+        }
+        let Some(entry) = display.outputs.get_mut(&self.key) else { return false };
+        match &self.field {
+            TrialField::Mode { tried, saved, .. } if entry.mode.as_ref() == Some(tried) => entry.mode.clone_from(saved),
+            TrialField::Hdr(previous) if entry.hdr == Some(true) => entry.hdr = *previous,
+            _ => return false,
+        }
+        true
+    }
+}
+
 /// A mode accepted through Display while this output awaited its EDID.
 /// A later identification must not undo that choice or an active preview.
 #[derive(Default)]
@@ -2196,13 +2262,13 @@ fn protocol_mode(m: smithay::output::Mode) -> olo_protocol::Mode {
 }
 
 impl PreviewedMode {
-    fn active(output: &Output, settings: &Settings, id: [u8; 16], in_rescue: bool) -> Option<Self> {
+    fn active(output: &Output, settings: &Settings, id: [u8; 16], in_rescue: bool, live: Option<&olo_protocol::Mode>) -> Option<Self> {
         let choice = output.user_data().get::<ModeChosen>()?;
         let question = choice.preview.borrow();
         let current = question.as_ref()?;
         let pending = waiting_mode(output);
         let (key, saved) = if let Some(mode) = pending.as_ref() { (output.name(), Some(mode)) } else { (display_key(output), settings.display.outputs.get(&current.key)?.mode.as_ref()) };
-        if current.id != id || current.key != key || (!in_rescue && output.current_mode().map(protocol_mode).as_ref() != Some(&current.tried)) || saved != Some(&current.tried) {
+        if current.id != id || current.key != key || (!in_rescue && live != Some(&current.tried)) || saved != Some(&current.tried) {
             return None;
         }
         Some(current.clone())
@@ -3033,7 +3099,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_on_app_workspace(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(ws) = self.settings.tiling.app_workspace(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let Some(o) = self.window_output(&w) else { return };
@@ -3055,7 +3121,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_by_app_pin(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(pin) = self.settings.tiling.app_pin(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let auto = self.display_of(&w).or_else(|| self.window_output(&w)).is_some_and(|o| self.auto_on(&o, self.workspace_of(&w)));
@@ -4543,6 +4609,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             if !self.space.outputs().chain(&self.mirrors).any(|o| !is_internal(&o.name()) && (self.space.output_geometry(o).is_some() || mirrors_a_panel(o))) {
                 return;
             }
+            // A closed lid hides the same panel until it opens. Restore
+            // that panel first. A modeset can change the layout itself.
+            if self.revert_display_trials(|t| is_internal(&t.name)) {
+                return self.sync_lid_layout();
+            }
             // An outside mirror of a panel needs its own desktop first.
             self.mirrors.retain(|o| {
                 if panels.contains(o) {
@@ -4786,6 +4857,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 let loc = bounds.map(|g| g.loc).unwrap_or_default();
                 OutputInfo {
                     name: o.name(),
+                    attachment: Some(attachment(o)),
                     key,
                     make,
                     model,
@@ -4937,6 +5009,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                     question.saved.clone_from(&target.mode);
                     question.identified = true;
                 }
+                if let Some(trial) = self.settings_writer.trials.iter_mut().find(|t| t.name == port && t.id == question.id)
+                    && let TrialField::Mode { saved, waiting, .. } = &mut trial.field
+                {
+                    trial.key.clone_from(&key);
+                    saved.clone_from(&question.saved);
+                    *waiting = false;
+                }
             }
             target.mode = Some(mode);
             self.settings_changed();
@@ -5021,7 +5100,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(Identity(told)) = output.user_data().get::<Identity>() {
             *told.borrow_mut() = Some(who);
         }
-        let last = self.showing.insert(display_key(output), shows);
+        let key = display_key(output);
+        // A later brightness or position edit can move a connector's
+        // settings to this monitor. Move the pending HDR choice first
+        // so that edit cannot save it or change the previous monitor.
+        if let Some(trial) = self.settings_writer.trials.iter_mut().find(|t| t.attachment == attachment(output) && matches!(t.field, TrialField::Hdr(_)))
+            && trial.key != key
+        {
+            let display = self.rescue.as_mut().map_or(&mut self.settings.display, |r| &mut r.real.display);
+            if trial.restore(display) {
+                trial.key.clone_from(&key);
+                trial.field = TrialField::Hdr(display.outputs.entry(key.clone()).or_default().hdr.replace(true));
+            }
+        }
+        let last = self.showing.insert(key, shows);
         self.apply_output_settings(output);
         last
     }
@@ -5259,6 +5351,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let gone: Vec<Output> = changed.into_iter().filter(|o| self.mirrors.contains(o)).collect();
         self.swipe_displays_changed();
         self.move_auto_layers(&gone);
+        self.saver_outputs_changed();
         true
     }
 
@@ -5277,6 +5370,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let main = self.main_output();
         for output in from.iter().filter(|o| Some(*o) != main.as_ref()) {
             let gone = self.space.output_geometry(output).is_none();
+            if gone {
+                self.saver_display_gone(output);
+            }
             let mut map = layer_map_for_output(output);
             let mut moving = Vec::new();
             let mut closing = Vec::new();
@@ -5360,7 +5456,153 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.configure_output_request(name, config, None)
     }
 
-    pub(crate) fn configure_output_request(&mut self, name: &str, mut config: OutputConfig, mode_preview: Option<ModePreview>) -> Result<(), String> {
+    pub(crate) fn keep_display_trial(&mut self, name: &str, expected: [u8; 16], id: [u8; 16], conn: &std::rc::Rc<crate::ipc::Conn>) {
+        let Some(output) = self.space.outputs().chain(&self.mirrors).find(|o| o.name() == name && attachment(o) == expected).cloned() else { return };
+        let Some(at) = self.settings_writer.trials.iter().position(|t| t.name == name && t.attachment == expected && t.id == id && t.owned_by(conn)) else { return };
+        let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+        match self.settings_writer.trials[at].field {
+            TrialField::Mode { .. } => {
+                let live = output.current_mode().map(|m| protocol_mode(self.power.uncapped_mode(name, m)));
+                if PreviewedMode::active(&output, settings, id, self.rescue.is_some(), live.as_ref()).is_none() {
+                    return;
+                }
+                if let Some(choice) = output.user_data().get::<ModeChosen>() {
+                    choice.preview.take();
+                }
+            }
+            TrialField::Hdr(_) => {
+                let hdr = settings.display.config(&display_key(&output), name).and_then(|c| c.hdr);
+                if hdr != Some(true) || (self.rescue.is_none() && !crate::color::applied(&output).hdr) {
+                    return;
+                }
+            }
+        }
+        self.settings_writer.trials.swap_remove(at);
+        self.settings_writer.save(settings);
+    }
+
+    /// A re-exec drops the Preferences socket without running its alert's
+    /// close handler. Use the same ownership checks as a timed Revert.
+    pub(crate) fn display_trials_closed(&mut self, conn: &std::rc::Rc<crate::ipc::Conn>) {
+        self.revert_display_trials(|t| t.owned_by(conn));
+    }
+
+    /// Local displays keep their live mode while Remote Desktop has them
+    /// out of the layout. End their questions before that handoff.
+    pub(crate) fn finish_local_display_trials(&mut self) {
+        self.revert_display_trials(|t| t.name != olo_protocol::remote_desktop::OUTPUT);
+    }
+
+    fn revert_display_trials(&mut self, affected: impl Fn(&DisplayTrial) -> bool) -> bool {
+        let count = self.settings_writer.trials.len();
+        let lost: Vec<_> = self
+            .settings_writer
+            .trials
+            .iter()
+            .filter(|t| affected(t))
+            .filter_map(|t| {
+                let config = OutputConfig { hdr: matches!(t.field, TrialField::Hdr(_)).then_some(false), ..Default::default() };
+                let preview = Some(ModePreview { id: t.id, revert: true });
+                let edit = olo_protocol::OutputEdit::Configure { config, preview, refresh_only: false, source: None };
+                Some((t.name.clone(), t.attachment, edit, t.owner.upgrade()?))
+            })
+            .collect();
+        for (name, expected, edit, conn) in lost {
+            if let Err(e) = self.edit_output(&name, expected, edit, &conn) {
+                warn!("could not revert the preview on {name}: {e}");
+            }
+        }
+        self.settings_writer.trials.len() < count
+    }
+
+    /// The old monitor is gone. Restore its saved choice without
+    /// changing the mode of any monitor now on that port.
+    pub(crate) fn remove_withdrawn_trials(&mut self) {
+        let display = self.rescue.as_mut().map_or(&mut self.settings.display, |r| &mut r.real.display);
+        let mut changed = false;
+        self.settings_writer.trials.retain(|t| {
+            if self.space.outputs().chain(&self.mirrors).any(|o| o.name() == t.name && attachment(o) == t.attachment) {
+                return true;
+            }
+            changed |= t.restore(display);
+            false
+        });
+        if changed {
+            self.settings_changed();
+        }
+    }
+
+    /// Check queued Display edits at the point where they take effect.
+    /// The monitor or the writer can change while an answer is in flight.
+    pub(crate) fn edit_output(&mut self, name: &str, expected: [u8; 16], edit: olo_protocol::OutputEdit, conn: &std::rc::Rc<crate::ipc::Conn>) -> Result<(), String> {
+        use olo_protocol::{OutputEdit, settings_edit::CHANGED};
+
+        let output = self.space.outputs().chain(&self.mirrors).find(|o| o.name() == name && expected != [0; 16] && attachment(o) == expected).cloned();
+        let Some(output) = output else {
+            // A dismissed question no longer has anything to restore.
+            if matches!(edit, OutputEdit::Configure { preview: Some(ModePreview { revert: true, .. }), .. }) {
+                return Ok(());
+            }
+            return Err(CHANGED.into());
+        };
+        let (config, preview, refresh_only, source) = match edit {
+            OutputEdit::Brightness { level } => return self.set_output_brightness(name, level),
+            OutputEdit::Configure { config, preview, refresh_only, source } => (config, preview, refresh_only, source),
+        };
+        if let Some(id) = source {
+            let mirror = config.mirror.as_deref();
+            let source = self.space.outputs().find(|s| **s != output && mirror.is_some_and(|key| s.name() == key || display_key(s) == key));
+            if id == [0; 16] || source.is_none_or(|s| attachment(s) != id) {
+                return Err(CHANGED.into());
+            }
+        }
+        if refresh_only && let Some(mode) = &config.mode {
+            // Rescue shows the settings to apply on exit. Its safe mode
+            // on screen can have an entirely different resolution.
+            let saved = self.rescue.as_ref().and_then(|r| waiting_mode(&output).or_else(|| r.real.display.config(&display_key(&output), name)?.mode));
+            let current = saved.or_else(|| output.current_mode().map(protocol_mode));
+            if current.is_none_or(|now| (now.width, now.height) != (mode.width, mode.height)) {
+                return Err(CHANGED.into());
+            }
+        }
+        if let Some(question) = preview {
+            let trial = self.settings_writer.trials.iter().find(|t| t.attachment == expected && t.id == question.id);
+            let hdr = config.hdr == Some(!question.revert) && config.mode.is_none();
+            if question.revert && trial.is_none() {
+                return Ok(());
+            }
+            if trial.is_some_and(|t| !t.owned_by(conn) || hdr != matches!(t.field, TrialField::Hdr(_))) {
+                return if question.revert { Ok(()) } else { Err(CHANGED.into()) };
+            }
+            if hdr {
+                let enabled = match &self.rescue {
+                    Some(r) => r.real.display.config(&display_key(&output), name).and_then(|c| c.hdr) == Some(true),
+                    None => crate::color::applied(&output).hdr,
+                };
+                if question.revert {
+                    // An identified monitor can already have HDR saved.
+                    if trial.is_some_and(|t| matches!(t.field, TrialField::Hdr(Some(true)))) {
+                        self.keep_display_trial(name, expected, question.id, conn);
+                        return Ok(());
+                    }
+                    if !enabled {
+                        return Ok(());
+                    }
+                    return self.configure_output(name, OutputConfig { hdr: Some(false), ..Default::default() });
+                }
+                if enabled {
+                    return if trial.is_some() { Ok(()) } else { Err(CHANGED.into()) };
+                }
+            }
+        }
+        self.apply_display_choice(name, config, preview, Some(conn))
+    }
+
+    pub(crate) fn configure_output_request(&mut self, name: &str, config: OutputConfig, mode_preview: Option<ModePreview>) -> Result<(), String> {
+        self.apply_display_choice(name, config, mode_preview, None)
+    }
+
+    fn apply_display_choice(&mut self, name: &str, mut config: OutputConfig, mode_preview: Option<ModePreview>, owner: Option<&std::rc::Rc<crate::ipc::Conn>>) -> Result<(), String> {
         let output = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == name).cloned().ok_or_else(|| format!("no output named {name}"))?;
         // Even if the previous monitor appears on another port, keep the
         // choice here until this monitor reports its own identity.
@@ -5372,7 +5614,14 @@ impl<B: Backend + 'static> AnvilState<B> {
             // In Rescue, Display edits the mode that will take effect on
             // exit. The safe mode on screen is independent of those edits.
             let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
-            let active = PreviewedMode::active(&output, settings, question.id, self.rescue.is_some());
+            // A second question can replace the first. Neither preview
+            // becomes the saved fallback until the writer says Keep.
+            let previous = self.settings_writer.trials.iter().find(|t| t.attachment == attachment(&output) && matches!(t.field, TrialField::Mode { .. }));
+            if question.revert && owner.is_none() && previous.is_some() {
+                return Ok(());
+            }
+            let live = output.current_mode().map(|m| protocol_mode(if owner.is_some() || previous.is_some() { self.power.uncapped_mode(name, m) } else { m }));
+            let active = PreviewedMode::active(&output, settings, previous.map_or(question.id, |t| t.id), self.rescue.is_some(), live.as_ref());
             if question.revert {
                 let Some(active) = active else { return Ok(()) };
                 let (mode, saved) = if self.rescue.is_some() { (active.before, active.saved) } else { active.restore(&output) };
@@ -5384,10 +5633,11 @@ impl<B: Backend + 'static> AnvilState<B> {
                     None => {
                         let key = if waiting { name.to_owned() } else { display_key(&output) };
                         let saved = if waiting { pending } else { settings.display.config(&key, name).and_then(|c| c.mode) };
-                        let before = self.rescue.as_ref().and(saved.clone()).or_else(|| output.current_mode().map(protocol_mode)).ok_or_else(|| format!("no current mode on {name}"))?;
+                        let before = self.rescue.as_ref().and(saved.clone()).or(live).ok_or_else(|| format!("no current mode on {name}"))?;
                         PreviewedMode { id: question.id, key, tried: tried.clone(), before, saved, chosen: mode_chosen(&output), identified: false }
                     }
                 };
+                first.id = question.id;
                 first.tried.clone_from(tried);
                 preview = Some(first);
             }
@@ -5438,7 +5688,32 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
             }
         };
-        let accepted = |preview| {
+        let trial = owner.zip(mode_preview.filter(|q| !q.revert)).and_then(|(conn, q)| {
+            let (key, field) = if let Some(m) = &preview {
+                (m.key.clone(), TrialField::Mode { tried: m.tried.clone(), saved: m.saved.clone(), waiting })
+            } else if config.hdr == Some(true) {
+                let key = display_key(&output);
+                let settings = self.rescue.as_ref().map_or(&self.settings, |r| &r.real);
+                let saved = settings.display.config(&key, name).and_then(|c| c.hdr);
+                (key, TrialField::Hdr(saved))
+            } else {
+                return None;
+            };
+            Some(DisplayTrial { owner: std::rc::Rc::downgrade(conn), name: name.to_owned(), attachment: attachment(&output), id: q.id, key, field })
+        });
+        let accepted = |preview, writer: &mut settings_writer::Writer| {
+            // An explicit choice, even of the same value, supersedes the
+            // earlier question. Leave it alone on a failed change.
+            writer.trials.retain(|t| {
+                t.name != name
+                    || match t.field {
+                        TrialField::Mode { .. } => config.mode.is_none(),
+                        TrialField::Hdr(_) => config.hdr.is_none(),
+                    }
+            });
+            if let Some(t) = trial {
+                writer.trials.push(t);
+            }
             let Some(mode) = config.mode.as_ref() else { return };
             // Only a successful choice, even of the same size, supersedes
             // the previous question.
@@ -5456,7 +5731,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // In Rescue only change the settings to apply on exit.
         if let Some(r) = &mut self.rescue {
             update(&mut r.real.display);
-            accepted(preview);
+            accepted(preview, &mut self.settings_writer);
             self.display_change_saved(&config);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
@@ -5503,11 +5778,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
 
         // Only an accepted choice can replace the mode to restore after Saver.
-        if want.is_some() {
-            accepted(preview);
-            if crate::power::is_internal(name) {
-                self.panel_mode_chosen(name);
-            }
+        accepted(preview, &mut self.settings_writer);
+        if want.is_some() && crate::power::is_internal(name) {
+            self.panel_mode_chosen(name);
         }
         if config.sdr_nits.is_some() {
             self.sdr_white_set(&output);

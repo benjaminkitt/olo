@@ -486,6 +486,14 @@ impl Power {
         self.panel_before_saver.as_ref().map(|(name, _)| name.as_str())
     }
 
+    /// The panel's chosen mode while Battery Saver limits its refresh.
+    pub(crate) fn uncapped_mode(&self, name: &str, live: smithay::output::Mode) -> smithay::output::Mode {
+        match &self.panel_before_saver {
+            Some((panel, mode)) if name == panel && mode.size == live.size && live.refresh <= 60_000 => *mode,
+            _ => live,
+        }
+    }
+
     pub(crate) fn brightness_for(&self, connector: &str) -> Option<f32> {
         if self.default_panel(connector) { self.brightness } else { self.display_brightness(connector) }
     }
@@ -1799,6 +1807,7 @@ impl<B: Backend> AnvilState<B> {
         if let Some(a) = self.auto_approve.as_mut() {
             a.cancel_unlock(conn);
         }
+        self.display_trials_closed(conn);
         self.grabs_closed(conn);
         self.roster_closed(conn);
         self.input_closed(conn);
@@ -2210,6 +2219,40 @@ mod tests {
             assert_eq!(rig.state.power_status().app_inhibitors, 1);
             rig.state.uninhibit(surface);
             assert_eq!(rig.state.power_status().app_inhibitors, 0);
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_capped_preview_needs_keep_before_the_panel_can_speed_up_again() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{
+            ModePreview, OutputConfig, OutputEdit, Reply, Request,
+            power_mode::{Mode, Modes, State},
+        };
+        isolated("power::tests::a_capped_preview_needs_keep_before_the_panel_can_speed_up_again", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].clone();
+            let slow = panel.current_mode().unwrap();
+            let fast = smithay::output::Mode { refresh: 120_000, ..slow };
+            panel.add_mode(fast);
+            let attachment = rig.state.output_infos().into_iter().find(|o| o.name == panel.name()).unwrap().attachment.unwrap();
+            for keep in [false, true] {
+                let (prefs, _peer) = crate::ipc::Conn::test_pair();
+                let modes = Modes { active: Mode::PowerSaver, available: Mode::ALL.to_vec(), degraded: None, drivers: vec![] };
+                rig.state.apply_power_policy(State { modes: Some(modes), ..Default::default() });
+                let config = OutputConfig { mode: Some(olo_protocol::Mode { width: fast.size.w, height: fast.size.h, refresh: fast.refresh }), ..Default::default() };
+                let id = [19; 16];
+                let try_it = OutputEdit::Configure { config, preview: Some(ModePreview { id, revert: false }), refresh_only: true, source: None };
+                assert_eq!(rig.state.handle_ipc(try_it.request(panel.name(), Some(attachment)), &prefs), Some(Reply::Ok));
+                assert_eq!(panel.current_mode(), Some(slow));
+                if keep {
+                    assert_eq!(rig.state.handle_ipc(Request::KeepOutputPreview { name: panel.name(), attachment, id }, &prefs), Some(Reply::Ok));
+                }
+                rig.state.ipc_closed(&prefs);
+                rig.state.apply_power_policy(State::default());
+                assert_eq!(panel.current_mode(), Some(if keep { fast } else { slow }));
+            }
         });
     }
 
@@ -2839,7 +2882,7 @@ mod tests {
             // The picture the last saver started was given, if any.
             let picture = |state: &AnvilState<_>| {
                 let args = state.saver.test_launches().last().unwrap();
-                args.iter().position(|a| a == "--desktop").map(|at| std::path::PathBuf::from(&args[at + 1]))
+                args.iter().position(|a| a == "--desktop-of").map(|at| std::path::PathBuf::from(&args[at + 2]))
             };
             let shots = |state: &AnvilState<_>| state.ipc.pending_screenshots.iter().filter(|s| s.withdrawn.is_some()).count();
             state.settings.security.never_lock_by_itself = Some(false);
@@ -2988,7 +3031,13 @@ mod tests {
             let (conn, _peer) = crate::ipc::Conn::test_pair();
             let levels = [0.5, 0.625];
             for (panel, level) in rig.panels.iter().zip(levels) {
-                assert!(matches!(state.handle_ipc(Request::SetOutputBrightness { name: panel.name(), level }, &conn), Some(Reply::Ok)));
+                let request = if panel == &rig.panels[0] {
+                    Request::SetOutputBrightness { name: panel.name(), level }
+                } else {
+                    let attachment = state.output_infos().into_iter().find(|o| o.name == panel.name()).unwrap().attachment;
+                    olo_protocol::OutputEdit::Brightness { level }.request(panel.name(), attachment)
+                };
+                assert_eq!(state.handle_ipc(request, &conn), Some(Reply::Ok));
             }
             let Some(Reply::Settings { settings }) = state.handle_ipc(Request::GetSettings, &conn) else { panic!("missing settings") };
             let read = rig.panels.each_ref().map(|o| settings.display.brightness_for(&crate::desktop::display_key(o), &o.name()));
@@ -3586,7 +3635,12 @@ mod tests {
             assert_eq!(told(), Some((None, None)), "programs told neither light as the device entered");
             assert_eq!(offered(&rig), (None, None), "neither light offered during the session");
             let refused = Some(Reply::Error { message: "The computer's own displays are kept dark while a remote device is connected.".into() });
-            for ask in [Request::SetBrightness { level: 0.9 }, Request::SetKeyboardBacklight { level: 0.9 }, Request::SetOutputBrightness { name: panel.name(), level: 0.9 }] {
+            for ask in [
+                Request::SetBrightness { level: 0.9 },
+                Request::SetKeyboardBacklight { level: 0.9 },
+                Request::SetOutputBrightness { name: panel.name(), level: 0.9 },
+                olo_protocol::OutputEdit::Brightness { level: 0.9 }.request(panel.name(), Some([13; 16])),
+            ] {
                 assert_eq!(rig.state.handle_ipc(ask, &conn), refused);
             }
             assert_eq!(lights(&rx), 0, "nothing written to the backlight or the keyboard's light");

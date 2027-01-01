@@ -1,0 +1,22 @@
+check fontbook.views "Remember the font view in a tile and when the window reopens." {
+    expect screen.text("browser") == "specimen"
+    click("Glyphs")
+    resize(346, 220)
+    expect screen.checked("Glyphs")
+    expect screen.text("browser") == "glyphs"
+    click("Font Info")
+    restart()
+    expect screen.text("browser") == "info"
+    resize(900, 620)
+    expect screen.checked("Font Info")
+    click("Specimen")
+    expect screen.checked("Specimen")
+}
+
+check fontbook.library "A saved view the browser can’t show falls back to the specimen." {
+    given mode = "unknown"
+    expect screen.checked("Specimen")
+    expect screen.text("browser") == "specimen"
+    click("Glyphs")
+    expect screen.text("browser") == "glyphs"
+}

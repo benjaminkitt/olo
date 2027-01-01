@@ -72,11 +72,13 @@ pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>
     }
     let lang = olo_syntax::detect(path, source.lines().next().unwrap_or(""));
     let kind = match lang {
-        Some(l) => format!("{} source", l.name),
-        None => "Plain text".into(),
+        Some(l) => olo_kit_base::tr!("{} source", l.name),
+        None => olo_kit_base::words::tr_keyed("Plain Text", "Plain text").into(),
     };
     let n = lines.len();
-    let note = format!("{kind}, {n} line{}{}", if n == 1 { "" } else { "s" }, if truncated { " (start shown)" } else { "" });
+    let count = olo_kit_base::words::count(n as u64, "1 line", "{n} lines");
+    let note = super::load::counted(&kind, &count);
+    let note = if truncated { olo_kit_base::tr!("{} (start shown)", note) } else { note };
     let mut text = Text { lines, spans: Vec::new(), note };
     if cancel.load(Ordering::Relaxed) {
         return;

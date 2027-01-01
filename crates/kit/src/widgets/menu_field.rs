@@ -221,6 +221,20 @@ impl MenuField {
         }
     }
 
+    /// A unit picker beside a number field. Supply count patterns such
+    /// as `("{n} hour", "{n} hours")`. The number changes the wording
+    /// without moving the controls beside it.
+    pub fn units(id: impl Into<SharedString>, options: &[(&'static str, &'static str)], selected: usize, number: u64) -> Self {
+        let mut labels = Vec::with_capacity(options.len());
+        let mut room = Vec::new();
+        for &(one, other) in options {
+            let (label, forms) = crate::words::unit_forms(number, one, other);
+            labels.push(label.into());
+            room.extend(forms.into_iter().map(SharedString::from));
+        }
+        Self::new(id, labels, selected).room_for(room)
+    }
+
     /// Also notify when the displayed fallback is explicitly selected.
     pub fn notify_reselect(mut self, on: bool) -> Self {
         self.notify_reselect = on;

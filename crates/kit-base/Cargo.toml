@@ -9,6 +9,7 @@ license.workspace = true
 collation = ["dep:icu_collator", "dep:icu_locale_core"]
 
 [dependencies]
+blake3 = "1"
 icu_collator = { version = "~2.2.0", features = ["compiled_data"], optional = true }
 icu_locale_core = { version = "2", optional = true }
 olo-sync.workspace = true

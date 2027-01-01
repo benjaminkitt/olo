@@ -57,7 +57,15 @@ fn entry(p: &Profile, id: &str, key: &str) -> Result<String> {
     let m = &draft.base.manifest;
     let program = otalk_tools::compile(&p.registry(), &draft)?;
     let files = m.operations.iter().any(|op| op == "open") && program.ons.iter().any(|on| on.event.as_ref() == "open_file");
-    let (code, mime) = if files { (" %f", "MimeType=text/plain;text/markdown;\n") } else { ("", "") };
+    let (code, mime) = if let Some((_, types)) = crate::desktop::document(id)
+        && crate::desktop::installed_host(p, &draft)?.is_some()
+    {
+        (" %U", format!("MimeType={types}\n"))
+    } else if files {
+        (" %u", "MimeType=text/plain;text/markdown;\n".to_owned())
+    } else {
+        ("", String::new())
+    };
     let name = &m.name;
     ensure!(!name.chars().any(char::is_control), "Remove control characters from the app name.");
     let program_path = std::env::current_exe()?;
@@ -86,6 +94,31 @@ fn previous(path: &Path, key: &str) -> Result<Option<String>> {
         return Ok(Some(text));
     }
     bail!("Another launcher or a manual change occupies {}. Move it before changing registration.", path.display())
+}
+
+#[test]
+fn only_a_published_editor_keeps_its_file_types_after_a_personal_edit() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let app = "databases";
+    let bundled = otalk_package::Package::open(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/otalk-examples/history/databases-v1"))?;
+    let mut wider = bundled.clone();
+    let body = wider.files.get_mut("app.otalk").unwrap();
+    *body = str::from_utf8(body)?.replace("width 920", "width 944").into_bytes();
+    assert_ne!(wider, bundled);
+    for (name, published, edited, accepts) in [("installed", &bundled, &wider, true), ("other", &wider, &bundled, false)] {
+        let profile = Profile::new(Some(&temp.path().join(name)))?;
+        let registry = profile.registry();
+        let initial = registry.propose(published.clone())?;
+        otalk_tools::activate(&registry, &initial, "Install a database viewer")?;
+        let mut personal = registry.edit(app)?;
+        personal.base = edited.clone();
+        otalk_tools::activate(&registry, &personal, "Resize the database window")?;
+        assert!(registry.installed_base(&personal).is_err());
+        let launcher = entry(&profile, app, "olo.databases")?;
+        assert_eq!(launcher.contains(" %U"), accepts);
+        assert_eq!(launcher.contains("application/vnd.sqlite3"), accepts);
+    }
+    Ok(())
 }
 
 #[test]

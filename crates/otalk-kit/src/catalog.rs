@@ -4,10 +4,10 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
-use anyhow::Result;
+use anyhow::{Context as _, Result, ensure};
 use olo_kit::{
     style,
     widgets::month::{Day, MONTHS},
@@ -22,21 +22,108 @@ use otalk_lang::{
     parse::parse_expr,
     types::Type,
 };
-use otalk_package::Registry;
+use otalk_package::{Draft, Effective, Package, Registry};
 use otalk_runtime::{Node, View};
 use serde_json::Value;
 
 mod cases;
 
-type Words = HashMap<String, String>;
+// Sorted keys give a saved comparison a stable digest across processes.
+type Words = BTreeMap<String, String>;
+type Sources = BTreeMap<&'static str, &'static str>;
+
+/// Captions for one compiled comparison pane. Keep only the desktop's
+/// languages and the source ranges excluded from translation. The preview
+/// has no access to the package, the profile or the original layer files.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewCatalog {
+    languages: BTreeMap<String, Arc<Words>>,
+    layers: Vec<Span>,
+    digest: String,
+}
+
+impl PreviewCatalog {
+    /// Use the publisher's layer translations only with the exact bundled base.
+    pub fn new(draft: &Draft, effective: &Effective, bundled: Option<&Package>, layers: impl IntoIterator<Item = (&'static str, &'static str)>) -> Result<Self> {
+        let trusted = (!draft.layers.is_empty() && bundled == Some(&draft.base)).then(|| layers.into_iter().collect());
+        Self::from_effective(draft, effective, trusted.as_ref())
+    }
+
+    /// A New App preview has no layers.
+    pub fn base(package: &Package, effective: &Effective, program: &Program) -> Result<Self> {
+        effective.verify(program)?;
+        Self::capture(package, &effective.source, Vec::new())
+    }
+
+    pub(crate) fn from_effective(draft: &Draft, effective: &Effective, sources: Option<&Sources>) -> Result<Self> {
+        Self::capture(&draft.base, &effective.source, personal_layers(draft, effective, sources))
+    }
+
+    fn capture(package: &Package, source: &str, layers: Vec<Span>) -> Result<Self> {
+        let languages = words::LANGUAGES
+            .iter()
+            .filter_map(|language| {
+                let entries = read_words(&package.files, language.code)?;
+                (!entries.is_empty()).then(|| (language.code.to_owned(), Arc::new(entries)))
+            })
+            .collect();
+        let mut catalog = Self { languages, layers, digest: String::new() };
+        catalog.digest = catalog.fingerprint(source)?;
+        Ok(catalog)
+    }
+
+    fn fingerprint(&self, source: &str) -> Result<String> {
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, &(&self.languages, &self.layers))?;
+        hash.update(source.as_bytes());
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
+    /// Check the saved captions and byte offsets against the pane's program
+    /// before using them, even if the window opens in English.
+    pub fn validate(&self, program: &Program) -> Result<()> {
+        let source = program.source.get(..program.ends).context("Invalid preview source boundary.")?;
+        ensure!(self.languages.keys().all(|code| words::LANGUAGES.iter().any(|l| l.code == code)), "Unsupported preview language.");
+        let mut end = 0;
+        for span in &self.layers {
+            ensure!(end <= span.start && !span.of(source).is_empty(), "Invalid preview layer range.");
+            end = span.end;
+        }
+        ensure!(self.fingerprint(source)? == self.digest, "These captions do not match the preview. Open it again.");
+        Ok(())
+    }
+
+    pub(crate) fn load(&self, language: &str) -> Catalog {
+        if language == "en" {
+            return Catalog::default();
+        }
+        let Some(local) = self.languages.get(language) else { return Catalog::default() };
+        let mut catalog = Catalog::with_words(self.languages.get("en").cloned().unwrap_or_default(), local.clone(), language);
+        catalog.layers.clone_from(&self.layers);
+        catalog
+    }
+}
+
+fn read_words(files: &BTreeMap<String, Vec<u8>>, language: &str) -> Option<Words> {
+    serde_json::from_slice(files.get(&format!("catalogs/{language}.json"))?).ok()
+}
+
+// A personal edit owns its captions, even if it uses a bundled layer's ID.
+// Ranges belonging to checks follow the app source and cannot label a view.
+fn personal_layers(draft: &Draft, effective: &Effective, sources: Option<&Sources>) -> Vec<Span> {
+    let translated: std::collections::BTreeSet<_> =
+        draft.layers.iter().filter(|layer| sources.and_then(|all| all.get(layer.info().id.as_str())).copied() == Some(layer.source())).map(|layer| layer.info().id.as_str()).collect();
+    effective.origins().take_while(|(span, _)| (span.start as usize) < effective.source.len()).filter_map(|(span, id)| (!translated.contains(id)).then_some(span)).collect()
+}
 
 // Each list starts at zero. The app catalog and the desktop can use different languages.
 static NUMBER_WORDS: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| serde_json::from_str(include_str!("../../../data/otalk/number-words.json")).unwrap_or_default());
 
 #[derive(Default)]
 pub(crate) struct Catalog {
-    english: Words,
-    language: Words,
+    english: Arc<Words>,
+    language: Arc<Words>,
     number_words: &'static [String],
     composed: Option<String>,
     layers: Vec<Span>,
@@ -360,7 +447,7 @@ impl Catalog {
         }
     }
 
-    pub(crate) fn load(profile: &Path, app: &str, revision: &str, language: &str) -> Result<Self> {
+    pub(crate) fn load(profile: &Path, app: &str, revision: &str, language: &str, bundled: Option<&crate::updates::Releases>) -> Result<Self> {
         if language == "en" {
             return Ok(Self::default());
         }
@@ -368,7 +455,8 @@ impl Catalog {
         let mut catalog = Self::read(&installed.base.files, language);
         if !catalog.language.is_empty() && !installed.layers.is_empty() {
             let effective = installed.effective()?;
-            catalog.layers = effective.origins().map(|(span, _)| span).collect();
+            let sources = bundled.and_then(|release| release.catalog_sources(&installed.base));
+            catalog.layers = personal_layers(&installed, &effective, sources);
             catalog.composed = Some(effective.source);
         }
         Ok(catalog)
@@ -378,9 +466,13 @@ impl Catalog {
         if language == "en" {
             return Self::default();
         }
-        let words = |language: &str| files.get(&format!("catalogs/{language}.json")).and_then(|data| serde_json::from_slice::<Words>(data).ok()).unwrap_or_default();
-        let number_words = NUMBER_WORDS.get(language).map(Vec::as_slice).unwrap_or_default();
-        Self { english: words("en"), language: words(language), number_words, ..Self::default() }
+        let words = |code| Arc::new(read_words(files, code).unwrap_or_default());
+        Self::with_words(words("en"), words(language), language)
+    }
+
+    fn with_words(english: Arc<Words>, language: Arc<Words>, code: &str) -> Self {
+        let number_words = NUMBER_WORDS.get(code).map(Vec::as_slice).unwrap_or_default();
+        Self { english, language, number_words, ..Self::default() }
     }
 
     pub(crate) fn translate(&mut self, view: &mut View, program: &Program) {
@@ -388,14 +480,14 @@ impl Catalog {
         if let Some(source) = self.composed.take()
             && program.source.get(..program.ends) != Some(&source)
         {
-            self.language.clear();
+            self.language = Arc::default();
         }
         // The kit supplies the step buttons and the default empty message
         // even in apps without a catalog. Skip the walk in other apps.
         if self.language.is_empty() {
             let generated = self.generated.get_or_insert_with(|| {
                 let elements = &library().elements;
-                program.tables.elements.iter().any(|e| matches!(elements[e.element as usize].control, Control::Stepper | Control::Breakdown))
+                program.tables.elements.iter().any(|e| matches!(elements[e.element as usize].control, Control::Stepper | Control::Breakdown | Control::Readout))
             });
             if !*generated || words::current().code == "en" {
                 return;
@@ -421,6 +513,19 @@ impl Catalog {
             }
         }
         match node.kind.as_str() {
+            "Readout" => {
+                // Native diagnostics stay in English in app state and checks.
+                // Translate only the message the app identifies as system text.
+                if node.props.get("localize_problem") == Some(&Value::Bool(true))
+                    && let Some(problem) = node.props.get("problem").and_then(Value::as_str).filter(|s| !s.is_empty())
+                {
+                    let message = words::of_said(problem);
+                    if node.props.get("value").and_then(Value::as_str) == Some(problem) {
+                        node.props.insert("value".into(), message.clone().into());
+                    }
+                    node.props.insert("problem".into(), message.into());
+                }
+            }
             "Stepper" => {
                 let name = node.label();
                 let actions = [olo_kit::tr!("Decrease {}", name), olo_kit::tr!("Increase {}", name)];

@@ -569,7 +569,7 @@ A little room
 狭め
 
 A login server gives each person a Rex server of their own account. Setting it up needs root.
-ログインサーバーがアカウントごとに専用の Rex サーバーを用意します。設定には root 権限が必要です。
+ログインサーバーが各ユーザーに、その人のアカウントで動く専用の Rex サーバーを用意します。設定には root 権限が必要です。
 
 A look at the infrared camera can stand for your password: sudo in Terminal, administrator requests, Passwords and the lock screen. Only infrared counts, so a photo on a screen can’t pass it.
 赤外線カメラを見るだけで、Terminalのsudo、管理者の承認、Passwords、画面ロックの解除にパスワードの代わりとして使えます。赤外線だけで判定するので、画面に映した写真では解除できません。
@@ -1219,6 +1219,18 @@ Agent Screens:
 Agent Settings
 エージェント設定
 
+Another client is comparing agent settings. Close that comparison, then try again.
+別のクライアントでエージェント設定を比較しています。その比較を閉じてから、もう一度お試しください。
+
+Close the agent settings comparison, then try again.
+エージェント設定の比較を閉じてから、もう一度お試しください。
+
+Compare settings on “{}”
+「{}」の設定を比較
+
+{}, {} new
+{}、新規データ {}
+
 Agent Settings on “{}”
 「{}」のエージェント設定
 
@@ -1232,7 +1244,7 @@ Differs
 相違
 
 Same
-同じ
+一致
 
 Checking “{}”…
 「{}」を確認中…
@@ -1507,11 +1519,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 スリープを許可（{}までスリープしない）
 
+Allow This Session
+このセッションを許可
+
 Allow This Terminal
 この端末を許可
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-「この端末を許可」を選ぶと、Passwordsがロックされるまで確認なしで項目の追加と変更ができます。
 
 Allow it on the phone
 電話で許可
@@ -1550,7 +1562,7 @@ Allow {} to move “{}” to the Archive?
 {}に「{}」をアーカイブに移動することを許可しますか？
 
 Allow {} to sign in
-{} のサインインを許可
+{} のログインを許可
 
 Allow {} to sign in to your hosts with your SSH keys?
 {}がSSH鍵を使ってホストにサインインするのを許可しますか？
@@ -2382,9 +2394,6 @@ Asked by “{}” from {}.
 
 Asked by “{}”.
 「{}」が要求しました。
-
-Asked now:
-使用中のサーバー:
 
 Asking
 入力待ち
@@ -3662,7 +3671,7 @@ other: このコンピュータと異なる設定が{n}件あります
 other: {n}件の競合
 
 {n} remembered
-other: {n}件を記憶済み
+other: {n}件の選択を保存済み
 
 Remember {n} choices
 other: {n}件の選択を記憶
@@ -4517,7 +4526,7 @@ Connect as an account of your own, not as root: root is asked for only to set th
 自分のアカウントで接続してください。Rex が root 権限を求めるのはサーバーの設定時だけです。
 
 Connect as your own account, not as root.
-root の代わりに自分のアカウントで接続してください。
+root ではなく、自分のアカウントで接続してください。
 
 Connect automatically when you put them in near this computer
 このコンピューターの近くで装着したら自動接続
@@ -5376,6 +5385,9 @@ Czech
 
 DNS
 DNS
+
+DNS Servers by Connection
+接続ごとの DNS サーバ
 
 DNS servers:
 DNSサーバー:
@@ -7160,7 +7172,7 @@ Every regular account
 すべての通常アカウント
 
 Every session open on the shared server ends.
-共有サーバーで開いているセッションはすべて終了します。
+共有サーバーで開いているすべてのセッションが終了します。
 
 Every step ran, and it still needs: {}.
 すべての手順を実行しましたが、次が未完了です：{}。
@@ -8252,7 +8264,7 @@ Give the item a title.
 項目にタイトルを付けてください。
 
 Give the rex account a shell
-rex アカウントにシェルを割り当てる
+rex アカウントにシェルを設定
 
 Give your SSH keys and clipboard only to\na host you trust as much as this computer.
 SSH鍵とクリップボードは、このコンピューターと\n同じくらい信頼できるホストにのみ許可してください。
@@ -9692,7 +9704,7 @@ Change Game
 ゲームを変更
 
 Edit Source…
-ソースコードを編集…
+ソースを編集…
 
 Show Rules…
 ルールを表示…
@@ -9704,7 +9716,7 @@ Ask for a Change…
 変更を依頼…
 
 Review Access…
-アクセス権を確認…
+アクセスを確認…
 
 otalk Packages
 otalk パッケージ
@@ -9755,16 +9767,16 @@ Deny Access
 アクセスを拒否
 
 Revoke Access
-アクセス権を取り消す
+アクセスを取り消す
 
 Apply Mapping
-対応付けを適用
+マッピングを適用
 
 Couldn’t open the agent picker
 エージェントの選択画面を開けませんでした
 
 Open Private Preview
-非公開プレビューを開く
+プライベートプレビューを開く
 
 Remove Backup Service
 バックアップサービスを削除
@@ -10088,7 +10100,7 @@ It replaces {}. Olo will download it (about {} MB), install it and reload in pl
 {}を置き換えます。Oloがダウンロード（約{} MB）してインストールし、その場で再起動します。設定は維持されますが、これ以降のバージョンで追加された機能は再度アップグレードするまで利用できなくなります。
 
 It runs a Linux Rex doesn’t know. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-Rex が認識できない Linux ディストリビューションです。Rex は Ubuntu と Fedora で自動設定できます。その他のシステムでの手動設定については Rex のドキュメントを参照してください。
+接続先では Rex が認識できない Linux が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
 
 It runs this computer’s Rex server. Open it to let your other devices reach these sessions.
 このコンピューターのRexサーバーを動かすアプリです。開くと、他のデバイスからこれらのセッションに接続できるようにできます。
@@ -10097,7 +10109,7 @@ It runs with no terminal: nothing reads what is typed.
 ターミナルなしで実行しています：入力したものを読むものはありません。
 
 It runs {}. Rex sets itself up on Ubuntu and Fedora; on other systems, Rex’s documentation says how to set it up by hand.
-接続先は {} です。Rex は Ubuntu と Fedora で自動設定できます。その他のシステムでの手動設定については Rex のドキュメントを参照してください。
+接続先では {} が動作しています。Rex は Ubuntu と Fedora で自動設定できます。それ以外のシステムでは Rex のドキュメントを参照し、手動で設定してください。
 
 It sends {}. Camera reads MJPEG, YUYV and NV12.
 {}を送っています。カメラが読み取れるのはMJPEG、YUYV、NV12です。
@@ -10781,7 +10793,7 @@ Your account can’t read {}.
 お使いのアカウントは{}を読み取れません。
 
 Your own Rex server there, as your account. No root needed.
-自分専用の Rex サーバーを自分のアカウントで実行します。root 権限は不要です。
+接続先で自分のアカウントを使って専用の Rex サーバーを実行します。root 権限は不要です。
 
 another app was in use
 別のアプリが使用中でした
@@ -13870,6 +13882,9 @@ Lease expires:
 Internet access:
 インターネット接続:
 
+Last check passed
+前回の確認では接続可能
+
 Default route:
 デフォルトルート:
 
@@ -14795,7 +14810,7 @@ No: it did no better ({}), so the weights before stay
 改善がなかったため（{}）、以前の重みを使います
 
 Nobody can sign in through it until it is started again. Open sessions keep running.
-サーバーを再起動するまで、誰もこのサーバーからサインインできません。既存のセッションは継続します。
+再び起動するまで、このサーバー経由では誰もログインできません。開いているセッションはそのまま続きます。
 
 Nobody holds it.
 保持しているものはありません。
@@ -18859,6 +18874,12 @@ Reused Password
 Revert
 元に戻す
 
+Restore the host list and permissions from when you opened this panel?
+ホストの一覧と権限を、このパネルを開いたときの状態に戻しますか？
+
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Rex はすべてのプロファイルで保存済みのアドレスを削除または置き換えます。保管庫のコピーはオフラインでも使える場合があります。先に共有を停止するには、元の OTalk プロファイルでアクセスを一時停止し、「ホストの同期」に「アクセスを一時停止中」と表示されるまで待ってください。
+
 Revert to Saved
 保存済みの版に戻す
 
@@ -18947,7 +18968,7 @@ Rex server
 Rexサーバー
 
 Rex’s installer adds Rex’s repository to the system’s package manager and installs the rex package, so Rex is updated with the rest of the system.
-インストーラーがシステムのパッケージマネージャーに Rex のリポジトリーを追加し、rex パッケージをインストールします。システムと一緒に Rex も更新されます。
+Rex のインストーラーがシステムのパッケージマネージャーに Rex のリポジトリを追加し、rex パッケージをインストールします。以後はシステムと一緒に Rex も更新されます。
 
 Rex’s own installer puts it in ~/.local/bin.
 Rex のインストーラーが ~/.local/bin に Rex を配置します。
@@ -21175,6 +21196,21 @@ Stop Minder & Its Subagents…
 Stop Minder…
 マインダーを停止…
 
+Stop Minder
+マインダーを停止
+
+Stop Minder and Its Subagents
+マインダーとサブエージェント
+
+Stop Minder & Its Subagents
+マインダーと配下のサブエージェントを停止
+
+Rex interrupts each subagent before stopping the minder.
+Rex は配下の各サブエージェントを中断してから、マインダーを停止します。
+
+Any subagents it minds continue under their parent tab.
+配下のサブエージェントは親タブの下で引き続き動作します。
+
 Stop Process
 プロセスを停止
 
@@ -21908,7 +21944,7 @@ Terminal’s shells here belong to this screen and end with it: open the person�
 この画面のTerminalで開いたシェルは画面とともに終了します。作業を残すには、自分のセッションでTerminalを開いてください
 
 Terminals on the shared server run as rex, which the package makes without one.
-共有サーバーの端末は rex アカウントで動作します。パッケージはこのアカウントにシェルを設定しません。
+共有サーバーの端末は rex アカウントで動作しますが、パッケージはこのアカウントをシェルなしで作成します。
 
 Terra 6.1
 Terra 6.1
@@ -29606,7 +29642,7 @@ other: 直近1分に開始したジェスチャー{n}回（スワイプ、ピン
 {}バイト
 
 {} can no longer sign in through the login server. Their open sessions keep running until they end.
-{} はログインサーバーからサインインできなくなります。開いているセッションは終了するまで継続します。
+{} はログインサーバー経由でログインできなくなります。開いているセッションは終了するまで続きます。
 
 {} can use passwordless sudo on this computer.
 {} は このコンピューターでパスワードなしの sudo を使えます。
@@ -30249,6 +30285,9 @@ sudo がコマンドを拒否しました
 
 {} left Token Manager.
 {} が Token Manager から外れました。
+
+{} lets commands add, edit, move and restore items without asking again.
+「{}」を選ぶと、コマンドで項目を追加・編集・移動・復元するときに再確認を求められません。
 
 {} likely from {}
 {1}ごろから{0}の見込み
@@ -31833,6 +31872,27 @@ Event
 
 New Event
 新規予定
+
+It ends before it starts.
+予定の終了日時が開始日時より前です。
+
+It stops repeating before it starts.
+繰り返しの終了日が予定の開始日より前です。
+
+Start Day
+開始日
+
+Start Time
+開始時刻
+
+End Day
+終了日
+
+End Time
+終了時刻
+
+Repeats Until
+繰り返しの終了日
 
 Change
 変更
@@ -37471,6 +37531,18 @@ Browser で選択内容を保存できませんでした。もう一度お試し
 Browser couldn’t verify {}. Reinstall Browser, then check again.
 Browser で {} を検証できませんでした。Browser を再インストールして、もう一度確認してください。
 
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+この Ladybird ビルドは GPU に対応していません。Browser を使うには Olo を更新してください。
+
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser は GPU 描画を開始できませんでした。グラフィックドライバーを確認し、ページを再読み込みしてください。
+
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser は GPU でこのページを表示できませんでした。ページを再読み込みして、もう一度お試しください。
+
+Browser couldn’t display the video on the GPU. The video returned to its tab.
+Browser は GPU で動画を表示できませんでした。動画は元のタブに戻りました。
+
 Browser couldn’t verify the site’s certificate.
 Browser はサイトの証明書を検証できませんでした。
 
@@ -37767,9 +37839,6 @@ Free memory after 20 minutes in the background
 
 From your last session
 前回のセッションから
-
-GPU unavailable. Using software rendering.
-GPU を使用できないため、ソフトウェアで描画しています。
 
 Generate Password
 パスワードを生成
@@ -40828,8 +40897,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 変更するのは index.db だけです。ストアは引き続きコピーオンライトを使います。
 
-This briefly restarts kache.
-kache を一時的に再起動します。
+Olo restarts kache if it’s running.
+kache が実行中の場合、Olo が再起動します。
+
+Copy-on-write is off for index.db.
+index.db のコピーオンライトは無効です。
+
+Copy-on-write is on for index.db.
+index.db のコピーオンライトは有効です。
 
 Saved settings take effect when kache restarts.
 保存した設定は kache の再起動後に有効になります。
@@ -41277,6 +41352,42 @@ Ethernetアダプタがありません
 
 Plug in a USB or Thunderbolt adapter to see its settings.
 USBまたはThunderboltアダプタを接続すると設定が表示されます。
+
+No IPv4 router
+IPv4 ルーターなし
+
+No default IPv4 route
+IPv4 のデフォルト経路なし
+
+Repair Ethernet
+Ethernet を修復
+
+Move services into the order you prefer. The check mark shows the one in use.
+サービスを希望の順序に並べ替えてください。使用中のサービスにはチェックマークが付きます。
+
+Ethernet has no default IPv4 route.
+Ethernet に IPv4 のデフォルト経路がありません。
+
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Ethernet に IPv4 のデフォルト経路がありません。現在は Wi-Fi を使用しています。
+
+Olo can retry automatically while this connection is active.
+この接続が有効な間は、Olo が自動で再試行できます。
+
+Apply or revert your changes in {} first.
+先に「{}」で変更を適用するか、元に戻してください。
+
+Repair requested. The default IPv4 route is still missing.
+修復を要求しました。IPv4 のデフォルト経路はまだありません。
+
+NetworkManager didn’t allow the repair.
+NetworkManager が修復を許可しませんでした。
+
+Ethernet couldn’t be repaired.
+Ethernet を修復できませんでした。
+
+DHCP router:
+ルーター (DHCP):
 
 Starting a hotspot disconnects this adapter from Wi-Fi.
 ホットスポットを開始すると、このアダプタのWi-Fi接続が切れます。
@@ -43768,6 +43879,9 @@ The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
 元のファイルは「{}」に「{}」として残っています。
 
+The existing picture will be lost.
+元の画像は失われます。
+
 Replace “{}”?
 「{}」を置き換えますか?
 
@@ -45403,8 +45517,8 @@ Remote {} → {}
 Remove Host…
 ホストを削除…
 
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
-保存済みホストから「{}」（{}）を削除しますか？ ホストとの接続を切り、付与した権限を取り消します。ホスト上のプログラムは実行を続けます。
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
+「{}」（{}）とそのデスクトップ権限を削除しますか？ Rex はすべてのプロファイルでこのアドレスへの接続を切ります。プログラムは実行を続けます。他の保管庫のコピーは引き続き使える場合があります。
 
 Rename Pane…
 ペインの名前を変更…
@@ -47645,7 +47759,7 @@ The server took too long. Try refreshing.
 サーバーの応答がタイムアウトしました。更新してみてください。
 
 This connection ended. Open Host Tools again to check the current server.
-この接続は終了しました。現在のサーバーを確認するには「Host Tools」を開き直してください。
+この接続は終了しました。現在のサーバーを確認するには「ホストツール」を開き直してください。
 
 {} to {}
 {} から {} まで
@@ -48236,7 +48350,7 @@ To restart:
 再起動するには:
 
 What went wrong:
-エラーの原因:
+問題の詳細:
 
 Put Back…
 元に戻す…
@@ -48293,13 +48407,13 @@ out of date
 古い状態
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Unlock Olo Passwords, or add a key to it that root on {} accepts.
-{} の設定を変更するには root 権限が必要です。{} はこのホストでパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け付ける鍵を追加してください。
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。Olo Passwords のロックを解除するか、{} の root が受け入れる鍵を追加してください。
 
 Changing {}’s settings needs root, and {} can’t use sudo there without a password. Choose a key that root on {} accepts. If none does, add your public key to /root/.ssh/authorized_keys on that machine, then try again.
-{} の設定を変更するには root 権限が必要です。{} はこのホストでパスワードなしで sudo を使えません。{} の root が受け付ける鍵を選んでください。どの鍵も使えない場合は、そのコンピューターの /root/.ssh/authorized_keys に公開鍵を追加して、もう一度お試しください。
+{} の設定変更には root 権限が必要です。{} はパスワードなしで sudo を使えません。{} の root が受け入れる鍵を選択してください。どの鍵も使えない場合は、接続先の /root/.ssh/authorized_keys に自分の公開鍵を追加してから、もう一度お試しください。
 
 Start…
-開始…
+起動…
 
 Stop…
 停止…
@@ -48314,7 +48428,7 @@ Adding {} to the rex group
 {} を rex グループに追加中
 
 Allowing {} to sign in
-{} のサインインを許可中
+{} のログインを許可中
 
 Apply the suggested settings
 推奨設定を適用
@@ -48386,7 +48500,7 @@ Open files and temporary files take effect from each program’s next sign-in or
 開くファイルと一時ファイルの設定は、各プログラムの次回のサインイン時または起動時に反映されます。
 
 Open sessions keep running.
-開いているセッションは引き続き実行されます。
+開いているセッションはそのまま続きます。
 
 Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
 各プログラムは次回のサインイン時または起動時から /var/tmp を使います。コンピューターの再起動時に /tmp は空になりますが、/var/tmp の内容は残ります。
@@ -48461,7 +48575,7 @@ The table shows what is configured for the next start; the running server still 
 表は次回の起動時の設定です。実行中のサーバーはまだ以前の上限を使っています。
 
 Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
-次回のサインインから {} は共有サーバーを使えます。サーバー上のすべてのターミナルは rex アカウントで動作します。
+{} は次回のログインから共有サーバーを利用できます。共有サーバーの端末はすべて rex アカウントで動作します。
 
 This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
 新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウィンドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
@@ -48476,7 +48590,7 @@ Your own Rex server keeps its limits.
 あなたの個人用 Rex サーバーは現在の上限を維持します。
 
 {} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
-次回のサインインから {} は共有サーバーを使えなくなります。開いているセッションは終了するまで引き続き実行されます。
+{} は次回のログインから共有サーバーを利用できなくなります。開いているセッションは終了するまで続きます。
 
 {}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
 {} の Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
@@ -48486,6 +48600,6324 @@ Your own Rex server keeps its limits.
 
 “{}” is removed from “accounts” and “defaults”.
 「accounts」と「defaults」から「{}」を削除します。
+
+Computer:
+コンピューター:
+
+Host name or IP address
+ホスト名または IP アドレス
+
+Use the account and Remote Desktop password on the other computer.
+リモートコンピューターのアカウントとリモートデスクトップのパスワードを使ってください。
+
+Verify the certificate
+証明書を確認
+
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+サインインする前に、この SHA-256 フィンガープリントをリモートコンピューターのものと照合してください。
+
+Connect Once
+今回のみ接続
+
+Ctrl+Alt+Delete
+Ctrl+Alt+Delete
+
+Enter a computer name or IP address. Use a port from 1 to 65535.
+コンピューター名または IP アドレスを入力してください。ポートは 1 から 65535 までの番号を指定してください。
+
+Enter a user name or a domain and user name separated by a backslash.
+ユーザー名を入力してください。ドメインも指定する場合は、ドメインとユーザー名をバックスラッシュで区切ってください。
+
+Enter the Remote Desktop password.
+リモートデスクトップのパスワードを入力してください。
+
+Sign-in failed. Check the user name, domain and password.
+サインインできませんでした。ユーザー名、ドメイン、パスワードを確認してください。
+
+The remote computer took too long to connect.
+リモートコンピューターへの接続がタイムアウトしました。
+
+The remote computer closed the RDP connection.
+リモートコンピューターが RDP 接続を閉じました。
+
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+リモートコンピューターの証明書が変わりました。もう一度試す前にフィンガープリントを確認してください。
+
+Remote Desktop requires TLS and Network Level Authentication.
+リモートデスクトップには TLS とネットワークレベル認証が必要です。
+
+Couldn’t connect to the remote computer.
+リモートコンピューターに接続できませんでした。
+
+The remote computer’s certificate is invalid.
+リモートコンピューターの証明書は無効です。
+
+Check the computer name and port, then try again.
+コンピューター名とポートを確認して、もう一度お試しください。
+
+The remote computer denied access to this account.
+リモートコンピューターがこのアカウントからのアクセスを拒否しました。
+
+Change your password on the remote computer before signing in.
+サインインする前に、リモートコンピューターでパスワードを変更してください。
+
+The remote computer has locked this account.
+リモートコンピューターがこのアカウントをロックしました。
+
+The remote computer couldn’t verify this account.
+リモートコンピューターでこのアカウントを確認できませんでした。
+
+The connection failed during sign-in.
+サインイン中に接続エラーが発生しました。
+
+The remote computer took too long to sign you in.
+リモートコンピューターへのサインインがタイムアウトしました。
+
+0 rows
+0行
+
+1 face found
+書体が 1件見つかりました
+
+1 family
+1 ファミリー
+
+1 glyph
+1 グリフ
+
+1 pixel differs
+1 ピクセルが異なります
+
+1920 × 1080 px
+1920 × 1080 px
+
+512 × 512 px
+512 × 512 px
+
+64 × 64 px
+64 × 64 px
+
+640 × 400 px
+640 × 400 px
+
+A or U+0041
+A または U+0041
+
+A quoted field has text after its closing quote.
+フィールドを閉じる引用符の後に文字があります。
+
+A quoted field is missing its closing quote.
+フィールドを閉じる引用符がありません。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+1枚のシートには、最大 524,288個のフィールドと 8 MiB の CSV テキストを保存できます。
+
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+1枚のシートには、フィールドを最大 524,288個、CSV または TSV 形式のテキストを最大 8 MiB 保存できます。
+
+Actual Pixels
+ピクセル等倍
+
+Add Layer
+レイヤーを追加
+
+Add Row…
+行を追加…
+
+Add a row to “{}”
+「{}」に行を追加
+
+Aligning lines…
+行を揃えています…
+
+All Fonts
+すべてのフォント
+
+Another file has replaced this database. Open it again.
+このデータベースは別のファイルに置き換えられました。もう一度開いてください。
+
+Another program changed this file. Use Save As to keep both versions.
+別のプログラムがファイルを変更しました。両方のバージョンを残すには「名前を付けて保存」を使ってください。
+
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+アプリでこのコピーを使えなくなります。フォントブックの「削除済み」からファイルを復元できます。
+
+Arrow
+矢印
+
+Ascender
+アセンダー
+
+Average
+平均
+
+Axis
+軸
+
+BLOB (hex)
+BLOB（16進数）
+
+BLOB · {} bytes
+BLOB · {} バイト
+
+Both files are empty.
+どちらのファイルも空です。
+
+Both files have the same bytes.
+両方のファイルの全バイトが一致します。
+
+Both folders are empty.
+どちらのフォルダも空です。
+
+Bring to Front
+最前面に移動
+
+Browse
+データ
+
+Cells
+セル
+
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+各セルに入力できるテキストは最大 32 KiB です。ヌル文字は使用できません。
+
+Change {} of {}
+変更 {} / {}
+
+Changed
+変更あり
+
+Character width
+文字幅
+
+Characters
+文字
+
+Check the files in this folder. A copy remains under “{}”.
+このフォルダのファイルを確認してください。「{}」という名前でコピーが残っています。
+
+Check the value in “{}”.
+「{}」の値を確認してください。
+
+Checking font…
+フォントを確認中…
+
+Checking {} items…
+{}項目を確認中…
+
+Choose Left
+左側を選択
+
+Choose Left…
+左側を選択…
+
+Choose Right
+右側を選択
+
+Choose Right…
+右側を選択…
+
+Choose a CSV file up to 8 MiB.
+8 MiB 以下の CSV ファイルを選択してください。
+
+Choose a TrueType or OpenType font for this account.
+このアカウントで使う TrueType または OpenType フォントを選んでください。
+
+Choose a WAV file with up to 256 MiB of audio.
+音声データが 256 MiB 以下の WAV ファイルを選んでください。
+
+Choose a database in the file panel.
+ファイル選択画面でデータベースを選んでください。
+
+Choose a different file for the PNG. This file holds your painting’s layers.
+PNG の保存先には別のファイルを選んでください。このファイルには画像のレイヤーが保存されています。
+
+Choose a different name for the SVG to keep your editable drawing.
+編集用の図面を残すには、SVG に別の名前を付けてください。
+
+Choose a drawing saved by Draw (.olodraw).
+Draw で保存した図面（.olodraw）を選んでください。
+
+Choose a drawing tool
+描画ツールを選択
+
+Choose a file name.
+ファイル名を選んでください。
+
+Choose a file smaller than 48 MiB.
+48 MiB 未満のファイルを選んでください。
+
+Choose a folder for the new database.
+新しいデータベースの保存先フォルダを選んでください。
+
+Choose a folder. “{}” is not a folder or is a link.
+フォルダを選んでください。「{}」はフォルダではないか、リンクです。
+
+Choose a font for your account. Font Book can only change files in its own folders.
+自分のアカウント用のフォントを選んでください。フォントブックで変更できるのは専用フォルダー内のファイルのみです。
+
+Choose a font to preview without installing it.
+インストールせずにプレビューするフォントを選んでください。
+
+Choose a mono or stereo PCM or 32-bit float WAV file.
+モノラルまたはステレオで、PCM か 32 ビット浮動小数点形式の WAV ファイルを選んでください。
+
+Choose a name ending in “.{}”.
+末尾が「.{}」の名前を指定してください。
+
+Choose a name that no file uses yet.
+まだ使われていないファイル名を選んでください。
+
+Choose a regular SQLite file.
+通常の SQLite ファイルを選んでください。
+
+Choose a regular file or a folder.
+通常のファイルまたはフォルダを選んでください。
+
+Choose a regular font file up to 64 MiB.
+64 MiB 以下の通常のフォントファイルを選んでください。
+
+Choose a still PNG image. Paint can’t edit animated PNGs.
+静止画の PNG を選んでください。Paint ではアニメーション PNG を編集できません。
+
+Choose a value type.
+値の型を選んでください。
+
+Choose a visible layer with opacity above zero to paint.
+描画するには、表示中のレイヤーで不透明度が 0 より大きいものを選んでください。
+
+Choose another name for the recording.
+録音に別の名前を付けてください。
+
+Choose folders with at most 64 levels of subfolders.
+サブフォルダが 64階層以内のフォルダを選んでください。
+
+Choose one or two files or folders.
+ファイルかフォルダを 1つまたは 2つ選んでください。
+
+Choose two files or two folders.
+ファイルを 2つ、またはフォルダを 2つ選んでください。
+
+Choosing a file…
+ファイルを選択中…
+
+Clear Layer
+レイヤーを消去
+
+Clear Selection
+選択範囲を消去
+
+Clearing…
+消去中…
+
+Click a character to copy it.
+文字をクリックするとコピーできます。
+
+Click a shape to label it or click the page to add text.
+図形をクリックしてラベルを付けるか、ページをクリックしてテキストを追加します。
+
+Click an object to select it or drag to move it.
+オブジェクトをクリックして選択するか、ドラッグして移動します。
+
+Collection
+コレクション
+
+Column
+列
+
+Columns:
+列：
+
+Compare
+比較
+
+Compare Again
+再比較
+
+Compare as Files
+ファイルとして比較
+
+Compare as Images
+画像として比較
+
+Compare the selected pair of files.
+選択した 2つのファイルを比較します。
+
+Compare two files
+2つのファイルを比較
+
+Compare two folders
+2つのフォルダを比較
+
+Compare two images
+2枚の画像を比較
+
+Comparing bytes · {} MiB
+バイトを比較中 · {} MiB
+
+Comparing files…
+ファイルを比較中…
+
+Comparing folders…
+フォルダを比較中…
+
+Comparing images…
+画像を比較中…
+
+Comparing line {}…
+{}行目を比較中…
+
+Comparing pixels · {}%
+ピクセルを比較中 · {}%
+
+Comparing “{}” · {} MiB
+「{}」を比較中 · {} MiB
+
+Constraints
+制約
+
+Copied {} in Font Book
+{} をコピーしました
+
+Copy Row
+行をコピー
+
+Couldn’t compare these items
+項目を比較できませんでした
+
+Couldn’t export “{}”.
+「{}」をエクスポートできませんでした。
+
+Couldn’t make a preview of these images.
+画像のプレビューを作成できませんでした。
+
+Couldn’t open the file panel.
+ファイル選択画面を開けませんでした。
+
+Couldn’t open “{}”.
+「{}」を開けませんでした。
+
+Couldn’t open “{}”. {}
+「{}」を開けませんでした。{}
+
+Couldn’t read
+読み取り不可
+
+Couldn’t read the left folder. {}
+左のフォルダを読み取れませんでした。{}
+
+Couldn’t read the right folder. {}
+右のフォルダを読み取れませんでした。{}
+
+Couldn’t read “{}” as an image. {}
+「{}」を画像として読み取れませんでした。{}
+
+Couldn’t read “{}”. {}
+「{}」を読み取れませんでした。{}
+
+Couldn’t save “{}”.
+「{}」を保存できませんでした。
+
+Count
+個数
+
+Create Table
+テーブルを作成
+
+Create a table to start adding rows.
+テーブルを作成すると行を追加できます。
+
+Creating database…
+データベースを作成中…
+
+Cutting…
+切り取り中…
+
+Definition
+定義
+
+Delete Row…
+行を削除…
+
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+行 {} を「{}」から削除しますか？\n\n{}\n\nこの削除は取り消せません。
+
+Descender
+ディセンダー
+
+Deselect
+選択を解除
+
+Designer
+デザイナー
+
+Diamond
+ひし形
+
+Difference
+差分
+
+Differences Only
+差分のみ
+
+Differences only
+差分のみ
+
+Discard the SQL query?
+SQL クエリを破棄しますか？
+
+Discard the unfinished edit and the SQL query?
+編集中の内容と SQL クエリを破棄しますか？
+
+Discard the unfinished edit?
+編集中の内容を破棄しますか？
+
+Drag a handle to resize. Double-click to edit a label.
+ハンドルをドラッグしてサイズを変更します。ダブルクリックでラベルを編集できます。
+
+Drag an end to change where the line meets a shape.
+線の端をドラッグすると、図形との接続位置が変わります。
+
+Drag from one shape to another to connect them.
+図形から別の図形までドラッグしてつなぎます。
+
+Drag to draw a diamond. Press Escape to select it.
+ドラッグしてひし形を描きます。Esc キーで選択します。
+
+Drag to draw a rectangle. Hold Shift for a square.
+ドラッグして長方形を描きます。Shift キーを押しながら描くと正方形になります。
+
+Drag to draw an ellipse. Hold Shift for a circle.
+ドラッグして楕円を描きます。Shift キーを押しながら描くと正円になります。
+
+Drag to select audio. Shift and the arrow keys adjust the selection.
+ドラッグして音声を選択します。Shift キーと矢印キーで選択範囲を調整できます。
+
+Draw (otalk)
+Draw (otalk)
+
+Draw Document
+図面
+
+Draw Line
+直線
+
+Draw can open drawings up to 1 MiB.
+Draw で開ける図面は 1 MiB までです。
+
+Draw can’t open this version of the document or read all its shapes.
+Draw はこの書類のバージョンに対応していないか、一部の図形を読み取れません。
+
+Draw can’t write to this file. Use Save As to choose another name.
+Draw はこのファイルに書き込めません。「名前を付けて保存」で別の名前を指定してください。
+
+Draw couldn’t save the file safely here. Choose another folder.
+この場所ではファイルを安全に保存できませんでした。別のフォルダを選んでください。
+
+Drawing tools
+描画ツール
+
+Duplicate Layer
+レイヤーを複製
+
+Edit Cell
+セルを編集
+
+Edit Label…
+ラベルを編集…
+
+Edit Row…
+行を編集…
+
+Edit a row in “{}”
+「{}」の行を編集
+
+Ellipse
+楕円
+
+Enter a cell such as B4 or a range such as A1:C8.
+B4 などのセル番地、または A1:C8 などの範囲を入力してください。
+
+Enter a decimal number.
+小数を入力してください。
+
+Enter a finite number.
+有限の数値を入力してください。
+
+Enter a label
+ラベルを入力
+
+Enter a table name of up to 256 bytes.
+テーブル名は 256 バイト以内で入力してください。
+
+Enter a whole number.
+整数を入力してください。
+
+Enter one short SELECT statement.
+短い SELECT 文を 1つ入力してください。
+
+Enter two hexadecimal digits per byte.
+1 バイトにつき 16 進数を 2桁入力してください。
+
+Exchange the left and right sides.
+左右を入れ替えます。
+
+Export PNG
+PNG 形式でエクスポート
+
+Export PNG…
+PNG 形式でエクスポート…
+
+Export SVG
+SVG でエクスポート
+
+Export SVG…
+SVG でエクスポート…
+
+Exporting PNG…
+PNG 形式でエクスポート中…
+
+Exporting SVG…
+SVG でエクスポート中…
+
+Face in collection
+コレクション内の書体
+
+Family
+ファミリー
+
+Files match · {}
+ファイルは一致 · {}
+
+Fill
+塗りつぶし
+
+Fill Down
+下方向にコピー
+
+Fill Right
+右方向にコピー
+
+Filled
+塗りつぶしあり
+
+Filling…
+フィル処理中…
+
+Find a font
+フォントを検索
+
+Find changed and missing files, including those in subfolders.
+サブフォルダも含めて、変更のあるファイルや片側にないファイルを探します。
+
+Find character
+文字を検索
+
+Finding fonts…
+フォントを検索中…
+
+First difference at byte {} (0x{})
+最初の差分のバイト位置 {}（0x{}）
+
+Fit
+全体表示
+
+Fit to Window
+ウィンドウに合わせる
+
+Fixed Width
+等幅
+
+Fixed width
+等幅
+
+Folders match
+フォルダは一致
+
+Follow changes line by line, or see where the bytes first differ.
+行ごとの変更を確認するか、最初に異なるバイトを探します。
+
+Font Book
+フォントブック
+
+Font Book can remove and restore fonts in its own folders.
+フォントブックでは専用フォルダー内のフォントを削除、復元できます。
+
+Font Book couldn’t change this font.
+フォントブックでこのフォントを変更できませんでした。
+
+Font Book couldn’t locate your account’s data folder.
+フォントブックでアカウントのデータフォルダーが見つかりませんでした。
+
+Font Book couldn’t open a file panel.
+フォントブックでファイル選択画面を開けませんでした。
+
+Font Book couldn’t open the confirmation window.
+フォントブックで確認ウィンドウを開けませんでした。
+
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+フォントブックがこのファイルをアカウントのフォントフォルダーにコピーします。元のファイルはそのまま残ります。
+
+Font Book will move this file back into your account’s fonts folder.
+フォントブックがこのファイルをアカウントのフォントフォルダーに戻します。
+
+Font Info
+フォント情報
+
+Font weight
+太さ
+
+Fonts
+フォント
+
+Formula bar
+数式バー
+
+Full name
+フルネーム
+
+Generated
+生成列
+
+Glyphs
+グリフ
+
+Go to Cell…
+セルに移動…
+
+Go to cell
+セルに移動
+
+Hexadecimal bytes
+バイト列（16進数）
+
+Hidden
+非表示
+
+Hold Shift for a horizontal or vertical line.
+Shift キーを押しながら描くと、水平線または垂直線になります。
+
+Images
+画像
+
+Insert Row
+行を挿入
+
+Insert a SUM formula for the selected range.
+選択範囲の合計を求める SUM 関数を挿入します。
+
+Install Font
+フォントをインストール
+
+Install Font…
+フォントをインストール…
+
+Install “{} {}” for your account?
+このアカウントに「{} {}」をインストールしますか？
+
+Integer
+整数
+
+Keep only the selected audio
+選択した音声だけを残す
+
+Label
+ラベル
+
+Label:
+ラベル：
+
+Large values are read-only.
+大きな値は読み取り専用です。
+
+Layer
+レイヤー
+
+Layer name
+レイヤー名
+
+Layer name:
+レイヤー名：
+
+Layer {}
+レイヤー {}
+
+Layers
+レイヤー
+
+Leave blank for the column default
+空欄にすると列の既定値を使います
+
+Left image
+左の画像
+
+Left only
+左のみ
+
+Left size
+左のサイズ
+
+Left…
+左…
+
+Line Width
+線の太さ
+
+Loading font…
+フォントを読み込み中…
+
+Manufacturer
+メーカー
+
+Maximum
+最大値
+
+Minimum
+最小値
+
+Missing row ID.
+行 ID がありません。
+
+Mono
+モノラル
+
+My Fonts
+マイフォント
+
+New Canvas
+新規キャンバス
+
+New Database
+新規データベース
+
+New Database…
+新規データベース…
+
+New Recording
+新規録音
+
+New Table…
+新規テーブル…
+
+New drawing
+新しい図面
+
+New table
+新規テーブル
+
+Next Change
+次の変更
+
+No differences.
+差分はありません。
+
+No matching fonts
+一致するフォントがありません
+
+No removed fonts
+削除済みのフォントはありません
+
+No tables yet
+まだテーブルがありません
+
+No values have changed.
+値は変更されていません。
+
+Open Database
+データベースを開く
+
+Open Database…
+データベースを開く…
+
+Open Drawing
+図面を開く
+
+Open Font
+フォントを開く
+
+Open WAV File
+WAV ファイルを開く
+
+Open a SQLite database to browse its tables and edit rows.
+SQLite データベースを開いて、テーブルの閲覧や行の編集ができます。
+
+Open a SQLite database to inspect its schema.
+SQLite データベースを開いてスキーマを確認できます。
+
+Open a SQLite database to inspect its tables, views and indexes.
+SQLite データベースを開いて、テーブル、ビュー、インデックスを確認できます。
+
+Open a SQLite database to run a read-only query.
+SQLite データベースを開いて、読み取り専用のクエリを実行できます。
+
+Open a drawing from the File menu.
+「ファイル」メニューから図面を開きます。
+
+Opened file
+開いたファイル
+
+Opening database…
+データベースを開いています…
+
+Opening drawing…
+図面を開いています…
+
+Opening file panel…
+ファイル選択画面を開いています…
+
+Opening microphone…
+マイクに接続中…
+
+Opening the file panel…
+ファイル選択画面を開いています…
+
+Opening “{}”…
+「{}」を開いています…
+
+Outline
+輪郭のみ
+
+Paint
+Paint
+
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint で開ける画像は、縦横ともに 4,096 ピクセルまでです。全レイヤーのピクセルデータは合計 36 MiB までです。
+
+Paint couldn’t find the file.
+Paint でファイルが見つかりませんでした。
+
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint でファイルの置き換えを完了できませんでした。同じフォルダーの「{}」を確認してください。
+
+Paint couldn’t restore this painting.
+Paint でこの画像を復元できませんでした。
+
+Paint couldn’t save the file here. Choose another folder.
+Paint でここにファイルを保存できませんでした。別のフォルダーを選んでください。
+
+Painting
+画像
+
+Pasting…
+貼り付け中…
+
+Path
+パス
+
+Pixels match
+ピクセルは一致
+
+Play the selection or start at the cursor
+選択範囲を再生、またはカーソル位置から再生
+
+Playback stopped because the output is unavailable.
+出力先が使えないため、再生を停止しました。
+
+PostScript name
+PostScript 名
+
+Press Enter to apply the label or Escape to cancel.
+Enter キーでラベルを適用し、Esc キーでキャンセルします。
+
+Previous Change
+前の変更
+
+Primary key {}
+主キー {}
+
+Proportional
+プロポーショナル
+
+Query
+クエリ
+
+Query results
+クエリ結果
+
+Read-only query
+読み取り専用クエリ
+
+Reading audio…
+音声を読み込み中…
+
+Reading database…
+データベースを読み込み中…
+
+Reading folder…
+フォルダを読み込み中…
+
+Reading “{}”…
+「{}」を読み取り中…
+
+Ready to record
+録音の準備ができました
+
+Real
+実数
+
+Recalculate
+再計算
+
+Recording stopped at 256 MiB. Save this take before starting another.
+256 MiB に達したため録音を停止しました。次の録音を始める前に保存してください。
+
+Recording stopped because the audio could not be written fast enough.
+音声の書き込みが追いつかないため、録音を停止しました。
+
+Recording.wav
+録音.wav
+
+Rectangle
+長方形
+
+Refresh the database to see the latest rows.
+最新の行を表示するには、データベースを再読み込みしてください。
+
+Refresh the row before editing.
+編集する前に行を再読み込みしてください。
+
+Remove Font
+フォントを削除
+
+Remove Font…
+フォントを削除…
+
+Remove Layer
+レイヤーを削除
+
+Remove “{} {}” from your account?
+このアカウントから「{} {}」を削除しますか？
+
+Removed
+削除済み
+
+Removed fonts appear here.
+削除したフォントがここに表示されます。
+
+Rename Layer…
+レイヤー名を変更…
+
+Required
+必須
+
+Restore Font
+フォントを復元
+
+Restore Font…
+フォントを復元…
+
+Restore “{} {}” to your account?
+このアカウントに「{} {}」を復元しますか？
+
+Restoring recording…
+録音を復元中…
+
+Return to the folder comparison.
+フォルダの比較に戻ります。
+
+Right image
+右の画像
+
+Right only
+右のみ
+
+Right size
+右のサイズ
+
+Right…
+右…
+
+Row {}
+行 {}
+
+Rows {} to {}
+{}行目から {}行目まで
+
+Run Query
+クエリを実行
+
+Run a read-only SELECT or WITH statement.
+読み取り専用の SELECT 文または WITH 文を実行してください。
+
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+SELECT 文または WITH 文を 1つ実行してください。結果はここに 64行ずつ表示されます。
+
+Running query…
+クエリを実行中…
+
+SELECT …
+SELECT …
+
+SQL definitions
+SQL 定義
+
+SQL query
+SQL クエリ
+
+SQL view
+SQL ビュー
+
+SQLite computes this value.
+この値は SQLite が計算します。
+
+SQLite could not identify this row.
+SQLite がこの行を特定できませんでした。
+
+SQLite could not read the columns.
+SQLite が列を読み取れませんでした。
+
+Sample text
+サンプルテキスト
+
+Save Drawing
+図面を保存
+
+Save Recording As
+名前を付けて録音を保存
+
+Save Row
+行を保存
+
+Save the CSV file as UTF-8 text before opening it.
+CSV ファイルを開く前に、UTF-8 のテキストとして保存してください。
+
+Saving changes…
+変更を保存中…
+
+Saving drawing…
+図面を保存中…
+
+Schema
+スキーマ
+
+See both images at the same scale and mark pixels that differ.
+2枚の画像を同じ縮尺で表示し、異なるピクセルを確認します。
+
+Select a range with an empty cell below it for the result.
+結果を表示する空のセルが直下にある範囲を選択してください。
+
+Select fewer cells to copy.
+コピーするセルの数を減らしてください。
+
+Separate columns with commas. The table gets an integer id automatically.
+列はコンマで区切ります。整数型の「id」列は自動的に追加されます。
+
+Separate the columns with commas. Use one word for each column name.
+列はコンマで区切り、各列の名前には空白を含めないでください。
+
+Sheet
+シート
+
+Show Difference
+差分を表示
+
+Show Formulas
+数式を表示
+
+Show Waveform
+波形を表示
+
+Side by Side
+左右に並べる
+
+Skipped link
+リンクを除外
+
+Slate
+スレートグレー
+
+Sound Recorder
+サウンドレコーダー
+
+Special file
+特殊ファイル
+
+Specimen
+書体見本
+
+Sphinx of black quartz, judge my vow.
+春の風に桜が舞い、青い空をツバメが飛ぶ。
+
+Start recording from the default microphone
+既定のマイクで録音を開始
+
+Start the query with SELECT or WITH.
+クエリは SELECT または WITH で始めてください。
+
+Stereo
+ステレオ
+
+Styles
+スタイル
+
+Sum
+合計
+
+Swap Sides
+左右を入れ替え
+
+Table name
+テーブル名
+
+Table name:
+テーブル名：
+
+Table or view
+テーブルまたはビュー
+
+Tables
+Tables
+
+Tables and views
+テーブルとビュー
+
+Tables can’t safely save here. Choose a different folder.
+ここには安全に保存できません。別のフォルダを選択してください。
+
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables は数式を CSV ファイルに保存します。他のプログラムで数式が計算されることがあります。
+
+Tables supports 65,536 rows and 1,024 columns.
+Tables では最大 65,536行、1,024列を使用できます。
+
+Tables with triggers are read-only.
+トリガーのあるテーブルは読み取り専用です。
+
+That name is already in use. Choose a new file name.
+この名前は使用中です。別のファイル名を選んでください。
+
+The WAV file contains no audio.
+WAV ファイルに音声がありません。
+
+The cell is outside the sheet.
+セルがシートの範囲外です。
+
+The clipboard couldn’t accept the selection. No cells were cleared.
+選択範囲をクリップボードにコピーできませんでした。セルの内容はそのままです。
+
+The destination already has a file with that name. Font Book left both files in place.
+保存先に同名のファイルがあります。どちらのファイルも元の場所に残っています。
+
+The destination changed. Choose the file again.
+保存先が変更されました。ファイルを選び直してください。
+
+The destination no longer exists.
+保存先がなくなりました。
+
+The drawing contains a shape that can’t be saved.
+保存できない図形が図面に含まれています。
+
+The file changed during comparison.
+比較中にファイルが変更されました。
+
+The file changed during the save. Check “{}” before saving again.
+保存中にファイルが変更されました。もう一度保存する前に「{}」を確認してください。
+
+The file changed during the save. Check “{}” before trying again.
+保存中にファイルが変更されました。「{}」を確認してから、もう一度お試しください。
+
+The file changed on disk. Choose another name to keep both versions.
+ディスク上のファイルが変更されました。両方の版を残すには別の名前を付けてください。
+
+The file changed on disk. Use Save As to choose where to save your changes.
+ディスク上のファイルが変更されました。「名前を付けて保存」で変更内容の保存先を選択してください。
+
+The file changed while Draw was reading it. Open it again.
+Draw で読み込んでいる間にファイルが変更されました。もう一度開いてください。
+
+The file changed while Paint was reading it. Open it again.
+Paint での読み込み中にファイルが変更されました。もう一度開いてください。
+
+The file changed while Tables was reading it. Open it again.
+Tables が読み込んでいる間にファイルが変更されました。もう一度開いてください。
+
+The file no longer exists.
+ファイルはもう存在しません。
+
+The font file changed. Refresh the list and try again.
+フォントファイルが変更されました。一覧を更新してやり直してください。
+
+The item disappeared during comparison.
+比較中に項目がなくなりました。
+
+The microphone is off on a test desktop.
+テスト用デスクトップではマイクが無効です。
+
+The microphone stopped sending audio.
+マイクからの音声が途切れました。
+
+The new table already includes an id column.
+新しいテーブルにはすでに「id」列があります。
+
+The query returned no rows.
+クエリに該当する行はありません。
+
+The recording could not be restored.
+録音を復元できませんでした。
+
+The recording ended before all the samples could be saved.
+すべてのサンプルを保存する前に録音が終了しました。
+
+The recording is too large to restore.
+録音が大きすぎるため復元できません。
+
+The row has changed. Refresh the table before editing it again.
+行が変更されました。再編集する前にテーブルを再読み込みしてください。
+
+The schema has changed. Refresh the database before editing.
+スキーマが変更されました。編集する前にデータベースを再読み込みしてください。
+
+The table has changed since the window closed. Databases left it untouched.
+ウィンドウを閉じた後にテーブルが変更されました。このアプリはテーブルに変更を加えていません。
+
+The table no longer exists.
+このテーブルは存在しません。
+
+The two images need more than 16 megapixels when aligned.
+2枚の画像の位置を揃えると 1,600万画素を超えます。
+
+These folders are too large. Compare a pair of subfolders instead.
+フォルダが大きすぎます。サブフォルダを 2つ選んで比較してください。
+
+This WAV file contains invalid samples.
+この WAV ファイルには無効なサンプルが含まれています。
+
+This affects all {} faces in the collection.
+コレクション内の全 {}書体が対象です。
+
+This change would affect other rows. SQLite rolled it back.
+他の行にも影響するため、SQLite が変更を取り消しました。
+
+This database has too many tables or an unusually long table name.
+このデータベースはテーブル数が多すぎるか、テーブル名が長すぎます。
+
+This database is read-only.
+このデータベースは読み取り専用です。
+
+This drawing exceeds the 1 MiB limit.
+この図面は上限の 1 MiB を超えています。
+
+This face has no matching character.
+この書体には該当する文字がありません。
+
+This file changed while it was opening. Choose it again.
+開いている間にファイルが変更されました。選び直してください。
+
+This file doesn’t contain a readable TrueType or OpenType font.
+このファイルに読み取れる TrueType または OpenType フォントがありません。
+
+This file is incomplete or uses a format Paint can’t read.
+ファイルが不完全か、Paint で読み取れない形式です。
+
+This file is read-only. Use Save As to choose another file.
+このファイルは読み取り専用です。「名前を付けて保存」で別のファイルを選んでください。
+
+This file is read-only. Use Save As to save a copy.
+このファイルは読み取り専用です。「名前を付けて保存」でコピーを保存してください。
+
+This file no longer exists.
+このファイルはもう存在しません。
+
+This page has 768 objects. Delete one to add another.
+このページには 768個のオブジェクトがあります。追加するには一つ削除してください。
+
+This table has more than 256 columns.
+このテーブルの列数は 256 を超えています。
+
+This table has no rows.
+このテーブルには行がありません。
+
+This table has too many definitions to show.
+このテーブルは定義が多すぎてすべてを表示できません。
+
+This table hides its row ID.
+このテーブルでは行 ID が非表示です。
+
+Try another name or collection.
+別の名前またはコレクションをお試しください。
+
+Type changed
+種類が異なる
+
+Type to replace NULL
+入力して NULL を置き換えます
+
+Units per em
+em あたりの単位数
+
+Untitled.csv
+名称未設定.csv
+
+Updating fonts…
+フォントを更新中…
+
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+INTEGER、REAL、TEXT、BLOB、NUMERIC のいずれかを使ってください。
+
+Use at most 255 columns in addition to id.
+「id」以外の列は 255列までにしてください。
+
+Use at most 4 KiB per value and 8 KiB per row.
+値ごとに 4 KiB 以内、行ごとに 8 KiB 以内にしてください。
+
+Use one read-only query without parameters.
+パラメータのない読み取り専用クエリを 1つ指定してください。
+
+Use the .wav extension for a WAV file.
+WAV ファイルの拡張子は .wav にしてください。
+
+Use the default microphone or open a WAV file.
+既定のマイクを使うか、WAV ファイルを開いてください。
+
+Value or formula
+値または数式
+
+Value type
+値の型
+
+Views are read-only.
+ビューは読み取り専用です。
+
+Waiting for audio…
+音声入力を待機中…
+
+Waveform
+波形
+
+White marks changed pixels.
+異なるピクセルは白で表示されます。
+
+name TEXT, price REAL
+名前 TEXT, 価格 REAL
+
+{} differ · {} skipped
+差分 {}件 · 除外 {}件
+
+{} faces found
+書体が {}件見つかりました
+
+{} families
+{} ファミリー
+
+{} glyphs
+{} グリフ
+
+{} of {} differ
+差分 {}件 / 全 {}件
+
+{} pixels differ
+{} ピクセルが異なります
+
+{} selected. Trim keeps the selection.
+{} を選択中。「トリム」で選択範囲だけを残します。
+
+{} skipped
+{}件をスキップ
+
+{} · Modified
+{} · 変更あり
+
+{} · Sum {} · Count {}
+{} · 合計 {} · 個数 {}
+
+{} · Unsaved
+{} · 未保存
+
+{}… · {} bytes
+{}… · {} バイト
+
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+「{}」は大きすぎます。64 MiB 未満、1,600万画素未満の画像を選んでください。
+
+Paint Background
+背景
+
+Couldn’t open these items
+項目を開けませんでした
+
+Choose up to 32 items with absolute paths.
+絶対パスで指定した項目を 32個まで選択してください。
+
+Closing…
+閉じています…
+
+This file isn’t a readable SQLite database.
+このファイルは SQLite データベースとして読み込めません。
+
+A pivot table groups by this column.
+ピボットテーブルがこの列でデータをグループ化しています。
+
+A pivot table uses all the data you would delete.
+削除するすべてのデータをピボットテーブルが使用しています。
+
+A pivot table uses this measure.
+ピボットテーブルがこの列の値を集計しています。
+
+A workbook can contain up to 128 sheets.
+ブックには最大128枚のシートを追加できます。
+
+AAC export needs libfdk-aac. You can export a WAV file instead.
+AAC 書き出しには libfdk-aac が必要です。代わりに WAV 形式で書き出せます。
+
+Above and Left of Selection
+選択範囲の上と左
+
+Across
+列フィールド
+
+Activate
+有効にする
+
+Activate for This Session…
+このセッションで有効にする…
+
+Activate “{} {}” for this session?
+このセッションで「{} {}」を有効にしますか？
+
+Active Sheet
+アクティブなシート
+
+Active Sheet as CSV…
+現在のシートをCSVに…
+
+Active for this session
+このセッションで有効
+
+Add Audio Track
+オーディオトラックを追加
+
+Add Audio Track…
+オーディオトラックを追加…
+
+Add Chart
+グラフを追加
+
+Add Column
+列を追加
+
+Add Foreign Key
+外部キーを追加
+
+Add Marker
+マーカーを追加
+
+Add Mask
+マスクを追加
+
+Add Page
+ページを追加
+
+Add Row
+行を追加
+
+Add Shape
+図形を追加
+
+Add Sheet
+シートを追加
+
+Add Tag
+タグを追加
+
+Add Template
+テンプレートを追加
+
+Add Track
+トラックを追加
+
+Add a page
+ページを追加
+
+Add marker
+マーカーを追加
+
+Add to Collection
+コレクションに追加
+
+Add to Favorites
+お気に入りに追加
+
+Add track
+トラックを追加
+
+Adding audio…
+音声を追加中…
+
+Adjust Axis
+軸を調整
+
+Adjustment
+調整
+
+Adjustments
+色調補正
+
+Airbrush
+エアブラシ
+
+Align
+整列
+
+Alignment
+配置
+
+All Files
+すべてのファイル
+
+All classes
+すべての分類
+
+All collections
+すべてのコレクション
+
+All columns
+すべての列
+
+All languages
+すべての言語
+
+All tags
+すべてのタグ
+
+All unsaved edits and conflict choices in this comparison will be lost.
+この比較で未保存の編集と競合の解決内容がすべて失われます。
+
+All weights
+すべてのウェイト
+
+Allow One Edit?
+1回の編集を許可しますか？
+
+Allow One Read?
+1回の読み取りを許可しますか？
+
+Alternates
+異体字
+
+Amount
+強さ
+
+An agent wants to read this document. The reply can include its contents.
+エージェントがこの書類を読み取ろうとしています。応答に書類の内容が含まれる場合があります。
+
+An agent wants to run “{}” on this document. No file will be saved.
+エージェントがこの書類で「{}」を実行しようとしています。ファイルは保存されません。
+
+Another window is updating the font collections.
+別のウインドウでフォントコレクションを更新中です。
+
+Apply Changes
+変更を適用
+
+Apply EQ
+イコライザーを適用
+
+Apply Filters
+フィルタを適用
+
+Apply Gain
+ゲインを適用
+
+Apply Mask
+マスクを適用
+
+Apply Patch
+パッチを適用
+
+Apply Patch…
+パッチを適用…
+
+Apply Pattern
+パターンを適用
+
+Apply Routing
+チャンネル設定を適用
+
+Apply gain
+ゲインを適用
+
+Apply these changes?
+この変更を適用しますか？
+
+Approval Flow
+承認フロー
+
+Approved?
+承認済み？
+
+Arabic
+アラビア語
+
+Arrange
+配置
+
+Artboard
+アートボード
+
+Ascending
+昇順
+
+Assets
+素材
+
+Audio Project
+オーディオプロジェクト
+
+Back Up Database
+データベースをバックアップ
+
+Back Up Database…
+データベースをバックアップ…
+
+Bar
+棒
+
+Base
+ベース
+
+Bass
+低音
+
+Begin Transaction
+トランザクションを開始
+
+Bilinear
+バイリニア
+
+Black point
+黒点
+
+Blend Mode
+描画モード
+
+Blink
+交互表示
+
+Block size
+ブロックサイズ
+
+Blur
+ぼかし
+
+Borders
+罫線
+
+Both
+両方
+
+Both copies were kept. Check “{}”. {}
+両方のコピーを保持しました。「{}」を確認してください。{}
+
+Brush
+ブラシ
+
+Bytes {} to {}
+{} から {} バイトまで
+
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+CSVには現在のシートの入力内容だけが保存されます。書式、グラフ、ルール、ほかのシートは含まれません。
+
+Canvas Size
+キャンバスサイズ
+
+Canvas Size…
+キャンバスサイズ…
+
+Cell
+セル
+
+Cell color
+セルの色
+
+Cell size
+セルのサイズ
+
+Cell value
+セルの値
+
+Change Chart
+グラフを変更
+
+Change Handles
+ハンドルを変更
+
+Change Layer
+レイヤーを変更
+
+Change Object
+オブジェクトを変更
+
+Change Size
+サイズを変更
+
+Change Weight
+ウェイトを変更
+
+Change title
+タイトルを変更
+
+Changed regions
+変更領域
+
+Channel routing
+チャンネル設定
+
+Channels
+チャンネル
+
+Chart
+グラフ
+
+Chart Type
+グラフの種類
+
+Chart {}
+グラフ {}
+
+Charts
+グラフ
+
+Charts…
+グラフ…
+
+Check Integrity
+整合性を確認
+
+Check the font, size and number format.
+フォント、サイズ、表示形式を確認してください。
+
+Check the list entries, limits or condition.
+リストの項目、上限と下限、条件を確認してください。
+
+Check the number or enter a color as #RRGGBB.
+数値を確認するか、色を #RRGGBB 形式で入力してください。
+
+Check these tables: {}
+次のテーブルを確認してください：{}
+
+Checkbox
+チェックボックス
+
+Checking database…
+データベースを確認中…
+
+Checking patch context…
+パッチの前後の行を確認中…
+
+Checking the destination…
+保存先を確認中…
+
+Chinese
+中国語
+
+Choose Common Ancestor
+共通の祖先を選択
+
+Choose Common Ancestor…
+共通の祖先を選択…
+
+Choose Folder…
+フォルダを選択…
+
+Choose Git File…
+Git ファイルを選択…
+
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+書き出す画像の形式に PNG、JPEG、WebP、TIFF、BMP、GIF のいずれかを選んでください。
+
+Choose Recordings Folder
+録音フォルダを選択
+
+Choose UTF-8 text up to 8 MiB.
+8 MiB 以下の UTF-8 テキストを選択してください。
+
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+WAV、FLAC、MP3、AAC、M4A、Ogg のいずれかを選択してください。
+
+Choose a File in a Git Working Tree
+Git 作業ツリーのファイルを選択
+
+Choose a GIMP palette with up to 64 colors.
+64色以下の GIMP パレットを選んでください。
+
+Choose a PDF file.
+PDFファイルを選択してください。
+
+Choose a Tables workbook to keep all sheets, formatting and charts.
+すべてのシート、書式、グラフを残すには Tables ブックを選択してください。
+
+Choose a UTF-8 patch.
+UTF-8 のパッチを選択してください。
+
+Choose a UTF-8 text file.
+UTF-8 のテキストファイルを選択してください。
+
+Choose a Value
+値を選択
+
+Choose a Whisper Model
+Whisper モデルを選択
+
+Choose a chart.
+グラフを選択してください。
+
+Choose a column inside the selected range.
+選択範囲内の列を選択してください。
+
+Choose a column width from 16 to 2,048 points.
+16〜2,048 ポイントの列幅を選択してください。
+
+Choose a common ancestor first.
+先に共通の祖先を選択してください。
+
+Choose a completion
+補完候補を選択
+
+Choose a delimiter that gives at most 1,024 columns.
+列数が1,024以下になる区切り文字を選択してください。
+
+Choose a destination other than the opposite file.
+反対側のファイルとは別の保存先を選択してください。
+
+Choose a destination within the sheet.
+シート内の移動先を選択してください。
+
+Choose a different file for the image. This file holds your painting’s layers.
+画像には別のファイルを選んでください。このファイルには作品のレイヤーが保存されています。
+
+Choose a different file to keep the original workbook.
+元のブックを残すため別のファイルを選択してください。
+
+Choose a different name to keep your editable drawing.
+編集可能な図面を残すには別の名前を選んでください。
+
+Choose a file in a Git working tree.
+Git 作業ツリー内のファイルを選択してください。
+
+Choose a file in this working tree.
+この作業ツリー内のファイルを選択してください。
+
+Choose a file up to 24 MiB.
+24 MiB 以下のファイルを選択してください。
+
+Choose a font size from 5 to 96.
+5〜96 のフォントサイズを選択してください。
+
+Choose a highlight color.
+強調色を選択してください。
+
+Choose a larger sheet or a smaller type size.
+大きい用紙か小さい文字サイズを選択してください。
+
+Choose a local Whisper model
+ローカルの Whisper モデルを選択
+
+Choose a local Whisper model in GGML format.
+ローカルにある GGML 形式の Whisper モデルを選択してください。
+
+Choose a margin from 0 to 144 points.
+0〜144 ポイントの余白を選択してください。
+
+Choose a mono or stereo recording.
+モノラルまたはステレオの録音を選択してください。
+
+Choose a name ending in “.gpl”.
+「.gpl」で終わる名前を選んでください。
+
+Choose a named range.
+名前付き範囲を選択してください。
+
+Choose a page range within this sheet.
+このシート内のページ範囲を選択してください。
+
+Choose a pivot table to refresh.
+更新するピボットテーブルを選択してください。
+
+Choose a recordings folder
+録音フォルダを選択してください
+
+Choose a row height from 12 to 1,024 points.
+12〜1,024 ポイントの行の高さを選択してください。
+
+Choose a shape to add it to this page.
+このページに追加する図形を選んでください。
+
+Choose a smaller print area or fewer repeating headers.
+より小さい印刷範囲か、より少ない繰り返し見出しを選択してください。
+
+Choose a smaller range or a valid cell format.
+より小さい範囲か有効なセルの書式を選択してください。
+
+Choose a source with a header, data rows and the selected columns.
+見出し、データ行、指定した列を含む範囲を選択してください。
+
+Choose a supported specimen edit.
+見本に適用できる編集を選択してください。
+
+Choose a unified patch for one file.
+単一ファイル用の統一形式のパッチを選択してください。
+
+Choose a unique sheet name of up to 63 characters.
+63文字以内の重複しないシート名を選択してください。
+
+Choose a valid operation and text range.
+有効な操作とテキスト範囲を選択してください。
+
+Choose a valid saved comparison.
+保存済みの有効な比較を選択してください。
+
+Choose a visible pixel layer or mask.
+表示中のピクセルレイヤーまたはマスクを選んでください。
+
+Choose a visible, unlocked layer to draw.
+表示されていてロックされていないレイヤーを選んでください。
+
+Choose an audio file smaller than 256 MiB.
+256 MiB 未満の音声ファイルを選択してください。
+
+Choose an audio file to add as a track.
+トラックとして追加する音声ファイルを選択してください。
+
+Choose at least one column to import.
+読み込む列を1つ以上選択してください。
+
+Choose at least two rows and a column to sort by.
+2行以上と並べ替えの基準列を選択してください。
+
+Choose fewer files. Together they exceed 128 MiB.
+ファイルを減らしてください。合計が128 MiBを超えています。
+
+Choose fewer groups or column labels for this pivot table.
+ピボットテーブルのグループか列ラベルを減らしてください。
+
+Choose one or two files, two folders or a pair and their common ancestor.
+ファイルを 1つか 2つ、フォルダを 2つ、またはファイル 2つと共通の祖先を選択してください。
+
+Choose two separate folders.
+別々のフォルダを 2つ選択してください。
+
+Choose up to 128 repeating rows.
+繰り返す行は128行以内にしてください。
+
+Choose up to 32 repeating columns.
+繰り返す列は32列以内にしてください。
+
+Choose up to {} font files at a time.
+一度に選択できるフォントファイルは{}個までです。
+
+Class
+分類
+
+Clear Clipping
+クリップ表示を消去
+
+Clear Formatting
+書式をクリア
+
+Clear Guides
+ガイドをすべて消去
+
+Clear Recent Files
+履歴を消去
+
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+クリックで角を、ドラッグで曲線を描きます。始点をクリックすると閉じ、Enter で開いたまま終了します。
+
+Clip
+クリップ
+
+Clone stamp
+コピースタンプ
+
+Close Query Tab
+クエリタブを閉じる
+
+Close a query tab before opening another.
+新しいクエリタブを開く前に、別のタブを閉じてください。
+
+Close or Open Path
+パスを閉じる／開く
+
+Cloud
+クラウド
+
+Collection or tag
+コレクションまたはタグ
+
+Collections
+コレクション
+
+Color wheel
+色相環
+
+Colors per channel
+チャンネルごとの色数
+
+Column Type
+列の種類
+
+Column type
+列の型
+
+Combine Paths
+パスを結合
+
+Combining paths…
+パスを結合中…
+
+Comma
+コンマ
+
+Commit all {} operations? You can’t undo them after they’re saved.
+{}件の操作をすべてコミットしますか？保存すると取り消せません。
+
+Commit saves all operations together.
+コミットすると、すべての操作がまとめて保存されます。
+
+Commit this transaction before adding more changes.
+変更を追加する前に、このトランザクションをコミットしてください。
+
+Committing changes…
+変更をコミット中…
+
+Commit…
+コミット…
+
+Common ancestor
+共通の祖先
+
+Compact Database
+データベースを圧縮
+
+Compact Database…
+データベースを圧縮…
+
+Compact this database? SQLite rebuilds the file and may change row IDs.
+データベースを圧縮しますか？SQLite がファイルを再構築するため、行 ID が変わる場合があります。
+
+Compare Git Revisions…
+Git リビジョンを比較…
+
+Compare Schemas
+スキーマを比較
+
+Compare Schemas…
+スキーマを比較…
+
+Comparing Git revisions…
+Git リビジョンを比較中…
+
+Comparison tools
+比較ツール
+
+Complete Word
+単語を補完
+
+Compressor
+コンプレッサー
+
+Condition
+条件
+
+Conditional Color
+条件付きの色
+
+Conflict {} of {} · {} unresolved
+競合 {} / {} · 未解決 {}件
+
+Connect to Server
+サーバに接続
+
+Connect to Server…
+サーバに接続…
+
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+接続は読み取り専用で、信頼できる TLS 証明書が必要です。パスワードは切断するまでメモリに保持されます。
+
+Connector
+コネクタ
+
+Contrast
+コントラスト
+
+Convert SVG masks, clips and filters to paths before importing.
+読み込みの前に SVG のマスク、クリップ、フィルターをパスに変換してください。
+
+Convert to Path
+パスに変換
+
+Copied specimen
+見本をコピーしました
+
+Copy Change to Left
+変更を左にコピー
+
+Copy Change to Right
+変更を右にコピー
+
+Copy Left Image
+左の画像をコピー
+
+Copy Merged
+結合してコピー
+
+Copy Right Image
+右の画像をコピー
+
+Copy Specimen
+見本をコピー
+
+Copy a WAV recording first.
+まず WAV 録音をコピーしてください。
+
+Copy a bitmap image first.
+先にビットマップ画像をコピーしてください。
+
+Copy drawing objects, an image or text to paste here.
+貼り付ける図形、画像、テキストをコピーしてください。
+
+Copy from “{}” to “{}”
+「{}」から「{}」へコピー
+
+Copy these changes before closing.
+閉じる前に変更をコピーしてください。
+
+Copy to Left
+左にコピー
+
+Copy to Right
+右にコピー
+
+Copying image…
+画像をコピー中…
+
+Copying objects…
+オブジェクトをコピー中…
+
+Couldn’t discard the recovery copy.
+復元用コピーを破棄できませんでした。
+
+Couldn’t open this file.
+このファイルを開けませんでした。
+
+Couldn’t read Git revision “{}”. {}
+Git リビジョン「{}」を読み込めませんでした。{}
+
+Couldn’t read the recovery folder.
+復元用フォルダを読み込めませんでした。
+
+Couldn’t recover this document.
+この書類を復元できませんでした。
+
+Couldn’t restore this working copy.
+この作業コピーを復元できませんでした。
+
+Couldn’t save a recovery copy.
+復元用コピーを保存できませんでした。
+
+Couldn’t update recent files.
+最近使ったファイルの一覧を更新できませんでした。
+
+Create Chart…
+グラフを作成…
+
+Create Index
+インデックスを作成
+
+Create Pivot Table
+ピボットテーブルを作成
+
+Create file
+ファイルを作成
+
+Create folder
+フォルダを作成
+
+Crop to Selection
+選択範囲で切り抜き
+
+Currency
+通貨
+
+Curves
+トーンカーブ
+
+Custom Size…
+サイズを指定…
+
+Darken
+比較（暗）
+
+Dashed
+破線
+
+Database tools
+データベースツール
+
+Database type:
+データベースの種類：
+
+Database:
+データベース：
+
+Deactivate
+無効にする
+
+Deactivate Font…
+フォントを無効にする…
+
+Deactivate “{} {}”?
+「{} {}」を無効にしますか？
+
+Default value
+既定値
+
+Define
+定義
+
+Define Name
+名前を定義
+
+Define Name…
+名前を定義…
+
+Delete Columns
+列を削除
+
+Delete Layer
+レイヤーを削除
+
+Delete Node
+ノードを削除
+
+Delete Page
+ページを削除
+
+Delete Rows
+行を削除
+
+Delete Sheet
+シートを削除
+
+Delete rows
+行を削除
+
+Delimited Text
+区切りテキスト
+
+Delimiter
+区切り文字
+
+Descending
+降順
+
+Desktop · {}
+デスクトップ · {}
+
+Discard Changes…
+変更を破棄…
+
+Discard Copy
+コピーを破棄
+
+Discard all pending changes and unsaved queries?
+保留中の変更と未保存のクエリをすべて破棄しますか？
+
+Discard all pending changes?
+保留中の変更をすべて破棄しますか？
+
+Discard all unsaved queries?
+未保存のクエリをすべて破棄しますか？
+
+Discard all {} pending operations?
+保留中の {}件の操作をすべて破棄しますか？
+
+Discard changes?
+変更を破棄しますか？
+
+Discard the unsaved query in this tab?
+このタブの未保存のクエリを破棄しますか？
+
+Discretionary ligatures
+任意の合字
+
+Distraction-Free Mode
+集中モード
+
+Distribute
+均等配置
+
+Distribute Horizontally
+水平方向に均等配置
+
+Distribute Vertically
+垂直方向に均等配置
+
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+ノードやハンドルをドラッグします。辺をダブルクリックするとノードを追加し、ノードをダブルクリックするとハンドルを変更します。
+
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+ドラッグで垂直ガイドを配置します。Shift で水平、Alt で削除します。
+
+Drag around objects or Shift-click to select several.
+囲むようにドラッグするか Shift を押しながらクリックして複数選択します。
+
+Draw Path
+パスを描く
+
+Draw Shape
+図形を描く
+
+Draw can open files up to 32 MiB.
+Draw は 32 MiB までのファイルを開けます。
+
+Draw couldn’t copy the selected objects.
+選択したオブジェクトをコピーできませんでした。
+
+Drop Column
+列を削除
+
+Drop Index
+インデックスを削除
+
+Dropdown List
+ドロップダウンリスト
+
+Dropping a column deletes all its values.
+列を削除すると、その列の値がすべて消去されます。
+
+Duplicate Sheet
+シートを複製
+
+Duplicates
+重複
+
+Edit Both Sides
+両側を編集
+
+Edit Label
+ラベルを編集
+
+Edit Mask
+マスクを編集
+
+Edit Nodes
+ノードを編集
+
+Edit Path
+パスを編集
+
+Edit Range
+範囲を編集
+
+Edit Row
+行を編集
+
+Edit Schema…
+スキーマを編集…
+
+Edit Specimen
+見本を編集
+
+Edit Text…
+テキストを編集…
+
+Edit marker
+マーカーを編集
+
+Edit metadata
+メタデータを編集
+
+Edit notes
+メモを編集
+
+Edit or rasterize the text before painting on this layer.
+このレイヤーに描く前にテキストを編集するか、ラスタライズしてください。
+
+Edit “{}”
+「{}」を編集
+
+Effects
+エフェクト
+
+Embed the linked images in the SVG before importing.
+読み込みの前にリンク画像を SVG に埋め込んでください。
+
+Encoding
+文字コード
+
+English
+英語
+
+Enter a branch, tag or commit.
+ブランチ、タグ、コミットのいずれかを入力してください。
+
+Enter a column letter, such as B.
+B などの列記号を入力してください。
+
+Enter a page size from 48 to 16384 pt.
+ページサイズは 48 から 16384 pt までです。
+
+Enter a server, port, database, username and password.
+サーバ、ポート、データベース、ユーザ名、パスワードを入力してください。
+
+Enter a six-digit hexadecimal color, such as #486481.
+たとえば、#486481 のように6桁の16進数で色を入力してください。
+
+Enter a value or condition to filter by.
+絞り込む値または条件を入力してください。
+
+Enter text to find.
+検索する文字列を入力してください。
+
+Enter text, a font and a size from 1 to 512 pixels.
+テキストを入力し、フォントと 1～512 ピクセルのサイズを選んでください。
+
+Equalizer
+イコライザー
+
+Eraser
+消しゴム
+
+Example
+例
+
+Example data
+サンプルデータ
+
+Example notebook
+サンプルのノート PC
+
+Example SSD
+サンプルの SSD
+
+Integrated graphics
+内蔵グラフィックス
+
+Excel Workbook…
+Excel ブック…
+
+Exclude files and folders
+ファイルとフォルダを除外
+
+Exclude names
+名前を除外
+
+Export Audio
+音声を書き出す
+
+Export Audio…
+音声を書き出す…
+
+Export CSV
+CSV を書き出す
+
+Export CSV…
+CSV を書き出す…
+
+Export Image
+画像を書き出す
+
+Export Image…
+画像を書き出す…
+
+Export JSON
+JSON を書き出す
+
+Export JSON…
+JSON を書き出す…
+
+Export PDF
+PDFを書き出す
+
+Export PDF…
+PDFを書き出す…
+
+Export Patch
+パッチを書き出す
+
+Export Patch…
+パッチを書き出す…
+
+Export filtered rows
+絞り込んだ行を書き出す
+
+Exported {} rows.
+{}行を書き出しました。
+
+Exporting audio…
+音声を書き出し中…
+
+Exporting drawing…
+図面を書き出し中…
+
+Fade In
+フェードイン
+
+Fade Out
+フェードアウト
+
+Fade in
+フェードイン
+
+Fade out
+フェードアウト
+
+Families
+ファミリー
+
+Favorite
+お気に入り
+
+Fill Series
+連続データを入力
+
+Filter Families
+ファミリーを絞り込む
+
+Filter Rows
+行を絞り込み
+
+Filter by Value
+値で絞り込む
+
+Filter rows
+行を絞り込み
+
+Filters
+フィルタ
+
+Find and Replace
+検索と置換
+
+Find and Replace…
+検索と置換…
+
+Find recordings
+録音を検索
+
+Finding character…
+文字を検索中…
+
+Finding inputs…
+入力を検索中…
+
+Finding recordings…
+録音を検索中…
+
+Finding…
+検索中…
+
+Finish Path
+パスを終了
+
+Finish the current operation first.
+実行中の操作を先に完了してください。
+
+Firewall
+ファイアウォール
+
+First Column
+最初の列
+
+Fit Images
+画像を収める
+
+Fit Project
+プロジェクト全体を表示
+
+Fit to width
+幅に合わせる
+
+Flatten Image
+画像を統合
+
+Flowchart
+フローチャート
+
+Flower Study
+花の習作
+
+Fold Unchanged Lines
+未変更行を折りたたむ
+
+Follow Key
+キーをたどる
+
+Follow Key…
+キーをたどる…
+
+Font Book couldn’t copy the specimen.
+フォントブックで見本をコピーできませんでした。
+
+Font Book couldn’t locate a private folder for these fonts.
+フォントブックでこれらのフォント用の個人フォルダが見つかりませんでした。
+
+Font Book will delete the temporary copy. The original stays where it is.
+フォントブックは一時コピーを削除します。元のファイルはそのまま残ります。
+
+Font Inspector
+フォントインスペクタ
+
+Font Tools
+フォントツール
+
+Font family
+フォントファミリー
+
+Font size
+フォントサイズ
+
+For AAC, use a standard sample rate between 8 and 48 kHz.
+AAC には 8～48 kHz の標準サンプルレートを使用してください。
+
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Excel 用のシート名は31文字以内とし、角括弧、スラッシュ、コロン、疑問符、アスタリスクを避けてください。
+
+Foreign key
+外部キー
+
+Format Cells
+セルの書式設定
+
+Format Cells…
+セルの書式設定…
+
+Format SQL
+SQL を整形
+
+Freeze Panes
+ウィンドウ枠を固定
+
+From table
+参照元テーブル
+
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+フェリーから街全体が見渡せた。高層階の窓に日が反射し、湾に残っていた霧が晴れていった。
+
+From “{}”
+「{}」から
+
+Gain
+ゲイン
+
+Gamma × 100
+ガンマ × 100
+
+Git
+Git
+
+Go to Range
+範囲へ移動
+
+Go to frame
+フレームに移動
+
+Gradient
+グラデーション
+
+Grayscale
+グレースケール
+
+Greek
+ギリシャ語
+
+Grid lines
+枠線
+
+Group by
+グループ化
+
+Hardness
+硬さ
+
+Header row
+見出し行
+
+Heading
+見出し
+
+Headphone monitoring
+ヘッドフォンでモニター
+
+Headphones disconnected.
+ヘッドフォンが外れました。
+
+Hebrew
+ヘブライ語
+
+Height:
+高さ：
+
+Hexadecimal
+16 進数
+
+Hide Columns
+列を非表示
+
+Hide Inspector
+インスペクタを隠す
+
+Hide Panels
+パネルを隠す
+
+Hide Rows
+行を非表示
+
+Highlight Whole Words
+単語単位で強調
+
+Highlight whole words
+単語単位で強調
+
+Highlights
+ハイライト
+
+Hindi
+ヒンディー語
+
+Hue
+色相
+
+Ignore Case
+大文字と小文字を区別しない
+
+Ignore Line Endings
+行末コードを無視
+
+Ignore Whitespace
+空白を無視
+
+Ignore pattern
+無視するパターン
+
+Image Size
+画像サイズ
+
+Image Size…
+画像サイズ…
+
+Import CSV
+CSV を読み込む
+
+Import CSV…
+CSV を読み込む…
+
+Import JSON
+JSON を読み込む
+
+Import JSON…
+JSON を読み込む…
+
+Import SVG
+SVGを読み込む
+
+Import SVG…
+SVGを読み込む…
+
+Import Text
+テキストを読み込む
+
+Import Text…
+テキストを読み込む…
+
+Import rows
+行を読み込む
+
+Import {} rows
+{}行を読み込む
+
+Include names
+名前を含める
+
+Input gain
+入力ゲイン
+
+Input or Output
+入力／出力
+
+Input unavailable
+入力を使用できません
+
+Insert Columns
+列を挿入
+
+Insert Node
+ノードを挿入
+
+Insert Rows
+行を挿入
+
+Inserting here would push data off the sheet.
+ここに挿入するとデータがシートの範囲外に出ます。
+
+Inspect Value…
+値を調べる…
+
+Inspector
+インスペクタ
+
+Install Fonts
+フォントをインストール
+
+Install {} font files for your account? The originals stay where they are.
+このアカウントに{}個のフォントファイルをインストールしますか？元のファイルはそのまま残ります。
+
+Integrity Check
+整合性の確認
+
+Internet
+インターネット
+
+Intersect
+交差部分
+
+Invert Colors
+階調を反転
+
+Keep at least one row and column visible.
+少なくとも1行と1列は表示したままにしてください。
+
+Keep at least one sheet in the workbook.
+ブックには少なくとも1枚のシートを残してください。
+
+Keep original in “{}”
+「{}」に元のファイルを保持
+
+Korean
+韓国語
+
+Landscape
+横向き
+
+Language sample
+言語サンプル
+
+Lasso
+なげなわ
+
+Layer Mask
+レイヤーマスク
+
+Left branch
+左のブランチ
+
+Left revision
+左のリビジョン
+
+Left text
+左のテキスト
+
+Levels
+レベル補正
+
+Library
+ライブラリ
+
+Lighten
+比較（明）
+
+Line endings
+行末コード
+
+Line {}, column {} · {}
+{}行目、{}列目 · {}
+
+Lining
+ライニング数字
+
+List items
+リスト項目
+
+Loading fonts…
+フォントを読み込み中…
+
+Loading image…
+画像を読み込み中…
+
+Lock Alpha
+透明ピクセルをロック
+
+Lock Object
+オブジェクトをロック
+
+Locked
+ロック中
+
+Lower
+下へ
+
+Magic wand
+自動選択
+
+Margin
+余白
+
+Marker name
+マーカー名
+
+Marker {}
+マーカー {}
+
+Markers
+マーカー
+
+Master volume
+マスター音量
+
+Merge Down
+下のレイヤーと結合
+
+Merge from Git Base
+Git の共通祖先からマージ
+
+Merge result
+マージ結果
+
+Merging changes…
+変更をマージ中…
+
+Middle
+中央
+
+Midrange
+中音
+
+Midtones
+中間調
+
+Minimum gap
+最短無音時間
+
+Missing characters
+不足している文字
+
+Mixer
+ミキサー
+
+Monospace
+等幅
+
+Mountain Lake
+山の湖
+
+Move Columns
+列を移動
+
+Move Layer
+レイヤーを移動
+
+Move Left
+左へ移動
+
+Move Page
+ページを移動
+
+Move Right
+右へ移動
+
+Move Rows
+行を移動
+
+Move Selection Here
+選択範囲をここに移動
+
+Move clip
+クリップを移動
+
+Move the clip to a gap long enough to hold it.
+クリップが収まる長さの空きに移動してください。
+
+Move to Layer
+レイヤーに移動
+
+Multiply
+乗算
+
+Name, character or U+0041
+名前、文字、U+0041など
+
+Named ranges
+名前付き範囲
+
+Navigator
+ナビゲーター
+
+Nearest neighbor
+ニアレストネイバー
+
+Needs Review
+要確認
+
+New Query Tab
+新しいクエリタブ
+
+New Shapes
+新しい図形
+
+New name
+新しい名前
+
+Next Marker
+次のマーカー
+
+Next Region
+次の領域
+
+No change selected.
+変更が選択されていません。
+
+No conflict selected.
+競合が選択されていません。
+
+No differences with these filters.
+このフィルタでは差分がありません。
+
+No fonts are available.
+使用できるフォントがありません。
+
+No indexes
+インデックスなし
+
+No markers
+マーカーなし
+
+No matching cells.
+一致するセルがありません。
+
+No matching columns, tables or keywords.
+一致する列、テーブル、キーワードがありません。
+
+No matching font
+該当するフォントなし
+
+No matching recordings
+一致する録音なし
+
+No numeric values
+数値がありません
+
+No objects on this layer
+このレイヤーにオブジェクトはありません
+
+No pending changes.
+保留中の変更はありません。
+
+No quiet section matches these settings.
+設定に合う無音区間がありません。
+
+No tables found
+テーブルが見つかりません
+
+No transcript
+文字起こしなし
+
+Noise and silence
+ノイズと無音
+
+Noise floor
+ノイズフロア
+
+Normalize
+ノーマライズ
+
+Number format
+表示形式
+
+Numerals
+数字
+
+Objects
+オブジェクト
+
+Office Network
+オフィスネットワーク
+
+Oldstyle
+オールドスタイル数字
+
+Opacity (%)
+不透明度 (%)
+
+Open Comparison
+比較を開く
+
+Open Comparison…
+比較を開く…
+
+Open Palette
+パレットを開く
+
+Open Palette…
+パレットを開く…
+
+Open Query
+クエリを開く
+
+Open Query…
+クエリを開く…
+
+Open Recent
+最近使った項目を開く
+
+Open Recording
+録音を開く
+
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+未保存の変更を含む「{}」のコピーを開きますか？元のファイルは変更されません。
+
+Open or record audio first.
+まず音声を開くか録音してください。
+
+Open these comparison inputs?
+比較対象を開きますか？
+
+Open two text files first.
+先にテキストファイルを 2つ開いてください。
+
+OpenDocument Spreadsheet…
+OpenDocument 表計算…
+
+OpenType
+OpenType
+
+Opening comparison…
+比較を開いています…
+
+Opening input…
+入力を開いています…
+
+Operation
+操作
+
+Optimize Database
+データベースを最適化
+
+Optimize Database…
+データベースを最適化…
+
+Outside image
+画像の範囲外
+
+Overlay
+重ね合わせ
+
+Page Setup
+ページ設定
+
+Page Setup…
+ページ設定…
+
+Page height
+ページの高さ
+
+Page width
+ページの幅
+
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+無効にするかログアウトするまで、ペイントとフォントブックで一時コピーを使えます。
+
+Paint couldn’t copy the image to the clipboard.
+Paint は画像をクリップボードにコピーできませんでした。
+
+Paint couldn’t save the palette. Choose another file.
+Paint はパレットを保存できませんでした。別のファイルを選んでください。
+
+Palette
+パレット
+
+Pan
+パン
+
+Paper
+用紙
+
+Parent table
+親テーブル
+
+Paste Specimen
+見本をペースト
+
+Paste rows
+行をペースト
+
+Pasting objects…
+オブジェクトをペースト中…
+
+Patch context differs at line {}.
+{}行目でパッチの前後の内容が異なります。
+
+Pen
+ペン
+
+Pencil
+鉛筆
+
+Pending changes
+保留中の変更
+
+Pending changes · {}
+保留中の変更 · {}
+
+Percent
+パーセント
+
+Pick color
+スポイト
+
+Pie
+円
+
+Pin Face
+書体をピン留め
+
+Pin View
+表示を固定
+
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+書体を3つまでピン留めし、別のファミリーを選んで比較します。「組み合わせ」では最初の書体が本文に使われます。
+
+Pinned Faces
+ピン留めした書体
+
+Pinned View
+固定した表示
+
+Pivot Table
+ピボットテーブル
+
+Pivot Table…
+ピボットテーブル…
+
+Pixel
+ピクセル
+
+Pixel Art
+ドット絵
+
+Pixel Grid
+ピクセルグリッド
+
+Pixelate
+モザイク
+
+Place Guide
+ガイドを配置
+
+Place Image
+画像を配置
+
+Place Image…
+画像を配置…
+
+Place the text inside the canvas.
+テキストをキャンバス内に配置してください。
+
+Plan
+実行計画
+
+Plan {}
+実行計画 {}
+
+Posterize
+ポスタリゼーション
+
+Preparing folder changes…
+フォルダの変更を準備中…
+
+Preparing rows…
+行を準備中…
+
+Preparing specimen…
+見本を準備中…
+
+Preparing the comparison…
+比較を準備中…
+
+Preparing the patch…
+パッチを準備中…
+
+Preview Left to Right…
+左から右へのプレビュー…
+
+Preview Right to Left…
+右から左へのプレビュー…
+
+Previous Marker
+前のマーカー
+
+Previous Region
+前の領域
+
+Print Specimen
+見本をプリント
+
+Print area
+印刷範囲
+
+Printing…
+印刷中…
+
+Processing audio…
+音声を処理中…
+
+Processing file…
+ファイルを処理中…
+
+Properties
+プロパティ
+
+Proposed migration
+移行案
+
+Publish
+公開
+
+Query History
+クエリ履歴
+
+Query plan
+クエリ実行計画
+
+Query {}
+クエリ {}
+
+Queue
+キュー
+
+Radius
+半径
+
+Raise
+上へ
+
+Range name
+範囲名
+
+Rasterize Text
+テキストをラスタライズ
+
+Ratio
+比率
+
+Reading Git branches…
+Git ブランチを読み込み中…
+
+Reading clipboard…
+クリップボードを読み込み中…
+
+Reading query…
+クエリを読み込み中…
+
+Reading relationships…
+リレーションシップを読み込み中…
+
+Reading text…
+テキストを読込中…
+
+Reading value…
+値を読み込み中…
+
+Recent
+最近使った色
+
+Record a new track at the cursor
+カーソル位置から新しいトラックを録音
+
+Recording source
+録音ソース
+
+Recording tools
+録音ツール
+
+Recordings
+録音
+
+Recover
+復元
+
+Recover Document
+書類を復元
+
+Recover Documents
+書類を復元
+
+Recovered changes
+復元した変更
+
+Reduce Noise
+ノイズを低減
+
+Reduce noise
+ノイズを低減
+
+Refresh Automatically
+自動更新
+
+Refresh Inputs
+入力を更新
+
+Refresh Pivot Table
+ピボットテーブルを更新
+
+Refresh automatically
+自動更新
+
+Region {} of {} · ({}, {}) to ({}, {})
+領域 {} / {} · ({}, {}) から ({}, {})
+
+Regular expression
+正規表現
+
+Related rows
+関連する行
+
+Relationships
+リレーションシップ
+
+Relationships…
+リレーションシップ…
+
+Remote tables are read-only.
+リモートテーブルは読み取り専用です。
+
+Remove Chart
+グラフを削除
+
+Remove Effects
+エフェクトを削除
+
+Remove Fonts
+フォントを削除
+
+Remove Fonts…
+フォントを削除…
+
+Remove Guide
+ガイドを削除
+
+Remove Mask
+マスクを削除
+
+Remove Name
+名前を削除
+
+Remove Rules
+ルールを削除
+
+Remove Silence
+無音を削除
+
+Remove Track
+トラックを削除
+
+Remove effects
+エフェクトを削除
+
+Remove from Favorites
+お気に入りから削除
+
+Remove marker
+マーカーを削除
+
+Remove silence
+無音を削除
+
+Remove track
+トラックを削除
+
+Remove {} files from your account? You can restore them from Removed.
+このアカウントから{}個のファイルを削除しますか？「削除済み」から復元できます。
+
+Rename Column
+列名を変更
+
+Rename Layer
+レイヤー名を変更
+
+Rename Page
+ページ名を変更
+
+Rename Sheet
+シート名を変更
+
+Rename track
+トラック名を変更
+
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+このウインドウを再接続するには、同じプロファイルで Olo Rex Client (otalk) を開き直してください。
+
+Repeat columns
+繰り返す列
+
+Repeat rows
+繰り返す行
+
+Replace Text
+テキストを置換
+
+Replace and keep backup
+置換してバックアップを保持
+
+Replace the selected swatch
+選択した色見本を置き換える
+
+Resampling
+再サンプル
+
+Reset Clone Source
+コピー元をリセット
+
+Reset Typography
+文字設定をリセット
+
+Resize Cells
+セルのサイズを変更
+
+Resize Page
+ページサイズを変更
+
+Resize Selection
+選択範囲のサイズ変更
+
+Resize Selection…
+選択範囲のサイズ変更…
+
+Resolve Conflict
+競合を解決
+
+Restore Fonts
+フォントを復元
+
+Restore Fonts…
+フォントを復元…
+
+Restore {} font files to your account?
+このアカウントに{}個のフォントファイルを復元しますか？
+
+Result {}
+結果 {}
+
+Review Changes…
+変更を確認…
+
+Review SQL…
+SQL を確認…
+
+Review the schema changes and back up your database before running this migration.
+この移行を実行する前にスキーマの変更を確認し、データベースをバックアップしてください。
+
+Revise
+修正
+
+Right branch
+右のブランチ
+
+Right revision
+右のリビジョン
+
+Right text
+右のテキスト
+
+Roll Back…
+ロールバック…
+
+Rotate
+回転
+
+Rotation
+回転
+
+Router
+ルーター
+
+Row
+行
+
+Rule
+ルール
+
+Run a SELECT to see its rows. SQLite writes go to review.
+SELECT を実行すると行が表示されます。SQLite への書き込みは確認待ちになります。
+
+SQL completion
+SQL 補完
+
+SQL statement
+SQL 文
+
+SQLite compacted the database.
+SQLite がデータベースを圧縮しました。
+
+SQLite found no foreign keys.
+SQLite で外部キーが見つかりませんでした。
+
+SQLite found no integrity or foreign key errors.
+SQLite では整合性や外部キーに関するエラーは検出されませんでした。
+
+SQLite updated the query planner statistics.
+SQLite がクエリプランナーの統計情報を更新しました。
+
+Sans serif
+サンセリフ
+
+Saturation
+彩度
+
+Save Comparison
+比較を保存
+
+Save Comparison…
+比較を保存…
+
+Save Left
+左を保存
+
+Save Left As
+左に名前を付けて保存
+
+Save Merge Result
+マージ結果を保存
+
+Save Migration
+移行スクリプトを保存
+
+Save Migration…
+移行スクリプトを保存…
+
+Save Palette
+パレットを保存
+
+Save Palette…
+パレットを保存…
+
+Save Project As
+プロジェクトを別名で保存
+
+Save Query
+クエリを保存
+
+Save Query As…
+クエリを別名で保存…
+
+Save Result…
+結果を保存…
+
+Save Right
+右を保存
+
+Save Right As
+右に名前を付けて保存
+
+Save Value
+値を保存
+
+Save Value…
+値を保存…
+
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+グラフ、ルール、ピボット設定、印刷レイアウトを残すには Tables ブックとして保存してください。
+
+Save or discard your edits before switching comparisons.
+比較を切り替える前に編集を保存または破棄してください。
+
+Save the result separately to keep both inputs and the common ancestor.
+両方の入力と共通の祖先を残すため、結果を別に保存してください。
+
+Saved Comparison
+保存した比較
+
+Saved PDF
+PDFを保存しました
+
+Saved. Backup in “{}”.
+保存しました。バックアップは「{}」です。
+
+Saving file…
+ファイルを保存中…
+
+Saving query…
+クエリを保存中…
+
+Scatter
+散布図
+
+Script
+筆記体
+
+Search column
+検索する列
+
+Search table
+テーブルを検索
+
+Select a family.
+ファミリーを選択してください。
+
+Select a shorter section to copy.
+コピーする範囲を短くしてください。
+
+Select a shorter section to join.
+結合する範囲を短くしてください。
+
+Select a shorter section to remove silence.
+無音を削除する範囲を短くしてください。
+
+Select a smaller range to fill.
+入力する範囲を小さくしてください。
+
+Select by color
+色域選択
+
+Select fewer cells to format.
+書式を設定するセルを減らしてください。
+
+Select one SQL statement to run.
+実行する SQL 文を 1つ選択してください。
+
+Selecting…
+選択中…
+
+Selection only
+選択範囲のみ
+
+Semicolon
+セミコロン
+
+Sent to printer
+プリンタに送信しました
+
+Set Cell
+セルを設定
+
+Set Rule
+ルールを設定
+
+Set peak to −1 dB
+ピークを −1 dB に設定
+
+Shadow
+影
+
+Shadows
+シャドウ
+
+Shapes
+図形
+
+Sharpen
+シャープ
+
+Sheet Options…
+シートのオプション…
+
+Sheet name
+シート名
+
+Shorten the specimen or reduce the type size.
+見本を短くするか文字サイズを小さくしてください。
+
+Show All Columns
+すべての列を再表示
+
+Show All Rows
+すべての行を再表示
+
+Show Inspector
+インスペクタを表示
+
+Show Line Numbers
+行番号を表示
+
+Show Object
+オブジェクトを表示
+
+Show Query Plan
+クエリ実行計画を表示
+
+Show line numbers
+行番号を表示
+
+Show rulers
+ルーラーを表示
+
+Show {} families
+{}個のファミリーを表示
+
+Skipped columns use their SQLite defaults.
+スキップした列には SQLite の既定値が使われます。
+
+Smooth or Corner
+スムーズ／コーナー
+
+Smoothing
+手ぶれ補正
+
+Smudge
+指先
+
+Solo
+ソロ
+
+Some formatting could not be preserved.
+一部の書式を保持できませんでした。
+
+Some formulas use features outside Tables. Check the results before saving.
+一部の数式で Tables が対応していない機能が使われています。保存前に結果を確認してください。
+
+Some text can’t be read with this encoding. Choose another encoding.
+この文字コードでは一部のテキストを読めません。別の文字コードを選択してください。
+
+Sort Rows
+行を並べ替え
+
+Sort and Filter
+並べ替えとフィルター
+
+Sort and Filter…
+並べ替えとフィルター…
+
+Sound Recorder couldn’t recognize this audio file.
+録音アプリでこの音声ファイルを認識できませんでした。
+
+Specimen edits appear here.
+見本の編集履歴がここに表示されます。
+
+Specimen text
+見本文字列
+
+Split
+分割
+
+Spreadsheet Tools
+表計算ツール
+
+Stage
+保留に追加
+
+Start or End
+開始／終了
+
+Start the name with a letter or underscore. A name can’t be a cell address.
+名前の先頭には文字またはアンダースコアを使ってください。セルのアドレスは名前に使えません。
+
+Stroke
+線
+
+Stylistic alternates
+スタイルの異体字
+
+Subtract
+前面を型抜き
+
+Summarize by
+集計方法
+
+Swap Colors
+色を入れ替える
+
+Swap channels
+チャンネルを入れ替え
+
+Synchronize
+同期
+
+Synchronize Scrolling
+スクロールを同期
+
+Synchronize scrolling
+スクロールを同期
+
+Syntax Highlighting
+構文の強調表示
+
+Syntax highlighting
+構文の強調表示
+
+System font
+システムフォント
+
+Tab · {}
+Tab · {}
+
+Table checksums match
+テーブルのチェックサムが一致しました
+
+Tables omits macros and links to other workbooks.
+Tables はマクロとほかのブックへのリンクを除外します。
+
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables はセルのデータを開きます。一部の図形、フィルター、ページ設定は除外されます。
+
+Tables skipped names that refer to formulas or unsupported ranges.
+Tables は数式や未対応の範囲を参照する名前を除外しました。
+
+Tablet pressure
+筆圧
+
+Tabular
+等幅数字
+
+Templates
+テンプレート
+
+Temporary
+一時的
+
+Text Style
+文字スタイル
+
+Text color
+文字色
+
+Text comparison supports 100,000 lines and 16 KiB per line.
+テキスト比較は 10万行、1行あたり 16 KiB までです。
+
+Thai
+タイ語
+
+That playback stream has ended. Refresh the inputs.
+再生ストリームが終了しました。入力を更新してください。
+
+The AAC encoder couldn’t finish this recording.
+AAC エンコーダで録音を処理できませんでした。
+
+The backup is ready.
+バックアップが完了しました。
+
+The channel count or sample rate changes partway through this file.
+ファイルの途中でチャンネル数またはサンプルレートが変化します。
+
+The clipboard did not accept the recording.
+録音をクリップボードにコピーできませんでした。
+
+The clipboard doesn’t contain a valid range.
+クリップボードに有効な範囲がありません。
+
+The clipboard has no text or table that fits this sheet.
+クリップボードにこのシートに収まるテキストや表がありません。
+
+The database server took too long to respond.
+データベースサーバの応答がタイムアウトしました。
+
+The decoded recording would exceed 256 MiB.
+デコード後の録音が 256 MiB を超えます。
+
+The destination folder is missing.
+保存先のフォルダがありません。
+
+The edit history is too large for one project.
+編集履歴が大きすぎて 1つのプロジェクトに収まりません。
+
+The encoder couldn’t finish the audio file.
+エンコーダで音声ファイルを完成できませんでした。
+
+The encoder couldn’t open this format at the recording’s sample rate.
+この録音のサンプルレートではこの形式をエンコードできません。
+
+The encoder couldn’t write all the audio samples.
+エンコーダですべての音声サンプルを書き込めませんでした。
+
+The file changed. Check “{}” before exporting again.
+ファイルが変更されました。「{}」を確認してから書き出し直してください。
+
+The files changed on disk. Save a copy before refreshing.
+ディスク上のファイルが変更されました。更新前にコピーを保存してください。
+
+The font collections file is full.
+フォントコレクションのファイルが上限に達しました。
+
+The image is incomplete or too complex for Draw.
+画像が不完全か、複雑すぎて Draw で扱えません。
+
+The library already contains a copy of this font data.
+このフォントデータのコピーはすでにライブラリにあります。
+
+The merge exceeds 8 MiB or 10,000 conflicts.
+マージが 8 MiB または競合 10,000件を超えています。
+
+The merged text exceeds 8 MiB.
+マージ結果が 8 MiB を超えています。
+
+The new column references the parent table’s primary key.
+新しい列は親テーブルの主キーを参照します。
+
+The page range is outside the specimen.
+指定したページ範囲は見本に含まれていません。
+
+The pasted range would extend past the sheet.
+貼り付ける範囲がシートの端を超えます。
+
+The patch exceeds 20 MiB.
+パッチが 20 MiB を超えています。
+
+The patched file exceeds 8 MiB.
+パッチ適用後のファイルが 8 MiB を超えています。
+
+The print area has no visible cells.
+印刷範囲に表示可能なセルがありません。
+
+The repeating headers fill the page. Choose fewer rows or columns.
+繰り返し見出しがページ全体を占めます。行数または列数を減らしてください。
+
+The replacement would make a cell too long.
+置換するとセル内の文字数が上限を超えます。
+
+The result is empty or too complex. The original shapes are unchanged.
+結果が空か複雑すぎます。元の図形は変更されていません。
+
+The result is too complex for this page.
+結果が複雑すぎてこのページに収まりません。
+
+The schemas match.
+スキーマは一致しています。
+
+The secure connection failed. Check the server name, certificate and sign-in details.
+安全な接続に失敗しました。サーバ名、証明書、ログイン情報を確認してください。
+
+The selected group column is empty.
+グループ化する列が空です。
+
+The selection is already at the edge.
+選択範囲はすでに端にあります。
+
+The selection is no longer available.
+選択範囲がなくなりました。
+
+The selection is silent.
+選択範囲は無音です。
+
+The selection is too large for this page.
+選択範囲がこのページには大きすぎます。
+
+The selection would be outside the canvas.
+選択範囲がキャンバスの外に出てしまいます。
+
+The series exceeds the numeric range.
+連続データが数値の上限を超えます。
+
+The server could not complete this read-only request.
+サーバが読み取り専用の要求を完了できませんでした。
+
+The source sheet is missing.
+元のシートが見つかりません。
+
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+文字が小さくなりすぎます。「幅に合わせる」をオフにするか、印刷範囲を縮小してください。
+
+The transcript is too long for this project.
+文字起こしが長すぎてこのプロジェクトに収まりません。
+
+The value in {} doesn’t meet the validation rule.
+{} の値が入力規則に合っていません。
+
+The workbook exceeds 24 MiB.
+ブックが24 MiBを超えています。
+
+There are no changes to export.
+書き出す変更がありません。
+
+There are no files to copy in this direction.
+この方向にコピーするファイルはありません。
+
+This Sound Recorder project is damaged or incomplete.
+この録音プロジェクトは破損しているか不完全です。
+
+This comparison changed. Read it again.
+比較が変更されました。再度読み込んでください。
+
+This document is unavailable.
+この書類は利用できません。
+
+This drawing exceeds the 32 MiB limit.
+この図面は上限の 32 MiB を超えています。
+
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+このエンコーダには libsndfile 1.2 以降が必要です。代わりに WAV 形式で書き出せます。
+
+This file has no supported audio track.
+このファイルには対応する音声トラックがありません。
+
+This font family is unavailable.
+このフォントファミリーは使用できません。
+
+This font has damaged tables. Open it in Font Info to review them.
+このフォントには破損したテーブルがあります。「フォント情報」で確認してください。
+
+This project has no room for another take.
+このプロジェクトには録音を追加する空きがありません。
+
+This recording contains invalid samples.
+録音に無効なサンプルが含まれています。
+
+This recording contains no audio.
+この録音に音声がありません。
+
+This selection cannot take another effect.
+この選択範囲にこれ以上エフェクトを追加できません。
+
+This text layer is too large. Reduce the size or shorten the text.
+テキストレイヤーが大きすぎます。サイズを小さくするか、文章を短くしてください。
+
+This version is read-only.
+このバージョンは読み取り専用です。
+
+This version of Tables can’t read that workbook format.
+このバージョンの Tables ではこのブック形式を読めません。
+
+This workbook contains too many cells.
+ブックのセル数が多すぎます。
+
+This workbook has an invalid sheet, format or range.
+ブックに無効なシート、書式、または範囲が含まれます。
+
+This workbook has too many names.
+ブックの名前が多すぎます。
+
+This workbook is incomplete or damaged.
+このブックは不完全か破損しています。
+
+This workbook is too large to open in Tables.
+このブックは大きすぎて Tables で開けません。
+
+Threshold
+しきい値
+
+Threshold · {}
+しきい値 · {}
+
+To table
+参照先テーブル
+
+To “{}”
+「{}」へ
+
+Tolerance
+許容値
+
+Tool Options
+ツールオプション
+
+Top Row
+先頭行
+
+Total
+合計
+
+Track
+トラック
+
+Track mix
+トラックミックス
+
+Track name
+トラック名
+
+Track volume
+トラック音量
+
+Track {}
+トラック {}
+
+Tracker couldn’t read this project.
+Trackerでこのプロジェクトを読み取れませんでした。
+
+Tracks
+トラック
+
+Transaction
+トランザクション
+
+Transcribe
+文字起こし
+
+Transcribe…
+文字起こし…
+
+Transcribing locally…
+ローカルで文字起こし中…
+
+Transcription needs audio at 8 kHz or higher.
+文字起こしには 8 kHz 以上の音声が必要です。
+
+Transform
+変形
+
+Transform Selection
+選択範囲を変形
+
+Treble
+高音
+
+Turkish
+トルコ語
+
+Two files have the same name or font data. Choose one copy.
+2つのファイルの名前またはフォントデータが同じです。どちらか一方を選択してください。
+
+Ukrainian
+ウクライナ語
+
+Undo this resolution to choose another version.
+別のバージョンを選ぶには解決を取り消してください。
+
+Unfinished edit
+編集中の変更
+
+Unfreeze Panes
+ウィンドウ枠の固定を解除
+
+Unified Diff
+統一形式の差分
+
+Union
+合体
+
+Unique
+一意
+
+Unlock alpha or rasterize the text before moving selected pixels.
+選択したピクセルを移動する前に、透明ピクセルのロックを解除するかテキストをラスタライズしてください。
+
+Unpin
+ピン留めを解除
+
+Unpin Face
+書体のピン留めを解除
+
+Unpin a face before adding another.
+別の書体を追加する前にピン留めを1つ解除してください。
+
+Unsaved documents are available.
+未保存の書類があります。
+
+Update query planner statistics for this database?
+このデータベースのクエリプランナーの統計情報を更新しますか？
+
+Updated {} of {} files. Stopped at “{}”.\n{}
+{}個のファイルを更新しました（全{}個）。「{}」で停止しました。\n{}
+
+Updating database…
+データベースを更新中…
+
+Use .olorec for a Sound Recorder project.
+録音プロジェクトには .olorec を使用してください。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+すべてのシートと書式を残すには .olotables を使います。書式のない単一のシートは .csv でも保存できます。
+
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+すべてのシートと書式を残すには .olotables を使います。書式のない単一のシートは .csv または .tsv でも保存できます。
+
+Use Base
+ベースを使用
+
+Use Both
+両方を使用
+
+Use Color
+色を適用
+
+Use Import Text to choose the file’s character encoding.
+「テキストを読み込む」でファイルの文字コードを選択してください。
+
+Use Left
+左を使用
+
+Use Right
+右を使用
+
+Use Selection
+選択範囲を使用
+
+Use a .{} file name for this export.
+書き出すファイル名の末尾に .{} を付けてください。
+
+Use a pattern of at most 1,024 bytes.
+1,024 バイト以内のパターンを使用してください。
+
+Use an .olotables name to save the workbook, or choose an export format.
+ブック名に .olotables を付けて保存するか、書き出す形式を選択してください。
+
+Use for Body
+本文に使う
+
+Use shorter filename filters.
+ファイル名のフィルタを短くしてください。
+
+Use up to 144 points of margin, 128 rows and 32 columns.
+余白は144ポイント以内、行は128行以内、列は32列以内にしてください。
+
+Validation
+入力規則
+
+Validation…
+入力規則…
+
+Value format
+値の形式
+
+Values
+値
+
+Vertical Bar
+縦棒
+
+Wait for Compare to finish aligning the text.
+テキストの位置合わせが終わるまでお待ちください。
+
+Web Application
+ウェブアプリ
+
+Weight
+ウェイト
+
+Whisper found no speech in this mix.
+このミックスから音声を認識できませんでした。
+
+White
+白
+
+White point
+白点
+
+Whitespace
+空白
+
+Width:
+幅：
+
+Workbook
+ワークブック
+
+Working tree
+作業ツリー
+
+Workstation
+ワークステーション
+
+Write “{}”
+「{}」を書き込む
+
+Writing {} of {} · {}
+書き込み中 {} / {} · {}
+
+Writing…
+書き込み中…
+
+Yes, No
+はい, いいえ
+
+Zoom in, then drag to pan.
+拡大してからドラッグで移動します。
+
+Zoom to Selection
+選択範囲を拡大
+
+Zoom · {}%
+ズーム · {}%
+
+pause
+一時停止
+
+track
+トラック
+
+tracks
+トラック
+
+{} isn’t a date.
+{} は日付ではありません。
+
+{} isn’t a number.
+{} は数値ではありません。
+
+{} of {} operations completed. “{}” · {}
+{} / {}件が完了しました。「{}」· {}
+
+{} operations
+{}件の操作
+
+{} operations completed.
+{}件の操作が完了しました。
+
+{} regions
+{}領域
+
+{} tracks
+{} トラック
+
+{} · Window {} · Tab {}
+{} · ウインドウ {} · タブ {}
+
+{} · {} × {} · {} sheets
+{} · {} × {} · {} シート
+
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}\n\n{}件の操作を実行します。置換する {} ファイルのバックアップを残します。停止しても完了済みの操作は取り消されません。
+
+{}… ({} bytes in all)
+{}… (合計 {} バイト)
+
+“{}” changed after it was opened. Review the comparison again.
+開いた後に「{}」が変更されました。比較を再確認してください。
+
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+「{}」は保護されているか、リンクまたは通常のファイル以外です。別の場所にコピーを保存してください。
+
+36 pt / 16 pt
+36 pt / 16 pt
+
+A foreign key refers to a missing column.
+外部キーの参照先の列がありません。
+
+A foreign key refers to a missing table.
+外部キーの参照先のテーブルがありません。
+
+A number is not finite.
+有限でない数値があります。
+
+Allow Native Controls?
+ネイティブコントロールの許可
+
+Allow “{}” to use {} in this window?
+このウィンドウで「{}」が {} を使用することを許可しますか？
+
+Broad wash
+幅広の水彩
+
+Brush presets
+ブラシプリセット
+
+Check the cell value.
+セルの値を確認してください。
+
+Check the size and encoding of the imported values.
+読み込んだ値のサイズとエンコーディングを確認してください。
+
+Choose Use Sample to keep a proof in your draft.
+下書きに残すには「見本を使う」を選びます。
+
+Choose a BLOB.
+BLOB を選択してください。
+
+Choose a UTF-8 SQL file.
+UTF-8 の SQL ファイルを選択してください。
+
+Choose a column.
+列を選択してください。
+
+Choose a complete value.
+完全な値を選択してください。
+
+Choose a destination column.
+貼り付け先の列を選択してください。
+
+Choose a destination folder.
+保存先のフォルダを選択してください。
+
+Choose a file action.
+ファイル操作を選択してください。
+
+Choose a filter column.
+絞り込む列を選択してください。
+
+Choose a nonempty cell.
+空でないセルを選択してください。
+
+Choose a read-only SELECT without locks or file operations.
+ロックやファイル操作を含まない読み取り専用の SELECT を選択してください。
+
+Choose a read-only query.
+読み取り専用クエリを選択してください。
+
+Choose a relationship for this table.
+このテーブルのリレーションシップを選択してください。
+
+Choose a row with a complete foreign key.
+外部キーが完全な行を選択してください。
+
+Choose a row.
+行を選択してください。
+
+Choose a search column.
+検索する列を選択してください。
+
+Choose a single SELECT without session variables or escape sequences.
+セッション変数やエスケープシーケンスを含まない SELECT 文を 1つ選んでください。
+
+Choose a sort column.
+並べ替えに使う列を選択してください。
+
+Choose a table with at most 256 visible columns.
+表示される列が 256列以下のテーブルを選んでください。
+
+Choose a table, index or row change.
+テーブル、インデックス、行のいずれかの変更を選んでください。
+
+Choose a table.
+テーブルを選択してください。
+
+Choose a width on the toolbar to adjust the brush.
+ツールバーでブラシの幅を選べます。
+
+Choose an editable column.
+編集できる列を選択してください。
+
+Choose an editable row.
+編集できる行を選択してください。
+
+Choose at most 256 columns.
+選択できる列は最大 256列です。
+
+Choose up to 256 columns.
+選択できる列は最大 256列です。
+
+Clean edge
+輪郭消し
+
+Compact Viewer
+コンパクト表示
+
+Compare Languages
+言語を比較
+
+Compare Numbers
+数字を比較
+
+Connect to View
+表示のみで接続
+
+Couldn’t open Rex
+Rex を開けませんでした
+
+Discard…
+破棄…
+
+Editorial Pair
+見出しと本文
+
+Enter a name.
+名前を入力してください。
+
+Fine ink
+極細ペン
+
+Generated columns are read-only.
+生成列は読み取り専用です。
+
+Give each column a short, nonempty name.
+各列に短い名前を付けてください。空欄にはできません。
+
+Import a smaller batch of rows.
+一度に読み込む行数を減らしてください。
+
+Index lookup
+インデックス検索
+
+Ink and wash
+ペンと水彩
+
+Invalid decimal value.
+小数値が無効です。
+
+Invalid text value.
+テキストの値が無効です。
+
+Make the window larger to see the computer and account.
+コンピューターとアカウントが見えるようにウィンドウを広げてください。
+
+Map at least one column.
+少なくとも 1列を対応付けてください。
+
+Map each destination column only once.
+同じ列に複数の列を対応付けないでください。
+
+Move the contents of {} before expanding the pivot table.
+ピボットテーブルを拡張する前に、{} の内容を移動してください。
+
+Open a database.
+データベースを開いてください。
+
+Open the original SQLite table to inspect a large value.
+大きな値を調べるには元の SQLite テーブルを開いてください。
+
+Open this Rex tool?
+この Rex ツールを開きますか？
+
+Paste fewer rows at a time.
+一度にペーストする行数を減らしてください。
+
+Paste up to 1 MiB at a time.
+一度にペーストできるのは 1 MiB までです。
+
+Paste up to 1,024 rows and 256 columns at a time.
+一度にペーストできるのは 1,024行、256列までです。
+
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+PostgreSQL 環境変数がこの接続の設定を上書きしています。接続する前に上書き設定を削除してください。
+
+Presets
+プリセット
+
+Proofs
+組見本
+
+Recovered changes can only be copied.
+復元した変更はコピーのみできます。
+
+Recovered copy of “{}”
+「{}」の復元コピー
+
+Refresh the row.
+行を再読み込みしてください。
+
+Remote Desktop needs a complete sign-in form and session bar.
+リモートデスクトップには、すべての項目が揃ったサインインフォームとセッションバーが必要です。
+
+Remove comments and use the server’s identifier quotes.
+コメントを削除し、識別子にはサーバで使用する引用符を使ってください。
+
+Select a BLOB or text value.
+BLOB またはテキスト値を選択してください。
+
+Select complete rows that haven’t been deleted.
+削除されていない完全な行を選択してください。
+
+Session Color…
+セッションの色…
+
+Show 1 family
+1個のファミリーを表示
+
+Show Edit Shortcuts
+編集ショートカットを表示
+
+Show Layer Colors
+レイヤー上部に色を表示
+
+Show Presets
+プリセットを表示
+
+Show Proofs
+組見本を表示
+
+Show Toolbox
+ツールボックスを表示
+
+Subquery
+サブクエリ
+
+Tabular Numbers
+等幅数字
+
+Tabular numbers apply to pinned faces too.
+ピン留めした書体にも等幅数字を適用します。
+
+Temporary index
+一時インデックス
+
+The backup took too long. Try again when the database is idle.
+バックアップがタイムアウトしました。データベースを使用していないときにやり直してください。
+
+The controls can connect to a database and run queries you choose.
+データベースに接続し、選択したクエリを実行できます。
+
+The controls can connect to a remote desktop you choose.
+選択したリモートデスクトップに接続できます。
+
+The controls can preview fonts and ask to install or remove them.
+フォントのプレビューを表示できます。インストールや削除の前には確認が表示されます。
+
+The controls can record audio when you press Record. The app receives display choices only.
+「録音」を押すと音声を録音できます。アプリに渡されるのは表示の選択内容だけです。
+
+The controls can request a screenshot.
+スクリーンショットをリクエストできます。
+
+The controls can show local folders and file details.
+ローカルフォルダとファイルの詳細を表示できます。
+
+The controls show running programs and their resource use.
+実行中のプログラムとそのリソース使用状況が表示されます。
+
+The database is busy. Try the backup again.
+データベースは使用中です。もう一度バックアップしてください。
+
+The file contains no rows.
+ファイルに行がありません。
+
+The filter column no longer exists.
+絞り込みに使う列がなくなりました。
+
+The key column no longer exists.
+キー列がなくなりました。
+
+The migration script is too large.
+移行スクリプトが大きすぎます。
+
+The night ferry
+夜のフェリー
+
+The parent key is incomplete.
+親キーが不完全です。
+
+The paste extends beyond the editable rows on this page.
+貼り付ける内容がこのページの編集可能な行数を超えています。
+
+The paste extends beyond the last column.
+貼り付ける内容が最終列を超えています。
+
+The pending changes are full.
+保留できる変更の上限に達しました。
+
+The previous pivot range is unknown. Create a new pivot table.
+以前のピボット範囲が不明です。新しいピボットテーブルを作成してください。
+
+The row is unchanged or too large.
+行が変更されていないか、大きすぎます。
+
+The schema is too large to compare.
+スキーマが大きすぎるため比較できません。
+
+The table changed. Refresh the database.
+テーブルが変更されました。データベースを再読み込みしてください。
+
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+テーブルに共通の列がありません。スキーマの変更前に、データ変換処理を明示してください。
+
+This change would break a foreign key.
+この変更は外部キー制約に違反します。
+
+This database has too many relationships to draw.
+このデータベースには図で表示できる数を超えるリレーションシップがあります。
+
+This document action isn’t available.
+この書類操作は利用できません。
+
+This edit isn’t available.
+この編集は利用できません。
+
+This file is too large. Choose a smaller file.
+ファイルが大きすぎます。小さいファイルを選択してください。
+
+This statement would change other rows.
+この文を実行すると他の行も変更されます。
+
+Use Sample
+見本を使う
+
+Use hexadecimal bytes in $blob.
+$blob には 16 進数のバイトを使用してください。
+
+Use one statement of at most 32 KiB.
+32 KiB 以下の文を 1つ使用してください。
+
+Use one write without parameters or RETURNING.
+パラメータと RETURNING を含まない書き込み文を 1つ使用してください。
+
+View Once
+今回のみ表示
+
+View only
+表示のみ
+
+You can browse folders and create, move or remove files here. The app receives view settings only.
+ここでフォルダを閲覧し、ファイルを作成、移動、削除できます。アプリに渡されるのは表示設定だけです。
+
+You can open, edit and save documents here. The app receives tool and display choices only.
+ここで書類を開いて編集、保存できます。アプリに渡されるのはツールと表示の選択内容だけです。
+
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+「{}」はこのアプリ専用の Rex プロファイルでターミナルを開く場合があります。共通設定は開きません。アプリにはセッションや選択内容は伝わりません。
+
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+「{}」はデスクトップの共通設定を開きます。このアプリ専用の Rex プロファイルでターミナルが開く場合があります。アプリにはホストや選択内容は伝わりません。
+
+{n} layers
+other: {n}個のレイヤー
+
+{n} pages
+other: {n}ページ
+
+{n} objects
+other: {n}個のオブジェクト
+
+Open Result Query
+結果のクエリを開く
+
+Open a SQLite database to run queries and review changes.
+SQLite データベースを開いてクエリを実行し、変更内容を確認します。
+
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+すべてのウインドウでバージョン {} を使用しています。バージョン {} に戻すには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+
+App Update
+アプリのアップデート
+
+App Versions…
+アプリのバージョン…
+
+Binary file ({} bytes)
+バイナリファイル（{}バイト）
+
+Both you and Olo changed this item. Choose which version to keep.
+あなたと Olo の両方がこの項目を変更しました。残すバージョンを選んでください。
+
+Cancel Edit
+編集をキャンセル
+
+Checking the app and your layers…
+アプリとレイヤーを確認中…
+
+Choose a version of {}
+{} のバージョンを選択
+
+Choose how to handle the older layer.
+古いレイヤーの扱いを選んでください。
+
+Closing the comparison…
+比較を閉じています…
+
+Closing the review discards your combined text. Your running app stays unchanged.
+確認画面を閉じると、統合後のテキストは破棄されます。実行中のアプリは変更されません。
+
+Combined source
+統合後のソース
+
+Comparison closed.
+比較を閉じました。
+
+Current version
+現在のバージョン
+
+Discard Combined Source?
+統合したソースを破棄しますか？
+
+Included with Olo
+Olo に付属
+
+Join Clips
+クリップを結合
+
+Layer · {}
+レイヤー · {}
+
+Letter case
+大文字と小文字
+
+No file in this version.
+このバージョンにファイルはありません。
+
+No update is available.
+利用できる更新はありません。
+
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo が {} の異なる行への変更を統合しました。アップデート前に結果を確認してください。
+
+Olo found local source edits. Review how they combine with the update.
+Olo がローカルのソース変更を検出しました。更新内容との統合結果を確認してください。
+
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Olo がバージョン {} とそのレイヤーを復元しました。再度更新するには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+
+Open Edit Source to see the whole file.
+ファイル全体を表示するには「ソースを編集」を選んでください。
+
+Personal layer
+個人用レイヤー
+
+Preparing both versions…
+両方のバージョンを準備中…
+
+Previous version
+以前のバージョン
+
+Proposed version
+提案されたバージョン
+
+Removed in this version.
+このバージョンで削除されました。
+
+Restore Previous Version?
+以前のバージョンに戻しますか？
+
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+アプリとレイヤーをアップデート前の状態に戻します。その後の編集はソースコードの履歴に残ります。書類は元の場所に残ります。
+
+Restore version {}
+バージョン {} に戻す
+
+Restore version {} and its layers in every window? Your documents stay in place.
+すべてのウインドウでバージョン {} とそのレイヤーを復元しますか？ 書類は元の場所に残ります。
+
+Restoring the previous version…
+以前のバージョンに復元中…
+
+Review canceled.
+確認をキャンセルしました。
+
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+一部のレイヤーは以前のバージョン用に作成されています。今回のアップデートで試すか、オフにしてください。Olo はソースコードを保持します。
+
+Stop Comparing
+比較を停止
+
+The app stayed on its current version. Check the details in Overview.
+アプリは現在のバージョンのままです。詳しくは「概要」を確認してください。
+
+The comparison uses example data.
+比較にはサンプルデータを使用します。
+
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+作成者はこのレイヤーがこのバージョンに対応しているかどうかを示していません。新しいアプリで試すか、オフにしてください。
+
+The proposed app did not pass its checks.
+提案されたアプリはチェックに合格しませんでした。
+
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+提案されたアプリにはローカルのソース変更が引き継がれます。起動時にネイティブサービスが許可を求めることがあります。
+
+The update asks for {}. You choose what to allow.
+アップデートで {} が要求されています。許可するものを選んでください。
+
+The update includes this layer. You can turn it off and check the update again.
+このアップデートにはこのレイヤーが含まれます。オフにしてから、アップデートを再確認できます。
+
+The update no longer asks for {}.
+アップデートで {} は要求されなくなりました。
+
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+このアプリはすでに Olo に付属のバージョンです。「ソースを編集」で以前の変更を確認できます。
+
+This app changed. Refresh the review before continuing.
+アプリが変更されました。続ける前に確認画面を更新してください。
+
+This app’s publisher or original source has changed. Check its source before updating.
+このアプリの配布元または元のソースコードが変わりました。アップデートする前にソースコードを確認してください。
+
+This change would interrupt {}.
+この変更により {} が中断されます。
+
+This layer was written for version {}.
+このレイヤーはバージョン {} 用に作成されました。
+
+This layer was written for versions {} through {}.
+このレイヤーはバージョン {} から {} までの範囲に対応しています。
+
+This layer will be off. Its source and settings stay in your profile.
+このレイヤーはオフになります。ソースと設定はプロファイルに残ります。
+
+Try Layer
+レイヤーを試す
+
+Update App?
+アプリを更新しますか？
+
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+開いているすべてのウインドウをバージョン {} から {} に更新しますか？後で前のバージョンに戻すには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+
+Update to version {}
+バージョン {} に更新
+
+Updating the open windows…
+開いているウインドウを更新中…
+
+Use Combined
+統合版を使う
+
+Use Update
+更新版を使う
+
+Version {} is active.
+バージョン {} を使用中です。
+
+Version {} is available from Olo.
+Olo でバージョン {} が利用できます。
+
+What changed
+変更点
+
+You already turned this layer off. It will stay off.
+このレイヤーはすでにオフにしてあります。オフのままになります。
+
+Your app
+あなたのアプリ
+
+Your documents stayed open.
+書類は開いたままです。
+
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+現在のバージョンは {} です。Olo にはバージョン {} が含まれます。ここで変更を確認するか、「あとで」を選んで現在のバージョンを使い続けられます。
+
+{} checks passed. No permissions changed.
+{}件のチェックに合格しました。権限の変更はありません。
+
+Save the open documents before replacing this editor.
+このエディタを置き換える前に、開いている書類を保存してください。
+
+Select at least one visible cell.
+表示されているセルを1つ以上選択してください。
+
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+未保存の書類の一部を再度開くには許可が必要です。保存するにはキャンセルしてアクセス権を確認してください。変更を破棄することもできます。
+
+Copy an image to paste here.
+ここにペーストする画像をコピーしてください。
+
+Enter a font weight from 1 to 1000.
+フォントの太さを 1 から 1000 の範囲で入力してください。
+
+Paste as Image
+画像としてペースト
+
+Agent’s proposal
+エージェントの提案
+
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+ターミナルでエージェントの質問に答えてください。この画面を再度開くには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+
+Ask an Agent…
+エージェントに相談…
+
+Ask for a Revision…
+修正を依頼…
+
+Cancel Request
+依頼をキャンセル
+
+Cancel the update request?
+更新の依頼をキャンセルしますか？
+
+Changes to this app
+このアプリの変更点
+
+Check for Reply
+返信を確認
+
+Describe what you’d like the agent to change.
+エージェントに変更してほしい内容を入力してください。
+
+Hide Code
+コードを隠す
+
+Keep Waiting
+引き続き待つ
+
+Olo can keep your changes with this update.
+今回の更新では、Olo はあなたの変更をそのまま残せます。
+
+Only you can approve the update.
+更新を承認できるのはあなただけです。
+
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+私の変更内容と新しいバージョンを比較してください。競合があれば、どの変更をそのまま残すか、手を加えるか、取り除くかを決める前に私に確認してください。結果はわかりやすい言葉で説明してください。
+
+Preparing the update for an agent…
+エージェントに渡す更新内容を準備しています…
+
+Review the proposal and compare the two versions. Nothing has changed yet.
+提案を確認し、2つのバージョンを比較してください。まだ何も変更されていません。
+
+Review with an agent
+エージェントと確認
+
+Show Code
+コードを表示
+
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+一部の変更について判断が必要です。今回のアップデートにそのまま反映するか、調整して反映するか、含めないかをエージェントに相談できます。
+
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+エージェントはこの依頼にもう返信できません。アプリは今のままです。
+
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+変更が競合すると、エージェントが対処方法を尋ね、更新案を提示します。適用するかどうかはご自身で決められます。
+
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+エージェントの提案はチェックに合格しませんでした。修正を依頼するか、現在のバージョンをお使いください。
+
+The update needs your input.
+アップデートを続けるには、あなたの判断が必要です。
+
+This proposal is out of date. Refresh the review before continuing.
+この提案は古くなっています。先に確認画面を再読み込みしてください。
+
+Waiting for your agent
+エージェントの応答待ち
+
+Your changes
+自分の変更
+
+Your instructions
+指示内容
+
+Access Not Saved
+権限を保存できませんでした
+
+Access changed. Review the current permissions.
+アクセス権が変更されました。現在の権限を確認してください。
+
+Access revoked.
+アクセスを取り消しました。
+
+Access updated.
+アクセス権を更新しました。
+
+Add {}
+{} を追加
+
+Align Bottom
+下揃え
+
+Align Middle
+上下中央揃え
+
+Align Top
+上揃え
+
+Allow This Edit?
+この編集を許可しますか？
+
+Allow This Read?
+この読み取りを許可しますか？
+
+Allow activity readings?
+アクティビティ情報の読み取りを許可しますか？
+
+Allow in This Window
+このウィンドウで許可
+
+Allow “{}” to control “{}” with this certificate each time you sign in?
+ログインするたびに「{}」がこの証明書で「{}」を操作することを許可しますか？
+
+Allow “{}” to use {}?
+「{}」に {} の使用を許可しますか？
+
+Allow “{}” to view “{}” with this certificate each time you sign in?
+ログインするたびに「{}」がこの証明書で「{}」の画面を表示することを許可しますか？
+
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+「常に許可」を選ぶと、このアプリはどのウィンドウでも、アプリを開いたときにもスクリーンショットを撮れます。
+
+Always Allow applies to all current and future windows of this app.
+「常に許可」は、このアプリで今開いているウィンドウと今後開くすべてのウィンドウに適用されます。
+
+Always Allow has no time limit. You can revoke this permission in Review Access.
+「常に許可」に有効期限はありません。「アクセスを確認」でこの権限を取り消せます。
+
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+「常に許可」を選ぶと、このアカウントのどのローカルクライアントも、今回と次回以降の起動時に {} で開いたすべての書類を読み取れます。「アクセスを確認」でこの権限を取り消せます。
+
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+「常に許可」を選ぶと、このアカウントのどのローカルクライアントも、今回と次回以降の起動時に {1} で開いたすべての書類に「{0}」を実行できます。「アクセスを確認」でこの権限を取り消せます。
+
+Always Allow lets “{}” open this tool each time you choose it.
+「常に許可」を選ぶと、このツールを選ぶたびに「{}」がツールを開けるようになります。
+
+Always Allow…
+常に許可…
+
+Always allowed
+常に許可
+
+App permissions
+アプリの権限
+
+CPU, memory and process readings
+CPU、メモリ、プロセスの情報
+
+Change {}
+{} を変更
+
+Choose Permission…
+権限を選択…
+
+Control {}
+{} を操作
+
+Copy Change
+変更をコピー
+
+Copy text to the clipboard
+テキストをクリップボードにコピー
+
+Couldn’t save this permission.
+この権限を保存できませんでした。
+
+Couldn’t save this permission. Olo will ask again.
+この権限を保存できませんでした。次回、Olo がもう一度確認します。
+
+Delete {}
+{} を削除
+
+Duplicate Page
+ページを複製
+
+Fields “{}”
+フィールド「{}」
+
+Layer “{}”
+レイヤー「{}」
+
+Command:
+コマンド：
+
+Host default
+ホストの既定のフォルダー
+
+Run this command?
+このコマンドを実行しますか？
+
+Live process monitoring
+プロセスのリアルタイム監視
+
+Loading permissions…
+権限を読み込んでいます…
+
+Lock Layer
+レイヤーをロック
+
+OTalk Access
+OTalk のアクセス権
+
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk はこの選択を保存できませんでした。もう一度試すか、ひとまず「許可」を選んでください。
+
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+OTalk はこれらのコントロールを非表示にします。未保存のドキュメントの編集を続けるには、もう一度アクセスを許可してください。
+
+Olo will ask again before allowing this access.
+次回、このアクセスを許可する前に Olo がもう一度確認します。
+
+Olo will ask before opening this tool again. Existing windows stay open.
+次にこのツールを開く前に Olo が確認します。すでに開いているウィンドウはそのままです。
+
+Olo will disconnect sessions using this permission and ask again next time.
+Olo はこの権限を使用しているセッションを切断し、次回もう一度確認します。
+
+On behalf of “{}”
+「{}」の代理で要求
+
+Open {} in Rex
+Rex で {} を開く
+
+Read Documents
+書類の読み取り
+
+Read {}
+{} を読み取る
+
+Review canceled. Access is unchanged.
+確認をキャンセルしました。アクセス権は変更されていません。
+
+Revoke
+取り消す
+
+Revoke Access?
+アクセスを取り消しますか？
+
+Revoke Access…
+アクセスを取り消す…
+
+Revoke “{}” for “{}”?
+「{1}」の「{0}」の許可を取り消しますか？
+
+Revoke…
+取り消す…
+
+Revoking access…
+アクセスを取り消しています…
+
+Screenshot countdown
+スクリーンショットのカウントダウン
+
+Take Now
+今すぐ撮影
+
+Taking the screenshot in {n} seconds.
+other: あと {n}秒でスクリーンショットを撮影します。
+
+Show a picture of the active window in this OTalk window?
+この OTalk ウィンドウにアクティブなウィンドウのスクリーンショットを表示しますか？
+
+Show a picture of the screen under the pointer in this OTalk window?
+この OTalk ウィンドウにポインターのある画面のスクリーンショットを表示しますか？
+
+Screenshot previews
+スクリーンショットのプレビュー
+
+Select Layer
+レイヤーを選択
+
+Select Page
+ページを選択
+
+Show notices
+通知を表示
+
+Take a screenshot?
+スクリーンショットを撮りますか？
+
+The app says “{}”
+アプリからの説明「{}」
+
+The countdown lasts {n} seconds.
+other: カウントダウンは {n}秒です。
+
+This app requests no permissions.
+このアプリは権限を要求していません。
+
+This permission changed. Review it again.
+この権限は変更されました。もう一度確認してください。
+
+Trust this certificate?
+この証明書を信頼しますか？
+
+Use {} controls
+{} のコントロールを使用
+
+Use {} from {}
+{1} の {0} を使用
+
+View {}
+{} を表示
+
+Waiting for confirmation…
+確認を待っています…
+
+You can review the picture before copying or saving it.
+コピーや保存の前に画像を確認できます。
+
+You’ll still need your password.
+引き続きパスワードが必要です。
+
+entries
+項目
+
+projects
+プロジェクト
+
+{} ({}) requests “{}”
+{}（{}）が「{}」を要求しています
+
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+「許可」は、このウィンドウを閉じるかアプリを編集するまでここで有効です。「常に許可」は、このアプリのすべての {} コントロールに適用され、新しいウィンドウやアップデート後も有効です。「アクセスを確認」でこの権限を取り消せます。
+
+“{}” can inspect processes, open files and environment variables your account can read.
+「{}」は、このアカウントで読み取れるプロセス、開いているファイル、環境変数を確認できます。
+
+“{}” can read CPU and memory use and the names and IDs of your processes.
+「{}」は、CPU とメモリの使用状況および自分のプロセスの名前と ID を読み取れます。
+
+“{}” will show a screenshot of the active window.
+「{}」にアクティブなウィンドウのスクリーンショットが表示されます。
+
+“{}” will show a screenshot of the screen under the pointer.
+「{}」にポインターのある画面のスクリーンショットが表示されます。
+
+Olo will stop live monitoring and close the process inspectors.
+Olo はリアルタイム監視を停止し、プロセスのインスペクタを閉じます。
+
+Olo will cancel any countdown. Existing screenshot previews stay open.
+Olo は進行中のカウントダウンをキャンセルします。スクリーンショットのプレビューは開いたままです。
+
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+保留中のスキーマ変更がこのテーブルに影響します。「変更を確認」で必要な編集内容をコピーしてください。スキーマ変更より後の操作を元に戻してから、スキーマ変更をコミットしてください。
+
+Commit this operation? You can’t undo it after it’s saved.
+この操作をコミットしますか？保存すると取り消せません。
+
+Discard this pending operation?
+保留中のこの操作を破棄しますか？
+
+Exported 1 row.
+1行を書き出しました。
+
+Import 1 row
+1行を読み込む
+
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+これらのレイヤーを結合すると画像が変わります。「画像を統合」を使うと見た目を保ったまま、非表示のレイヤーを削除できます。
+
+This text is too long for one layer. Split it into shorter sections.
+テキストが長すぎて 1つのレイヤーに収まりません。短く分けてください。
+
+This would split the pivot table. Insert or move rows or columns outside it.
+この操作を行うとピボットテーブルが分割されます。行や列の挿入や移動はテーブルの外で行ってください。
+
+The font file changed. Reopen it to update this preview.
+フォントファイルが変更されました。プレビューを更新するにはファイルを開き直してください。
+
+Checks passed.
+チェックに合格しました。
+
+Review record access again after accepting this change.
+この変更を承認したら、レコードへのアクセス権をもう一度確認してください。
+
+The app requests new access.
+このアプリは新たなアクセス権を要求しています。
+
+Data changes
+データの変更
+
+Your request
+依頼内容
+
+Added items
+追加した項目
+
+Removed items
+削除した項目
+
+Reordered
+順序変更
+
+The example shows the same text.
+例には同じテキストが表示されます。
+
+Proposed
+提案
+
+No new permissions requested.
+新しい権限の要求はありません。
+
+Enabled
+有効
+
+Requires {}
+{} が必要
+
+Used by {}
+{} が使用
+
+Requested access
+要求されたアクセス権
+
+No personal layers are installed.
+個人用レイヤーはインストールされていません。
+
+Enable “{}”
+「{}」を有効にする
+
+Disable “{}”
+「{}」を無効にする
+
+Back to Layers
+レイヤーに戻る
+
+Choose Check to test this change.
+この変更をテストするには「確認」を選択してください。
+
+Review the results.
+結果を確認してください。
+
+Resolve the conflicts first.
+先に競合を解決してください。
+
+Draft
+下書き
+
+Recovered draft
+復元した下書き
+
+Reviewing layer changes…
+レイヤーの変更を確認中…
+
+Preparing a preview…
+プレビューを準備中…
+
+Loading revision…
+リビジョンを読み込み中…
+
+Opening the guide…
+ガイドを開いています…
+
+Check the latest edit.
+最新の編集内容を確認してください。
+
+Preview without your records
+自分のレコードを含まないプレビュー
+
+Safe start command copied.
+セーフモードで起動するコマンドをコピーしました。
+
+Preparing layer…
+レイヤーを準備中…
+
+Layer exported.
+レイヤーを書き出しました。
+
+Finish the current edit before asking for a change.
+変更を依頼する前に、現在の編集を完了してください。
+
+Enter a layer name.
+レイヤー名を入力してください。
+
+Couldn’t create a layer ID. Try again.
+レイヤーの ID を作成できませんでした。もう一度お試しください。
+
+Installed source
+インストール済みのソース
+
+Revision history
+リビジョン履歴
+
+Safe start
+セーフモードで起動
+
+New access
+新しいアクセス権
+
+Rules
+ルール
+
+New Layer
+新規レイヤー
+
+Export Layer…
+レイヤーをエクスポート…
+
+Discard Draft…
+下書きを破棄…
+
+Enable Layer
+レイヤーを有効にする
+
+Disable Layer
+レイヤーを無効にする
+
+Move Earlier
+上へ
+
+Move Later
+下へ
+
+Duplicate Layer…
+レイヤーを複製…
+
+Remove Layer…
+レイヤーを削除…
+
+Copy Safe Start Command
+セーフモードで起動するコマンドをコピー
+
+Check first.
+まず「確認」を選択。
+
+OTalk skipped checks for disabled layers.
+OTalk は無効なレイヤーのチェックをスキップしました。
+
+Active checks passed.
+有効なチェックに合格しました。
+
+Sort the pivot table and the rows around it separately.
+ピボットテーブルとその前後の行は別々に並べ替えてください。
+
+Change Request
+変更リクエスト
+
+Inconclusive
+判定不能
+
+OTalk tried the same steps in both versions with sample data.
+OTalk はサンプルデータを使って両方のバージョンで同じ操作を試しました。
+
+OTalk tried extra steps in the proposed version using sample data.
+OTalk はサンプルデータを使って、提案されたバージョンで追加の操作を試しました。
+
+Base app
+元のアプリ
+
+Current app
+現在のアプリ
+
+The files changed on disk. Use Redo, then Save As before Compare Again.
+ディスク上のファイルが変更されました。「再比較」の前に「やり直す」、「名前を付けて保存…」の順に選んでください。
+
+What should change in {}?
+{}のどこを変更しますか？
+
+Request for {}
+{}への依頼
+
+Requested change
+変更の依頼内容
+
+Describe what should change and how to check it.
+変更したい内容と確認方法を入力してください。
+
+Ask with Rex
+Rex で依頼
+
+Save here for later
+後で使えるようにここに保存
+
+Your records and notes stay out of the prompt.
+レコードとメモはプロンプトに含まれません。
+
+No reply yet. Your request is saved here.
+まだ返信はありません。依頼はここに保存されています。
+
+Edit canceled.
+編集をキャンセルしました。
+
+Request cleared.
+依頼内容を消去しました。
+
+Request saved.
+依頼を保存しました。
+
+Request saved here.
+依頼をここに保存しました。
+
+Write a request of up to 16 KiB.
+依頼は 16 KiB 以内で入力してください。
+
+Checking for a reply…
+返信を確認中…
+
+Saving the request…
+依頼を保存中…
+
+The app changed since you asked. Review your request before asking again.
+依頼後にアプリが変更されました。もう一度依頼する前に内容を確認してください。
+
+Opening the agent picker…
+エージェントの選択画面を開いています…
+
+Choose an agent in Rex.
+Rex でエージェントを選択してください。
+
+Choose an agent in Rex. Your request is saved here.
+Rex でエージェントを選択してください。依頼はここに保存されています。
+
+Rex couldn’t open. Your request is saved here.
+Rex を開けませんでした。依頼はここに保存されています。
+
+Request not saved. {}
+依頼を保存できませんでした。{}
+
+Check canceled.
+確認をキャンセルしました。
+
+The review is still open.
+確認画面は開いたままです。
+
+Review the reply before accepting it.
+承認する前に返信を確認してください。
+
+The reply failed its checks. The app is unchanged.
+返信はチェックに合格しませんでした。アプリは変更されていません。
+
+The reply changed. Refresh the review.
+返信が変更されました。確認画面を更新してください。
+
+Refresh Review
+確認画面を更新
+
+Applying the reply…
+返信を適用中…
+
+The reply is no longer available.
+この返信はもう利用できません。
+
+Apply canceled.
+適用をキャンセルしました。
+
+Close Preview
+プレビューを閉じる
+
+Opening the preview windows…
+プレビューウインドウを開いています…
+
+Closing the preview…
+プレビューを閉じています…
+
+Preview open
+プレビューを表示中
+
+If Agent Screens has control, choose “Stop Controlling” and try again.
+エージェント画面で操作中の場合は「操作を終了」を選んでから、もう一度お試しください。
+
+Couldn’t close the preview. {}
+プレビューを閉じられませんでした。{}
+
+Preview closed.
+プレビューを閉じました。
+
+Preview canceled.
+プレビューをキャンセルしました。
+
+Couldn’t open the preview windows. {}
+プレビューウインドウを開けませんでした。{}
+
+No source files changed.
+変更されたソースファイルはありません。
+
+Changed files
+変更されたファイル
+
+Preview screen “{}”
+プレビュー画面「{}」
+
+The two windows use sample records.
+どちらのウインドウもサンプルレコードを使用しています。
+
+Game
+ゲーム
+
+Expression is nested too deeply
+式の入れ子が深すぎます
+
+Expression is too long
+式が長すぎます
+
+Personal server
+個人用
+
+Shared server mode
+共有
+
+Login server mode
+ログイン
+
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+ログインサーバーでは、ファイルに記載されたアカウントだけがログインできます。次の項目を /etc/rex/accounts.jsonc に追加します。
+
+Set Up Account Items {}
+{}件を設定
+
+Their sessions will run as {}, with that account’s own files and rights.
+セッションは {} として実行され、このアカウントのファイルと権限を使います。
+
+"{}" is taken out of "accounts" and "defaults"
+「{}」を「accounts」と「defaults」から削除します
+
+Rex Sidebar
+Rexのサイドバー
+
+Olo’s bridge
+Oloブリッジ
+
+“{}” was written for version {}. Ask the agent to check it with version {}.
+「{}」はバージョン {} 用に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+「{}」はバージョン {} から {} までを対象に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+エージェントは変更内容を調整したり、必要な部分を残したり、更新から除いたりできます。結果を承認するかどうかはあなたが決めます。
+
+The app changed. Copy your edits before discarding this draft.
+アプリが変更されました。この下書きを破棄する前に、編集内容をコピーしてください。
+
+Resume Request…
+リクエストを再開…
+
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+「{}」をバージョン {} でもう一度有効にしたいです。必要に応じて調整し、ほかの変更が引き続き機能することを確認してください。
+
+Access…
+アクセス…
+
+Add Selected…
+選択項目を追加…
+
+Add from Passwords
+Passwords から追加
+
+Add from Passwords…
+Passwords から追加…
+
+All Entries
+すべての項目
+
+All hosts
+すべてのホスト
+
+All sessions
+すべてのセッション
+
+All trusted hosts and sessions
+信頼するすべてのホストとセッション
+
+Always
+常に許可
+
+Check host identity
+ホストの識別情報を確認
+
+Choose items here, then approve the selection in Passwords.
+ここで項目を選び、Passwords で選択内容を承認してください。
+
+Connect to this host over SSH
+このホストに SSH で接続
+
+Create a secret or add items from Passwords.
+シークレットを作成するか、Passwords から項目を追加してください。
+
+Delete Entries?
+項目を削除しますか？
+
+Deleted
+削除済み
+
+Deleted entry
+削除した項目
+
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+選択項目を削除するとアクセス許可も取り消されます。Passwords の元の項目は残ります。オフラインのホストには次の同期時に反映されます。
+
+Edit Secrets
+シークレットを編集
+
+Enter a secret value.
+シークレットの値を入力してください。
+
+Keep the name within 256 bytes.
+名前は 256 バイト以内にしてください。
+
+Keep the secret value within 64 KiB.
+シークレットの値は 64 KiB 以内にしてください。
+
+Remove hidden control characters from the name.
+名前から非表示の制御文字を削除してください。
+
+Entries {} · Hosts synced {}
+項目 {}件 · 同期済みホスト {}台
+
+Entry added
+追加
+
+Entry deleted
+削除
+
+Entry edited
+編集
+
+Entry shared
+共有
+
+Entry updated from Passwords
+Passwords から更新
+
+Entry {} of {}. Leave the value blank to keep it.
+{}件目（全 {}件）。値を変更しない場合は空欄にしてください。
+
+Expired
+期限切れ
+
+Expires
+有効期限
+
+Grant revoked
+許可の取り消し
+
+Helper disabled
+ヘルパーが無効
+
+Host Sync
+ホストの同期
+
+Host disabled
+ホストが無効
+
+Host enabled
+ホストが有効
+
+How long should access last?
+アクセスを許可する期間を選んでください。
+
+In memory
+メモリ内
+
+Leave the value blank to keep it.
+値を変更しない場合は空欄にしてください。
+
+Lifetime
+有効期間
+
+Linked updates paused
+リンクした項目の更新を一時停止中
+
+List selection
+選択
+
+Loading Passwords…
+Passwords を読み込み中…
+
+New Secret
+新規シークレット
+
+New Secret…
+新規シークレット…
+
+New entries stay private until you share them.
+新しい項目は共有するまで非公開です。
+
+Next expiration
+次の有効期限
+
+No changes yet
+変更はまだありません
+
+No expiration
+無期限
+
+No hosts
+ホストがありません
+
+No items available from Passwords
+Passwords から追加できる項目がありません
+
+No matching grants
+該当するアクセス許可がありません
+
+No matching sessions or hosts
+該当するセッションやホストがありません
+
+No secrets yet
+シークレットはまだありません
+
+Not shared
+未共有
+
+Offline
+オフライン
+
+One host
+1台のホスト
+
+One session
+1つのセッション
+
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+このセッションだけに新たにアクセスを許可します。セッションが終了するか、その Rex サーバーが再起動すると、許可は失効します。
+
+Open Olo Passwords to update linked entries.
+Olo Passwords を開いてリンクした項目を更新してください。
+
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+プログラムは再確認なしでこれらのシークレットを読み取れます。オフラインのホストは、許可の期限が切れるか、取り消しの通知を受け取るまでアクセスできます。
+
+Protected
+保護あり
+
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+保護されたホストは再起動後に全セッション向けの許可を復元できます。メモリ内だけで保持するホストはデスクトップとの再接続が一度必要です。個別のセッションへの許可は Rex の再起動時に終了します。
+
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+選択項目へのアクセスをすべて取り消しますか？オフラインのホストには次の同期時に反映されます。
+
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+選択した許可を取り消しますか？ほかの許可は有効なままです。オフラインのホストには次の同期時に反映されます。
+
+Revoked
+取り消し済み
+
+Search access
+アクセス許可を検索
+
+Search entries
+項目を検索
+
+Search history
+履歴を検索
+
+Search hosts
+ホストを検索
+
+Secret value
+シークレットの値
+
+Secrets Vault
+シークレット保管庫
+
+Select one session or a group. You’ll review access before sharing.
+セッションまたはグループを選んでください。共有前にアクセスの範囲を確認できます。
+
+Selected Entries
+選択した項目
+
+Share Secrets
+シークレットを共有
+
+Share Secrets?
+シークレットを共有しますか？
+
+Share the selection with this destination?
+選択項目をこの相手と共有しますか？
+
+Share with
+共有先
+
+Share with All Hosts
+すべてのホストと共有
+
+Some hosts still need to sync. Check Host Sync.
+未同期のホストがあります。「ホストの同期」を確認してください。
+
+Storage unknown
+保存方式が不明
+
+Sync status
+同期状況
+
+Sync failed
+同期失敗
+
+Sync pending
+同期待ち
+
+Synced
+同期済み
+
+This entry stays in this app’s vault.
+この項目はこのアプリの保管庫に残ります。
+
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+ヘルパーが有効で信頼するすべてのホストの今後のセッションも対象です。後から追加するホストも含みます。
+
+This includes future sessions on this host.
+このホストで今後作成するセッションも対象です。
+
+Type of change
+変更内容
+
+Unavailable host
+利用できないホスト
+
+Unavailable session
+利用できないセッション
+
+Unlock Passwords to update linked entries.
+Passwords のロックを解除してリンクした項目を更新してください。
+
+Unlock Passwords to review linked entries before resuming access.
+アクセスを再開する前に、Passwords のロックを解除してリンクした項目を確認してください。
+
+Unlock the screen to use the vault.
+保管庫を使うには画面のロックを解除してください。
+
+Until revoked
+取り消すまで
+
+Update the host helper
+ホストのヘルパーを更新
+
+Updated from Passwords
+Passwords から更新済み
+
+Updating the vault…
+保管庫を更新中…
+
+Waiting for approval in Passwords…
+Passwords での承認待ち…
+
+Who can use these entries?
+これらの項目を誰に許可しますか？
+
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+このアプリ専用の保管庫を管理できます。Passwords から項目を追加できるのはあなただけです。アプリは項目を読み取ったり Rex と共有したりできません。
+
+{} selected of {}
+{}件選択（全 {}件）
+
+{} · Changes pending
+{} · 変更の反映待ち
+
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+項目またはアクセス許可が変更されました。変更内容を非公開のコピーとして保存するか、このウィンドウを閉じてもう一度「編集」を選んでください。
+
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+項目またはアクセス許可が変更されました。最新の内容を確認するには、このウィンドウを閉じてもう一度「編集」を選んでください。
+
+Check the name, the value and when sharing ends.
+名前、値、共有の終了時刻を確認してください。
+
+Couldn’t open or save the vault.
+保管庫を開くか保存することができませんでした。
+
+Couldn’t verify the encrypted vault.
+暗号化された保管庫を検証できませんでした。
+
+Each new entry needs a value. These copies start with no access grants.
+新しい項目にはそれぞれ値が必要です。作成時のコピーにはアクセス許可がありません。
+
+Edit this entry in Passwords.
+この項目は Passwords で編集してください。
+
+Link to Vault
+保管庫にリンク
+
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+{} を Rex のシークレット保管庫にリンクしますか？Rex は暗号化したコピーを保存し、変更を反映します。利用できるホストは Rex で選択します。
+
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+{} を OTalk アプリ「{}」のシークレット保管庫にリンクしますか？専用の保管庫に暗号化したコピーを保存し、変更を反映します。
+
+Linked password
+リンクしたパスワード
+
+Removed host {}
+削除済みのホスト {}
+
+That entry is already in the vault.
+その項目はすでに保管庫にあります。
+
+The host or session changed. Choose it again.
+ホストまたはセッションが変わりました。選び直してください。
+
+The selection changed. Review it and try again.
+選択内容が変わりました。確認してからやり直してください。
+
+The sharing period ended before you approved it. Choose Review to set a new end time.
+承認する前に共有期間が終了しました。「確認」を選んで新しい終了時刻を設定してください。
+
+The selection is too large for the vault.
+選択したデータが保管庫の容量を超えています。
+
+The vault refused this request.
+保管庫が要求を拒否しました。
+
+Unlock the login keyring to open the vault.
+保管庫を開くにはログインキーリングのロックを解除してください。
+
+Wait for the current vault change to finish.
+保管庫への変更が完了するまでお待ちください。
+
+“{}” in “{}”
+「{}」（「{}」内）
+
+Add Another
+さらに追加
+
+Custom…
+カスタム…
+
+Minutes
+分
+
+Hours
+時間
+
+Days
+日
+
+Enter a number from 1 to {}.
+1 から {} までの数値を入力してください。
+
+Entry {} of {}.
+{}件目（全 {}件）。
+
+Remove Entry
+項目を削除
+
+{n} entries
+other: 項目 {n}件
+
+{n} grants
+other: アクセス許可 {n}件
+
+{n} selected fields
+other: 選択したフィールド {n}件
+
+Edit {n} Custom Entries…
+other: カスタム項目 {n}件を編集…
+
+Pause Access…
+アクセスを一時停止…
+
+Resume Access…
+アクセスを再開…
+
+Pause pending
+一時停止待ち
+
+Access paused
+アクセスを一時停止中
+
+Access resumed
+アクセスを再開しました
+
+Pause Access?
+アクセスを一時停止しますか？
+
+Resume Access?
+アクセスを再開しますか？
+
+Pause Access
+アクセスを一時停止
+
+Resume Access
+アクセスを再開
+
+These hosts lose access when they next sync. Your grants stay in the vault.
+次回の同期でこれらのホストからアクセスできなくなります。許可は保管庫に残ります。
+
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+アクセスが許可された項目をこれらのセッションのプログラムが再び読み取れるようになります。全ホスト向けの許可も含みます。リンクした項目には Passwords のロック解除が必要です。
+
+Pause and Remove
+一時停止して削除
+
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+「{}」（{}）の保管庫へのアクセスを一時停止しますか？ 現在、Rex は同期できません。元のホストでは、有効期限が切れるか次に同期するまでコピーを使えます。
+
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+このプロファイルで「{}」（{}）の保管庫へのアクセスを一時停止し、このコンピューターのすべての Rex クライアントからアドレスを削除しますか？ Rex はホストの確認を待ちます。プログラムは実行を続けます。
+
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Rex はアドレスを残しました。「ホストの同期」で元のホストを確認し、「アクセスを一時停止中」と表示されたら削除してください。
+
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+このデスクトップから「{}」（{}）を削除しますか？ 保管庫のコピーはオフラインでも使える場合があります。先に共有を停止するには、元の OTalk プロファイルでアクセスを一時停止し、「ホストの同期」に「アクセスを一時停止中」と表示されるまで待ってください。
+
+Check the SSH account and saved address. Reconnect the original server to sync.
+SSH アカウントと保存したアドレスを確認してください。同期するには元のサーバーに再接続してください。
+
+Check the host helper and use the OTalk profile that first synced this host.
+ホストのヘルパーを確認し、このホストを最初に同期した OTalk プロファイルを使ってください。
+
+{n} hosts
+other: ホスト {n}台
+
+The vault closed and cleared this draft.
+保管庫が閉じ、この下書きは消去されました。
+
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+「常に許可」を選ぶと、このアプリで選択したフィールドについての確認が省略されます。「アクセスを確認」で許可を取り消せます。
+
+Link the Passwords fields I select
+選択した Passwords のフィールドをリンクする
+
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+次にフィールドをリンクするときに Passwords が再度確認します。既存のリンクとホストのアクセス権は変わりません。
+
+Couldn’t remember this choice. No fields were linked.
+選択を保存できませんでした。フィールドはリンクされていません。
+
+Link Selected
+選択項目をリンク
+
+Linking selected fields…
+選択したフィールドをリンク中…
+
+You’ve allowed links from Passwords. Review Access lets you change this.
+Passwords とのリンクを許可しています。「アクセスを確認」で変更できます。
+
+Paused after restore
+復元後に一時停止
+
+The host had a different copy. Review the grants before you resume access.
+ホストには別のコピーがありました。アクセスを再開する前に許可内容を確認してください。
+
+Rex paused access after a restore. Open Host Sync to review it.
+復元後に Rex がアクセスを一時停止しました。「ホストの同期」で確認してください。
+
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
+このアプリの保管庫から選択した項目を削除します。元の項目は Passwords に残ります。
 
 This account has an unanswered reset request. Confirm before discarding it.
 このアカウントのリセット申請にはまだ回答がありません。破棄する前に確認してください。
@@ -48526,6 +54958,36 @@ This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
 2つの項目の ID が同じため、Passwords はこれらの変更を同期できませんでした。
 
+Private Preview
+プライベートプレビュー
+
+Copy fields from {n} records into a private preview of “{}”?
+other: {n}件のレコードのフィールドを「{}」のプライベートプレビューにコピーしますか？
+
+Draft {}
+下書き {}
+
+OTalk links only
+リンクのみ
+
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+この下書きだけを実行します。隔離されたウインドウを閉じるまで、コピーはメモリに保持されます。ローカル ID とサンプルテキストを使用します。データを送信せず、変更も保存しません。
+
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+このマッピングを「{}」に適用しますか？アプリが使用するレコードが変わります。アクセス権は別途確認してください。
+
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+幅が広く高さの低いウインドウでは、「前へ」と「次へ」が一覧の上に並びます。Billing は作業記録を開始日が属する週ごとにまとめ、1ページに 100件ずつ表示します。週を切り替えるには、下書きを消去するか、請求書を確定してください。
+
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+カレンダーには観察記録を保存した日に印が付きます。観察地を入力すると、その場所での観察日がわかります。「日付」で Alt+Down を押し、矢印キーで日付を選んで Enter で確定します。Escape でキャンセルできます。
+
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+鳥の種類、羽数、メモをその場で修正できます。保存済みの観察記録に変更があった場合、Fieldbook は下書きを残し、「変更を保存」と「削除」を無効にします。
+
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+Ctrl+N で新しい観察記録を作成します。保存するには、入力欄で Enter を押すか、フォームの表示中に Ctrl+S を押します。
+
 No SSH key available
 利用できる SSH 鍵がありません
 
@@ -48538,6 +55000,81 @@ SSH エージェントを起動するかロックを解除して、{} 用の鍵�
 Lets apps ask Olo Passwords for logins and SSH keys.
 アプリは Olo Passwords にログイン情報や SSH 鍵を要求できます。
 
+Allow “{}” ({}) to forward your SSH agent to {}?
+「{}」（{}）が SSH エージェントを {} に転送することを許可しますか？
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+そのリモートアカウントで動くすべてのプログラムが、公開鍵とその名前の一覧を取得し、署名を要求できます。秘密鍵はこのコンピューターに残ります。
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+「1回だけ許可」は今回の接続に限り有効です。「常に許可」は今後このアプリからこのアカウントに接続するときも有効です。「アクセスを確認」で許可を取り消せます。
+
+SSH agent for {}
+{} 用の SSH エージェント
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Olo Passwords を開き、環境設定 ▸ セキュリティ ▸ パスワード管理で SSH と Git に Olo Passwords を使うように設定してください。
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+このアプリの Rex プロファイルで「SSH エージェント転送」を開きます。転送には、このアプリとリモートアカウントの組み合わせに対して Passwords で別途許可が必要です。
+
+SSH Agent Forwarding…
+SSH エージェント転送…
+
+SSH Agent Forwarding
+SSH エージェント転送
+
+Verified SSH account
+確認済みの SSH アカウント
+
+Choose a saved SSH host.
+保存済みの SSH ホストを選択してください。
+
+Connect to this host to verify the SSH account.
+SSH アカウントを確認するには、このホストに接続してください。
+
+Rex is verifying the SSH account…
+Rex が SSH アカウントを確認しています…
+
+Turn on “{}” in Host Permissions.
+「ホストの権限」で「{}」をオンにしてください。
+
+SSH agent forwarding is unavailable in this window.
+このウィンドウでは SSH エージェント転送を利用できません。
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+転送はオフです。このアプリがこのアカウントで SSH エージェントを使えるよう、Passwords に許可を求めてください。
+
+Waiting for your choice in Passwords…
+Passwords での選択を待っています…
+
+Allowed for this connection only.
+今回の接続に限り許可されています。
+
+Allowed for this account, including when this app reconnects.
+このアカウントでの転送が許可されています。このアプリが再接続したときも有効です。
+
+The SSH agent is available on this host.
+このホストで SSH エージェントを利用できます。
+
+The SSH agent is not available on this host right now.
+現在、このホストでは SSH エージェントを利用できません。
+
+Stopping SSH agent forwarding…
+SSH エージェント転送を停止しています…
+
+Request Access…
+アクセスを要求…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo はこのアカウントへの SSH エージェント転送を停止します。端末は開いたままです。
+
+First row
+先頭行
+
+Last row
+最終行
+
 Olo couldn’t confirm whether {} received your typing.
 Olo は入力した内容が {} に届いたか確認できませんでした。
 
@@ -48549,3 +55086,252 @@ Token Manager on this host is newer. Update Olo on this computer.
 
 This version of Olo can’t manage Token Manager on this host.
 このバージョンの Olo では、このホストの Token Manager を管理できません。
+
+Renaming on this drive could replace another file.
+このドライブで名前を変更すると、別のファイルを上書きするおそれがあります。
+
+Writing {}
+書き込みエラー：{}
+
+Couldn’t remove the file. {}
+ファイルを削除できませんでした。{}
+
+Kache’s settings in {} changed. Check them again.
+{} の Kache の設定が変更されました。もう一度確認してください。
+
+Couldn’t restart {}. {}
+{} を再起動できませんでした。{}
+
+Couldn’t start {}. {}
+{} を起動できませんでした。{}
+
+{} failed to start. Run “{}” to see why.
+{} を起動できませんでした。「{}」を実行して原因を確認してください。
+
+RPM Fusion’s repository couldn’t be reached: no network.
+ネットワークに接続されていないため、RPM Fusion のリポジトリにアクセスできませんでした。
+
+Markdown document
+Markdown書類
+
+OpenDocument presentation
+OpenDocumentプレゼンテーション
+
+{} source
+{}のソースコード
+
+{} (start shown)
+{}（冒頭のみ表示）
+
+PowerPoint presentation
+PowerPointプレゼンテーション
+
+OpenDocument spreadsheet
+OpenDocumentスプレッドシート
+
+Excel spreadsheet
+Excelスプレッドシート
+
+{n} slides
+other: スライド{n}枚
+
+{n} sheets
+other: {n}シート
+
+{n} glyphs
+other: {n}グリフ
+
+{} audio
+{}オーディオ
+
+MPEG-4 file
+MPEG-4ファイル
+
+Matroska file
+Matroskaファイル
+
+{} video, {} × {}
+{}ビデオ、{} × {}
+
+Archive (no preview for this format)
+アーカイブ（この形式はプレビューできません）
+
+{}, protected by a password
+{}（パスワード保護あり）
+
+{} unpacked
+展開後 {}
+
+{} archive
+{}アーカイブ
+
+Disc image
+ディスクイメージ
+
+Compressed file
+圧縮ファイル
+
+mastered to {} cd/m²
+{} cd/m²でマスタリング
+
+Album cover
+アルバムカバー
+
+This archive can’t be read ({}).
+このアーカイブを読み込めません（{}）。
+
+Tab completes a name. ↑↓ choose one.
+Tabで名前を補完。↑↓で選択。
+
+Enter a host name after “rex://”.
+「rex://」の後にホスト名を入力してください。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker では「{}」が元の項目かどうか確認できませんでした。
+
+A different item now has the name “{}”.
+現在は別の項目に「{}」という名前が付いています。
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo はシステムサービスの「予約したコア」の設定を確認できません。設定は変更しません。
+
+The processor list for system services is out of date.
+システムサービス用のプロセッサー一覧は最新ではありません。
+
+Pause requested
+一時停止を依頼
+
+Resume requested
+再開を依頼
+
+Revocation requested
+許可の取り消しを依頼
+
+Sharing requested
+共有を依頼
+
+Session end
+セッション終了時
+
+Until this session ends
+このセッションの終了まで
+
+No later than {}
+遅くとも{}まで
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager はこの接続の設定を読み取れませんでした。
+
+These settings changed elsewhere. Choose Revert to load them.
+この設定は別の場所で変更されました。新しい設定を読み込むには「元に戻す」を選んでください。
+
+Olo can’t save this change without losing an IPv4 address label.
+この変更を保存すると IPv4 アドレスのラベルが失われるため、Olo は保存できません。
+
+Olo can’t change the address or router without losing other saved addresses.
+IP アドレスやルーターを変更すると、保存済みのほかのアドレスが失われるため、Olo は変更できません。
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+「{}」を選ぶと、現在のバージョンが維持され、依頼も有効なままです。返信を止めるには、「{}」、次に「{}」を選んでください。
+
+To request a change to this layer, choose “{}”, then “{}”.
+このレイヤーの変更を依頼するには、「{}」、次に「{}」を選んでください。
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+「{}」の録音は無音です。使いたいマイクが選択され、電源が入っているか確認してください。
+
+The recording is silent. Check that the microphone is on.
+録音は無音です。マイクの電源が入っているか確認してください。
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo は音を検出しましたが、声の大きさを測定できませんでした。数秒間話してみてください。
+
+Olo couldn’t try this setting. {}
+Olo はこの設定を試せませんでした。{}
+
+Tuned for calls
+通話向けに調整
+
+Tuned for recording
+録音向けに調整
+
+Rename Anyway
+それでも名前を変更
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+「{}」の名前を「{}」に変更しますか？別のファイルに先にこの名前が付くと、Tracker がそのファイルを上書きするおそれがあります。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+「{}」の名前を「{}」に変更しますか？Tracker では、これが以前に名前を変更した項目かどうか確認できません。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+「{}」の名前を「{}」に変更しますか？Tracker では、これが以前に名前を変更した項目かどうか確認できません。別のファイルに先にこの名前が付くと、Tracker がそのファイルを上書きするおそれがあります。
+
+The item or its folder changed. Try renaming it again.
+項目またはその親フォルダーが変更されました。もう一度名前を変更してみてください。
+
+Your swipe was too short. Try again.
+指を動かす距離が短すぎます。もう一度お試しください。
+
+Center your finger on the sensor.
+センサーの中央に指を置いてください。
+
+Lift your finger and try again.
+指を離して、もう一度お試しください。
+
+That finger is already enrolled.
+この指の指紋はすでに登録されています。
+
+The sensor has no room for more fingerprints.
+センサーにこれ以上指紋を保存する空き容量がありません。
+
+The fingerprint sensor was disconnected.
+指紋センサーの接続が切れました。
+
+Choose from Passwords…
+Passwords から選択…
+
+Passwords couldn’t provide this login.
+Passwords からこのログイン情報を取得できませんでした。
+
+Choose a Login
+ログイン情報を選択
+
+Choose a saved login for “{}” ({}).
+「{}」（{}）に使う保存済みのログイン情報を選択してください。
+
+Allow “{}” ({}) to sign in using “{}” from “{}”?
+「{0}」（{1}）が保管庫「{3}」の「{2}」を使ってサインインすることを許可しますか？
+
+Enter a server, port, database and username.
+サーバー、ポート、データベース、ユーザー名を入力してください。
+
+Databases opens read-only connections using a trusted TLS certificate. Enter a password or choose a saved login. Passwords checks access each time you connect.
+データベースは信頼できる TLS 証明書を使い、読み取り専用で接続します。パスワードを入力するか、保存済みのログイン情報を選択してください。接続するたびに Passwords がアクセス権を確認します。
+
+Saved logins
+保存済みのログイン情報
+
+Review Saved Logins…
+保存済みのログイン情報を確認…
+
+Passwords couldn’t list this app’s login permissions.
+Passwords でこのアプリのログイン許可の一覧を表示できませんでした。
+
+Passwords couldn’t revoke this permission.
+Passwords でこの許可を取り消せませんでした。
+
+Passwords will ask again before this app uses the login. The login stays in Passwords.
+このアプリがログイン情報を使う前に、Passwords がもう一度許可を求めます。ログイン情報は Passwords に残ります。
+
+This app has no saved login permissions.
+このアプリには保存済みのログイン情報の使用が許可されていません。
+
+Passwords has more than one password for this archive. Type the one you want to use.
+Passwords にこのアーカイブのパスワードが複数保存されています。使用するパスワードを入力してください。
+
+Swipe your finger across the sensor.
+センサーの上で指をスライドしてください。
+
+Swipe the same finger again.
+同じ指をもう一度スライドしてください。

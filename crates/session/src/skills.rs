@@ -193,6 +193,9 @@ mod tests {
             assert!(!folder.exists());
             offer_otalk(&folder, true).unwrap();
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            std::fs::write(&file, format!("{MARKER} earlier copy -->\n")).unwrap();
+            offer_otalk(&folder, true).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
             assert!(!install(&folder, text).unwrap());
             offer_otalk(&folder, false).unwrap();
             assert!(!file.exists());

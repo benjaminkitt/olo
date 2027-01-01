@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Headless Olo sessions for development and automated UI checks.
 
-  tsession start NAME [WxH[,WxH…]] [--light|--dark] [--scale N] [--session [--shell]] [--home DIR] [--owner PID]
+  tsession start NAME [WxH[,WxH…]] [--light|--dark] [--scale N] [--session [--shell]] [--home DIR] [--owner PID] [--private-rex]
                                                start a headless app_server (--session:
                                                under olo-session, so `reload` works;
                                                --shell also starts Deskbar and the desktop;
                                                --home: use this scratch HOME instead of
                                                the private home in the desktop's folder
                                                --scale: the screens' scale, 2 by default;
+                                               --private-rex: use the test server on
+                                               $TSESSION_DIR/test-rex.sock for apps
+                                               launched by this desktop
                                                --owner: the session ends with process PID,
                                                its folder removed, however PID ends: a
                                                tool's sessions don't outlive it, killed
@@ -317,6 +320,24 @@ def rex_env(d, socket_path=None):
             "OLO_REX_AGENTS_DIR": os.path.join(d, "rex-agents")}
 
 
+def desktop_rex(args):
+    # A shortcut starts its client from app_server, outside `tsession run`.
+    # Never take its address from the account's Rex environment.
+    if "--private-rex" not in args:
+        return None
+    root = PATHS["PRIVATE"]
+    if not root:
+        sys.exit("tsession: --private-rex needs a private TSESSION_DIR")
+    path = os.path.join(root, "test-rex.sock")
+    try:
+        info = os.lstat(path)
+    except OSError as error:
+        sys.exit(f"tsession: --private-rex needs the test server's socket at {path} ({error.strerror})")
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != OWNER.pw_uid:
+        sys.exit(f"tsession: --private-rex needs a socket owned by {OWNER.pw_name} at {path}")
+    return "unix://" + path
+
+
 def screen_env(d, runtime):
     """Keep the screen registry private while Wayland uses the shared runtime."""
     folder = os.path.join(d, "r")
@@ -388,6 +409,7 @@ def start_desktop(name, args, owner, theirs, handles):
                  os.path.join(d, "armada", "armadad.sock"), os.path.join(RUNTIME, "olo-wayland-1.sock")):
         if len(os.fsencode(path)) > 107:
             sys.exit(f"tsession: socket path exceeds 107 bytes ({path}). Use a shorter TSESSION_DIR or desktop name.")
+    rex_address = desktop_rex(args)
     if os.path.exists(os.path.join(d, "env.json")):
         stop(name)
     desks, made = make_folder(d)
@@ -422,7 +444,7 @@ def start_desktop(name, args, owner, theirs, handles):
            "XDG_DATA_HOME": os.path.join(home, ".local/share"),
            "OLO_ARMADA_STATE_DIR": state, "OLO_ARMADA_SOCK": os.path.join(state, "armadad.sock"),
            "OLO_ARMADA_POOL_SOCK": "", "OLO_POOL_PORT": "0", "OLO_POOL_PROXY_PORT": "0",
-           **rex_env(d), **screen_env(d, RUNTIME)}
+           **rex_env(d, rex_address), **screen_env(d, RUNTIME)}
     folders = [home] if given else [home, own["XDG_STATE_HOME"], own["XDG_CACHE_HOME"]]
     for folder in folders:
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -527,9 +549,9 @@ def start_desktop(name, args, owner, theirs, handles):
                  "OLO_PHONE_DIR": env["OLO_PHONE_DIR"], "OLO_TEST_DESKTOP": name, DESKTOP_ID: env[DESKTOP_ID], "pid": p.pid,
                  # Rex in a test session reaches neither the person's Rex
                  # server nor the agents service of this account: a
-                 # server's socket that nothing listens on (give
-                 # REX_SERVER_SOCKET=… to `run` for a scratch server of
-                 # the test's own), and the service's socket and state in
+                 # disconnected socket unless the test names its own
+                 # server with --private-rex or passes REX_SERVER_SOCKET
+                 # to `run`, and the service's socket and state in
                  # the session's own folder. Without these a headless
                  # Rex, its demo too, spoke to the real ones: its helper
                  # found the account's socket by the runtime folder and
@@ -1184,6 +1206,8 @@ def run(name, cmd):
     p = subprocess.Popen(as_owner(argv, child_env=env), env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     open(os.path.join(sdir(name), f"{base}.{p.pid}.pid"), "w").write(str(p.pid))
     print(f"started {base} pid {p.pid}")
+    # A check calling run directly can wait for the client's exit status.
+    return p
 
 def review(name, layers=False):
     """Ask each kit app with a window in the session for its windows'

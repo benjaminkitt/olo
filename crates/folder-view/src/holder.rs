@@ -105,7 +105,7 @@ pub enum FolderAsk {
     },
     /// Made there and then (a new folder, a paste, links), under this name
     /// for Undo.
-    Made(String, Vec<PathBuf>),
+    Made(String, Vec<crate::fs::Created>),
     /// Edit ▸ Undo (false) or Redo, asked in a window.
     UndoRedo(bool, Option<u64>),
     /// Show Hidden Files, on or off (every window).
@@ -145,6 +145,21 @@ pub trait Holder: Send + Sync + 'static {
 
     /// Takes what a view asks, on the app's looper.
     fn ask(&self, ask: FolderAsk);
+
+    /// A local rename can finish after another edit of the same name.
+    /// Tracker returns the attempt number with its reply.
+    fn rename_local(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
+        self.ask(FolderAsk::Rename { win: Some(win), path, name });
+    }
+    /// The item selected for Edit Name can change before the worker runs.
+    fn rename_listed(&self, win: u64, path: PathBuf, name: String, attempt: u64, _expected: Option<(u64, u64)>, _edits_label: bool) {
+        self.rename_local(win, path, name, attempt);
+    }
+    /// A Rex reply belongs to the edit that sent it.
+    fn rename_remote(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
+        self.ask(FolderAsk::Rename { win: Some(win), path, name });
+    }
+
     /// Opening a second folder can finish after the user has switched projects or windows.
     /// A holder that groups views can put the new one beside its source.
     fn open_from(&self, _win: u64, path: PathBuf, from: Option<PathBuf>) {
@@ -155,6 +170,10 @@ pub trait Holder: Send + Sync + 'static {
     fn saved(&self, folder: SavedFolder) -> Option<String>;
     /// The listed file made small ([`thumbs::of`]).
     fn thumb(&self, _entry: &Entry, _of: thumbs::Of, _px: u32, _scale: f32) -> Option<thumbs::Thumb> {
+        None
+    }
+    /// Get Info asks for project facts on a worker for a local file.
+    fn project_summary(&self, _entry: &Entry, _cancel: &std::sync::atomic::AtomicBool) -> Option<std::sync::Arc<str>> {
         None
     }
     /// How many thumbnails have been made ([`thumbs::made`]).
@@ -246,15 +265,46 @@ pub(crate) mod asked {
 
     static ASKED: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
 
+    pub struct Edit {
+        path: PathBuf,
+        name: String,
+        pub attempt: u64,
+        pub expected: Option<(u64, u64)>,
+    }
+
+    static RENAMES: Mutex<Vec<Edit>> = Mutex::new(Vec::new());
+
+    pub fn take_edit(path: &Path) -> Option<Edit> {
+        let mut sent = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let at = sent.iter().position(|e| e.path == path)?;
+        Some(sent.remove(at))
+    }
+
+    pub fn take_rename(path: &Path) -> Option<(String, u64)> {
+        take_edit(path).map(|e| (e.name, e.attempt))
+    }
+
     struct Recorder;
 
     impl Holder for Recorder {
+        fn rename_local(&self, _: u64, path: PathBuf, name: String, attempt: u64) {
+            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push(Edit { path, name, attempt, expected: None });
+        }
+
+        fn rename_listed(&self, _: u64, path: PathBuf, name: String, attempt: u64, expected: Option<(u64, u64)>, _edits_label: bool) {
+            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push(Edit { path, name, attempt, expected });
+        }
+
+        fn rename_remote(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
+            self.rename_local(win, path, name, attempt);
+        }
+
         fn ask(&self, ask: FolderAsk) {
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
             match ask {
                 FolderAsk::Job { dest: Some(dest), .. } => asked.push(("job", dest)),
                 FolderAsk::RemoteSave { dir, .. } => asked.push(("remote save", dir)),
-                FolderAsk::Made(_, paths) => asked.extend(paths.into_iter().map(|p| ("made", p))),
+                FolderAsk::Made(_, items) => asked.extend(items.into_iter().map(|(path, _)| ("made", path))),
                 FolderAsk::Reread(paths) => asked.extend(paths.into_iter().map(|p| ("reread", p))),
                 _ => {}
             }

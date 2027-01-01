@@ -441,10 +441,10 @@ pub fn demo_data() -> DemoData {
         return DemoData { pool, activity: Activity::default(), running: Running::default(), uses: [true, true] };
     }
 
-    let t = now();
-    let t_ms = crate::now_ms();
-    let d_today = today();
-    let min_now = t.div_euclid(60);
+    let instant = chrono::Local::now();
+    let t = instant.timestamp();
+    let t_ms = instant.timestamp_millis();
+    let d_today = instant.date_naive().to_string();
 
     let req = |ago_s: i64, model: &str, client: &str, outcome: Outcome, status: u16, ms: u64, inp: u64, out: u64| Request {
         at: t - ago_s,
@@ -460,36 +460,22 @@ pub fn demo_data() -> DemoData {
     let mut claude_work = Account::new("acc-c1".into(), "Work Max".into(), Provider::Claude);
     claude_work.email = Some("alex@work.example".into());
     claude_work.plan = Some("max".into());
-    claude_work.last_used = Some(t - 18);
     claude_work.synced = Some(t - 40);
-    claude_work.today = (d_today.clone(), Usage { requests: 14, input_tokens: 184_000, output_tokens: 9_200 });
     claude_work.windows = vec![
         QuotaWindow { name: "five_hour".into(), label: "5-hour".into(), used: 42.0, resets_at: Some(t + 7_800), models: vec![] },
         QuotaWindow { name: "seven_day".into(), label: "Weekly".into(), used: 68.0, resets_at: Some(t + 262_800), models: vec![] },
     ];
     claude_work.credits = vec![ResetCredit { id: "rc-1".into(), expires_at: Some(t + 86_400 * 6), remaining: 1, usable: true, ..Default::default() }];
-    claude_work.recent = VecDeque::from(vec![
-        req(900, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 4_120, 42_000, 2_100),
-        req(520, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 3_680, 61_500, 3_400),
-        req(240, "claude-opus-5-5", "Claude Code", Outcome::RateLimited, 429, 320, 0, 0),
-        req(65, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 5_100, 80_500, 3_700),
-    ]);
 
     // Account 2: Claude Pro, near limit (86% -> warning amber!)
     let mut claude_personal = Account::new("acc-c2".into(), "Home Pro".into(), Provider::Claude);
     claude_personal.email = Some("alex@home.example".into());
     claude_personal.plan = Some("pro".into());
-    claude_personal.last_used = Some(t - 420);
     claude_personal.synced = Some(t - 45);
-    claude_personal.today = (d_today.clone(), Usage { requests: 7, input_tokens: 68_400, output_tokens: 3_150 });
     claude_personal.windows = vec![
         QuotaWindow { name: "five_hour".into(), label: "5-hour".into(), used: 86.0, resets_at: Some(t + 3_120), models: vec![] },
         QuotaWindow { name: "seven_day".into(), label: "Weekly".into(), used: 31.0, resets_at: Some(t + 410_000), models: vec![] },
     ];
-    claude_personal.recent = VecDeque::from(vec![
-        req(1_200, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 2_900, 24_000, 1_100),
-        req(420, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 3_400, 44_400, 2_050),
-    ]);
     // (`OLO_POOL_DEMO=credits`: its 5-hour allowance out, its provider
     // answering it from usage credits: the last the pool turns to.)
     if mode == "credits" {
@@ -506,25 +492,17 @@ pub fn demo_data() -> DemoData {
         // (In a host's window, another host's: never the one shown.)
         codex_team.kept_on = Some(if demo_host().is_some() { "nas" } else { "build" }.into());
     }
-    codex_team.last_used = Some(t - 95);
     codex_team.synced = Some(t - 30);
-    codex_team.today = (d_today.clone(), Usage { requests: 11, input_tokens: 94_000, output_tokens: 5_400 });
     codex_team.windows = vec![
         QuotaWindow { name: "five_hour".into(), label: "5-hour".into(), used: 24.0, resets_at: Some(t + 12_600), models: vec![] },
         QuotaWindow { name: "seven_day".into(), label: "Weekly".into(), used: 52.0, resets_at: Some(t + 320_000), models: vec![] },
     ];
-    codex_team.recent = VecDeque::from(vec![
-        req(740, "gpt-5.4-codex", "Codex", Outcome::Completed, 200, 2_450, 32_000, 1_800),
-        req(130, "gpt-5.4-codex", "Codex", Outcome::Failed, 502, 1_120, 0, 0),
-        req(95, "gpt-5.4-codex", "Codex", Outcome::Completed, 200, 1_890, 62_000, 3_600),
-    ]);
 
     // Account 4: Codex Sandbox, signed out (sorts to top of Codex + triggers alert badge!)
     let mut codex_old = Account::new("acc-x2".into(), "Sandbox".into(), Provider::Codex);
     codex_old.email = Some("sandbox@team.example".into());
     codex_old.plan = Some("plus".into());
     codex_old.signed_out = Some("Refresh token was revoked by the provider.".into());
-    codex_old.today = (d_today.clone(), Usage::default());
 
     // Account 5: Antigravity Ultra, with banked quota resets (dormant: the
     // pool serves no Antigravity, and shows none of it)
@@ -593,7 +571,7 @@ pub fn demo_data() -> DemoData {
     pool.in_flight.insert("acc-c2".into(), 1);
     pool.open = vec![Open {
         id: 101,
-        account: "Home Pro".into(),
+        account: pool.account("acc-c2").unwrap().name.clone(),
         account_id: "acc-c2".into(),
         provider: Provider::Claude,
         model: "claude-opus-5-5".into(),
@@ -601,51 +579,43 @@ pub fn demo_data() -> DemoData {
         started: t_ms - 4_200,
         paid: false,
     }];
-    pool.served = VecDeque::from(vec![
-        Served {
-            account: "Work Max".into(),
-            account_id: "acc-c1".into(),
-            provider: Provider::Claude,
-            request: req(520, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 3_680, 61_500, 3_400),
-        },
-        Served {
-            account: "Home Pro".into(),
-            account_id: "acc-c2".into(),
-            provider: Provider::Claude,
-            request: req(420, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 3_400, 44_400, 2_050),
-        },
-        Served { account: "Team Plus".into(), account_id: "acc-x1".into(), provider: Provider::Codex, request: req(130, "gpt-5.4-codex", "Codex", Outcome::Failed, 502, 1_120, 0, 0) },
-        Served { account: "Team Plus".into(), account_id: "acc-x1".into(), provider: Provider::Codex, request: req(95, "gpt-5.4-codex", "Codex", Outcome::Completed, 200, 1_890, 62_000, 3_600) },
-        Served {
-            account: "Work Max".into(),
-            account_id: "acc-c1".into(),
-            provider: Provider::Claude,
-            request: req(65, "claude-opus-5-5", "Claude Code", Outcome::Completed, 200, 5_100, 80_500, 3_700),
-        },
-    ]);
-
-    // Organic non-periodic 60 minutes of traffic (a quiet morning stretch,
-    // one sharp burst, a long lull, trailing edits, the burst going on now)
-    // whose last-hour totals stay within Today's and whose single failure is
-    // Codex's 502.
-    let local_c: [u32; 61] =
-        [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 2, 1, 1];
-    let local_x: [u32; 61] =
-        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0];
+    // The account history, recent requests and chart all count these
+    // same turns. Their ages in whole minutes keep the bursts in place.
     let mut activity = Activity::default();
-    for (idx, offset) in (0..=60).rev().enumerate() {
-        let m = min_now - offset;
-        let c_reqs = local_c[idx];
-        activity.minutes.push_back(Minute { minute: m, client: "Claude Code".into(), requests: c_reqs, failed: 0, input_tokens: c_reqs as u64 * 11_000, output_tokens: c_reqs as u64 * 540 });
-        let x_reqs = local_x[idx];
-        activity.minutes.push_back(Minute {
-            minute: m,
-            client: "Codex".into(),
-            requests: x_reqs,
-            failed: u32::from(offset == 2),
-            input_tokens: x_reqs as u64 * 9_500,
-            output_tokens: x_reqs as u64 * 520,
-        });
+    for (age, id, status, ms, input, output) in [
+        (51, "acc-c1", 200, 1_830, 6_000, 310),
+        (42, "acc-c2", 200, 2_100, 10_000, 530),
+        (41, "acc-c1", 200, 3_280, 15_000, 720),
+        (41, "acc-c2", 200, 1_540, 8_000, 400),
+        (41, "acc-x1", 200, 1_620, 8_500, 450),
+        (40, "acc-c1", 200, 2_060, 7_000, 350),
+        (28, "acc-c2", 200, 1_790, 6_000, 300),
+        (18, "acc-c1", 200, 3_680, 12_000, 610),
+        (17, "acc-c1", 200, 2_850, 10_000, 480),
+        (17, "acc-c2", 200, 2_310, 7_000, 410),
+        (17, "acc-x1", 200, 2_450, 11_000, 570),
+        (16, "acc-c1", 200, 2_970, 11_000, 530),
+        (7, "acc-c2", 200, 3_400, 23_000, 905),
+        (4, "acc-c1", 200, 3_270, 12_000, 655),
+        (3, "acc-c1", 200, 2_740, 9_000, 500),
+        (3, "acc-x1", 200, 1_570, 12_000, 720),
+        (2, "acc-c1", 200, 3_050, 12_000, 610),
+        (2, "acc-c2", 200, 2_690, 9_000, 490),
+        (2, "acc-x1", 502, 1_120, 0, 0),
+        (1, "acc-c1", 200, 2_630, 8_000, 400),
+        (1, "acc-x1", 200, 1_890, 16_000, 860),
+        (0, "acc-c1", 200, 5_100, 22_000, 980),
+    ] {
+        let a = pool.account_mut(id).unwrap();
+        let (model, client) = if a.provider == Provider::Codex { ("gpt-5.4-codex", "Codex") } else { ("claude-opus-5-5", "Claude Code") };
+        let outcome = if status == 200 { Outcome::Completed } else { Outcome::Failed };
+        let request = req(age * 60, model, client, outcome, status, ms, input, output);
+        let day = (instant - chrono::Duration::minutes(age)).date_naive();
+        a.record(&request.usage, &day.to_string(), request.at);
+        a.finished(request.clone());
+        activity.record(&request);
+        let served = Served { account: a.name.clone(), account_id: a.id.clone(), provider: a.provider, request };
+        pool.served.push_back(served);
     }
 
     if mode == "direct" || mode == "1" {
@@ -667,6 +637,7 @@ pub fn demo_data() -> DemoData {
     if mode == "stopped" {
         pool.error = Some("Could not bind 127.0.0.1:17892 (address already in use).".into());
         pool.open.clear();
+        pool.in_flight.clear();
         running.daemon = None;
     }
 
@@ -679,23 +650,24 @@ mod tests {
 
     /// What the window shows of the demo's pool agrees with itself: the
     /// rows in the order problems come first, the requests newest first
-    /// and the pool's own (no dormant Antigravity account's), the hour's
-    /// totals within the day's, and the tabs' lights where something wants
+    /// and the pool's own (no dormant Antigravity account's), the hour’s
+    /// and day’s totals, and the tabs’ lights where something wants
     /// seeing to.
     #[test]
     fn the_demo_pool_adds_up() {
         let d = demo_data();
         let c1 = d.pool.account("acc-c1").unwrap();
         let roll = account_rollup(c1);
-        assert_eq!((roll.total_today.requests, roll.recent.len()), (14, 4));
+        assert_eq!(roll.recent.len(), 11);
         assert!(roll.recent.windows(2).all(|w| w[0].request.at >= w[1].request.at));
 
         assert_eq!(live_requests(&d.pool).len(), 1);
         let recent = recent_requests(&d.pool, i64::MIN, 50);
-        assert_eq!(recent.len(), 5);
+        assert_eq!(recent.len(), 22);
         assert!(recent.iter().all(|r| r.provider.is_served()), "{recent:?}");
         assert!(recent.windows(2).all(|w| w[0].request.at >= w[1].request.at));
-        assert_eq!(recent_requests(&d.pool, now() - 100, 50).len(), 2, "one older than the span chosen listed in it");
+        let last = recent[0].request.at;
+        assert_eq!(recent_requests(&d.pool, last - 100, 50).len(), 3, "one older than the span chosen listed in it");
 
         // The signed-out Codex account first in its section; the sections
         // in their own order.
@@ -703,9 +675,29 @@ mod tests {
         assert_eq!(codex[0].name, "Sandbox");
         assert_eq!(sorted_providers(&d.pool.saved.accounts, now()), vec![Provider::Claude, Provider::Codex]);
         let act = merged_activity(&d.activity);
-        let (c, x) = (act.totals("Claude Code", now() - 3600), act.totals("Codex", now() - 3600));
-        assert_eq!((c.failed, x.failed), (0, 1));
-        assert!(c.requests <= 21 && x.requests <= 11, "the hour's requests past the day's: {} and {}", c.requests, x.requests);
+        // The window shows every demo request, so the sums of its Input
+        // and Output columns must match the legend for each client.
+        for (client, expected) in [("Claude Code", (17, 0, "187k", "9k")), ("Codex", (5, 1, "47k", "2k"))] {
+            let (_, totals) = act.series_with_totals(client, last, 60, 1);
+            let mut rows = Usage::default();
+            for r in recent.iter().filter(|r| r.request.client == client) {
+                rows.add(&r.request.usage);
+            }
+            assert_eq!((totals.requests, totals.input_tokens, totals.output_tokens), (rows.requests, rows.input_tokens, rows.output_tokens));
+            assert_eq!((totals.requests, totals.failed, crate::tokens(totals.input_tokens).as_str(), crate::tokens(totals.output_tokens).as_str()), expected);
+        }
+        let day = today();
+        for a in d.pool.saved.accounts.iter().filter(|a| a.provider.is_served()) {
+            let roll = account_rollup(a);
+            let mut rows = Usage::default();
+            for r in recent.iter().filter(|r| r.account_id == a.id) {
+                assert!(roll.recent.iter().any(|item| item.request == r.request));
+                if chrono::DateTime::from_timestamp(r.request.at, 0).unwrap().with_timezone(&chrono::Local).date_naive().to_string() == day {
+                    rows.add(&r.request.usage);
+                }
+            }
+            assert_eq!(roll.total_today, rows);
+        }
         // Activity has no light of its own; Accounts has the signed-out
         // account's; Service none while it runs, and one when it's off or
         // its host's isn't running.

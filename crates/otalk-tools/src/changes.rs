@@ -43,6 +43,64 @@ fn check_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn update_path(path: &str) -> Result<Option<&str>> {
+    check_path(path)?;
+    ensure!(!path.starts_with("fixtures/"), "Choose a script, layer, catalog or spec.md for this update.");
+    Ok(layer_name(path))
+}
+
+/// Run repairs against a copy with no personal values. Keep the merged
+/// headers and assets, changing only the requested layer bodies.
+pub(crate) fn repair_update(live: &Draft, mut draft: Draft, edits: &[Edit]) -> Result<Draft> {
+    if edits.is_empty() {
+        return Ok(draft);
+    }
+    for edit in edits {
+        match edit {
+            Edit::Write { path, .. } | Edit::Replace { path, .. } => {
+                if let Some(id) = update_path(path)? {
+                    ensure!(!draft.disabled.contains(id) && draft.layers.iter().any(|l| l.info().id == id), "Choose an enabled, installed layer.");
+                } else {
+                    ensure!(draft.base.files.contains_key(path), "Choose a source file in this update.");
+                }
+            }
+            Edit::Check { .. } => {}
+            _ => bail!("An update can only write or replace source and edit checks."),
+        }
+    }
+    let mut isolated = draft.clone();
+    isolated.settings.clear();
+    for layer in &mut isolated.layers {
+        if !layer.info().settings.is_empty() {
+            *layer = layer.with_settings(BTreeMap::new())?;
+        }
+    }
+    let mut changes = Changes { base: draft.expected.clone().context("Install the app first.")?, ..Default::default() };
+    changes.extend(&isolated, edits)?;
+    let repaired = changes.apply(isolated)?;
+    ensure!(draft.layers.len() == repaired.layers.len(), "Keep the installed layers.");
+    for (layer, changed) in draft.layers.iter_mut().zip(repaired.layers) {
+        let mut header = layer.info().clone();
+        header.settings.clear();
+        // A full write can repeat the header returned by update_info,
+        // before test/ID widened its range. Keep the merger's range.
+        if changed.info().base != header.base {
+            let installed = live.layers.iter().find(|l| l.info().id == header.id).context("Choose an installed layer.")?;
+            header.base = installed.info().base;
+        }
+        ensure!(changed.info() == &header, "Keep the layer header. Use a test choice for an older layer.");
+        let (original, body) = layer.source().split_once('\n').context("Missing layer body.")?;
+        let (_, next) = changed.source().split_once('\n').context("Missing layer body.")?;
+        if next != body {
+            let mut replacement = Layer::parse(&format!("{original}\n{next}"))?;
+            replacement.assets.clone_from(&layer.assets);
+            *layer = replacement;
+        }
+    }
+    draft.base.files = repaired.base.files;
+    Ok(draft)
+}
+
 pub(crate) fn read(draft: &Draft, path: &str) -> Result<String> {
     if path == "manifest.json" {
         return Ok(serde_json::to_string_pretty(&draft.base.manifest)?);
@@ -369,6 +427,12 @@ fn apply_edit(draft: &mut Draft, edit: &Edit) -> Result<()> {
     Ok(())
 }
 
+fn check_body(source: &str, rule: &str, name: &str) -> Option<Span> {
+    let (file, errors) = parse(source);
+    let [check] = file.checks.as_slice() else { return None };
+    (errors.is_empty() && check.at.of(source) == source && check.line.text.as_ref() == rule && check.how.as_ref() == name).then_some(check.body.at)
+}
+
 /// Edit a named check in its original module. A draft can add a module
 /// or replace one that already contains a check with the same name.
 fn put_check(changes: &Changes, draft: &Draft, line: &str, how: &str, steps: &str) -> Result<(String, String)> {
@@ -407,14 +471,27 @@ fn put_check(changes: &Changes, draft: &Draft, line: &str, how: &str, steps: &st
     let escaped = how.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{").replace('\r', "\\r").replace('\n', "\\n");
     let block = otalk_lang::format_source(&format!("check {line} \"{escaped}\" {{\n{}\n}}", steps.trim_matches('\n')));
     let block = block.trim_end();
-    let (one, errors) = parse(block);
-    ensure!(
-        errors.is_empty() && one.checks.len() == 1 && one.checks[0].at.of(block) == block && one.checks[0].line.text.as_ref() == line && one.checks[0].how.as_ref() == how,
-        "Use a valid rule ID, name and one check body."
-    );
+    let Some(checked) = check_body(block, line, how) else {
+        // Isolate the invalid field with the same parser, only on a rejected edit.
+        if check_body(&format!(r#"check {line} "Example" {{}}"#), line, "Example").is_none() {
+            let mut chars = line.chars().flat_map(char::escape_debug);
+            let mut shown: String = chars.by_ref().take(64).collect();
+            if chars.next().is_some() {
+                shown.push('…');
+            }
+            bail!(
+                "Invalid rule ID “{shown}”. Use one name or join names with dots, as in “hours.this_week”. \
+                 Replace hyphens with underscores in the rule field. Control IDs can keep their hyphens."
+            );
+        }
+        if check_body(&format!(r#"check {line} "{escaped}" {{}}"#), line, how).is_none() {
+            bail!("Use plain text in the check’s name field.");
+        }
+        bail!("Check the syntax in the steps field. Include only the statements of one check, without its header or outer braces.");
+    };
     if let Some((path, body)) = old {
         let mut text = if layer_name(&path).is_some() { read(active, &path)? } else { changes.read(draft, &path)? };
-        text.replace_range(body, one.checks[0].body.at.of(block));
+        text.replace_range(body, checked.of(block));
         return Ok((path, text));
     }
     let mut text = changes.read(draft, files::CHECKS)?;

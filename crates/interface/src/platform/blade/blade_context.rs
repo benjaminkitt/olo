@@ -57,6 +57,18 @@ impl BladeContext {
         })
     }
 
+    /// Let the display thread destroy the instance. An offscreen reader
+    /// or late frame can still hold the device. In that case keep it to
+    /// process exit so no other thread unloads its driver as main returns.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn release_on_display(self) {
+        let Self { gpu, pipelines, atlas } = self;
+        drop((pipelines, atlas));
+        if let Err(gpu) = Arc::try_unwrap(gpu) {
+            keep(&gpu);
+        }
+    }
+
     #[cfg(all(gles, target_os = "linux"))]
     pub(crate) fn wayland(connection: &wayland_client::Connection) -> anyhow::Result<Self> {
         let backend = connection.backend();

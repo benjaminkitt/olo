@@ -1,0 +1,8 @@
+{
+  "editor.name": "Enregistrement",
+  "scale.name": "Échelle de la forme d’onde",
+  "scale.options.0": "Pleine échelle",
+  "scale.options.1": "Ajuster aux crêtes",
+  "scale.options.2": "Sons faibles",
+  "scale-label.content": "Forme d’onde"
+}

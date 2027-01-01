@@ -854,7 +854,13 @@ fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, trash: &Path, u
         return Err(refused());
     }
     match action {
-        "open" => olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| format!("couldn't open {}: {e}", path.display())),
+        "open" => {
+            // The notification starts a separate command that exits after opening the file.
+            let mut scopes = olo_xdg::scope::Pending::default();
+            olo_xdg::open::open_activated_in(&olo_xdg::open::Target::Path(path.to_owned()), |_| None, Some(&mut scopes)).map_err(|e| format!("couldn't open {}: {e}", path.display()))?;
+            scopes.finish();
+            Ok(())
+        }
         "show" => olo_kit::tracker::open(path).map(|_| ()).map_err(|e| format!("couldn't show {} in Tracker: {e}", path.display())),
         "edit" if kind == Kind::Recording => {
             let Some(path_text) = path.to_str() else { return Err(refused()) };

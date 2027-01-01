@@ -40,6 +40,14 @@ fn endpoint(profile: &Profile, id: &str, private: bool) -> Result<PathBuf> {
     Ok(profile.run()?.join(format!("{kind}-{}", &hash.to_hex()[..24])))
 }
 
+/// Only the registered nonprivate instance in this profile can name
+/// a window to put a permission question over.
+pub(crate) fn check_window(profile: &Profile, id: &str, caller: &UnixStream) -> Result<()> {
+    let registered = UnixStream::connect(endpoint(profile, id, false)?).context("The requesting app closed.")?;
+    ensure!(wire::local_pid(&registered)? == wire::local_pid(caller)?, "Only the open app can name a review window.");
+    wire::reviewing(caller, None)
+}
+
 pub fn launch_lock(profile: &Profile, id: &str) -> Result<File> {
     profile.registry().active_path(id)?;
     let gate = profile.lock(&format!("launch-{id}"))?;
@@ -328,9 +336,13 @@ mod tests {
         guard.lock()?;
         let path = endpoint(&profile, "hours", false)?;
         let listener = UnixListener::bind(&path)?;
+        let (_window, caller) = UnixStream::pair()?;
+        check_window(&profile, "hours", &caller)?;
+        assert!(check_window(&profile, "billing", &caller).is_err());
         let next = profile.lock("host-0-hours")?;
         assert!(next.try_lock().is_err());
         stop_listening(listener.try_clone()?, guard);
+        assert!(check_window(&profile, "hours", &caller).is_err());
         next.try_lock()?;
         assert_eq!(UnixStream::connect(&path).unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
         crate::profile::remove_socket(&path)?;

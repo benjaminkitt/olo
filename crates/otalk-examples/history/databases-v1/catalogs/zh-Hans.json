@@ -1,0 +1,8 @@
+{
+  "browser.name": "数据库",
+  "previous.label": "上一视图",
+  "view-mode.name": "视图",
+  "view-mode.options.0": "浏览",
+  "view-mode.options.1": "架构",
+  "view-mode.options.2": "查询"
+}

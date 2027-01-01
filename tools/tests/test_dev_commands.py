@@ -31,7 +31,7 @@ class TestRunners(unittest.TestCase):
                 result = subprocess.run([sys.executable, tool, *args], cwd=self.root,
                                         env={"PATH": str(self.root)}, text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("test-changed [BASE]", result.stdout)
+                self.assertRegex(result.stdout, r"test-changed .*\[BASE\]")
 
     def budget(self, tool, args, env):
         # Keep the driver's normally shared log parent in the test folder.
@@ -130,7 +130,8 @@ assert log.stat().st_mode & 0o777 == 0o600
 if live:
     config = tomllib.loads(sys.argv[sys.argv.index("--config") + 1])
     runner = config["target"]["cfg(unix)"]["runner"]
-    for setting in runner[-3:]:
+    at = runner.index("/bin/sh")
+    for setting in runner[at - 3:at]:
         folder = Path(setting.split("=", 1)[1])
         assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
 PY
@@ -337,6 +338,10 @@ exit "${STATUS:-0}"
                 setting, options = config.split(" -- ")
                 self.assertEqual(options, "-Z unstable-options --report-time")
                 launch = tomllib.loads(setting)["target"]["cfg(unix)"]["runner"]
+                # Verify the runner marks a program and passes each argument intact.
+                output = subprocess.check_output([*launch, "/usr/bin/printf", "[%s]", "two words", "one"], text=True)
+                self.assertEqual(output, "\ntest-budget: start of test program\n[two words][one]")
+                launch = launch[:launch.index("/bin/sh")]
                 home = Path(launch[-2].removeprefix("HOME="))
                 scratch = Path(launch[-3].removeprefix("TMPDIR="))
                 self.assertEqual(home.parent, Path("/var/tmp"))
@@ -418,12 +423,21 @@ esac
         for case in ("ok", "failed", "nested", "open", "edits"):
             with self.subTest(case=case):
                 previous = set(self.root.glob("*.out"))
-                result = self.budget(tool, ["--release", "--repo", self.root, "--keep"], dict(env, CASE=case))
+                result = self.budget(tool, ["--release", "--repo", self.root, "--keep", "--progress"], dict(env, CASE=case))
                 self.assertEqual(result.returncode == 0, case == "ok", result.stdout + result.stderr)
                 if case == "edits":
                     self.assertFalse((self.root / "target/test-budget-built.json").exists())
                     continue
                 output, = set(self.root.glob("*.out")) - previous
+                self.assertNotIn("test nested", result.stderr)
+                if case == "failed":
+                    build = self.root / "target/test-budget-built.json"
+                    archived = output.with_suffix(".build.json")
+                    record = build.read_bytes()
+                    build.write_bytes(b"newer build")
+                    self.assertEqual(archived.read_bytes(), record)
+                    self.assertLessEqual(archived.stat().st_mtime_ns, output.stat().st_mtime_ns)
+                    self.assertEqual(archived.stat().st_mode & 0o777, 0o600)
 
                 def replay():
                     return subprocess.run([sys.executable, "-IB", tool, "--read", output], env=env, timeout=5, capture_output=True, text=True)
@@ -440,6 +454,49 @@ esac
                 output.write_text("\n".join(output.read_text().splitlines()[:-1]) + "\n")
                 self.assertNotEqual(replay().returncode, 0, "a partial run was accepted")
                 output.unlink()
+
+    def test_release_report_survives_interleaved_children_and_a_silent_program(self):
+        # One child exits without a result. Another still has a test
+        # running when the parent reports a failure.
+        log = self.root / "nested.out"
+        log.write_text("""test-budget: output v1 profile=debug
+Running unittests first (first)
+Running tests/silent.rs (silent)
+Running unittests last (last)
+Doc-tests manual
+
+test-budget: standard output
+
+test-budget: start of test program
+running 2 tests
+running 1 test
+running 1 test
+test from_parent ... FAILED <0.1s>
+test child ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out
+test other ... ok <0.2s>
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+
+test-budget: start of test program
+
+test-budget: start of test program
+running 1 test
+test from_parent ... FAILED <0.2s>
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+
+test-budget: start of test program
+running 1 test
+test pages::intro ... FAILED <0.1s>
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+test-budget: run failed
+""")
+        read = subprocess.run([sys.executable, "-IB", self.tools / "test-budget", "--read", log],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(read.returncode, 1)
+        self.assertIn("4 tests in", read.stdout)
+        self.assertIn("pages::intro, in doc tests of manual", read.stdout)
+        self.assertIn("from_parent, in first (unittests first)", read.stdout)
+        self.assertIn("from_parent, in last (unittests last)", read.stdout)
 
     def test_release_retry_requires_a_complete_run_and_a_pass_in_the_original_program(self):
         git = self.root / "git"
@@ -483,6 +540,10 @@ esac
         for rejected in (separated, complete.replace("profile=debug", "profile=release")):
             log.write_text(rejected)
             retry(rejected, "completed failure log in the same profile", archived=True)
+        missing = complete.replace("test checks::two ... ok\ntest result: FAILED. 1 passed",
+                                   "test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out")
+        log.write_text(missing)
+        retry(missing, "completed workspace run", archived=True)
         log.write_text(complete)
         self.assertEqual(retry(complete, archived=True)[0], build)
 
@@ -565,9 +626,10 @@ class StayHome(unittest.TestCase):
                 library = dict(record, executable=None, profile=dict(test=False), target=dict(kind=["cdylib"]), filenames=[path])
                 other = dict(library, manifest_path=str(root / "other/Cargo.toml"), filenames=["/wrong/other.so"])
                 build.return_value.stdout = "\n".join(map(json.dumps, (record, library, other)))
-                found = programs(["helper"], root, manifest)
+                found = programs(["helper"], root, manifest, jobs=3)
                 self.assertEqual(build.call_args.args[0], [
-                    *runner, "--no-run", "--manifest-path", manifest, "-p", "helper", "--features", "helper/local", "--message-format=json",
+                    *runner, "--no-run", "-j", "3", "--manifest-path", manifest, "-p", "helper",
+                    "--features", "helper/local", "--message-format=json",
                 ])
                 self.assertEqual(found, [("tools/helper lib helper", root / "tools/helper", "/target/test", path)])
                 build.return_value.stdout = json.dumps(record)

@@ -1,0 +1,17 @@
+{
+  "actions.label": "Mostrar ações de processos",
+  "all-readings.label": "Todas as medições",
+  "browser.name": "Atividade",
+  "busiest.label": "Mostrar processos mais ativos",
+  "captions.label": "Mostrar descrições",
+  "compute.label": "CPU e memória",
+  "cores.label": "Mostrar núcleos da CPU",
+  "defaults.label": "Redefinir layout",
+  "filters.label": "Mostrar filtros de processos",
+  "io.label": "Rede e unidades",
+  "layout-menu.label": "Layout",
+  "legends.label": "Mostrar legendas",
+  "navigation.label": "Mostrar navegação",
+  "show-pulse.label": "Gráficos de rede e CPU",
+  "spec.activity.layout": "Em “Layout”, escolha as medições da “Visão geral” e os controles que aparecem ao lado da lista de processos. “Redefinir layout” restaura as opções originais."
+}

@@ -155,6 +155,10 @@ def main():
         return
     if args.jobs < 1 or output.exists() or output.is_symlink():
         parser.error("Use a positive job count and a new output directory")
+    # Check packaging tools before spending hours on a new CEF SDK.
+    for tool in ("strip", "patchelf"):
+        if not shutil.which(tool):
+            parser.error(f"Install {tool} or add it to PATH before building Chromium")
     work = Path(os.environ.get("OLO_CHROMIUM_WORK", HERE.parent.parent / "target/chromium")).resolve()
     if any(not re.fullmatch(r"[\w./+-]+", str(path)) for path in (work, HERE)):
         parser.error("Use plain paths without spaces for OLO_CHROMIUM_WORK and the Olo checkout")
