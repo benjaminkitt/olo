@@ -5705,6 +5705,9 @@ Learned on the second pass (2026-11-20):
   open. Use `olo_files::kept::Locked` to release the lock on drop.
   In tests, keep a `File::try_clone` open across that drop. Check that
   a live owner blocks recovery and the copy alone does not.
+  For Kache's scheduler test, use `File::unlock` before checking
+  `/proc/locks`. Closing two lease files while a child still had the
+  descriptors left both slots occupied until the child called `exec`.
   This exercises the real startup path without racing a child process.
 - **An edit script over several files: assert everything, then write
   everything.** A Python edit that writes file A, then fails an

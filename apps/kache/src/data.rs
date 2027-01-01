@@ -1497,12 +1497,15 @@ mod tests {
         let files: Vec<std::fs::File> = (0..3).map(|i| std::fs::File::create(dir.join(format!("scheduler/permits/{i}"))).unwrap()).collect();
         std::fs::write(dir.join("scheduler/waiters/a"), "").unwrap();
         assert_eq!(pool(dir, Some(16)).unwrap(), Pool { size: 16, compiles: 0, tests: 0, waiting: 1 });
-        // Two leases held, as kache holds them (flock).
+        // A child launched by another test can inherit both descriptors
+        // until exec. Release the locks while the files are still open.
         for f in &files[..2] {
-            assert_eq!(unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(f), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+            f.try_lock().unwrap();
         }
         assert_eq!(pool(dir, Some(16)).unwrap().compiles, 2);
-        drop(files);
+        for f in &files[..2] {
+            f.unlock().unwrap();
+        }
         assert_eq!(pool(dir, Some(16)).unwrap().compiles, 0, "a lease let go");
         assert!(pool(&dir.join("nowhere"), None).is_none());
     }
