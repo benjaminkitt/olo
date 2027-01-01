@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Doctor identifies the repair before Undo
+
+*19:55*
+
+Two Ethernet repairs used the same adapters in the same minute. Doctor shows which repair you picked and leaves Cancel selected.
+
+![Doctor identifies the repair before Undo](2026-12-31/195507-doctor-identifies-the-repair-before-undo.png)
+
+### Token Manager counts failures from midnight
+
+*19:55*
+
+Team Plus has two requests today, one of which failed. Yesterday’s failed requests stay in Activity and no longer count against today’s total.
+
+![Token Manager counts failures from midnight](2026-12-31/195507-token-manager-counts-failures-from-midnight.png)
+
+### Terminal opens a tab in the command’s working folder
+
+*19:55*
+
+A child of a command started with -e reported a different folder. The new tab still opens in Launch, even after Terminal’s service restarts.
+
+![Terminal opens a tab in the command’s working folder](2026-12-31/195507-terminal-opens-a-tab-in-the-command-s-working-fo.png)
+
 ### A screenshot from the second display
 
 *14:00*
