@@ -2979,6 +2979,29 @@ and verify the bytes on disk. Include a disconnect after the display
 list arrives and before the first window opens. Use copies of the
 executables since the check changes their timestamps.
 
+### Running the release checks after an interruption
+
+Use [Preparing a release](HACKING.md#preparing-a-release). Read the
+publisher's latest log and check the actual tag before relying on a
+handoff. A green suite and an exported archive can still precede a
+failed install. Keep the exact commit, archive checksum and notes
+with the log. A fresh build can have a different Browser signing key
+even on the same commit. Use the verifier from that run's review folder.
+
+On this 31 GiB host the release machine had about 15 GiB of RAM and
+used all 8 GiB of compressed swap. The publisher now gives small
+Fedora guests disk swap before mounting the cache. Check the log for
+the swap and the copied commit. Leave the host and kept disk alone.
+
+The v2026.12.13 updater needed room for two copies of about 6.5 GiB
+each while installing the January 1 desktop and wallpapers. The
+guest's memory-backed `/tmp` ran out of quota. Keep the private home
+on `/var/tmp`. Read the updater's final JSON line on failure.
+If Save appears to stall, compare the document text with the draft
+and inspect the active panel. Older sessions had no file identity,
+so a correct restore could still ask before replacing the original.
+Keep that protection in StyledEdit.
+
 ### Keep the release machine’s workspace target empty until Cargo starts
 
 Jato 0.23.3 rejected the first Fedora 44 `jato cargo build --release

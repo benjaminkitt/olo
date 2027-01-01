@@ -54,6 +54,12 @@ Reserve full builds and full tests with `jato cargo` for actual release
 preparation. Otherwise use `jato cargo` only for a specific `jato dev` bug.
 Run `cargo metadata`, `cargo fmt` and custom Cargo aliases directly.
 
+For an authorized release, follow
+[Preparing a release](../../../docs/HACKING.md#preparing-a-release).
+Use the publisher's `--review` option to check the exported desktop
+and both signed Browser engines before upload. Keep the log, commit
+and review directory together if another lead takes over.
+
 Only the lead stages and commits. Stage the reviewed changes and inspect
 `git diff --cached` before committing locally on the selected branch.
 Run the [lead's checks](../../../CLAUDE.md#commits-and-contributions)

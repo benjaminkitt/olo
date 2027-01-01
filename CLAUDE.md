@@ -392,9 +392,13 @@ are universal and non-negotiable:
   `jato cargo build --release` for release artifacts, with the selections
   and settings in the release scripts. Use the release pipeline once.
   Avoid a duplicate local workspace build.
-  Run an authorized publication with `tools/publish-release.sh NOTES.md`
-  in the background and check the log through completion. It builds in a
-  Fedora container. GitHub keeps the latest release and two predecessors.
+  Follow [Preparing a release](docs/HACKING.md#preparing-a-release).
+  Run an authorized publication with
+  `tools/publish-release.sh NOTES.md --review` in the background. At
+  step 3a, check the exported archive with its own data and Browser
+  verifier. Mark this run's review as passed only after QA succeeds.
+  Follow the log through the upgrade and GitHub verification. GitHub
+  keeps the latest release and two predecessors.
   Respect the host upgrade hold and notification rules above. Set
   `OLO_NO_HOST_UPGRADE=1` to leave the host alone.
   Ben, 2026-12-17 (decision ARM1, issue #126), chose "Publish every

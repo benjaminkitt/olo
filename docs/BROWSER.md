@@ -359,17 +359,21 @@ reconfigured CMake, run `tools/browser/build-engine` again before staging.
 Build both engines and the extra decoders against the oldest supported
 Fedora libraries. The publisher takes the prebuilt files into its
 Fedora 44 container without relinking them. On a host with glibc 2.44,
-`ladybird-gpu` and `libavutil-ladybird.so.61` can require the 2.44
-versions of `sinh` and `cosh`. Fedora 44 provides glibc 2.43.
+`ladybird-gpu`, `libavutil-ladybird.so.61` and the extra decoders'
+`libavutil.so.61` can require the 2.44 versions of `sinh` and `cosh`.
+Fedora 44 provides glibc 2.43. A component can pass its inventory
+check and still fail to load there.
 
-For v2026.12.29 the original object files worked. We repeated the two
-link steps with the Fedora 44 build image’s `libm.so.6` available as
-`libm.so` in a private directory, first on the linker’s `-L` search
-path. The resulting files refer to `libm.so.6` and request both
-functions at `GLIBC_2.2.5`. Check the versions with
-`readelf --dyn-syms --wide` before staging. Run `ldd -r` on the
-staged binaries and libraries in the target Fedora image. Keep the
-distribution’s math library out of the Browser package.
+To reuse the x86_64 Ladybird objects, put the Fedora 44 build image's
+`libm.so.6` in a private directory as `libm.so`. Set `DIR` to its absolute
+directory path and put `-L"$DIR"` first on the GPU and libavutil link
+commands. For the extra decoders, set `LDFLAGS="-L$DIR"` on the
+`build-codecs` command below. GCC searched `/usr/lib64` before the
+directory in `LIBRARY_PATH`.
+Check all three files with `readelf --dyn-syms --wide` before staging.
+Both functions should use `GLIBC_2.2.5` on x86_64. Keep the math library
+out of the package. The publisher runs `ldd -r` on the staged Browser
+programs and libraries in Fedora 44 and 45.
 
 ```sh
 tools/browser/build-engine
@@ -433,9 +437,19 @@ Ninja. The build applies CEF's patches and then the
 and file selection. Browser needs user namespaces for Chromium's sandbox.
 
 The default work directory is `target/chromium`. To put it elsewhere,
-export `OLO_CHROMIUM_WORK` before the build. The SDK stays in its
-`cef` directory. An interrupted compile can resume in the same work
-directory. Use a fresh one if the SDK sources or patches change.
+export `OLO_CHROMIUM_WORK` before the build. Keep this directory
+separate from the output of `build-chromium`. On x86_64 you can resume
+an interrupted compile by repeating the command if
+`source-x64/prepared.json` matches the prepared sources. If setup
+stopped before writing that file, use a fresh work directory.
+
+To reuse a finished SDK, keep the entire `cef` directory, including
+`cef/Olo.json`. The builder checks every file and the recipe, including
+the hash of `build-chromium-sdk` itself. A change to that script, its
+pins or patches needs a fresh SDK. An adapter-only change can reuse
+the SDK. Run `build-chromium` with a new output path in either case.
+Never edit a receipt to make an older build pass.
+
 To prepare an ARM64 build, run
 `tools/browser/build-chromium-sdk --target arm64 "$TMPDIR/cef"`
 on x86_64. Copy that entire directory, including `Olo.json`, to
@@ -448,9 +462,23 @@ archive. Ladybird can then decode H.264 even on systems where the
 distribution's libavcodec omits it.
 
 Release staging takes the prebuilt components from the release work
-directory's `ladybird`, `chromium` and `codecs` directories. Set
-`OLO_LADYBIRD_SRC`, `OLO_BROWSER_CHROMIUM` and `OLO_BROWSER_CODECS`
-to use other absolute paths. Build all three for the target architecture.
+directory's `ladybird`, `chromium` and `codecs` directories. To use
+the builds above, export their absolute paths in the publisher's
+shell. On the target architecture, run these offline checks from
+the exact Olo revision you plan to publish.
+
+```sh
+export OLO_LADYBIRD_SRC="${OLO_LADYBIRD_SRC:-$TMPDIR/ladybird}"
+export OLO_BROWSER_CHROMIUM="$TMPDIR/chromium"
+export OLO_BROWSER_CODECS="$TMPDIR/codecs"
+tools/browser/stage-engine --check-native "$OLO_LADYBIRD_SRC/Build/olo" &&
+    tools/browser/build-chromium --verify "$OLO_BROWSER_CHROMIUM" &&
+    tools/browser/build-codecs --verify "$OLO_BROWSER_CODECS"
+```
+
+`--check-native` reads the CMake flags. Staging also checks the linked
+adapter. The two `--verify` commands compare `Chromium.json` and
+`Codecs.json` with the sources, builder scripts and output files.
 
 The [backend registry](../crates/browser-engine/src/backend.rs) pairs
 each worker with its adapter, revision and protocol. Both adapters
@@ -1410,8 +1438,9 @@ Name both people in the release record before offering a build.
 2. Set `OLO_LADYBIRD_SRC` to the absolute path of the pinned
    `build-engine` checkout, including Git metadata, vcpkg, the WebRTC
    archive and the native build. The default is `$OLO_RELEASE_WORK/ladybird`.
-   Keep it unchanged during publication. The release VM and the Fedora
-   build container mount the checkout read only. The builder checks
+   Keep it unchanged during publication. When the publisher uses a VM,
+   it copies all three inputs to the guest disk. The Fedora build
+   container mounts its inputs read-only. The builder checks
    Ladybird, vcpkg and the patched WebRTC sources. Staging checks the
    engine pins in the UI, workers and package tool.
    Build Chromium and the extra decoders with the commands above. The
@@ -1464,13 +1493,39 @@ write permission from those directories in its own set. It only changes
 directories the user owns and the signed file list requires. The normal
 permission and file checks still run before Browser starts either worker.
 
-The publish checks install the archive under a temporary home and
-exercise the upgraded Browser on a private desktop. To check another
-installation with a test desktop, run
-`tools/browser/installed-check --prefix PREFIX --pictures DIRECTORY`.
-Add `--https` to visit Example Domain. To roll back, reinstall the
-previous Olo archive with its matching Browser executable, receipt and
-signed set. Keep each worker and adapter with its release.
+At [step 3a](HACKING.md#preparing-a-release), the publisher's
+`--review` option saves `olo-browser-package` from the same Fedora
+build. This verifier contains the release name and public key.
+The archive omits it. The review receipt records its SHA-256 and
+the archive's digest. Step 4b also tests the installed engines with
+software rendering after a direct upgrade.
+
+Check the archive's checksum and unpack it under a short private
+`TMPDIR` on disk. Set `verifier` to the saved tool and `prefix` to the
+absolute path of the unpacked `olo` directory. To test both engines on
+a GPU with the archive's window server and bus, run
+
+```sh
+(
+    set -e
+    unset TSESSION_BUSD TSESSION_GPU
+    export TSESSION_TARGET="$prefix" TSESSION_PROFILE=bin OLO_DATA="$prefix/share/olo"
+    "$verifier" verify-release "$prefix"
+    for engine in ladybird chromium; do
+        tools/browser/installed-check --prefix "$prefix" --engine "$engine" \
+            --gpu --pictures "$TMPDIR/$engine-pictures"
+    done
+)
+```
+
+Check for [visible DMA-BUF pages](#check-which-gpu-paints-a-page) at all
+five scales and after closing About. A headless run on one GPU cannot
+test transfers between two GPUs or output on a physical display.
+Omit `--gpu` to test software rendering. Add `--https` to visit Example Domain.
+
+To roll back, reinstall the previous Olo archive with its matching Browser
+executable, receipt and signed set. Keep each worker and adapter with
+its release.
 [Cleanup after an upgrade](HACKING.md#old-browser-engines) keeps the
 previous version and any set still serving an open Browser.
 

@@ -30309,7 +30309,9 @@ To verify release artifacts as Setup would, the publisher sets
 The test checks and unpacks the archive into a temporary sibling
 directory, reports missing files and removes the directory.
 
-**Preparing a release.** Keep draft notes as changes land. Aim for a
+### Preparing a release
+
+Keep draft notes as changes land. Aim for a
 release from `main` around 6 PM Seattle time when a candidate is ready.
 Skip a night if necessary. The lead coordinates QA on the exact candidate,
 including direct upgrades, and resolves open P0 and P1 findings before
@@ -30318,25 +30320,100 @@ and runs the full suite from a fixed copy of the candidate commit.
 This snapshot isolates the release from ongoing edits in the shared
 checkout. A second local workspace build would duplicate the work.
 
-The lead checks affected layouts, tiles and translations on dev builds.
-Exercise idle behavior, carried programs and OTalk in private sessions
-when they change. Before publishing, repeat the checks with the actual
-release artifacts. Include the live and German layout runs, all tiling
-layouts, `tools/dev/rest-check`, `tools/dev/carried-build-check` and
-the [OTalk checks](otalk/README.md#developer-commands).
+**Before starting.** Record the full commit, the GitHub repository,
+the notes path and the previous release. Check `git remote get-url --push
+origin` and `gh repo view --json nameWithOwner` together. Check the
+affected layouts, tiles and translations on the dev build. Run
+`tools/dev/carried-build-check` on the source. It builds test programs.
+
+- Verify the pinned [Browser builds](BROWSER.md#build-both-engines-and-the-extra-decoders)
+  against the release commit. Keep the compiler, Browser components
+  and SDK receipts together. The publisher checks all three components
+  before the suite. A changed SDK recipe needs a new SDK.
+- Check `jato --version`, the Rust toolchain in `rust-toolchain.toml`
+  and the candidate's Git LFS files. On a new host or after a lockfile
+  change, populate the registry the VM will copy with
+  `cargo fetch --locked --target x86_64-unknown-linux-gnu --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl`.
+  The guest suite runs offline. Keep release settings such as
+  `CARGO_BUILD_JOBS` out of the dev shell.
+- Use a private work directory on disk. Keep its path short enough for
+  desktop sockets. Check `/usr/bin/python3 -I -c 'from PIL import features; assert features.check("webp")'`
+  for the README. Without Pillow, prepare WebP files or use a Python
+  with Pillow for a separate changelog update after publication.
 
 **Publishing.** Get authorization before publishing. Run
-`tools/publish-release.sh NOTES.md [--dry-run] [--from-nothing] [--new-image]`
+`tools/publish-release.sh NOTES.md --review`
 in the background and follow its log through completion. Use
 `OLO_NO_HOST_UPGRADE=1` to leave the host alone. Respect the host upgrade
 hold and notification rules in [CLAUDE.md](../CLAUDE.md).
 
+**Review the archive at step 3a.** Keep the publisher running. With
+`--review` it waits up to two hours before testing the installer.
+The log names the archive and a fresh `review.XXXXXXXX` folder. The
+folder holds this build's Browser verifier, notes and `ready` receipt.
+Check the repository, tag and commit in the first line. The remaining
+lines give the SHA-256 hashes for the notes, verifier and downloads.
+
+1. Set `archive` and `review` to the absolute paths in the log. In a
+   private shell, check the files and prepare the test programs. Some
+   dev tools expect `release/otalk`. Give them a copy of the packaged
+   `olo-otalk` and leave the extracted installation intact.
+
+   ```bash
+   set -euo pipefail
+   umask 077
+   qa=$(mktemp -d /var/tmp/olo-qa.XXXXXXXX)
+   (cd "$review" && sed -n '2,3p' ready | sha256sum --strict -c -)
+   (cd "$(dirname "$archive")" && tail -n +4 "$review/ready" | sha256sum --strict -c -)
+   tar --zstd --no-same-owner -xf "$archive" -C "$qa"
+   prefix="$qa/olo"
+   verifier="$review/olo-browser-package"
+   cp -a --reflink=auto "$prefix/bin" "$qa/release"
+   cp --reflink=auto "$qa/release/olo-otalk" "$qa/release/otalk"
+   export CARGO_TARGET_DIR="$qa" TSESSION_TARGET="$qa" TSESSION_PROFILE=release
+   export TMPDIR="$qa" OLO_DATA="$prefix/share/olo"
+   unset TSESSION_BUSD WAYLAND_DISPLAY WAYLAND_SOCKET OLO_SOCKET OLO_SESSION OLO_SESSION_PID
+   ```
+
+2. Use separate private homes, runtime folders and `TSESSION_DIR` values
+   for concurrent tests. Run `tools/dev/ui-lint --no-cache --review --all-themes`
+   on the affected apps at the required scales and screen sizes. Repeat
+   with `--tiles`, in German with `--language de`, and with both. Keep
+   the pictures, logs and exit status for each group. Check the pictures.
+   Run `tools/dev/rest-check` and the
+   [OTalk checks](otalk/README.md#developer-commands), including
+   `tools/dev/otalk --story --reload`, `--controls --reload` and
+   `experimental --reload`. Exercise changed upgrade paths on copies
+   of the programs. Check the actual draft and saved bytes.
+3. Follow [Release a matched set](BROWSER.md#release-a-matched-set)
+   for the signed Browser and both engines. Record the hardware tested
+   and any checks still open. A release-specific exception needs explicit
+   authorization. Keep the affected reports open and describe the gap
+   in the release notes.
+4. On failure, run `touch "$review/failed"`. Only after all required
+   checks pass, run `mv "$review/ready" "$review/passed"`. The
+   publisher rejects a receipt from another run and rechecks the
+   files and notes before upload. It still has to pass steps 3b through 6.
+
+**Handoff and recovery.** Keep the commit, log, review path, test results
+and current step in the lead's work list. Check for an active publisher
+before starting another. Save `$OLO_RELEASE_WORK/publish.log` and any
+`suite/` logs before a new run reuses the directory. Diagnose the first
+failure. A VM cannot use `--retry-failed`, which needs the original
+local checkout. After an interrupted upload check the tag, commit and
+uploaded files before taking any action. Never prune before verification.
+Confirm GitHub serves the intended release as latest, then check and
+commit the [README visual changelog](#readme-visual-changelog).
+
+**What the publisher checks.**
 Start `NOTES.md` with a one to three sentence summary before the first
 heading. Keep hidden format and control characters out. Avoid em dashes,
 en dashes and spaced double hyphens in prose. The publisher runs
 `/usr/bin/python3 -I tools/release-notes-check` and
 `/usr/bin/python3 -I tools/readme-changelog.py check` before building
-and stops if either fails. It requires a clean HEAD on origin. A dry run
+and stops if either fails. HEAD must be reachable from the fetched
+`origin/main`, and the release tools and image inputs must match that
+commit. The publisher builds a separate snapshot. A `--dry-run`
 can use a local commit and reports when it does. Once the suite passes,
 the script builds the workspace in a **Fedora 44 container**
 (`tools/release-image/Dockerfile`: the oldest Fedora a release is for,
@@ -30376,8 +30453,12 @@ release container with a separate target. It starts a private session
 with software graphics, sets screen saver preferences, and leaves an
 edit unsaved in StyledEdit. The old updater installs the candidate
 archive directly. The session and editor must load their new executables
-in place, the window server must come back, the preferences must survive
-and Save must write exactly the original draft. Missing history or a
+in place, the window server must come back and the preferences must
+survive. The trial checks the draft before and after the upgrade and
+compares the saved bytes. For versions before v2026.12.20, StyledEdit
+asks before replacing a file whose identity the old desktop omitted.
+The trial verifies the prompt and the unchanged test file before it
+confirms replacement. Missing history or a
 failed or incomplete check stops publication. Keep tests for each older
 format affected by a change as well.
 
@@ -30433,9 +30514,9 @@ passed over in its time, never waited on. An image whose metadata names
 another platform stops the release there, in one line, before anything
 is built: the same pin names the same image to every runner. The log
 names what was chosen and why each one before it was passed over;
-`tools/publish-release.sh --choose-only` does that alone, says it, and
-builds, writes and publishes nothing, so the first real run of the
-choice is never a release's (`crates/release`'s tests
+`tools/publish-release.sh --choose-only` probes the runners. The probe
+can pull and run the pinned image without building or publishing Olo
+(`crates/release`'s tests
 `the_release_chooses_where_its_containers_run_by_trying_each`, with
 fakes alone on its PATH: a docker that hangs, a podman that can't map
 its ids, a `sudo -n` that works; and
@@ -30446,8 +30527,9 @@ the suite and the container steps run in a Fedora 44 machine of the
 release's own (`tools/dev/armada-vm up`
 over the release's prepared image, with its kept disk: both below; as
 many processors as `CARGO_BUILD_JOBS` says, else all, half its memory up
-to 96 GB, a 200 GB disk), started before the builds and going with the
-script however it ends. The machine shares the work folder and the
+to 64 GiB, a 200 GB disk), started before the builds and going with the
+script however it ends. Guests with at most 16 GiB of RAM use 24 GiB
+of temporary swap on their disposable boot disk. The machine shares the work folder and the
 read-only Git store at their own paths. `tools/dev/release-rust` sends
 the pinned toolchain to the machine's own disk for both halves of the
 suite. Before either build starts it checks that the copied compiler
@@ -30480,7 +30562,8 @@ it and the run fails. The publisher logs the result and copies failed
 suite output from the machine to `$WORK/suite`. The host handles the
 upload.
 
-**README visual changelog** (`tools/readme-changelog.py add` and `check`):
+### README visual changelog
+
 The top of `README.md` holds a Visual Changelog between `<!-- visual-changelog:start -->`
 and `<!-- visual-changelog:end -->`, capped at the last 5 releases, newest first.
 The newest 2 releases stay expanded; releases 3 through 5 collapse into `<details>` blocks.
