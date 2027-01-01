@@ -130,7 +130,8 @@ assert log.stat().st_mode & 0o777 == 0o600
 if live:
     config = tomllib.loads(sys.argv[sys.argv.index("--config") + 1])
     runner = config["target"]["cfg(unix)"]["runner"]
-    for setting in runner[-3:]:
+    at = runner.index("/bin/sh")
+    for setting in runner[at - 3:at]:
         folder = Path(setting.split("=", 1)[1])
         assert folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700
 PY
@@ -337,6 +338,10 @@ exit "${STATUS:-0}"
                 setting, options = config.split(" -- ")
                 self.assertEqual(options, "-Z unstable-options --report-time")
                 launch = tomllib.loads(setting)["target"]["cfg(unix)"]["runner"]
+                # Verify the runner marks a program and passes each argument intact.
+                output = subprocess.check_output([*launch, "/usr/bin/printf", "[%s]", "two words", "one"], text=True)
+                self.assertEqual(output, "\ntest-budget: start of test program\n[two words][one]")
+                launch = launch[:launch.index("/bin/sh")]
                 home = Path(launch[-2].removeprefix("HOME="))
                 scratch = Path(launch[-3].removeprefix("TMPDIR="))
                 self.assertEqual(home.parent, Path("/var/tmp"))
@@ -441,6 +446,49 @@ esac
                 self.assertNotEqual(replay().returncode, 0, "a partial run was accepted")
                 output.unlink()
 
+    def test_release_report_survives_interleaved_children_and_a_silent_program(self):
+        # One child exits without a result. Another still has a test
+        # running when the parent reports a failure.
+        log = self.root / "nested.out"
+        log.write_text("""test-budget: output v1 profile=debug
+Running unittests first (first)
+Running tests/silent.rs (silent)
+Running unittests last (last)
+Doc-tests manual
+
+test-budget: standard output
+
+test-budget: start of test program
+running 2 tests
+running 1 test
+running 1 test
+test from_parent ... FAILED <0.1s>
+test child ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out
+test other ... ok <0.2s>
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+
+test-budget: start of test program
+
+test-budget: start of test program
+running 1 test
+test from_parent ... FAILED <0.2s>
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+
+test-budget: start of test program
+running 1 test
+test pages::intro ... FAILED <0.1s>
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+test-budget: run failed
+""")
+        read = subprocess.run([sys.executable, "-IB", self.tools / "test-budget", "--read", log],
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual(read.returncode, 1)
+        self.assertIn("4 tests in", read.stdout)
+        self.assertIn("pages::intro, in doc tests of manual", read.stdout)
+        self.assertIn("from_parent, in first (unittests first)", read.stdout)
+        self.assertIn("from_parent, in last (unittests last)", read.stdout)
+
     def test_release_retry_requires_a_complete_run_and_a_pass_in_the_original_program(self):
         git = self.root / "git"
         git.write_text('#!/bin/sh\ncase "$1" in rev-parse|merge-base) echo old ;; esac\n')
@@ -483,6 +531,10 @@ esac
         for rejected in (separated, complete.replace("profile=debug", "profile=release")):
             log.write_text(rejected)
             retry(rejected, "completed failure log in the same profile", archived=True)
+        missing = complete.replace("test checks::two ... ok\ntest result: FAILED. 1 passed",
+                                   "test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out")
+        log.write_text(missing)
+        retry(missing, "completed workspace run", archived=True)
         log.write_text(complete)
         self.assertEqual(retry(complete, archived=True)[0], build)
 

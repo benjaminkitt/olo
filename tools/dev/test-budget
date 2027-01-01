@@ -85,7 +85,8 @@ RUNNING = re.compile(r"^\s*Running (.+?) \((.+)\)\s*$")
 DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)")
 TEST = re.compile(r"^test (.+?) \.\.\. (ok|FAILED|ignored)\b(?:, [^<]*)?(?: <([0-9.]+)s>)?")
 RESULT = re.compile(r"^test result: (\w+)\b(?:.*; finished in ([0-9.]+)s)?")
-TEST_COUNT = re.compile(r"^running \d+ tests?$")
+TEST_COUNT = re.compile(r"^running (\d+) tests?$")
+TOTAL = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured;")
 PROGRAM_FAILED = (re.compile(r"^error: test failed \((.+)\)\s*$"),
                   re.compile(r"^\s*process didn't exit successfully: `([^`\s]+)"))
 DOCTEST_FAILED = re.compile(r"^error: doctest failed, to rerun pass `-p (\S+) --doc`")
@@ -97,30 +98,60 @@ FAILED = "test-budget: run failed\n"
 HEADER = "test-budget: output v1 profile="
 STDOUT = "\ntest-budget: standard output\n"
 
+# A custom Cargo test harness may exit without printing a libtest report.
+# Keep the next program's results with that program even when this happens.
+PROGRAM = "test-budget: start of test program"
+
+
+def one_report(reports):
+    """Read a libtest report even when parallel children mix their output."""
+    depth = 0
+    count = None
+    for row in reports:
+        if m := TEST_COUNT.match(row):
+            if not depth:
+                count = int(m.group(1))
+            depth += 1
+        if RESULT.match(row):
+            # A child can exit without printing a result. The outer
+            # summary still accounts for every test the program announced.
+            total = TOTAL.match(row)
+            complete = count is not None and count > 1 and total and sum(map(int, total.groups())) == count
+            if depth <= 1 or complete:
+                yield row
+                return
+            depth -= 1
+            continue
+        # Concurrent children write their own headings, sometimes before
+        # the next parent result. Only the parent has --report-time.
+        test = TEST.match(row)
+        if depth <= 1 or (test and (test.group(3) or test.group(2) == "ignored")):
+            yield row
+
+
 def lines_of(text: str):
-    """Pair each Cargo announcement on stderr with one libtest result on
-    stdout. They can arrive in either order. A child reporting test results
-    on stderr must not count as another test of the parent program."""
+    """Match Cargo announcements on stderr to reports on stdout. Older logs
+    lack program markers. A child's own report can appear on either stream."""
     if not text.startswith(HEADER):
         yield from text.splitlines()
         return
     messages, _, output = text.partition(STDOUT)
-    reports = iter(output.splitlines())
-    for line in messages.splitlines():
+    # Cargo announces every test executable on stderr. The runner marks
+    # the same boundaries on stdout. Rustdoc prints its own reports last.
+    # Rustdoc can invoke the runner too. Keep those markers inside
+    # the combined doc test stream after the last Cargo executable.
+    announcements = messages.splitlines()
+    programs = sum(1 for line in announcements if RUNNING.match(line))
+    chunks = iter(output.split("\n" + PROGRAM + "\n", programs))
+    reports = iter(next(chunks).splitlines())
+    for line in announcements:
         if RUNNING.match(line) or DOCTESTS.match(line):
             yield line
-            depth = 0
-            for row in reports:
-                # A failed test can print a child's entire libtest
-                # report before the parent prints its own result.
-                if TEST_COUNT.match(row):
-                    depth += 1
-                if depth <= 1:
-                    yield row
-                if RESULT.match(row):
-                    if depth <= 1:
-                        break
-                    depth -= 1
+            if RUNNING.match(line):
+                chunk = next(chunks, None)
+                if chunk is not None:
+                    reports = iter(chunk.splitlines())
+            yield from one_report(reports)
         elif not TEST.match(line) and not RESULT.match(line):
             yield line
     yield from reports
@@ -129,7 +160,7 @@ def judge(text: str):
     """A run's output read: its tests by (program, name) with (seconds, verdict); the
     failed ones; the programs said to have failed with none of their tests named
     failing; each program's name for people; the seconds each says it took; and the
-    last error line."""
+    last error line and the number of tests run or ignored."""
     tests, took, said_failed, errors = {}, {}, [], []
     names = {"": "a program the output doesn't name"}
     program = ""
@@ -139,6 +170,8 @@ def judge(text: str):
                 return key
         names.setdefault(path, HASHED.sub("", Path(path).name))
         return path
+    reported = {}
+    failed_counts = {}
     for line in lines_of(COLOURS.sub("", text)):
         if m := RUNNING.match(line):
             program = m.group(2)
@@ -149,6 +182,12 @@ def judge(text: str):
         elif m := TEST.match(line):
             tests[(program, m.group(1))] = (float(m.group(3) or 0.0), m.group(2))
         elif m := RESULT.match(line):
+            # A child's output can split another test's name in the middle
+            # of a line. The program still reports its exact totals.
+            if total := TOTAL.match(line):
+                reported[program] = reported.get(program, 0) + sum(map(int, total.groups()))
+                if int(total[2]):
+                    failed_counts[program] = failed_counts.get(program, 0) + int(total[2])
             took[program] = took.get(program, 0.0) + float(m.group(2) or 0.0)
             if m.group(1) == "FAILED":
                 said_failed.append(program)
@@ -164,9 +203,14 @@ def judge(text: str):
         if line.startswith("error"):
             errors.append(line.strip())
     failed = sorted(((p, n) for (p, n), (_, v) in tests.items() if v == "FAILED"), key=lambda pn: (pn[1], names[pn[0]]))
+    # A retry needs every failed name, even if a child interrupted a line.
     named = {p for p, _ in failed}
+    for p, number in failed_counts.items():
+        if sum(1 for program, _ in failed if program == p) != number:
+            named.discard(p)
     unnamed = sorted({p for p in said_failed if p not in named}, key=lambda p: names[p])
-    return tests, failed, unnamed, names, took, (errors[-1] if errors else None)
+    count = sum(reported.values()) + sum(1 for p, _ in tests if p not in reported)
+    return tests, failed, unnamed, names, took, (errors[-1] if errors else None), count
 
 def failures(failed, unnamed, names, returncode, last_error) -> list[str]:
     """What failed, in a few words for the verdict line: its first tests named."""
@@ -197,8 +241,8 @@ if "--read" in sys.argv:
         text = read.read_text(errors="replace")
     except OSError as e:
         sys.exit(f"test-budget: {read} can't be read ({e.strerror})")
-    tests, failed, unnamed, names, _, last_error = judge(text)
-    print(f"test-budget: {len(tests)} tests in {read}")
+    tests, failed, unnamed, names, _, last_error, count = judge(text)
+    print(f"test-budget: {count} tests in {read}")
     failed_list(failed, unnamed, names)
     said = failures(failed, unnamed, names, 0, last_error)
     # A passing test can print a child's error on stderr. Trust the
@@ -403,7 +447,7 @@ def prior_failures(path):
         sys.exit("test-budget: need a full build from a clean ancestor in the same profile")
     if previous.get("features", []) != features:
         sys.exit("test-budget: the target features changed since the full run")
-    tests, failed, unnamed, names, took, last = judge(text)
+    tests, failed, unnamed, names, took, last, count = judge(text)
     programs = {str((repo / p).resolve()) for p in names if p and not p.startswith("doc:")}
     if not programs or programs != set(previous.get("programs", {})):
         sys.exit("test-budget: the log does not cover the previous build's test programs")
@@ -418,7 +462,7 @@ def prior_failures(path):
             or any(p not in took or p.startswith("doc:") or not re.fullmatch(r"[\w:]+", name) for p, name in failed)
             or not complete):
         sys.exit("test-budget: need a completed workspace run with named test failures only")
-    print(f"test-budget: retrying {len(failed)} failures from {len(tests)} tests at {head} ({path})")
+    print(f"test-budget: retrying {len(failed)} failures from {count} tests at {head} ({path})")
     return programs, failed
 
 retry_programs, retry = prior_failures(Path(retry_log)) if retry_log is not None else (None, [])
@@ -526,7 +570,8 @@ runtime = Path(test_home.name) / "run"
 runtime.mkdir(mode=0o700)
 launch = ["/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME",
           "-u", "XDG_CACHE_HOME", "-u", "XDG_DATA_HOME",
-          "TMPDIR=" + test_scratch.name, "HOME=" + test_home.name, "XDG_RUNTIME_DIR=" + str(runtime)]
+          "TMPDIR=" + test_scratch.name, "HOME=" + test_home.name, "XDG_RUNTIME_DIR=" + str(runtime),
+          "/bin/sh", "-c", f'echo; echo "{PROGRAM}"; exec "$@"', "test-budget"]
 config = 'target."cfg(unix)".runner=' + json.dumps(launch, separators=(",", ":"))
 output_log = private_log(".out", "wb", buffering=0)
 out = Path(output_log.name)
@@ -624,7 +669,7 @@ others_cores = all_cores - own_cores
 after = load()
 text = out.read_text(errors="replace")
 
-tests, failed, unnamed, names, took, last_error = judge(text)
+tests, failed, unnamed, names, took, last_error, count = judge(text)
 slowest = sorted(((s, v, n, p) for (p, n), (s, v) in tests.items()), reverse=True)[:20]
 failing = failures(failed, unnamed, names, run.returncode, last_error)
 for program, name in retry:
@@ -633,7 +678,7 @@ for program, name in retry:
     else:
         print(f"test-budget: passed {name} in {Path(program).name}")
 
-print(f"test-budget: {len(tests)} tests, {wall:.1f} s to run (the goal is {budget} s; {build:.0f} s to build), load {before} -> {after}; of {cores} cores the suite used {own_cores:.1f} on average and everything else {others_cores:.1f}; {limits}")
+print(f"test-budget: {count} tests, {wall:.1f} s to run (the goal is {budget} s; {build:.0f} s to build), load {before} -> {after}; of {cores} cores the suite used {own_cores:.1f} on average and everything else {others_cores:.1f}; {limits}")
 print("slowest 20 tests:")
 for secs, verdict, name, program in slowest:
     print(f"  {secs:7.3f} s  {verdict:<7} {name}, in {names[program]}")
