@@ -63,7 +63,7 @@ impl Item {
 fn visit(history: &mut History<Change>, mut apply: impl FnMut(&mut Item)) {
     history.retain_mut(|step| {
         match step {
-            Change::Moved(items) => items.iter_mut().for_each(|(_, item)| apply(item)),
+            Change::Moved { items, .. } => items.iter_mut().for_each(|(_, item)| apply(item)),
             Change::Made(items) | Change::Restored(items) => items.iter_mut().for_each(&mut apply),
             Change::Trashed(_) | Change::Placed(_) => {}
         }
@@ -107,7 +107,7 @@ pub(super) fn moved(history: &mut History<Change>, outcome: &Outcome) {
 
 /// An inline folder rename can precede a later move across filesystems.
 pub fn done(history: &mut History<Change>, name: &str, change: Change) {
-    if let Change::Moved(pairs) = &change {
+    if let Change::Moved { items: pairs, .. } = &change {
         let folders = pairs.iter().filter(|(from, _)| from.identity.local_folder()).map(|(from, to)| (from.path.as_path(), to.path.as_path()));
         follow(history, folders, &[]);
     }

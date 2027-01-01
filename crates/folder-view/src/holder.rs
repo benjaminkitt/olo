@@ -151,6 +151,10 @@ pub trait Holder: Send + Sync + 'static {
     fn rename_local(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
         self.ask(FolderAsk::Rename { win: Some(win), path, name });
     }
+    /// The item selected for Edit Name can change before the worker runs.
+    fn rename_listed(&self, win: u64, path: PathBuf, name: String, attempt: u64, _expected: Option<(u64, u64)>, _edits_label: bool) {
+        self.rename_local(win, path, name, attempt);
+    }
     /// A Rex reply belongs to the edit that sent it.
     fn rename_remote(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
         self.ask(FolderAsk::Rename { win: Some(win), path, name });
@@ -261,20 +265,34 @@ pub(crate) mod asked {
 
     static ASKED: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
 
-    static RENAMES: Mutex<Vec<(PathBuf, String, u64)>> = Mutex::new(Vec::new());
+    pub struct Edit {
+        path: PathBuf,
+        name: String,
+        pub attempt: u64,
+        pub expected: Option<(u64, u64)>,
+    }
+
+    static RENAMES: Mutex<Vec<Edit>> = Mutex::new(Vec::new());
+
+    pub fn take_edit(path: &Path) -> Option<Edit> {
+        let mut sent = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let at = sent.iter().position(|e| e.path == path)?;
+        Some(sent.remove(at))
+    }
 
     pub fn take_rename(path: &Path) -> Option<(String, u64)> {
-        let mut sent = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
-        let at = sent.iter().position(|(p, _, _)| p == path)?;
-        let (_, name, attempt) = sent.remove(at);
-        Some((name, attempt))
+        take_edit(path).map(|e| (e.name, e.attempt))
     }
 
     struct Recorder;
 
     impl Holder for Recorder {
         fn rename_local(&self, _: u64, path: PathBuf, name: String, attempt: u64) {
-            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push((path, name, attempt));
+            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push(Edit { path, name, attempt, expected: None });
+        }
+
+        fn rename_listed(&self, _: u64, path: PathBuf, name: String, attempt: u64, expected: Option<(u64, u64)>, _edits_label: bool) {
+            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push(Edit { path, name, attempt, expected });
         }
 
         fn rename_remote(&self, win: u64, path: PathBuf, name: String, attempt: u64) {

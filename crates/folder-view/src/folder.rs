@@ -390,6 +390,7 @@ pub enum FolderMsg {
         attempt: u64,
         old: PathBuf,
         new: PathBuf,
+        fuse: Option<Box<fs::FuseFile>>,
     },
     /// Tracker is opening a rename warning or has closed it.
     RenameWarning(bool),
@@ -1517,7 +1518,7 @@ impl FolderWin {
                 let (entries, list) = self.current();
                 if let Some(entry) = list.single().and_then(|row| entries.get(row))
                     && entry.path == r.path
-                    && (entry.ident.is_some() || rex)
+                    && (rex || r.ident.is_some() && r.ident == entry.ident)
                 {
                     let dir = self.current_dir();
                     let ident = entry.ident;
@@ -1532,12 +1533,13 @@ impl FolderWin {
                         })
                     });
                     self.pending_select.retain(|(d, _)| *d != dir);
-                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, rex, new: None }));
+                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, rex, new: None, fuse: None }));
                 }
                 if rex {
                     crate::holder().rename_remote(self.id, r.path, name, attempt);
                 } else {
-                    crate::holder().rename_local(self.id, r.path, name, attempt);
+                    let expected = r.ident.filter(|&(_, ino)| ino != 0);
+                    crate::holder().rename_listed(self.id, r.path, name, attempt, expected, r.edits_label);
                 }
             }
         }
@@ -1548,7 +1550,7 @@ impl FolderWin {
 
     // A watch can remove the old row before the worker answers.
     // Only a matching, still pending edit may select or reopen a name.
-    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>, retry: Option<&str>) -> bool {
+    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>, retry: Option<&str>, fuse: Option<Box<fs::FuseFile>>) -> bool {
         let Some(i) = self.pending_select.iter().position(|(_, request)| matches!(request, PendingSelection::Rename { attempt: sent, old: path, new: None, .. } if *sent == attempt && path == old))
         else {
             return false;
@@ -1594,7 +1596,7 @@ impl FolderWin {
                 self.request(column.checked_sub(1));
                 source.generation = self.generation;
                 source.checking = true;
-                self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed: retry.to_owned(), ident, rex, new: None }));
+                self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed: retry.to_owned(), ident, rex, new: None, fuse: None }));
                 return false;
             }
         }
@@ -1604,7 +1606,7 @@ impl FolderWin {
         }
         if new.is_some() {
             let Some(k) = self.column_of(&dir) else { return false };
-            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, rex, new }));
+            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, rex, new, fuse }));
             self.select_pending(k, false);
         }
         true
@@ -4206,7 +4208,7 @@ impl View for FolderWin {
                         }
                         _ => None,
                     })
-                    && self.rename_reply(attempt, &old, None, None)
+                    && self.rename_reply(attempt, &old, None, None, None)
                 {
                     self.retry_name(&old, typed, cx);
                 }
@@ -4316,15 +4318,15 @@ impl View for FolderWin {
                 self.rename_warning = opening && self.editing.is_some();
                 return;
             }
-            FolderMsg::Renamed { attempt, old, new } => {
-                self.rename_reply(attempt, &old, Some(new), None);
+            FolderMsg::Renamed { attempt, old, new, fuse } => {
+                self.rename_reply(attempt, &old, Some(new), None, fuse);
             }
             FolderMsg::RevealFrom { folder, host, files } => {
                 if self.path == folder {
                     self.request_from(None, Some((host, files)));
                 }
             }
-            FolderMsg::RetryRename { attempt, path, ref typed } if !self.rename_reply(attempt, &path, None, Some(typed)) => return,
+            FolderMsg::RetryRename { attempt, path, ref typed } if !self.rename_reply(attempt, &path, None, Some(typed), None) => return,
             FolderMsg::EditNameAgain(path, _) if !fs::is_remote(&path) || fs::RexPath::is_rex(&path) => return,
             FolderMsg::RetryRename { path, typed, .. } | FolderMsg::EditNameAgain(path, typed) => self.retry_name(&path, typed, cx),
             FolderMsg::Leftovers(left) => crate::say_leftovers(cx, left),
@@ -5616,9 +5618,13 @@ mod tests {
                         view.edit_name(&old, cx);
                         view.editing.as_ref().unwrap().field.update(cx, |field, cx| field.set_text("Summary.txt", cx));
                         view.end_rename(true, cx);
-                        crate::holder::asked::take_rename(&old).unwrap().1
+                        // Another file already has this path on disk.
+                        let edit = crate::holder::asked::take_edit(&old).unwrap();
+                        assert_eq!(edit.expected, original.ident);
+                        assert_ne!(edit.expected, replacement.ident);
+                        edit.attempt
                     };
-                    let success = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone() };
+                    let success = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone(), fuse: None };
                     let refused = |attempt| FolderMsg::RetryRename { attempt, path: old.clone(), typed: "Summary.txt".into() };
 
                     let mut spaced = original.clone();
@@ -5660,6 +5666,43 @@ mod tests {
                     different.path = new.clone();
                     different.name = renamed.name.clone();
                     listing(view, &different);
+                    assert!(view.selected_paths().is_empty());
+
+                    // rclone can change a regular file's number between a
+                    // successful rename and the first listing of its new name.
+                    let observed = fs::FuseFile::after_rename(std::fs::symlink_metadata(&new).unwrap());
+                    let mounted = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone(), fuse: Some(observed.clone()) };
+                    let mut listed = renamed.clone();
+                    listed.shown.created = None;
+                    listed.ident.as_mut().unwrap().1 ^= 1 << 63;
+                    let sent = submit(view, cx);
+                    listing(view, &listed);
+                    view.message(mounted(sent), cx);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    listing(view, &listed);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    let direction = if view.entries[0].path == old { 1 } else { -1 };
+                    view.step_selection(direction).unwrap();
+                    listing(view, &listed);
+                    assert_eq!(view.selected_paths(), [other.clone()]);
+
+                    let sent = submit(view, cx);
+                    view.message(FolderMsg::Reload(false), cx);
+                    view.message(mounted(sent), cx);
+                    let mut changed = listed.clone();
+                    changed.size += 1;
+                    listing(view, &changed);
+                    assert!(view.selected_paths().is_empty());
+                    // A later refresh must not revive the old request.
+                    listing(view, &listed);
                     assert!(view.selected_paths().is_empty());
 
                     // Only the same edit can reopen after the alert.
@@ -5748,7 +5791,7 @@ mod tests {
                     for success in [false, true] {
                         let earlier = submit(view, cx);
                         let later = submit(view, cx);
-                        let reply = if success { FolderMsg::Renamed { attempt: earlier, old: path.clone(), new: path.clone() } } else { refuse(earlier) };
+                        let reply = if success { FolderMsg::Renamed { attempt: earlier, old: path.clone(), new: path.clone(), fuse: None } } else { refuse(earlier) };
                         view.message(reply, cx);
                         assert!(view.editing.is_none());
                         view.message(refuse(later), cx);

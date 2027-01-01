@@ -371,7 +371,15 @@ impl View for ArchiveWin {
                 }
             }
             Msg::ExtractAll => {
-                to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources: vec![self.path.clone()], dest: None, targets: Vec::new(), origin: None, password: self.password.clone(), keep: false });
+                to_hub(ToHub::ArchiveJob {
+                    kind: ops::Kind::Extract,
+                    sources: vec![self.path.clone()],
+                    dest: None,
+                    targets: Vec::new().into(),
+                    origin: None,
+                    password: self.password.clone(),
+                    keep: false,
+                });
             }
             Msg::ExtractTo(into) => {
                 self.extract(self.selected(), Some(into), cx);

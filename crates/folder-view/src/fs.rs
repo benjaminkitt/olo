@@ -74,14 +74,44 @@ pub struct Shown {
 // allocating a separate record for each file.
 #[derive(Clone)]
 enum ListingSource {
-    Local { link: Option<std::sync::Arc<PathBuf>>, apps: u64 },
+    Local { link: Option<std::sync::Arc<PathBuf>>, apps: u64, seconds: i64, nanos: u32 },
     Rex { endpoint: std::sync::Arc<str>, seconds: i64, nanos: u32 },
     RexWithoutTime(std::sync::Arc<str>),
 }
 
 impl Default for ListingSource {
     fn default() -> Self {
-        Self::Local { link: None, apps: 0 }
+        Self::Local { link: None, apps: 0, seconds: 0, nanos: u32::MAX }
+    }
+}
+
+/// One regular file on a FUSE mount that supplies no creation time.
+/// The number can change between the rename and the folder listing.
+/// This observation is for selection only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FuseFile {
+    device: u64,
+    mode: u32,
+    size: u64,
+    modified: Option<SystemTime>,
+    changed: (i64, u32),
+}
+
+impl FuseFile {
+    pub fn after_rename(meta: fs::Metadata) -> Box<Self> {
+        Box::new(Self { device: meta.dev(), mode: meta.mode(), size: meta.len(), modified: meta.modified().ok(), changed: (meta.ctime(), meta.ctime_nsec() as u32) })
+    }
+
+    pub fn matches(&self, entry: &Entry) -> bool {
+        matches!(entry.shown.source, ListingSource::Local { seconds, nanos, .. } if self.changed == (seconds, nanos))
+            && entry.ident.is_some_and(|(dev, ino)| dev == self.device && ino != 0)
+            && !entry.is_link
+            && self.mode & libc::S_IFMT == libc::S_IFREG
+            && entry.mode == self.mode
+            && entry.size == self.size
+            && self.modified.is_some()
+            && entry.modified == self.modified
+            && entry.shown.created.is_none()
     }
 }
 
@@ -645,6 +675,7 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     };
     let is_link = lmeta.file_type().is_symlink();
     let ident = Some((lmeta.dev(), lmeta.ino()));
+    let (seconds, nanos) = (lmeta.ctime(), lmeta.ctime_nsec() as u32);
     // A link is what it points to; one pointing to nothing is broken,
     // and has only its own (its size the length of the target's name).
     let (meta, broken) = match is_link.then(|| fs::metadata(path)) {
@@ -680,7 +711,7 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { created: meta.created().ok(), source: ListingSource::Local { link, apps: launchers.map_or(0, |read| read.apps) }, thumbnail, ..Default::default() },
+        shown: Shown { created: meta.created().ok(), source: ListingSource::Local { link, apps: launchers.map_or(0, |read| read.apps), seconds, nanos }, thumbnail, ..Default::default() },
     }))
 }
 
@@ -975,6 +1006,30 @@ pub fn new_folder_recorded(dir: &Path) -> std::io::Result<Created> {
     Ok((p, metadata))
 }
 
+pub use olo_files::file::{PendingRename, RenameAttempt};
+
+/// Tracker's local Edit Name. A remote rename needs the host's own checks.
+pub fn try_rename_item(from: &Path, to: &Path, expected: (u64, u64)) -> std::io::Result<RenameAttempt> {
+    local_rename(from, to, expected, None)
+}
+
+/// Undo has already verified this source and keeps it open across the call.
+pub fn try_rename_open_item(from: &Path, to: &Path, held: &fs::File, parent: Option<&fs::File>) -> std::io::Result<RenameAttempt> {
+    let item = held.metadata()?;
+    local_rename(from, to, (item.dev(), item.ino()), parent)
+}
+
+fn local_rename(from: &Path, to: &Path, expected: (u64, u64), parent: Option<&fs::File>) -> std::io::Result<RenameAttempt> {
+    if is_remote(from) || is_remote(to) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    olo_files::file::try_rename_item(from, to, expected, parent)
+}
+
+pub fn rename_error(e: std::io::Error) -> std::io::Error {
+    if e.kind() == std::io::ErrorKind::AlreadyExists { std::io::Error::other("a file with that name already exists") } else { e }
+}
+
 pub fn rename(path: &Path, name: &str) -> std::io::Result<PathBuf> {
     if name.is_empty() || name.contains('/') {
         return Err(std::io::Error::other("invalid name"));
@@ -991,11 +1046,7 @@ pub fn rename(path: &Path, name: &str) -> std::io::Result<PathBuf> {
     }
     // (Never over what has that name: not one that was looked for and
     // not seen (a link to nothing), nor one made since the look. BUG-16.)
-    match olo_files::file::rename_item(path, &to) {
-        Ok(()) => Ok(to),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(std::io::Error::other("a file with that name already exists")),
-        Err(e) => Err(e),
-    }
+    olo_files::file::rename_item(path, &to).map(|()| to).map_err(rename_error)
 }
 
 /// The link itself is the item to undo, including a link to a missing file.
@@ -1484,6 +1535,27 @@ pub(crate) mod tests {
         assert_eq!((fs::read_to_string(&notes).unwrap(), fs::read_to_string(&other).unwrap()), ("mine".to_owned(), "another".to_owned()));
         assert_eq!(rename(&notes, "final.txt").unwrap(), dir.join("final.txt"));
         assert_eq!(fs::read_to_string(dir.join("final.txt")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn edit_name_keeps_the_selected_entry_when_its_name_is_reused() {
+        let scratch = crate::test_dir::new("rename-listed-");
+        let dir = scratch.path();
+        let (old, saved, new) = (dir.join("draft"), dir.join("saved"), dir.join("finished"));
+        fs::write(&old, "mine").unwrap();
+        let expected = entry(&old).unwrap().ident.unwrap();
+        let held = fs::File::open(&old).unwrap();
+        fs::rename(&old, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &old).unwrap();
+        assert!(try_rename_item(&old, &new, expected).is_err());
+        assert!(try_rename_open_item(&old, &new, &held, None).is_err());
+        assert_eq!(fs::read_link(&old).unwrap(), saved);
+        assert!(!new.exists());
+        // A fresh edit of the link names the link itself.
+        let link = entry(&old).unwrap().ident.unwrap();
+        assert!(matches!(try_rename_item(&old, &new, link).unwrap(), RenameAttempt::Renamed));
+        assert_eq!(fs::read_link(&new).unwrap(), saved);
+        assert_eq!(fs::read(&saved).unwrap(), b"mine");
     }
 
     #[test]

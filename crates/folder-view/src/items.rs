@@ -927,12 +927,17 @@ impl Spring {
 /// what it renames.
 pub struct Rename {
     pub path: PathBuf,
+    /// The item as it appeared when the field opened, including a link itself.
+    pub(super) ident: Option<(u64, u64)>,
     pub field: Child<TextField>,
     /// The file name or trusted application name the field started with,
     /// including its original spaces and line breaks.
     original: String,
     refused: Option<String>,
     link: bool,
+    /// What the field showed when it opened. A worker must not reinterpret
+    /// an application label as a file name after OTalk is switched off.
+    pub edits_label: bool,
     launcher_generation: Option<u64>,
 }
 
@@ -957,7 +962,7 @@ impl Rename {
             f.set_selection(0..stem, cx);
         });
         field.focus(cx);
-        Rename { path, field, original, refused: None, link, launcher_generation }
+        Rename { path, ident: entry.and_then(|e| e.ident), field, original, refused: None, link, edits_label: shown.is_some(), launcher_generation }
     }
 
     /// Leave the rejected name selected so a keystroke can replace it.

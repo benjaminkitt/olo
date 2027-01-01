@@ -272,9 +272,15 @@ fn refresh_launchers(launchers: &mut HashMap<PathBuf, Entry>, items: &mut [Item]
     changed
 }
 
-/// One name field and the device and inode shown when it opened.
+/// One Edit Name, Undo or Redo and the device and inode it started with.
 /// A later edit of the same file has a different Arc.
 pub type NameEdit = Arc<(u64, u64)>;
+
+pub struct RenameSelection {
+    pub edit: NameEdit,
+    pub path: PathBuf,
+    pub fuse: Option<Box<fs::FuseFile>>,
+}
 
 /// What the desktop is told: by the app, by itself later.
 pub enum DesktopMsg {
@@ -282,10 +288,15 @@ pub enum DesktopMsg {
     First(Box<FirstListing>),
     /// Changes seen on disk.
     Changed(Arc<Vec<watch::Change>>),
-    Reload,
+    /// Only the listing requested by this rename may transfer its selection.
+    Reload(Option<RenameSelection>),
     Select(Vec<PathBuf>),
     /// An Empty Trash chosen here left something: said over the desktop.
     Leftovers(crate::ops::Leftovers),
+    /// The watch can remove the selected icon before Undo or Redo replies.
+    UndoRename(PathBuf, NameEdit),
+    /// A failed or canceled rename cannot change a later selection.
+    ForgetRename(NameEdit),
     /// `from` is `to` now: its icon's place goes with it.
     Renamed(Vec<(PathBuf, PathBuf)>),
     /// The person dismissed the alert about this name.
@@ -664,7 +675,7 @@ pub fn watched() -> [PathBuf; 2] {
     [desktop_dir(), fs::trash_files()]
 }
 
-fn desktop_dir() -> PathBuf {
+pub(super) fn desktop_dir() -> PathBuf {
     fs::home().join("Desktop")
 }
 
@@ -765,12 +776,29 @@ impl Desktop {
     }
 
     pub fn reload(&mut self) {
-        self.listed(Listing::read());
+        self.reload_selecting(None);
     }
 
-    fn listed(&mut self, Listing { fixed: mut items, files, trash }: Listing) {
-        let selected = self.selected_paths();
+    fn reload_selecting(&mut self, renamed: Option<RenameSelection>) {
+        self.listed(Listing::read(), renamed);
+    }
+
+    fn finish_name(&mut self, edit: &NameEdit) -> bool {
+        self.name_edit.take_if(|current| Arc::ptr_eq(current, edit)).is_some()
+    }
+
+    fn listed(&mut self, Listing { fixed: mut items, files, trash }: Listing, renamed: Option<RenameSelection>) {
+        let mut selected = self.selected_paths();
+        let renamed = renamed.filter(|r| self.finish_name(&r.edit));
         if let Some(list) = files {
+            // Match the worker's reply once, against the new listing. A
+            // launcher may still be waiting for its icon and label.
+            if let Some(RenameSelection { edit, path, fuse }) = renamed
+                && list.iter().any(|e| e.path == path && fuse.as_ref().map_or(e.ident == Some(*edit), |file| file.matches(e)))
+            {
+                self.waiting.clear();
+                selected = vec![path];
+            }
             let mut unread = Vec::new();
             let present: std::collections::HashSet<_> = list.iter().map(|e| &e.path).collect();
             self.launchers.retain(|p, _| present.contains(p));
@@ -1269,7 +1297,7 @@ impl Desktop {
             && !r.target_changed()
             && let Some(name) = r.changed_text(cx)
         {
-            crate::Hub::rename(None, r.path, name, None, self.name_edit.clone());
+            crate::Hub::rename(None, r.path, name, None, self.name_edit.clone(), Some(r.edits_label));
         } else {
             self.name_edit = None;
         }
@@ -1680,7 +1708,7 @@ impl View for Desktop {
                 let Some(opening) = self.opening.take() else { return };
                 let FirstListing(places, listing) = *first;
                 self.places = places;
-                self.listed(listing);
+                self.listed(listing, None);
                 self.places.recover_names(self.items.iter().map(|it| &it.entry.path).chain(&self.reading));
                 self.select_paths(&opening.selected);
                 for pending in opening.pending {
@@ -1692,9 +1720,24 @@ impl View for Desktop {
                     return;
                 }
             }
-            DesktopMsg::Reload => self.reload(),
+            DesktopMsg::Reload(renamed) => self.reload_selecting(renamed),
             DesktopMsg::Select(paths) => self.select_paths(&paths),
             DesktopMsg::Leftovers(left) => crate::say_leftovers(cx, left),
+            DesktopMsg::UndoRename(path, edit) => {
+                if self.editing.is_none()
+                    && self.selected.len() == 1
+                    && let Some(item) = self.selected.first().and_then(|&i| self.items.get(i))
+                    && item.entry.path == path
+                    && item.entry.ident == Some(*edit)
+                {
+                    self.name_edit = Some(edit);
+                }
+                return;
+            }
+            DesktopMsg::ForgetRename(edit) => {
+                self.finish_name(&edit);
+                return;
+            }
             DesktopMsg::Renamed(pairs) => {
                 for (from, to) in &pairs {
                     self.renamed(from, to);
@@ -1705,7 +1748,7 @@ impl View for Desktop {
                 return;
             }
             DesktopMsg::EditNameAgain(path, typed, edit) => {
-                if self.editing.is_some() || !self.name_edit.as_ref().is_some_and(|current| Arc::ptr_eq(current, &edit)) {
+                if self.editing.is_some() || !self.finish_name(&edit) {
                     return;
                 }
                 let Some(item) = self.selected.first().and_then(|&i| self.items.get(i)) else { return };
@@ -1752,6 +1795,10 @@ impl View for Desktop {
         }
         Desktop::command(self, command, cx);
         true
+    }
+
+    fn window_closing(&mut self, _: &mut Cx<Self>) {
+        to_hub(FolderAsk::Closed(self.id));
     }
 
     /// The desktop stays.
@@ -1917,7 +1964,16 @@ impl View for Desktop {
         if self.editing.is_some() && editing.is_none() {
             self.editing = None;
         }
-        let field = editing.and_then(|i| Some(self.editing.as_ref()?.element(cx, &self.layouts.borrow()[i], point(px(0.0), px(0.0)))));
+        let field = editing.and_then(|i| {
+            let layouts = self.layouts.borrow();
+            let item = &layouts[i];
+            let cell = cells[i];
+            // Hand-placed cells can overlap even when their icons and labels
+            // are clear. Keep the editor inside the item's own hit area there.
+            let shared = cells.iter().enumerate().any(|(j, other)| i != j && cell.intersects(other));
+            let right = if shared { cell.right().min(item.hit().right()) } else { cell.right() };
+            Some(self.editing.as_ref()?.element_within(cx, item, Point::default(), Some(right - px(1.0))))
+        });
         // Each item a drawing of its own, drawn again only when what it
         // shows changes (a step of the selection draws the two it's
         // between, a band's sweep only those it takes in or lets go).
@@ -2891,6 +2947,56 @@ mod tests {
     }
 
     #[test]
+    fn changing_otalk_after_return_never_switches_between_a_file_and_a_label() {
+        use olo_xdg::experimental::set_otalk_enabled;
+
+        desktop_test("changing_otalk_after_return_never_switches_between_a_file_and_a_label", &["Anchor"], |window, heard| {
+            let disk = crate::hosted_tests::hold_disk();
+            let apps = olo_xdg::user_data_home().unwrap().join("applications");
+            std::fs::create_dir_all(&apps).unwrap();
+            let text = "[Desktop Entry]\nType=Application\nName=Notebook\nExec=/bin/true\n";
+            let name = "olo.otalk.notebook.desktop";
+            std::fs::write(apps.join(name), text).unwrap();
+            let path = desktop_dir().join(name);
+            let moved = desktop_dir().join("Plans");
+            olo_kit::proxy().send(window.clone());
+            for (opened, applied) in [(true, false), (false, true), (true, true), (false, false)] {
+                std::fs::write(&path, text).unwrap();
+                set_otalk_enabled(opened);
+                let entry = fs::entry_on_worker(&path).unwrap();
+                on_desktop(window, move |d, cx| {
+                    d.message(arrived(entry), cx);
+                    d.edit_name(&desktop_dir().join(name), cx);
+                    let rename = d.editing.as_ref().unwrap();
+                    assert_eq!(rename.text(cx), if opened { "Notebook" } else { name });
+                    rename.field.update(cx, |field, cx| field.set_text("Plans", cx));
+                    d.end_rename(true, cx);
+                });
+                let release = disk.recv_timeout(GUARD).unwrap();
+                set_otalk_enabled(applied);
+                release.send(()).unwrap();
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+                if opened != applied {
+                    assert!(!moved.exists());
+                    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+                    olo_kit::all_windows(|cx| {
+                        if cx.update_main_view(|_: &mut olo_kit::widgets::Alert, _| ()).is_some() {
+                            cx.request_close();
+                        }
+                    });
+                    assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::WarningClosed);
+                } else if opened {
+                    assert!(!moved.exists());
+                    assert_eq!(olo_xdg::launcher::read(&path).unwrap().name, "Plans");
+                } else {
+                    assert!(!path.exists());
+                    assert_eq!(std::fs::read_to_string(&moved).unwrap(), text);
+                }
+            }
+        });
+    }
+
+    #[test]
     fn accepting_an_unchanged_desktop_name_keeps_a_newer_launcher_label() {
         desktop_test("accepting_an_unchanged_desktop_name_keeps_a_newer_launcher_label", &["  First\nSecond  "], |window, heard| {
             let entry = |label: &str| format!("[Desktop Entry]\nType=Application\nName={label}\nExec=/bin/true notes\n");
@@ -2920,6 +3026,106 @@ mod tests {
             }
             assert_eq!(std::fs::read_to_string(launcher).unwrap(), entry("Updated"));
             assert!(desktop_dir().join("  First\nSecond  ").is_dir());
+        });
+    }
+
+    #[test]
+    fn a_long_desktop_name_stays_clear_of_the_next_icon() {
+        use olo_kit::lint;
+
+        const LONG: &str = "Kostenplanung zum Jahresabschluss mit den Korrekturen aus dem gemeinsamen Projekt im Dezember 2026";
+        desktop_test("a_long_desktop_name_stays_clear_of_the_next_icon", &["Draft", "Notes"], |window, _| {
+            let key = |key: &'static str| lint::drawn(window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            // A clear row, then two hand-placed icons near the edge of the screen.
+            for (x, neighbor) in [(410., 660.), (0., 58.)] {
+                on_desktop(window, move |d, cx| {
+                    d.places.icons.insert("Draft".into(), kept(point(px(x), px(94.))));
+                    d.places.icons.insert("Notes".into(), kept(point(px(neighbor), px(94.))));
+                    d.edit_name(&desktop_dir().join("Draft"), cx);
+                    d.editing.as_mut().unwrap().retry(LONG.to_owned(), cx);
+                });
+                lint::settle(window);
+                let click = lint::drawn(window, |cx| {
+                    let nodes = cx.agent_nodes();
+                    let field = nodes.iter().find(|n| n.role == "TextInput" && n.focused).unwrap();
+                    let next = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|s| s.as_str() == "Notes")).unwrap();
+                    assert_eq!(field.value.as_ref().unwrap().as_str(), LONG);
+                    assert!(!field.bounds.is_empty() && field.bounds.left() >= px(0.) && field.bounds.right() <= cx.viewport_size().width);
+                    assert!(!field.bounds.intersects(&next.bounds));
+                    // A click at the scrolled end should reach the last character.
+                    cx.headless_click(point(field.bounds.right() - px(1.), field.bounds.center().y))
+                });
+                click.recv_timeout(lint::DRAWN_GUARD).unwrap();
+                key("backspace");
+                on_desktop(window, |d, cx| assert_eq!(d.editing.as_ref().unwrap().text(cx), LONG.strip_suffix('6').unwrap()));
+                key("ctrl-z");
+                on_desktop(window, |d, cx| assert_eq!(d.editing.as_ref().unwrap().text(cx), LONG));
+                key("escape");
+                on_desktop(window, |d, _| {
+                    assert!(d.editing.is_none());
+                    assert_eq!(d.selected_paths(), [desktop_dir().join("Draft")]);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_desktop_selection_follows_rename_undo_and_redo_until_another_click() {
+        desktop_test("a_desktop_selection_follows_rename_undo_and_redo_until_another_click", &["Draft", "Photos"], |window, heard| {
+            let held = crate::hosted_tests::hold_disk();
+            olo_kit::proxy().send(window.clone());
+            let start = |from: &'static str, to: &'static str| {
+                on_desktop(window, move |d, cx| {
+                    d.edit_name(&desktop_dir().join(from), cx);
+                    d.editing.as_ref().unwrap().field.update(cx, |field, cx| field.set_text(to, cx));
+                    d.end_rename(true, cx);
+                });
+                held.recv_timeout(GUARD).unwrap()
+            };
+            let finished = |name: &'static str, selected: &'static str| {
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+                assert!(desktop_dir().join(name).is_dir());
+                on_desktop(window, move |d, _| assert_eq!(d.selected_paths(), [desktop_dir().join(selected)]));
+            };
+            let release = start("Draft", "Reports");
+            // The old row can disappear before the worker's reply.
+            on_desktop(window, |d, cx| {
+                let removed = watch::Change::Item { dir: desktop_dir(), path: desktop_dir().join("Draft"), entry: None };
+                d.message(DesktopMsg::Changed(Arc::new(vec![removed])), cx);
+                assert!(d.selected_paths().is_empty());
+            });
+            release.send(()).unwrap();
+            finished("Reports", "Reports");
+            on_desktop(window, |d, cx| d.command("undo", cx));
+            finished("Draft", "Draft");
+            on_desktop(window, |d, cx| d.command("redo", cx));
+            finished("Reports", "Reports");
+            let release = start("Reports", "Plans");
+            olo_kit::lint::settle(window);
+            on_desktop(window, |d, cx| {
+                let i = d.index(&desktop_dir().join("Photos")).unwrap();
+                let at = d.layouts.borrow()[i].icon.center();
+                click(d, cx, at, 1);
+            });
+            release.send(()).unwrap();
+            finished("Plans", "Photos");
+            on_desktop(window, |d, cx| d.command("undo", cx));
+            finished("Reports", "Photos");
+
+            // Replace the destination after publication but before the
+            // desktop can read it. The new occupant must stay unselected.
+            let release = start("Reports", "Plans");
+            let (resume, wait) = std::sync::mpsc::channel();
+            window.with(move |_| {
+                release.send(()).unwrap();
+                wait.recv_timeout(GUARD).unwrap();
+            });
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            let plans = desktop_dir().join("Plans");
+            std::fs::rename(&plans, desktop_dir().join("Kept")).unwrap();
+            std::fs::create_dir(plans).unwrap();
+            resume.send(()).unwrap();
+            on_desktop(window, |d, _| assert!(d.selected_paths().is_empty()));
         });
     }
 

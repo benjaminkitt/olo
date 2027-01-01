@@ -19,7 +19,8 @@
 //!   that archive (a Password item "Archive: NAME", asked only when
 //!   pressed, as reading may bring Passwords up to be unlocked), and Keep
 //!   It in Passwords keeps the one typed once it has worked (Compress
-//!   As…'s password too).
+//!   As…'s password too). Compress As… can also use the password
+//!   already saved under the new archive's exact name.
 
 use std::path::PathBuf;
 
@@ -58,10 +59,31 @@ fn passwords_said(r: Result<olo_keychain::Response, olo_keychain::CallError>) ->
 /// The password Passwords keeps for `archive`, if it keeps one
 /// (blocking: Passwords may ask to be unlocked first).
 pub fn saved_password(archive: &std::path::Path) -> Result<Option<String>, String> {
-    match &passwords_said(olo_keychain::call(&olo_keychain::Request::Secrets { title: secret_title(archive) }))? {
+    match &lookup(archive)? {
         olo_keychain::Response::Secrets { values } => Ok(values.iter().find(|v| !v.is_empty()).cloned()),
         _ => Err(olo_kit::words::tr("Passwords answered something else.").into()),
     }
+}
+
+fn lookup(archive: &std::path::Path) -> Result<olo_keychain::Response, String> {
+    passwords_said(olo_keychain::call(&olo_keychain::Request::Secrets { title: secret_title(archive) }))
+}
+
+/// A new archive cannot tell us which of several different passwords
+/// the user meant. Keep the answer in the type that wipes it on drop.
+fn for_creation(archive: &std::path::Path) -> Result<olo_keychain::Response, String> {
+    let answer = lookup(archive)?;
+    let olo_keychain::Response::Secrets { values } = &answer else {
+        return Err(olo_kit::words::tr("Passwords answered something else.").into());
+    };
+    let mut choices = values.iter().filter(|v| !v.is_empty());
+    let Some(first) = choices.next() else {
+        return Err(olo_kit::tr!("Passwords keeps no password for it (an item “{}”).", secret_title(archive)));
+    };
+    if choices.any(|other| other != first) {
+        return Err(olo_kit::words::tr("Passwords has more than one password for this archive. Type the one you want to use.").into());
+    }
+    Ok(answer)
 }
 
 /// Keep `password` for `archive` in Passwords (blocking).
@@ -94,7 +116,7 @@ pub fn menu_items(menu: Menu, entries: &[Entry]) -> Menu {
 /// Both the archive window and a folder use the command's translated
 /// name as the title. German leaves a space before the ellipsis.
 pub(crate) fn extract_folder(dir: PathBuf, chosen: impl FnOnce(PathBuf) + Send + 'static) {
-    let title = olo_kit::words::tr("Extract To…").trim_end_matches('…').trim_end();
+    let title = olo_kit::words::command_name(olo_kit::words::tr("Extract To…"));
     file_panel::show(title.to_owned(), FilePanel::folder(dir), move |a| {
         if let PanelResult::Chosen(into) = a.result {
             chosen(into);
@@ -108,18 +130,20 @@ pub fn command(command: &str, selected: Vec<PathBuf>, dir: PathBuf, origin: u64)
     if selected.is_empty() {
         return false;
     }
-    let job = |kind, dest, targets| to_hub(ToHub::ArchiveJob { kind, sources: selected.clone(), dest, targets, origin: Some(origin), password: None, keep: false });
+    let job = |kind| to_hub(ToHub::ArchiveJob { kind, sources: selected.clone(), dest: None, targets: Vec::new().into(), origin: Some(origin), password: None, keep: false });
     match command {
         c if c.starts_with("compress:") => match Format::of_word(&c[9..]) {
-            Some(f) => job(ops::Kind::Compress(f), None, Vec::new()),
+            Some(f) => job(ops::Kind::Compress(f)),
             None => return false,
         },
-        "compress-as" => CompressAs::open(selected, dir, origin),
-        "extract-here" => job(ops::Kind::Extract, None, Vec::new()),
+        "compress-as" => {
+            CompressAs::open(selected, dir, origin);
+        }
+        "extract-here" => job(ops::Kind::Extract),
         "extract-to" => {
             let sources = selected;
             extract_folder(dir, move |into| {
-                to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources, dest: Some(into), targets: Vec::new(), origin: Some(origin), password: None, keep: false });
+                to_hub(ToHub::ArchiveJob { kind: ops::Kind::Extract, sources, dest: Some(into), targets: Vec::new().into(), origin: Some(origin), password: None, keep: false });
             });
         }
         _ => return false,
@@ -269,7 +293,7 @@ impl AskPassword {
     /// `keep`).
     fn run(&self, password: String, keep: bool) {
         let a = self.again.clone();
-        to_hub(ToHub::ArchiveJob { kind: a.kind, sources: a.sources, dest: a.dest, targets: Vec::new(), origin: a.origin, password: Some(password), keep });
+        to_hub(ToHub::ArchiveJob { kind: a.kind, sources: a.sources, dest: a.dest, targets: Vec::new().into(), origin: a.origin, password: Some(password), keep });
     }
 }
 
@@ -287,12 +311,25 @@ pub struct CompressAs {
     dir: PathBuf,
     origin: u64,
     note: Option<String>,
+    request: u64,
+    choice: Option<Choice>,
+}
+
+/// The name and both edit counters bind a reply to one request, even if
+/// the name changes back. The password itself never enters the text field.
+struct Choice {
+    target: PathBuf,
+    edits: [u64; 2],
+    answer: Option<olo_keychain::Response>,
 }
 
 #[derive(Clone)]
 pub enum AsMsg {
     Format(usize),
     Protect(bool),
+    Edited,
+    UseSaved(bool),
+    Saved(u64, Result<olo_keychain::Response, String>),
     Keep(bool),
     Go,
     Cancel,
@@ -302,22 +339,47 @@ pub enum AsMsg {
 const AS_FORMATS: [Format; 7] = Format::ALL;
 
 impl CompressAs {
-    pub fn open(sources: Vec<PathBuf>, dir: PathBuf, origin: u64) {
-        let options = WindowOptions { fixed: true, ..WindowOptions::new("Compress As", 460.0, 120.0).dialog().fits_content() };
+    fn title() -> &'static str {
+        olo_kit::words::command_name(olo_kit::words::tr("Compress As…"))
+    }
+
+    pub fn open(sources: Vec<PathBuf>, dir: PathBuf, origin: u64) -> olo_kit::WindowHandle<Self> {
+        let options = WindowOptions { fixed: true, ..WindowOptions::new(Self::title().to_owned(), 460.0, 120.0).dialog().fits_content() };
         olo_kit::open_window(options, move |cx| {
             let stem = olo_archive::archive_name(&sources, Format::Zip).trim_end_matches(".zip").to_owned();
             let name = text_field(cx, |f| f.name("Name").with_text(stem));
             let password = text_field(cx, |f| f.name("Password").password(true));
             for f in [&name, &password] {
-                cx.subscribe(f, |_: &mut CompressAs, e: &TextFieldEvent, cx| {
-                    if matches!(e, TextFieldEvent::Entered) {
-                        cx.send(AsMsg::Go);
-                    }
+                cx.subscribe(f, |_: &mut CompressAs, e: &TextFieldEvent, cx| match e {
+                    TextFieldEvent::Entered => cx.send(AsMsg::Go),
+                    TextFieldEvent::Changed => cx.send(AsMsg::Edited),
+                    _ => {}
                 });
             }
             name.focus(cx);
-            CompressAs { name, password, format: 0, protect: false, keep: true, sources, dir, origin, note: None }
-        });
+            CompressAs { name, password, format: 0, protect: false, keep: true, sources, dir, origin, note: None, request: 0, choice: None }
+        })
+    }
+
+    fn target(&self, cx: &Cx<Self>) -> Option<PathBuf> {
+        let stem = self.name.read(cx).text().trim();
+        if stem.is_empty() || stem.contains('/') {
+            return None;
+        }
+        let ext = AS_FORMATS[self.format].extension();
+        Some(if stem.to_lowercase().ends_with(ext) { self.dir.join(stem) } else { self.dir.join(format!("{stem}{ext}")) })
+    }
+
+    fn edits(&self, cx: &Cx<Self>) -> [u64; 2] {
+        [self.name.read(cx).written(), self.password.read(cx).written()]
+    }
+
+    fn forget(&mut self, cx: &mut Cx<Self>) {
+        if self.choice.take().is_some() {
+            self.password.update(cx, |field, cx| field.set_hint("", cx));
+            cx.invalidate();
+        }
+        self.note = None;
     }
 }
 
@@ -325,9 +387,19 @@ impl View for CompressAs {
     type Message = AsMsg;
 
     fn message(&mut self, m: AsMsg, cx: &mut Cx<Self>) {
+        if self.choice.as_ref().is_some_and(|c| c.edits != self.edits(cx) || self.target(cx).as_ref() != Some(&c.target)) {
+            self.forget(cx);
+        }
         match m {
-            AsMsg::Format(i) => self.format = i,
+            AsMsg::Edited => self.note = None,
+            AsMsg::Format(i) => {
+                if i != self.format {
+                    self.forget(cx);
+                    self.format = i;
+                }
+            }
             AsMsg::Protect(on) => {
+                self.forget(cx);
                 self.protect = on;
                 if on {
                     self.password.focus(cx);
@@ -335,31 +407,62 @@ impl View for CompressAs {
             }
             AsMsg::Keep(on) => self.keep = on,
             AsMsg::Cancel => cx.close_window(),
-            AsMsg::Go => {
+            AsMsg::UseSaved(false) => self.forget(cx),
+            AsMsg::UseSaved(true) | AsMsg::Go => {
                 let format = AS_FORMATS[self.format];
-                let stem = self.name.read(cx).text().trim().to_owned();
-                if stem.is_empty() || stem.contains('/') {
+                let protected = self.protect && format.takes_password();
+                let Some(target) = self.target(cx) else {
                     self.note = Some(olo_kit::words::tr("A name, without “/”.").into());
                     cx.invalidate();
                     return;
+                };
+                let typed = self.password.read(cx).text();
+                if matches!(m, AsMsg::UseSaved(true)) {
+                    if protected && typed.is_empty() && self.choice.is_none() {
+                        self.note = None;
+                        self.request += 1;
+                        let request = self.request;
+                        self.choice = Some(Choice { target: target.clone(), edits: self.edits(cx), answer: None });
+                        cx.work(move || for_creation(&target), move |answer| AsMsg::Saved(request, answer));
+                        cx.invalidate();
+                    }
+                    return;
                 }
-                let password = (self.protect && format.takes_password()).then(|| self.password.read(cx).text().to_owned()).filter(|p| !p.is_empty());
-                if self.protect && format.takes_password() && password.is_none() {
+                let saved = self.choice.is_some();
+                let password = if let Some(choice) = &mut self.choice {
+                    let Some(olo_keychain::Response::Secrets { values }) = &mut choice.answer else { return };
+                    values.iter_mut().find(|v| !v.is_empty()).map(std::mem::take)
+                } else {
+                    (protected && !typed.is_empty()).then(|| typed.to_owned())
+                };
+                if protected && password.is_none() {
                     self.note = Some(olo_kit::words::tr("Type the password it’s to be opened with.").into());
                     cx.invalidate();
                     return;
                 }
-                let file = if stem.to_lowercase().ends_with(format.extension()) { stem } else { format!("{stem}{}", format.extension()) };
                 to_hub(ToHub::ArchiveJob {
                     kind: ops::Kind::Compress(format),
                     sources: self.sources.clone(),
                     dest: Some(self.dir.clone()),
-                    targets: vec![self.dir.join(file)],
+                    targets: if saved { ops::Targets::SavedArchive(target) } else { vec![target].into() },
                     origin: Some(self.origin),
-                    keep: self.keep && password.is_some(),
+                    keep: !saved && self.keep && password.is_some(),
                     password,
                 });
                 cx.close_window();
+            }
+            AsMsg::Saved(request, result) => {
+                let Some(choice) = self.choice.as_mut().filter(|c| request == self.request && c.answer.is_none()) else { return };
+                match result {
+                    Ok(answer) => {
+                        choice.answer = Some(answer);
+                        self.password.update(cx, |field, cx| field.set_hint("••••••••", cx));
+                    }
+                    Err(reason) => {
+                        self.forget(cx);
+                        self.note = Some(reason);
+                    }
+                }
             }
         }
         cx.invalidate();
@@ -374,6 +477,7 @@ impl View for CompressAs {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(Self::title());
         let p = olo_kit::theme::palette();
         let format = AS_FORMATS[self.format];
         let labels = AS_FORMATS.iter().map(|f| f.label().into()).collect();
@@ -410,17 +514,32 @@ impl View for CompressAs {
                     .on_toggle(cx.msg_with(|on: &bool| AsMsg::Protect(*on))),
             );
         if self.protect && format.takes_password() {
-            col = col
-                .child(TextControl::new(cx, &self.password).label("Password:").divider(72.0))
-                .child(div().pl(px(72.0 + m::TIGHT)).child(CheckBox::new("Keep it in Passwords", self.keep).id("keep").on_toggle(cx.msg_with(|on: &bool| AsMsg::Keep(*on)))));
+            col = col.child(TextControl::new(cx, &self.password).label("Password:").divider(72.0)).child(
+                div()
+                    .pl(px(72.0 + m::TIGHT))
+                    .flex()
+                    .flex_col()
+                    .gap(px(m::SPACING))
+                    .child(
+                        CheckBox::new("Use Saved Password", self.choice.is_some())
+                            .id("use-saved")
+                            .enabled(self.password.read(cx).text().is_empty())
+                            .on_toggle(cx.msg_with(|on: &bool| AsMsg::UseSaved(*on))),
+                    )
+                    .child(CheckBox::new("Keep it in Passwords", self.keep && self.choice.is_none()).id("keep").enabled(self.choice.is_none()).on_toggle(cx.msg_with(|on: &bool| AsMsg::Keep(*on)))),
+            );
         }
         if !format.takes_password() {
             col = col.child(StringView::new("Only Zip and 7-Zip archives can have a password.").dim(true).small(true));
         }
-        if let Some(n) = &self.note {
+        let asking = self.choice.as_ref().is_some_and(|c| c.answer.is_none());
+        if asking {
+            col = col.child(StringView::new("Asking Passwords…"));
+        } else if let Some(n) = &self.note {
             col = col.child(StringView::new(n.clone()).color(olo_kit::style::failure_ink(&p, p.panel_background)).wrap(true));
         }
-        col.child(button_row().child(Button::new("Cancel").on_click(cx.msg(AsMsg::Cancel))).child(Button::new("Compress").id("compress").default(true).on_click(cx.msg(AsMsg::Go)))).into_element()
+        col.child(button_row().child(Button::new("Cancel").on_click(cx.msg(AsMsg::Cancel))).child(Button::new("Compress").id("compress").enabled(!asking).default(true).on_click(cx.msg(AsMsg::Go))))
+            .into_element()
     }
 }
 
@@ -437,7 +556,7 @@ mod tests {
     use olo_keychain::{Request, Response};
 
     #[test]
-    fn the_extract_panel_uses_the_german_command_without_its_ellipsis() {
+    fn archive_panels_use_the_translated_commands_without_their_ellipses() {
         let dir = crate::test_dir::new("tracker-extract-");
         if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             child
@@ -461,6 +580,130 @@ mod tests {
             Some(title)
         });
         assert_eq!(titles, ["Entpacken nach"]);
+
+        let compress = super::CompressAs::open(vec![dir.path().join("Fotos")], dir.path().to_owned(), 1);
+        let title = || olo_kit::lint::drawn(&compress, |cx| cx.window_title().to_string());
+        assert_eq!(title(), "Komprimieren als");
+        compress.update(|_, cx| {
+            olo_kit::words::set("en");
+            cx.invalidate();
+        });
+        assert_eq!(title(), "Compress As");
+        compress.close();
+    }
+
+    #[test]
+    fn compress_as_uses_saved_passwords_only_for_the_chosen_name() {
+        use super::{AS_FORMATS, AsMsg, CompressAs, Format, ToHub, ops};
+        use olo_kit::{agent, lint};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let scratch = crate::test_dir::with_limit("compress-", 107 - "/kc.sock".len());
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let dir = scratch.path();
+            child.env_clear().env("HOME", dir).env("XDG_RUNTIME_DIR", dir).env("TMPDIR", dir).env("OLO_LANGUAGE", "en").env("OLO_KEYCHAIN_SOCKET", dir.join("kc.sock"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let dir = std::env::temp_dir();
+        let listener = UnixListener::bind(dir.join("kc.sock")).unwrap();
+        let (asked, requests) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            for stream in listener.incoming().take(6) {
+                let stream = stream.unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request = serde_json::from_str::<Request>(&line).unwrap();
+                let Request::Secrets { title } = &request else { panic!("unexpected keychain request") };
+                asked.send((title.clone(), stream)).unwrap();
+            }
+        });
+        let (tx, jobs) = mpsc::channel();
+        let ended = lint::program_that_ends(move |app| {
+            olo_kit::message_handler(app, move |m, _| {
+                if let Ok(job) = m.downcast::<ToHub>() {
+                    tx.send(*job).unwrap();
+                }
+            });
+        });
+        let window = CompressAs::open(vec![dir.join("Trip")], dir.clone(), 1);
+        let visible = |label: &'static str| lint::drawn(&window, move |cx| agent::tree(cx).nodes.into_iter().find(|n| n.name.as_deref() == Some(label)));
+        let click = |label: &'static str| {
+            lint::settle(&window);
+            let at = lint::drawn(&window, move |cx| cx.agent_nodes().into_iter().find(|n| n.enabled && n.name.as_ref().map(|s| s.as_str()) == Some(label)).unwrap().bounds.center());
+            for down in [true, false] {
+                lint::drawn(&window, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            }
+        };
+        let choose = |expected: &str| {
+            click("Use Saved Password");
+            let (title, stream) = requests.recv_timeout(lint::DRAWN_GUARD).unwrap();
+            assert_eq!(title, expected);
+            assert!(!visible("Compress").unwrap().enabled);
+            stream
+        };
+        let answer = |mut stream: std::os::unix::net::UnixStream, words: &[&str]| {
+            let response = Response::Secrets { values: words.iter().map(|s| s.to_string()).collect() };
+            writeln!(stream, "{}", serde_json::to_string(&response).unwrap()).unwrap();
+        };
+        let wait = |text: &'static str| lint::until_drawn(&window, text, move |_, cx| agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some(text) && (n.role != "Button" || n.enabled)));
+        assert!(visible("Use Saved Password").is_none());
+        click("Protect it with a password");
+        let pending = choose("Archive: Trip.zip");
+        window.messenger().send(AsMsg::Go);
+        window.messenger().send(AsMsg::Format(AS_FORMATS.iter().position(|f| *f == Format::Tar).unwrap()));
+        assert!(visible("Use Saved Password").is_none());
+        window.messenger().send(AsMsg::Format(AS_FORMATS.iter().position(|f| *f == Format::SevenZip).unwrap()));
+        let name = |text: &'static str| window.update(move |v, cx| v.name.update(cx, |f, cx| f.replace_all(text, cx)));
+        name("Trip.7Z");
+        let next = choose("Archive: Trip.7Z");
+        answer(pending, &["earlier"]);
+        answer(next, &["one", "two"]);
+        wait("Passwords has more than one password for this archive. Type the one you want to use.");
+        assert_eq!(visible("Use Saved Password").unwrap().checked, Some(false));
+
+        let use_saved = || {
+            answer(choose("Archive: Trip.7Z"), &["", "synthetic"]);
+            wait("Compress");
+            assert_eq!(visible("Use Saved Password").unwrap().checked, Some(true));
+            let keep = visible("Keep it in Passwords").unwrap();
+            assert!(!keep.enabled && keep.checked == Some(false));
+            let masked = lint::drawn(&window, |cx| agent::tree(cx).nodes.into_iter().any(|n| n.role == "PasswordInput" && n.value.is_none()));
+            assert!(masked);
+        };
+        use_saved();
+        name("Another");
+        name("Trip.7Z");
+        click("Compress");
+        wait("Type the password it’s to be opened with.");
+        use_saved();
+        click("Protect it with a password");
+        click("Protect it with a password");
+        assert_eq!(visible("Use Saved Password").unwrap().checked, Some(false));
+        use_saved();
+        assert!(jobs.try_recv().is_err());
+        let manual = CompressAs::open(vec![dir.join("Typed")], dir.clone(), 2);
+        window.messenger().send(AsMsg::Go);
+        let ToHub::ArchiveJob { targets, password, keep, .. } = jobs.recv_timeout(lint::DRAWN_GUARD).unwrap() else { panic!("missing archive job") };
+        assert!(matches!(targets, ops::Targets::SavedArchive(to) if to == dir.join("Trip.7Z")));
+        assert!(password.as_deref() == Some("synthetic") && !keep);
+        manual.messenger().send(AsMsg::Protect(true));
+        manual.messenger().send(AsMsg::UseSaved(true));
+        let (title, held) = requests.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(title, "Archive: Typed.zip");
+        manual.update(|v, cx| v.password.update(cx, |f, cx| f.replace_all("manual", cx)));
+        lint::until_drawn(&manual, "typing canceled the request", |_, cx| agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Use Saved Password") && !n.enabled));
+        answer(held, &["earlier"]);
+        manual.messenger().send(AsMsg::Go);
+        let ToHub::ArchiveJob { targets, password, keep, .. } = jobs.recv_timeout(lint::DRAWN_GUARD).unwrap() else { panic!("missing manual job") };
+        assert!(matches!(targets, ops::Targets::Paths(paths) if paths == [dir.join("Typed.zip")]));
+        assert!(password.as_deref() == Some("manual") && keep);
+        server.join().unwrap();
+        ended.recv_timeout(lint::DRAWN_GUARD).unwrap();
     }
 
     /// Passwords kept and read for an archive, through a stand-in for

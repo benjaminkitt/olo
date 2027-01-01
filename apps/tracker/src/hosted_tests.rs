@@ -935,7 +935,7 @@ fn a_rex_rename_undo_allows_edits_but_leaves_a_reused_file_number_alone() {
     let check = |name: &str| json!({"op":"stat","host":"Build","path":format!("/docs/{name}")});
     let moved = |from: &str, to: &str| {
         respond(
-            json!({"op":"rename","host":"Build","from":format!("/docs/{from}"),"to":format!("/docs/{to}"),"unique":false}),
+            json!({"op":"rename","host":"Build","from":format!("/docs/{from}"),"to":format!("/docs/{to}"),"unique":false,"expect_endpoint":"private"}),
             json!({"ok":true,"host":"Build","path":format!("/docs/{to}"),"endpoint_id":"private"}),
         );
     };
@@ -952,21 +952,24 @@ fn a_rex_rename_undo_allows_edits_but_leaves_a_reused_file_number_alone() {
         assert!(start(reply).recv_timeout(Duration::from_secs(10)).unwrap().is_err());
         assert!(!pending(&listener, 0), "a missing or malformed stat caused a write");
     }
-    for replaced in [true, false] {
+    for (at_publication, replaced) in [(true, true), (false, true), (false, false)] {
         let result = start(stat("old", 1, 0));
         moved("old", "new");
-        respond(check("new"), stat("new", 2, 0));
+        respond(check("new"), stat("new", 2, u32::from(at_publication)));
         let (_, change) = result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
         let (kind, sources, targets) = change.inverse().unwrap();
         let (send, done) = std::sync::mpsc::channel();
         let _job = ops::start(1, kind, sources, None, targets, move |o| send.send(o).unwrap());
-        respond(check("old"), absent.clone());
-        respond(check("new"), stat("new", 3, u32::from(replaced)));
+        if !at_publication {
+            respond(check("old"), absent.clone());
+            respond(check("new"), stat("new", 3, u32::from(replaced)));
+        }
         if !replaced {
             moved("new", "old");
             respond(check("old"), stat("old", 4, 0));
         }
         let outcome = done.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(outcome.rename_question.is_none(), "the original file was identified");
         assert_eq!(outcome.stale_source, replaced);
         assert_eq!(outcome.error.is_some(), replaced);
         assert_eq!(outcome.moved.is_empty(), replaced);
@@ -1035,6 +1038,7 @@ fn rex_undo_and_redo_follow_the_moved_link_only_on_the_original_host() {
                 }
                 "rename" => {
                     assert!(fault.is_empty(), "a failed identity check must not send a rename");
+                    assert_eq!(request["expect_endpoint"], endpoint);
                     let from = resolve("from");
                     let to = resolve("to");
                     assert!(!files.contains_key(to));
@@ -1114,7 +1118,7 @@ fn stopping_a_rex_move_interrupts_checks_but_keeps_a_confirmed_move() {
         let mut peer = next(json!({"op":"stat","host":"Build","path":"/in/draft"}));
         if stop != "source" {
             writeln!(peer, "{source}").unwrap();
-            peer = next(json!({"op":"rename","host":"Build","from":"/in/draft","to":"/out/draft","unique":true}));
+            peer = next(json!({"op":"rename","host":"Build","from":"/in/draft","to":"/out/draft","unique":true,"expect_endpoint":"private"}));
             if stop == "destination" {
                 writeln!(peer, "{published}").unwrap();
                 peer = next(json!({"op":"stat","host":"Build","path":"/out/draft"}));
@@ -1136,5 +1140,102 @@ fn stopping_a_rex_move_interrupts_checks_but_keeps_a_confirmed_move() {
         }
         assert!(!pending(&listener, 0), "Stop started another request");
         drop(peer);
+    }
+}
+
+#[test]
+fn rex_undo_rename_checks_the_warned_file_again_and_never_replays_a_lost_reply() {
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader};
+
+    let Some(listener) = private_rex() else { return };
+    let respond = |expected: Value, reply: Value| {
+        assert!(pending(&listener, 10000), "waiting for {expected}");
+        assert_eq!(answer(&listener, reply), expected);
+    };
+    let check = |name: &str| json!({"op":"stat","host":"Build","path":format!("/docs/{name}")});
+    let absent = |name: &str| json!({"ok":true,"host":"Build","endpoint_id":"private","resolved":format!("/docs/{name}"),"exists":false});
+    let request = |from: &str, to: &str| json!({"op":"rename","host":"Build","from":format!("/docs/{from}"),"to":format!("/docs/{to}"),"unique":false,"expect_endpoint":"private"});
+    let moved = |name: &str| json!({"ok":true,"host":"Build","endpoint_id":"private","path":format!("/docs/{name}")});
+    for older in [false, true] {
+        let stat = |name: &str, stamp: i64| {
+            let mut reply = absent(name);
+            reply["exists"] = json!(true);
+            reply["entry"] = json!({"name":name,"is_link":false,"is_dir":false,"mode":33188,"size":19,"mtime_secs":stamp,"mtime_nanos":0});
+            if !older {
+                reply["entry"]["lstat_dev"] = json!(8);
+                reply["entry"]["lstat_ino"] = json!(41);
+                reply["entry"]["lstat_ctime_secs"] = json!(stamp);
+                reply["entry"]["lstat_ctime_nanos"] = json!(0);
+            }
+            reply
+        };
+        let (tx, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(rex::edit_name(Path::new("rex://Build/docs/old"), "new")).unwrap());
+        respond(check("old"), stat("old", 1));
+        respond(request("old", "new"), moved("new"));
+        respond(check("new"), stat("new", 2));
+        let (_, change) = result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        let start = |approval: Option<ops::Targets>, destination, observed| {
+            let (kind, sources, targets) = change.inverse().unwrap();
+            let (send, done) = std::sync::mpsc::channel();
+            let _job = ops::start(1, kind, sources, None, approval.unwrap_or(targets), move |o| send.send(o).unwrap());
+            respond(check("old"), destination);
+            respond(check("new"), observed);
+            move || done.recv_timeout(Duration::from_secs(10)).unwrap()
+        };
+        let ask = |stamp| {
+            let outcome = start(None, absent("old"), stat("new", stamp))();
+            assert!(outcome.moved.is_empty() && outcome.error.is_none() && !outcome.stale_source);
+            assert!(!pending(&listener, 0));
+            let question = outcome.rename_question.unwrap();
+            assert!(question.identity_uncertain());
+            assert_eq!(question.destination_risk(), older);
+            question.approved()
+        };
+        // Without a file number, even unchanged size and date need an answer.
+        let first = ask(if older { 2 } else { 3 });
+        let refused = start(Some(first), absent("old"), stat("new", 4))();
+        assert!(refused.moved.is_empty() && refused.error.is_some() && !refused.stale_source && refused.rename_question.is_none());
+        let mut elsewhere = stat("new", 4);
+        elsewhere["endpoint_id"] = json!("another");
+        let denied = start(Some(ask(4)), absent("old"), elsewhere)();
+        assert!(denied.moved.is_empty() && denied.error.is_some() && denied.rename_question.is_none());
+        let occupied = start(Some(ask(4)), stat("old", 4), stat("new", 4))();
+        assert!(occupied.error.is_some() && occupied.moved.is_empty() && !occupied.stale_source && occupied.rename_question.is_none());
+        if older {
+            let mut link = stat("new", 4);
+            link["entry"]["is_link"] = json!(true);
+            let refused = start(None, absent("old"), link)();
+            assert!(refused.error.is_some() && refused.moved.is_empty() && refused.rename_question.is_none());
+        }
+        // The profile can change after both stat replies. A definite
+        // refusal before dispatch keeps Undo and needs a fresh answer.
+        let blocked = start(Some(ask(4)), absent("old"), stat("new", 4));
+        respond(request("new", "old"), json!({"ok":false,"error":"ssh error: the SSH endpoint changed before rename"}));
+        let denied = blocked();
+        assert!(denied.error.is_some() && !denied.stale_source && denied.moved.is_empty() && denied.rename_question.is_none());
+        let finish = start(Some(ask(4)), absent("old"), stat("new", 4));
+        let mut history = undo::History::default();
+        if older {
+            respond(request("new", "old"), moved("old"));
+            respond(check("old"), stat("old", 4));
+        } else {
+            assert!(pending(&listener, 10000));
+            let (stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), request("new", "old"));
+            // The host may have moved the file before its reply was lost.
+        }
+        let outcome = finish();
+        undo::finish(&mut history, Some(change), undo::Purpose::Undo, "Rename".into(), ops::Kind::PutBack, &outcome);
+        assert!(history.next_undo().is_none());
+        assert_eq!(history.next_redo().is_some(), older);
+        assert_eq!(outcome.stale_source, !older);
+        assert_eq!(outcome.error.is_some(), !older);
+        assert_eq!(outcome.moved.len(), usize::from(older));
+        assert!(!pending(&listener, 0));
     }
 }

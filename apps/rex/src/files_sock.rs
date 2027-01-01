@@ -167,6 +167,14 @@ struct ClientRequest {
     expect_ctime_nanos: Option<u32>,
 }
 
+impl ClientRequest {
+    fn rename_command(&self) -> (String, Option<ExpectedEndpoint<'_>>) {
+        let unique = if self.unique { " --unique" } else { "" };
+        let sub = format!("rename {} {}{unique}", shell_word(&self.from), shell_word(&self.to));
+        (sub, self.expect_endpoint.as_deref().map(ExpectedEndpoint::Rename))
+    }
+}
+
 const STATE_RUNNING: u8 = 0;
 const STATE_CANCELLED: u8 = 1;
 const STATE_COMMITTED: u8 = 2;
@@ -604,11 +612,36 @@ async fn run_fs_json_bounded(host: &ResolvedHost, subcmd: &str, timeout: Duratio
     run_fs_json_bounded_verified(host, subcmd, timeout).await.map(|(v, _)| v)
 }
 
-async fn run_fs_json_expect_verified(host: &ResolvedHost, subcmd: &str, expected_ep: &str, timeout: Duration) -> Result<Value, String> {
+enum ExpectedEndpoint<'a> {
+    Rename(&'a str),
+    Remove(&'a str),
+}
+
+impl ExpectedEndpoint<'_> {
+    // Run on the channel about to send the command. Tracker uses the
+    // authenticated identity in the Rename reply to check the moved file.
+    fn check(&self, target: &SshTarget, label: &str, live: Option<&Verified>) -> Result<Option<Verified>, String> {
+        match *self {
+            Self::Rename(expected) => match live {
+                Some(v) if format_verified_identity(target, Some(v)) == expected => Ok(Some(v.clone())),
+                _ => Err("the SSH endpoint changed before rename".to_owned()),
+            },
+            Self::Remove(expected) => {
+                let Some(v) = live else {
+                    return Err(format!("Host “{label}” has no verified SSH identity; refusing source removal."));
+                };
+                if format_verified_identity(target, Some(v)) != expected {
+                    return Err(format!("Host “{label}” now points to a different SSH endpoint; refusing source removal."));
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+async fn run_fs_json_expect_verified(host: &ResolvedHost, subcmd: &str, expected_ep: ExpectedEndpoint<'_>, timeout: Duration) -> Result<(Value, Option<Verified>), String> {
     let cmd = format!("{} fs {subcmd}", helper_file(crate::link::ID));
-    let target_c = host.target.clone();
-    let expected_owned = expected_ep.to_owned();
-    let label = host.label.clone();
+    let mut verified = None;
     let ran = tokio::time::timeout(
         timeout,
         host.pool.exec_bounded_expect_verified(
@@ -617,14 +650,8 @@ async fn run_fs_json_expect_verified(host: &ResolvedHost, subcmd: &str, expected
             &cmd,
             MAX_REPLY_LINE_BYTES,
             MAX_REPLY_LINE_BYTES,
-            move |v| {
-                let Some(v) = v else {
-                    return Err(format!("Host “{label}” has no verified SSH identity; refusing source removal."));
-                };
-                let live_ep = format_verified_identity(&target_c, Some(v));
-                if live_ep != expected_owned {
-                    return Err(format!("Host “{label}” now points to a different SSH endpoint; refusing source removal."));
-                }
+            |v| {
+                verified = expected_ep.check(&host.target, &host.label, v)?;
                 Ok(())
             },
             &mut |_| {},
@@ -636,7 +663,7 @@ async fn run_fs_json_expect_verified(host: &ResolvedHost, subcmd: &str, expected
     if ran.truncated {
         return Err(format!("Remote response from “{}” exceeded the {} MiB limit.", host.label, MAX_REPLY_LINE_BYTES / (1024 * 1024)));
     }
-    parse_helper_json(&ran.output, &host.label)
+    Ok((parse_helper_json(&ran.output, &host.label)?, verified))
 }
 
 async fn run_fs_json_op_verified(
@@ -1503,14 +1530,10 @@ async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, inline_b
             run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, true, None, None, &cancel_mon, &mut write_half).await;
         }
         "rename" => {
-            let host_name = req.host;
-            let from = req.from;
-            let to = req.to;
-            let unique = req.unique;
             drop(line_permits);
             let cancel_mon = CancelMonitor::spawn(reader, None, None);
-            let sub = if unique { format!("rename {} {} --unique", shell_word(&from), shell_word(&to)) } else { format!("rename {} {}", shell_word(&from), shell_word(&to)) };
-            run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, true, None, None, &cancel_mon, &mut write_half).await;
+            let (sub, expected) = req.rename_command();
+            run_one_shot_fs_op(&state, &req.host, &sub, OP_TIMEOUT, true, None, expected, &cancel_mon, &mut write_half).await;
         }
         "copy_remote" => {
             let host_name = req.host;
@@ -1554,7 +1577,7 @@ async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, inline_b
                 };
                 sub.push_str(&format!(" --expect-size {s}"));
             }
-            run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, false, None, Some(expect_endpoint.as_str()), &cancel_mon, &mut write_half).await;
+            run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, false, None, Some(ExpectedEndpoint::Remove(&expect_endpoint)), &cancel_mon, &mut write_half).await;
         }
         "write_file" => {
             let host_name = req.host;
@@ -1696,7 +1719,7 @@ async fn run_one_shot_fs_op(
     timeout: Duration,
     attach_host: bool,
     reply_budget: Option<&Arc<Semaphore>>,
-    expect_endpoint: Option<&str>,
+    expect_endpoint: Option<ExpectedEndpoint<'_>>,
     cancel_mon: &CancelMonitor,
     write_half: &mut tokio::net::unix::OwnedWriteHalf,
 ) {
@@ -1745,8 +1768,7 @@ async fn run_one_shot_fs_op(
                     // Verify the exact live channel's authenticated SSH identity
                     // BEFORE sending `exec` on the wire (establishing the session first
                     // if needed so pooled reconnects never fail spuriously).
-                    let val = run_fs_json_expect_verified(&host, subcmd, expected_ep, rem2).await?;
-                    return Ok((val, None));
+                    return run_fs_json_expect_verified(&host, subcmd, expected_ep, rem2).await;
                 }
                 run_fs_json_op_verified(state, &host, subcmd, rem, write_half).await
             };
@@ -2554,6 +2576,31 @@ pub fn spawn(rt: &tokio::runtime::Handle, state: Arc<Mutex<HubState>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tracker_rename_follows_the_endpoint_that_answered_stat() {
+        let target = SshTarget::parse("work").unwrap();
+        let original = Verified { hostname: "one.invalid".into(), port: 22, user: "writer".into(), key: "fixture".into() };
+        let endpoint = format_verified_identity(&target, Some(&original));
+        let mut request = json!({"op":"rename", "host":"Work", "from":"/draft", "to":"/notes"});
+        let old: ClientRequest = serde_json::from_value(request.clone()).unwrap();
+        assert!(old.rename_command().1.is_none());
+        request["expect_endpoint"] = json!(endpoint);
+        let pinned: ClientRequest = serde_json::from_value(request).unwrap();
+        let (command, check) = pinned.rename_command();
+        assert_eq!(command, old.rename_command().0);
+        let check = check.unwrap();
+        let verified = check.check(&target, &pinned.host, Some(&original)).unwrap();
+        assert_eq!(format_verified_identity(&target, verified.as_ref()), endpoint);
+
+        // The same profile label can reconnect to a different computer or account.
+        let other = Verified { hostname: "two.invalid".into(), ..original.clone() };
+        let guest = Verified { user: "guest".into(), ..original };
+        for live in [Some(&other), Some(&guest), None] {
+            let refusal = check.check(&target, &pinned.host, live).unwrap_err();
+            assert_eq!(olo_rex_client::RexError::Ssh(refusal).to_string(), "ssh error: the SSH endpoint changed before rename");
+        }
+    }
 
     #[test]
     fn helper_ready_requires_current_build() {

@@ -124,6 +124,8 @@ pub enum ToHub {
         path: PathBuf,
         name: String,
         attempt: u64,
+        expected: Option<(u64, u64)>,
+        edits_label: Option<bool>,
     },
     /// A remote rename finished off the looper.
     RemoteRenamed {
@@ -137,13 +139,19 @@ pub enum ToHub {
     /// what was typed when the person can correct it and try again.
     Renamed {
         request: Renaming,
+        fuse: Option<Box<fs::FuseFile>>,
         old: PathBuf,
         current: String,
         again: Option<String>,
         result: Result<(PathBuf, undo::Change), String>,
     },
+    /// A local file system could not guarantee a no-replace rename.
+    AskRename {
+        request: Renaming,
+        offer: Box<LocalRename>,
+    },
     /// The display thread has the request to close this warning.
-    RenameWarningClosed(bool),
+    RenameWarningClosed(RenameAnswer),
     /// A step done there and then (a new folder, a paste, icons placed).
     Done(String, undo::Change),
     /// Quick Look's arrows: its window's selection a step on.
@@ -156,7 +164,7 @@ pub enum ToHub {
         kind: ops::Kind,
         sources: Vec<PathBuf>,
         dest: Option<PathBuf>,
-        targets: Vec<PathBuf>,
+        targets: ops::Targets,
         origin: Option<u64>,
         password: Option<String>,
         /// Keep the password in Passwords once the job has worked.
@@ -234,12 +242,13 @@ pub struct Renaming {
     _window: olo_kit::ExpectedWindow,
     folder: Option<(u64, u64)>,
     desktop: Option<desktop::NameEdit>,
+    verified: bool,
 }
 
 impl Renaming {
     fn start(folder: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>) -> Self {
         RENAMING.fetch_add(1, Ordering::AcqRel);
-        Self { _window: olo_kit::expect_window(), folder, desktop }
+        Self { _window: olo_kit::expect_window(), folder, desktop, verified: false }
     }
 }
 
@@ -251,22 +260,181 @@ impl Drop for Renaming {
     }
 }
 
+/// One exact rename, bound to the entry the worker checked. The descriptors
+/// stay here while the alert is open. No worker waits for a button.
+pub struct LocalRename {
+    old: PathBuf,
+    new: PathBuf,
+    previous: undo::Identity,
+    current: String,
+    typed: String,
+    pending: fs::PendingRename,
+}
+
+struct FolderEdit {
+    attempt: u64,
+    expected: Option<(u64, u64)>,
+}
+
+type RetryName = Box<dyn FnOnce() + Send>;
+
+enum RenameAction {
+    Retry(RetryName),
+    File { folder: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>, offer: Box<LocalRename> },
+    Undo(u64, Box<ops::RenameQuestion>),
+}
+
 struct RenameWarning {
     message: String,
-    retry: Box<dyn FnOnce() + Send>,
+    action: RenameAction,
     // The last folder can close between the two warnings.
     _window: olo_kit::ExpectedWindow,
 }
 
-// OK answers before the alert closes. Wait until the view drops, after
-// the kit has posted the surface close, before asking for another.
-struct ShowingWarning {
-    answered: AtomicBool,
+/// An unanswered alert grants nothing. Once the person chooses Rename
+/// Anyway, keep the app and the worker alive through the reply.
+#[derive(Default)]
+pub struct RenameAnswer {
+    answered: bool,
+    approval: Option<Renaming>,
 }
+
+// The callback runs before the alert closes. Wait until the view drops,
+// after the kit has posted the surface close, before asking for another.
+struct ShowingWarning(Mutex<RenameAnswer>);
 
 impl Drop for ShowingWarning {
     fn drop(&mut self) {
-        to_hub(ToHub::RenameWarningClosed(*self.answered.get_mut()));
+        let answer = std::mem::take(self.0.get_mut().unwrap_or_else(|e| e.into_inner()));
+        to_hub(ToHub::RenameWarningClosed(answer));
+    }
+}
+
+// Agent Screens can inject pointer events even into a protected app alert.
+// Only Tracker on the person's desktop may ask for this exception.
+fn can_ask_rename() -> bool {
+    !olo_folder_view::holder().hosted() && std::env::var_os("OLO_SCREEN").is_none()
+}
+
+fn rename_alert(message: &str, ask: bool) -> WindowHandle<olo_kit::widgets::Alert> {
+    let open = ShowingWarning(Mutex::new(RenameAnswer::default()));
+    let reply = move |choice| {
+        let approval = (ask && choice == Some(0) && can_ask_rename()).then(|| Renaming::start(None, None));
+        *open.0.lock().unwrap_or_else(|e| e.into_inner()) = RenameAnswer { answered: true, approval };
+    };
+    if ask { olo_kit::widgets::alert::open_protected_alert("Tracker", "warning", message, &["Rename Anyway", "Cancel"], reply) } else { open_app_alert("Tracker", "warning", message, &["OK"], reply) }
+}
+
+fn rename_risk(from: &Path, to: &Path, identity_uncertain: bool, destination_risk: bool) -> String {
+    // A lossy replacement character can make two different names look
+    // the same. Show invalid bytes and controls as visible escapes.
+    let name = |path: &Path| {
+        use std::fmt::Write;
+        if fs::is_remote(path) {
+            return olo_xdg::launcher::shown_name(&fs::leaf_name(path));
+        }
+        let mut shown = String::new();
+        for part in path.file_name().unwrap_or_default().as_encoded_bytes().utf8_chunks() {
+            shown.push_str(&olo_xdg::launcher::shown_name(part.valid()));
+            for byte in part.invalid() {
+                let _ = write!(shown, "\\x{byte:02X}");
+            }
+        }
+        shown
+    };
+    let (from, to) = (name(from), name(to));
+    if !identity_uncertain {
+        olo_kit::tr!("Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.", from, to)
+    } else if destination_risk {
+        olo_kit::tr!("Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.", from, to)
+    } else {
+        olo_kit::tr!("Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.", from, to)
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+    use olo_kit::lint;
+
+    fn in_tracker(test: impl FnOnce(&Path, &std::sync::mpsc::Receiver<ToHub>)) {
+        let dir = test_dir::new("rename-choice-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path()).env("OLO_POOL_PORT", "0");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let (sent, replies) = std::sync::mpsc::channel();
+        let ended = lint::program_that_ends(move |app| {
+            olo_folder_view::set_holder(holder::Tracker { hosted: false });
+            olo_kit::message_handler(app, move |message, _| {
+                if let Ok(msg) = message.downcast::<ToHub>() {
+                    let _ = sent.send(*msg);
+                }
+            });
+        });
+        let hold = olo_kit::expect_window();
+        test(dir.path(), &replies);
+        drop(hold);
+        ended.recv_timeout(Duration::from_secs(8)).unwrap();
+    }
+
+    #[test]
+    fn the_rename_warning_only_accepts_a_click_on_rename_anyway() {
+        in_tracker(|_, replies| {
+            use std::os::unix::ffi::OsStrExt;
+            let from = Path::new(std::ffi::OsStr::from_bytes(b"draft\nA\xff"));
+            let message = rename_risk(from, Path::new("notes\rB"), false, true);
+            for action in ["enter", "escape", "close", "Cancel", "Rename Anyway"] {
+                let alert = rename_alert(&message, true);
+                let buttons = lint::drawn(&alert, |cx| {
+                    assert!(olo_kit::agent::tree(cx).nodes.is_empty());
+                    let nodes = cx.agent_nodes();
+                    let text: String = nodes.iter().filter_map(|n| n.name.as_ref().map(|s| s.as_str())).collect();
+                    assert!(text.contains(r"draft\nA\xFF") && text.contains(r"notes\rB"), "{text}");
+                    nodes.into_iter().filter(|n| n.role == "Button").collect::<Vec<_>>()
+                });
+                assert!(!HostedFolders::busy());
+                match action {
+                    "close" => alert.close(),
+                    "enter" | "escape" => lint::drawn(&alert, move |cx| cx.headless_key(action)).recv_timeout(lint::HANG_GUARD).unwrap(),
+                    name => {
+                        let at = buttons.iter().find(|b| b.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap().bounds.center();
+                        for down in [true, false] {
+                            lint::drawn(&alert, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+                        }
+                    }
+                }
+                let ToHub::RenameWarningClosed(answer) = replies.recv_timeout(Duration::from_secs(8)).unwrap() else { panic!("expected one answer") };
+                assert_eq!(answer.approval.is_some(), action == "Rename Anyway", "{action}");
+                assert_eq!(HostedFolders::busy(), action == "Rename Anyway");
+                drop(answer);
+                assert!(!HostedFolders::busy());
+            }
+        });
+    }
+
+    #[test]
+    fn replacing_a_listed_item_before_the_worker_runs_does_not_rename_its_replacement() {
+        use std::os::unix::fs::MetadataExt;
+
+        in_tracker(|dir, replies| {
+            let held = hosted_tests::hold_disk();
+            let old = dir.join("Draft");
+            std::fs::write(&old, "first").unwrap();
+            let original = std::fs::symlink_metadata(&old).unwrap();
+            let expected = Some((original.dev(), original.ino()));
+            Hub::rename(Some(1), old.clone(), "Note".into(), Some(FolderEdit { attempt: 2, expected }), None, None);
+            let release = held.recv_timeout(Duration::from_secs(8)).unwrap();
+            std::fs::rename(&old, dir.join("Original")).unwrap();
+            std::fs::write(&old, "replacement").unwrap();
+            release.send(()).unwrap();
+            assert!(matches!(replies.recv_timeout(Duration::from_secs(8)).unwrap(), ToHub::Renamed { result: Err(_), again: None, .. }));
+            assert_eq!(std::fs::read_to_string(&old).unwrap(), "replacement");
+            assert!(!dir.join("Note").exists());
+        });
     }
 }
 
@@ -339,6 +507,14 @@ struct Looking {
     window: WindowHandle<QuickLook>,
 }
 
+struct UndoJob {
+    change: undo::Change,
+    origin: Option<u64>,
+    desktop: Option<desktop::NameEdit>,
+    // Present only while this job is stopped for a Rename answer.
+    stop_request: Option<Arc<AtomicBool>>,
+}
+
 struct Hub {
     /// In opening order.
     windows: Vec<Shown>,
@@ -354,7 +530,7 @@ struct Hub {
     recording: HashMap<u64, (String, undo::Purpose)>,
     /// The step each Undo's (or Redo's) job is taking back: what of it the
     /// job doesn't manage stays the next to try (`Change::left_after`).
-    undoing: HashMap<u64, undo::Change>,
+    undoing: HashMap<u64, UndoJob>,
     status: Option<WindowHandle<StatusWin>>,
     /// Passwords to keep in Passwords once their job has worked, by job.
     keep_password: HashMap<u64, String>,
@@ -376,7 +552,8 @@ struct Hub {
     revealing: HashMap<u64, Revealing>,
     // An alert over an alert loses the desktop that had the keyboard.
     rename_warnings: VecDeque<RenameWarning>,
-    retry_names: Vec<Box<dyn FnOnce() + Send>>,
+    retry_names: Vec<RetryName>,
+    rename_alert: Option<WindowHandle<olo_kit::widgets::Alert>>,
 }
 
 /// A request to show things with parts still to come, each shown as an
@@ -706,6 +883,7 @@ impl Hub {
             revealing: HashMap::new(),
             rename_warnings: VecDeque::new(),
             retry_names: Vec::new(),
+            rename_alert: None,
         }
     }
 
@@ -733,6 +911,14 @@ impl Hub {
             Win::Desktop(d) => Some(d),
             _ => None,
         })
+    }
+
+    fn forget_desktop_rename(&self, edit: Option<desktop::NameEdit>) {
+        if let Some(edit) = edit
+            && let Some(d) = self.desktop()
+        {
+            d.messenger().send(DesktopMsg::ForgetRename(edit));
+        }
     }
 
     fn take_id(&mut self) -> u64 {
@@ -1121,10 +1307,10 @@ impl Hub {
     }
 
     fn reload_all(&mut self) {
-        self.reload_selecting(None, Vec::new());
+        self.reload_selecting(None, Vec::new(), None);
     }
 
-    fn reload_selecting(&mut self, origin: Option<u64>, mut returned: Vec<(PathBuf, folder::PutBackIdentity)>) {
+    fn reload_selecting(&mut self, origin: Option<u64>, mut returned: Vec<(PathBuf, folder::PutBackIdentity)>, mut desktop: Option<desktop::RenameSelection>) {
         let hidden = hidden();
         for s in &self.windows {
             // Keep Undo's request and the listing it belongs to on one
@@ -1133,7 +1319,7 @@ impl Hub {
             let _ = match &s.win {
                 Win::Folder(f) => f.messenger().send(message),
                 Win::Pane(to) => to.send(message),
-                Win::Desktop(d) => d.messenger().send(DesktopMsg::Reload),
+                Win::Desktop(d) => d.messenger().send(DesktopMsg::Reload(desktop.take())),
                 _ => false,
             };
         }
@@ -1253,7 +1439,7 @@ impl Hub {
 
     /// A local path can be on a slow mount. The worker also checks
     /// whether a .desktop file needs a label change or a file rename.
-    fn rename(win: Option<u64>, old: PathBuf, name: String, attempt: Option<u64>, desktop: Option<desktop::NameEdit>) {
+    fn rename(win: Option<u64>, old: PathBuf, name: String, edit: Option<FolderEdit>, desktop: Option<desktop::NameEdit>, edits_label: Option<bool>) {
         let current = fs::leaf_name(&old);
         let typed = if name == current { name.as_str() } else { name.trim() };
         let launcher = launchers::may_be(&old);
@@ -1261,6 +1447,8 @@ impl Hub {
             return;
         }
         let typed = typed.to_owned();
+        let expected = desktop.as_deref().copied().or_else(|| edit.as_ref().and_then(|e| e.expected)).filter(|(_, ino)| *ino != 0);
+        let attempt = edit.map(|e| e.attempt);
         let request = (!fs::is_remote(&old)).then(|| Renaming::start(win.zip(attempt), desktop));
         std::thread::spawn(move || {
             let Some(request) = request else {
@@ -1274,37 +1462,102 @@ impl Hub {
             };
             #[cfg(test)]
             hosted_tests::before_disk();
-            let previous = undo::Identity::at(&old);
-            let (current, result, again) = if launcher {
-                let Some(change) = launchers::rename(&old, &typed) else { return };
-                change
+            let current = olo_xdg::launcher::shown_name(&current);
+            let previous = if let Some(id) = expected {
+                use std::os::unix::fs::MetadataExt;
+                match std::fs::symlink_metadata(&old) {
+                    Ok(meta) if (meta.dev(), meta.ino()) == id => undo::Identity::local(&meta),
+                    Ok(_) => {
+                        let e = std::io::Error::other("The item or its folder changed. Try renaming it again.");
+                        Self::name_result(request, old, undo::Identity::Unverified, current, None, Err(e));
+                        return;
+                    }
+                    Err(e) => {
+                        Self::name_result(request, old, undo::Identity::Unverified, current, None, Err(e));
+                        return;
+                    }
+                }
             } else {
-                (current, fs::rename(&old, &typed), true)
+                undo::Identity::at(&old)
             };
-            let result = result.map(|new| {
-                let identity = std::fs::symlink_metadata(&new).ok().filter(|meta| previous.same_local_entry(meta)).map_or(undo::Identity::Unverified, |meta| undo::Identity::local(&meta));
-                (new.clone(), undo::Change::renamed(old.clone(), new, previous, identity))
-            });
-            let again = again.then_some(name);
-            to_hub(ToHub::Renamed { request, old, current, again, result: result.map_err(|e| e.to_string()) });
+            if launcher {
+                match launchers::rename_label(&old, &typed, edits_label) {
+                    Ok(launchers::RenameTarget::Unchanged) => return,
+                    Ok(launchers::RenameTarget::Label(label, result, again)) => {
+                        Self::name_result(request, old, previous, label, again.then_some(name), result);
+                        return;
+                    }
+                    Ok(launchers::RenameTarget::File) => {}
+                    Err(e) => return Self::name_result(request, old, previous, current, None, Err(e)),
+                }
+            }
+            let result = if let Some(expected) = expected
+                && can_ask_rename()
+                && !typed.contains('/')
+            {
+                let new = old.with_file_name(&typed);
+                match fs::try_rename_item(&old, &new, expected) {
+                    Ok(fs::RenameAttempt::Renamed) => Ok(new),
+                    Ok(fs::RenameAttempt::NeedsConfirmation(pending)) => {
+                        let offer = Box::new(LocalRename { old, new, previous, current, typed: name, pending });
+                        to_hub(ToHub::AskRename { request, offer });
+                        return;
+                    }
+                    Err(e) => Err(fs::rename_error(e)),
+                }
+            } else {
+                fs::rename(&old, &typed)
+            };
+            Self::name_result(request, old, previous, current, Some(name), result);
         });
+    }
+
+    /// Capture the new identity on the worker, including for a link.
+    fn name_result(mut request: Renaming, old: PathBuf, previous: undo::Identity, current: String, again: Option<String>, result: std::io::Result<PathBuf>) {
+        let mut fuse = None;
+        let result = result.map(|new| {
+            let (identity, observed) = previous.after_local_rename(&new);
+            if old != new {
+                request.verified = !matches!(identity, undo::Identity::Unverified);
+                if !request.verified {
+                    request.folder = None;
+                } else if request.folder.is_some() || request.desktop.is_some() {
+                    fuse = observed.map(fs::FuseFile::after_rename);
+                }
+            }
+            (new.clone(), undo::Change::renamed(old.clone(), new, previous, identity))
+        });
+        to_hub(ToHub::Renamed { request, fuse, old, current, again, result: result.map_err(|e| e.to_string()) });
     }
 
     /// What renaming `old` (shown as `current`) came to: the new path, or
     /// the failure said, then the name field open again with `again`, what
     /// was typed, where it is given.
-    fn renamed(&mut self, request: &Renaming, old: &Path, current: &str, again: Option<&str>, result: Result<(PathBuf, undo::Change), String>) -> Option<PathBuf> {
+    fn renamed(
+        &mut self,
+        request: &Renaming,
+        old: &Path,
+        current: &str,
+        again: Option<&str>,
+        result: Result<(PathBuf, undo::Change), String>,
+        fuse: &mut Option<Box<fs::FuseFile>>,
+    ) -> Option<PathBuf> {
+        let mut desktop = None;
         let result = result.map(|(new, change)| {
             if new != old {
                 if let Some(d) = self.desktop() {
                     // A desktop icon keeps its place under its new name.
                     d.messenger().send(DesktopMsg::Renamed(vec![(old.to_owned(), new.clone())]));
+                    desktop = request.desktop.as_ref().filter(|_| request.verified).map(|edit| desktop::RenameSelection { edit: edit.clone(), path: new.clone(), fuse: fuse.take() });
                 }
                 self.done("Rename", change);
             }
             new
         });
-        self.reload_all();
+        if desktop.is_none() && (result.is_ok() || again.is_none()) {
+            self.forget_desktop_rename(request.desktop.clone());
+        }
+        self.reload_selecting(None, Vec::new(), desktop);
         match result {
             Ok(new) => Some(new),
             Err(e) => {
@@ -1318,24 +1571,75 @@ impl Hub {
         }
     }
 
-    // Every rename warning takes the keyboard, even a failed request
-    // that cannot be retried. Protect any newer edit as the alert opens.
-    fn rename_warning(&mut self, origin: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>, old: &Path, current: &str, again: Option<&str>, why: &str) {
+    fn retry_name(&self, origin: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>, old: &Path, again: Option<&str>) -> RetryName {
         let folder = origin.and_then(|(win, attempt)| self.folder_messages(win).map(|to| (to, attempt)));
         let desktop = desktop.and_then(|edit| self.desktop().map(|d| (d.messenger(), edit)));
         let again = again.map(|typed| (old.to_owned(), typed.to_owned()));
-        let retry = move || {
+        Box::new(move || {
             let Some((path, typed)) = again else { return };
             if let Some((folder, attempt)) = folder {
                 folder.send(FolderMsg::RetryRename { path, typed, attempt });
             } else if let Some((desktop, edit)) = desktop {
                 desktop.send(DesktopMsg::EditNameAgain(path, typed, edit));
             }
-        };
+        })
+    }
+
+    fn rename_warning(&mut self, origin: Option<(u64, u64)>, desktop: Option<desktop::NameEdit>, old: &Path, current: &str, again: Option<&str>, why: &str) {
+        let retry = self.retry_name(origin, desktop, old, again);
         let message = olo_kit::tr!("Couldn’t rename “{}”: {}", current, olo_kit::words::of_said(why));
-        self.rename_warnings.push_back(RenameWarning { message, retry: Box::new(retry), _window: olo_kit::expect_window() });
+        self.queue_rename_warning(message, RenameAction::Retry(retry));
+    }
+
+    fn queue_undo_rename(&mut self, id: u64, question: Box<ops::RenameQuestion>, message: String) {
+        self.queue_rename_warning(message, RenameAction::Undo(id, question));
+    }
+
+    fn queue_rename_warning(&mut self, message: String, action: RenameAction) {
+        self.rename_warnings.push_back(RenameWarning { message, action, _window: olo_kit::expect_window() });
         if self.rename_warnings.len() == 1 {
             self.show_rename_warning();
+        }
+    }
+
+    fn rename_open(&self, folder: Option<(u64, u64)>, desktop: &Option<desktop::NameEdit>) -> bool {
+        can_ask_rename()
+            && match folder {
+                Some((id, _)) => self.shown(id).is_some_and(Shown::is_open),
+                None => desktop.is_some() && self.desktop().is_some_and(|w| w.is_open()),
+            }
+    }
+
+    fn answered_rename(&mut self, action: RenameAction, answer: RenameAnswer) {
+        match action {
+            RenameAction::Retry(retry) => {
+                if answer.answered {
+                    self.retry_names.push(retry);
+                }
+            }
+            RenameAction::Undo(id, question) => self.answer_undo_rename(id, question, answer.approval.is_some() && can_ask_rename()),
+            RenameAction::File { folder, desktop, offer } => {
+                if !self.rename_open(folder, &desktop) {
+                    return;
+                }
+                let Some(mut request) = answer.approval else {
+                    if answer.answered {
+                        let retry = self.retry_name(folder, desktop, &offer.old, Some(&offer.typed));
+                        self.retry_names.push(retry);
+                    }
+                    return;
+                };
+                request.folder = folder;
+                request.desktop = desktop;
+                std::thread::spawn(move || {
+                    let LocalRename { old, new, previous, current, typed, pending } = *offer;
+                    // Recheck the original entry and the destination once.
+                    // A refusal here must never grant another attempt.
+                    let result = launchers::still_file(&old).and_then(|()| pending.confirm());
+                    let again = result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists).then_some(typed);
+                    Self::name_result(request, old, previous, current, again, result.map(|()| new).map_err(fs::rename_error));
+                });
+            }
         }
     }
 
@@ -1353,17 +1657,30 @@ impl Hub {
         }
     }
 
+    fn rename_current(&self, action: &RenameAction) -> bool {
+        match action {
+            RenameAction::Retry(_) => true,
+            RenameAction::File { folder, desktop, .. } => self.rename_open(*folder, desktop),
+            RenameAction::Undo(id, question) => can_ask_rename() && self.current_rename(*id, question),
+        }
+    }
+
     fn show_rename_warning(&mut self) {
-        if let Some(warning) = self.rename_warnings.front() {
-            self.mark_rename_warning(true);
-            let open = ShowingWarning { answered: AtomicBool::new(false) };
-            let _ = open_app_alert("Tracker", "warning", &warning.message, &["OK"], move |_| open.answered.store(true, Ordering::Relaxed));
-        } else {
-            // The last edit can fail first. Let each view check its
-            // selection and attempt only after every warning has gone.
-            for retry in self.retry_names.drain(..) {
-                retry();
+        while let Some(warning) = self.rename_warnings.front() {
+            if !self.rename_current(&warning.action) {
+                if let Some(warning) = self.rename_warnings.pop_front() {
+                    self.answered_rename(warning.action, RenameAnswer::default());
+                }
+                continue;
             }
+            self.mark_rename_warning(true);
+            self.rename_alert = Some(rename_alert(&warning.message, !matches!(warning.action, RenameAction::Retry(_))));
+            return;
+        }
+        // The last edit can fail first. Let each view check its
+        // selection and attempt only after every warning has gone.
+        for retry in self.retry_names.drain(..) {
+            retry();
         }
     }
 
@@ -1451,12 +1768,33 @@ impl Hub {
         if HISTORY_BUSY.load(Ordering::Acquire) {
             return;
         }
-        let step = if redo { self.history.take_redo() } else { self.history.take_undo() };
+        // Leave a Rename in place until it runs. A new action while a
+        // question is open must stay above an Undo and invalidate a Redo.
+        let next = if redo { self.history.next_redo() } else { self.history.next_undo() };
+        let step = if next.is_some_and(|s| s.change.rename_id().is_some()) {
+            next.cloned()
+        } else if redo {
+            self.history.take_redo()
+        } else {
+            self.history.take_undo()
+        };
         let Some(step) = step else { return };
         let purpose = if redo { undo::Purpose::Redo } else { undo::Purpose::Undo };
         match step.change.inverse() {
             Some((kind, sources, targets)) => {
-                self.undoing.insert(self.next_job, step.change);
+                let desktop = if let ops::Targets::UndoRename { identity, .. } = &targets
+                    && let Some(id) = identity.local_id()
+                    && let [from] = sources.as_slice()
+                    && from.parent() == Some(desktop::desktop_dir().as_path())
+                    && let Some(d) = self.desktop()
+                {
+                    let edit = Arc::new(id);
+                    d.messenger().send(DesktopMsg::UndoRename(from.clone(), edit.clone()));
+                    Some(edit)
+                } else {
+                    None
+                };
+                self.undoing.insert(self.next_job, UndoJob { change: step.change, origin, desktop, stop_request: None });
                 self.run_job(kind, sources, None, targets, origin, Some((step.name, purpose)));
             }
             // Desktop icons: back where they were, at once.
@@ -1483,7 +1821,7 @@ impl Hub {
     }
 
     /// The windows' menus again (Undo's name changed).
-    fn refresh_menus(&mut self) {
+    fn refresh_menus(&self) {
         let h = &self.history;
         // (Each says which step it takes: "Undo Move “notes 3.txt”".)
         let said = |label: String, step: Option<&olo_kit::undo::Step<undo::Change>>| match step.map(|s| s.change.what()).filter(|w| !w.is_empty()) {
@@ -1599,15 +1937,86 @@ impl Hub {
 
     fn share_jobs(&self) {
         *JOBS.lock().unwrap_or_else(|e| e.into_inner()) = self.jobs.iter().map(|(j, _)| j.clone()).collect();
+        if self.jobs.is_empty() {
+            olo_kit::upgrade_may_be_free();
+        }
     }
 
-    fn job_done(&mut self, id: u64, outcome: ops::Outcome) {
+    fn current_rename(&self, id: u64, question: &ops::RenameQuestion) -> bool {
+        let Some(job) = self.undoing.get(&id) else { return false };
+        if job.stop_request.as_ref().is_some_and(|stop| stop.load(Ordering::Acquire)) || !job.origin.and_then(|origin| self.shown(origin)).is_some_and(Shown::is_open) {
+            return false;
+        }
+        let next = match self.recording.get(&id).map(|(_, purpose)| *purpose) {
+            Some(undo::Purpose::Undo) => self.history.next_undo(),
+            Some(undo::Purpose::Redo) => self.history.next_redo(),
+            _ => return false,
+        };
+        next.is_some_and(|step| step.change == job.change && job.change.asks_about(question.from(), question.to()))
+    }
+
+    fn answer_undo_rename(&mut self, id: u64, question: Box<ops::RenameQuestion>, approved: bool) {
+        if !self.undoing.get(&id).is_some_and(|job| job.stop_request.is_some()) {
+            return;
+        }
+        let proceed = approved && can_ask_rename() && self.current_rename(id, &question);
+        let mut job = self.undoing.remove(&id).unwrap();
+        job.stop_request = None;
+        let record = self.recording.remove(&id);
+        if proceed {
+            let origin = job.origin;
+            self.undoing.insert(self.next_job, job);
+            self.run_job(ops::Kind::PutBack, vec![question.from().to_owned()], None, question.approved(), origin, record);
+        } else {
+            self.forget_desktop_rename(job.desktop);
+            self.history_ready();
+        }
+    }
+
+    fn history_ready(&self) {
+        // Another job can finish during an inverse or a second emptying.
+        if self.undoing.is_empty() && !self.jobs.iter().any(|(job, _)| job.kind == ops::Kind::EmptyTrash) {
+            HISTORY_BUSY.store(false, Ordering::Release);
+        }
+        self.refresh_menus();
+    }
+
+    fn job_done(&mut self, id: u64, mut outcome: ops::Outcome) {
         let Some(i) = self.jobs.iter().position(|(j, _)| j.id == id) else { return };
         let (job, origin) = self.jobs.remove(i);
         self.share_jobs();
         // What it did, for Undo (or Redo): some of it, if it stopped part
         // way. A desktop icon moved back by an undone rename keeps its place.
-        let undoing = self.undoing.remove(&id);
+        if let Some(question) = outcome.rename_question.take() {
+            if !outcome.cancelled && outcome.error.is_none() && !job.cancel.load(Ordering::Acquire) && self.current_rename(id, &question) {
+                if !can_ask_rename() {
+                    outcome.error = Some(if question.identity_uncertain() {
+                        undo::source_error(question.from(), false).to_string()
+                    } else {
+                        olo_kit::words::tr("Renaming on this drive could replace another file.").to_owned()
+                    });
+                } else {
+                    self.undoing.get_mut(&id).unwrap().stop_request = Some(job.cancel.clone());
+                    let message = rename_risk(question.from(), question.to(), question.identity_uncertain(), question.destination_risk());
+                    self.queue_undo_rename(id, question, message);
+                    return;
+                }
+            } else {
+                outcome.cancelled = true;
+            }
+        }
+        let (mut undoing, desktop) = match self.undoing.remove(&id) {
+            Some(job) => (Some(job.change), job.desktop),
+            None => (None, None),
+        };
+        if let Some(rename) = undoing.as_ref().and_then(undo::Change::rename_id) {
+            if outcome.stale_source || !outcome.moved.is_empty() {
+                self.history.retain(|step| step.rename_id() != Some(rename));
+            } else {
+                // A conflict or Stop leaves the original step where it was.
+                undoing = None;
+            }
+        }
         if let Some((name, purpose)) = self.recording.remove(&id) {
             // The worker has already checked each source. A published item
             // can change hands before this message reaches the hub.
@@ -1628,11 +2037,7 @@ impl Hub {
             // A stopped job can still have finished some files.
             d.messenger().send(DesktopMsg::DropFinished { job: id, created: outcome.created.clone() });
         }
-        // Another job can finish during an inverse or a second emptying.
-        if self.undoing.is_empty() && !self.jobs.iter().any(|(job, _)| job.kind == ops::Kind::EmptyTrash) {
-            HISTORY_BUSY.store(false, Ordering::Release);
-        }
-        self.refresh_menus();
+        self.history_ready();
         if job.kind == ops::Kind::PutBack && outcome.created.first().is_some_and(|p| fs::RexPath::is_rex(p)) {
             let items = outcome
                 .created
@@ -1640,17 +2045,29 @@ impl Hub {
                 .enumerate()
                 .filter_map(|(i, path)| {
                     let expected = match (outcome.identities.get(i), outcome.previous.get(i)) {
-                        (Some(undo::Identity::Remote(now)), _) if now.location() == *path => now.selection(true),
+                        (Some(undo::Identity::Remote(now)), _) if now.location() == *path => now.selection(true)?,
                         // Stop can interrupt the final stat after the move.
-                        (Some(undo::Identity::Unverified), Some(undo::Identity::Remote(before))) => before.selection(false),
+                        (Some(undo::Identity::Unverified), Some(undo::Identity::Remote(before))) => before.selection(false)?,
                         _ => return None,
                     };
                     Some((path.clone(), expected))
                 })
                 .collect();
-            self.reload_selecting(origin, items);
+            self.reload_selecting(origin, items, None);
         } else {
-            self.reload_all();
+            let selected = desktop.and_then(|edit| {
+                if let [(_, to)] = outcome.moved.as_slice()
+                    && let [identity] = outcome.identities.as_slice()
+                    && let Some(id) = identity.local_id()
+                    && (id == *edit || outcome.renamed_fuse.is_some())
+                {
+                    Some(desktop::RenameSelection { edit, path: to.clone(), fuse: outcome.renamed_fuse.take() })
+                } else {
+                    self.forget_desktop_rename(Some(edit));
+                    None
+                }
+            });
+            self.reload_selecting(None, Vec::new(), selected);
             // New items come up selected, as after a drop.
             if let Some(f) = origin.and_then(|k| self.folder_messages(k))
                 && !outcome.created.is_empty()
@@ -1802,6 +2219,20 @@ impl Hub {
             }
             ToHub::Asked(FolderAsk::Closed(id)) => {
                 self.windows.retain(|s| s.id != id);
+                // The visible warning receives its own close reply. A
+                // queued question has no window to send that reply.
+                for i in (1..self.rename_warnings.len()).rev() {
+                    if !self.rename_current(&self.rename_warnings[i].action)
+                        && let Some(warning) = self.rename_warnings.remove(i)
+                    {
+                        self.answered_rename(warning.action, RenameAnswer::default());
+                    }
+                }
+                if let Some(alert) = &self.rename_alert
+                    && self.rename_warnings.front().is_some_and(|w| !self.rename_current(&w.action))
+                {
+                    alert.close();
+                }
                 shared().infos.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 self.sync_watches();
             }
@@ -1830,7 +2261,7 @@ impl Hub {
                     self.done("Rename", change);
                     if let Some(f) = win.and_then(|w| self.folder_messages(w)) {
                         if let Some(attempt) = attempt {
-                            f.send(FolderMsg::Renamed { attempt, old, new });
+                            f.send(FolderMsg::Renamed { attempt, old, new, fuse: None });
                         } else {
                             f.send(FolderMsg::Select(vec![new]));
                         }
@@ -1838,7 +2269,7 @@ impl Hub {
                     self.reload_all();
                 }
                 Err(why) => {
-                    self.rename_warning(win.zip(attempt), None, &old, &fs::leaf_name(&old), again.as_deref(), &why);
+                    self.rename_warning(win.zip(attempt), None, &old, &olo_xdg::launcher::shown_name(&fs::leaf_name(&old)), again.as_deref(), &why);
                     // After a refusal the original view verifies its listing
                     // when the alert closes. A lost reply may mean a move.
                     if again.is_none() || attempt.is_none() {
@@ -1861,22 +2292,25 @@ impl Hub {
             }
             ToHub::Asked(FolderAsk::Find) => self.open_find(),
             ToHub::Asked(FolderAsk::GoTo(base)) => self.open_go_to(base),
-            ToHub::Asked(FolderAsk::Rename { win, path, name }) => Self::rename(win, path, name, None, None),
-            ToHub::EditName { win, path, name, attempt } => Self::rename(Some(win), path, name, Some(attempt), None),
-            ToHub::Renamed { request, old, current, again, result } => {
-                if let Some(new) = self.renamed(&request, &old, &current, again.as_deref(), result)
+            ToHub::Asked(FolderAsk::Rename { win, path, name }) => Self::rename(win, path, name, None, None, None),
+            ToHub::EditName { win, path, name, attempt, expected, edits_label } => Self::rename(Some(win), path, name, Some(FolderEdit { attempt, expected }), None, edits_label),
+            ToHub::AskRename { request, offer } => {
+                let message = rename_risk(&offer.old, &offer.new, false, true);
+                self.queue_rename_warning(message, RenameAction::File { folder: request.folder, desktop: request.desktop.clone(), offer });
+            }
+            ToHub::Renamed { request, mut fuse, old, current, again, result } => {
+                if let Some(new) = self.renamed(&request, &old, &current, again.as_deref(), result, &mut fuse)
                     && let Some((win, attempt)) = request.folder
                     && let Some(f) = self.folder_messages(win)
                 {
-                    f.send(FolderMsg::Renamed { old, new, attempt });
+                    f.send(FolderMsg::Renamed { old, new, attempt, fuse });
                 }
             }
-            ToHub::RenameWarningClosed(answered) => {
+            ToHub::RenameWarningClosed(answer) => {
+                self.rename_alert = None;
                 self.mark_rename_warning(false);
-                if let Some(warning) = self.rename_warnings.pop_front()
-                    && answered
-                {
-                    self.retry_names.push(warning.retry);
+                if let Some(warning) = self.rename_warnings.pop_front() {
+                    self.answered_rename(warning.action, answer);
                 }
                 self.show_rename_warning();
             }
@@ -1898,7 +2332,7 @@ impl Hub {
                 if keep && let Some(pw) = &password {
                     self.keep_password.insert(self.next_job, pw.clone());
                 }
-                self.run_job_with(kind, sources, dest, targets.into(), origin, record, password);
+                self.run_job_with(kind, sources, dest, targets, origin, record, password);
             }
             ToHub::Asked(FolderAsk::Said(message)) => error(message),
             ToHub::Done(name, change) => self.done(&name, change),

@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use crate::{
     fs::{Entry, Shown},
     ops::{CancelWake, Progress},
-    undo::{Change, Identity},
+    undo::{Change, Identity, RenameMatch},
 };
 
 pub use olo_folder_view::remote::{HostInfo, HostState, ListResult, StatResult};
@@ -852,22 +852,28 @@ pub fn mkdir(rex: &RexPath, unique: bool) -> Result<(RexPath, Option<Entry>), St
     Ok((RexPath::new(host, path), entry))
 }
 
-fn rename_request(from: &RexPath, to: &RexPath, unique: bool) -> Result<Value, String> {
+fn rename_request(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>) -> Result<Value, String> {
     require_rex(from)?;
     require_rex(to)?;
     if !from.same_host(to) {
         return Err("Can’t rename across different hosts.".into());
     }
-    Ok(json!({ "op": "rename", "host": from.host, "from": from.path, "to": to.path, "unique": unique }))
+    let mut request = json!({ "op": "rename", "host": from.host, "from": from.path, "to": to.path, "unique": unique });
+    // The profile can change after stat. Rex checks this on the actual
+    // connection before it asks the remote helper to rename anything.
+    if let Some(id) = source {
+        request["expect_endpoint"] = Value::String(id.endpoint.to_string());
+    }
+    Ok(request)
 }
 
-fn rename_reply(from: &RexPath, to: &RexPath, unique: bool) -> Result<(Value, bool), String> {
-    let request = rename_request(from, to, unique)?;
+fn rename_reply(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>) -> Result<(Value, bool), String> {
+    let request = rename_request(from, to, unique, source)?;
     exchange(connect_with_read_timeout(DEFAULT_READ_TIMEOUT)?, request)
 }
 
 pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, String> {
-    let val = accepted(rename_reply(from, to, unique)?.0)?;
+    let val = accepted(rename_reply(from, to, unique, None)?.0)?;
     let host = val.get("host").and_then(Value::as_str).unwrap_or(&from.host).to_owned();
     let path = val.get("path").and_then(Value::as_str).unwrap_or(&to.path).to_owned();
     Ok(RexPath::new(host, path))
@@ -879,9 +885,16 @@ pub fn rename(from: &RexPath, to: &RexPath, unique: bool) -> Result<RexPath, Str
 pub struct RemoteIdentity {
     endpoint: Arc<str>,
     path: RexPath,
-    file: (u64, u64),
-    changed: (i64, u32),
-    born: Option<(i64, u32)>,
+    kind: Option<u32>,
+    evidence: Evidence,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Evidence {
+    Entry { file: (u64, u64), changed: (i64, u32), born: Option<(i64, u32)> },
+    // These older hosts cannot distinguish two files with the same
+    // metadata. This snapshot can only support an explicit answer.
+    Older { mode: u32, size: u64, modified: (i64, u32) },
 }
 
 impl RemoteIdentity {
@@ -889,20 +902,62 @@ impl RemoteIdentity {
         self.path.to_path_buf()
     }
 
-    pub(crate) fn selection(&self, after_move: bool) -> crate::folder::PutBackIdentity {
-        crate::folder::PutBackIdentity { endpoint: self.endpoint.clone(), file: self.file, changed: after_move.then_some(self.changed) }
+    pub(crate) fn selection(&self, after_move: bool) -> Option<crate::folder::PutBackIdentity> {
+        let Evidence::Entry { file, changed, .. } = self.evidence else { return None };
+        Some(crate::folder::PutBackIdentity { endpoint: self.endpoint.clone(), file, changed: after_move.then_some(changed) })
+    }
+
+    // Some hosts from before lstat checked the destination separately
+    // from the move. Their replies do not identify the helper version.
+    pub(crate) fn destination_risk(&self) -> bool {
+        matches!(self.evidence, Evidence::Older { .. })
+    }
+
+    fn different_item(&self, other: &Self) -> bool {
+        if self.endpoint != other.endpoint || !self.path.same_host(&other.path) || self.kind.zip(other.kind).is_some_and(|(a, b)| a != b) {
+            return true;
+        }
+        match (self.evidence, other.evidence) {
+            (Evidence::Entry { file, born, .. }, Evidence::Entry { file: now, born: creation, .. }) => file != now || born.zip(creation).is_some_and(|(a, b)| a != b),
+            _ => false,
+        }
     }
 
     pub(crate) fn same_inode(&self, other: &Self) -> bool {
-        self.endpoint == other.endpoint && self.path.same_host(&other.path) && self.file == other.file && self.born.zip(other.born).is_none_or(|(old, new)| old == new)
+        matches!((self.evidence, other.evidence), (Evidence::Entry { .. }, Evidence::Entry { .. })) && !self.different_item(other)
     }
 
-    /// If birth time is missing on this read, let the user try again.
+    /// Ordinary Move cannot ask about an uncertain item.
     pub(crate) fn matches_entry(&self, other: &Self) -> Option<bool> {
-        if self.path != other.path || !self.same_inode(other) {
+        if self.path != other.path || self.different_item(other) {
             return Some(false);
         }
-        if self.born.is_some() { other.born.map(|_| true) } else { Some(self.changed == other.changed) }
+        match (self.evidence, other.evidence) {
+            (Evidence::Entry { born: Some(_), .. }, Evidence::Entry { born, .. }) => born.map(|_| true),
+            (Evidence::Entry { changed, .. }, Evidence::Entry { changed: now, .. }) => Some(changed == now),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn compare_rename(&self, other: &Self) -> RenameMatch {
+        match self.matches_entry(other) {
+            Some(false) if self.path != other.path || self.different_item(other) => RenameMatch::Replaced,
+            _ if self.kind.is_some() && other.kind.is_none() => RenameMatch::Unavailable,
+            Some(true) => RenameMatch::Same,
+            _ => RenameMatch::Ambiguous,
+        }
+    }
+
+    // A rename changes ctime. Preserve weaker evidence only when the
+    // original and the result both have the older format.
+    fn follows_move(&self, now: &Self) -> bool {
+        !self.different_item(now)
+            && (self.kind.is_none() || now.kind.is_some())
+            && match (self.evidence, now.evidence) {
+                (Evidence::Entry { born, .. }, Evidence::Entry { born: after, .. }) => born.is_none() || after.is_some(),
+                (Evidence::Older { .. }, Evidence::Older { .. }) => true,
+                _ => false,
+            }
     }
 }
 
@@ -942,19 +997,19 @@ fn rename_source(path: &RexPath, expected: Option<&RemoteIdentity>) -> Result<Op
     require_rex(path)?;
     let stream = connect_with_read_timeout(DEFAULT_READ_TIMEOUT)?;
     let reply = exchange(stream, json!({ "op":"stat", "host":path.host, "path":path.path }))?;
-    checked_source(path, expected, reply)
+    checked_source(path, expected, reply, true)
 }
 
 pub(crate) fn rename_source_cancellable(path: &RexPath, expected: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> io::Result<Option<Identity>> {
     require_rex(path).map_err(io::Error::other)?;
     let request = json!({ "op":"stat", "host":path.host, "path":path.path });
-    let result = browse_reply(request, DEFAULT_READ_TIMEOUT, cancel, Some(wake)).and_then(|reply| checked_source(path, expected, reply).map_err(io::Error::other));
+    let older = expected.is_some_and(|id| matches!(id.evidence, Evidence::Older { .. }));
+    let result = browse_reply(request, DEFAULT_READ_TIMEOUT, cancel, Some(wake)).and_then(|reply| checked_source(path, expected, reply, older).map_err(io::Error::other));
     if cancel.load(Ordering::Acquire) { Err(olo_files::progress::cancelled()) } else { result }
 }
 
-/// Only an explicit negative stat means the name is free. A legacy
-/// helper without lstat can still do a move, but cannot vouch for Undo.
-fn checked_source(path: &RexPath, expected: Option<&RemoteIdentity>, (reply, sent): (Value, bool)) -> Result<Option<Identity>, String> {
+/// Only an explicit negative stat means the name is free.
+fn checked_source(path: &RexPath, expected: Option<&RemoteIdentity>, (reply, sent): (Value, bool), older: bool) -> Result<Option<Identity>, String> {
     let reply = checked_reply(reply, sent, path)?;
     let resolved = reply["resolved"].as_str().ok_or_else(bad_reply)?;
     if !resolved_name(path, resolved) {
@@ -977,33 +1032,82 @@ fn checked_source(path: &RexPath, expected: Option<&RemoteIdentity>, (reply, sen
     };
     let changed = entry_time(entry, "lstat_ctime_secs", "lstat_ctime_nanos")?;
     let born = entry_time(entry, "lstat_btime_secs", "lstat_btime_nanos")?;
-    let (Some(endpoint), Some(file), Some(changed)) = (endpoint, file, changed) else {
+    let Some(endpoint) = endpoint else { return Ok(Some(Identity::Unverified)) };
+    let mode = entry.get("mode").map(|m| m.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or_else(bad_reply)).transpose()?;
+    // The ordinary mode and size on a symlink can belong to its target.
+    let kind = match entry.get("is_link") {
+        Some(link) if link.as_bool().ok_or_else(bad_reply)? => Some(libc::S_IFLNK),
+        Some(_) => mode.map(|m| m & libc::S_IFMT),
+        None => None,
+    };
+    let evidence = if let (Some(file), Some(changed)) = (file, changed) {
+        Evidence::Entry { file, changed, born }
+    } else if older
+        // Require the complete original stat format. Never downgrade a
+        // partial lstat or use a link target's size and modification time.
+        && entry.as_object().is_some_and(|fields| fields.len() == 7)
+        && kind == Some(libc::S_IFREG)
+        && entry["is_dir"].as_bool() == Some(false)
+        && let (Some(mode), Some(size), Some(modified)) = (mode, entry["size"].as_u64(), entry_time(entry, "mtime_secs", "mtime_nanos")?)
+    {
+        Evidence::Older { mode, size, modified }
+    } else {
         return Ok(Some(Identity::Unverified));
     };
-    Ok(Some(Identity::Remote(RemoteIdentity { endpoint, path: RexPath::new(&path.host, resolved), file, changed, born })))
+    Ok(Some(Identity::Remote(RemoteIdentity { endpoint, path: RexPath::new(&path.host, resolved), kind, evidence })))
+}
+
+/// A lost reply can mean the rename already happened. In that case
+/// Tracker must retire this Undo instead of sending it a second time.
+pub(crate) struct MoveError {
+    pub error: io::Error,
+    pub unconfirmed: bool,
+}
+
+impl From<io::Error> for MoveError {
+    fn from(error: io::Error) -> Self {
+        Self { error, unconfirmed: false }
+    }
+}
+
+pub(crate) fn put_back_cancellable(from: &RexPath, to: &RexPath, source: &RemoteIdentity, accepted_risk: bool, cancel: &AtomicBool, wake: &CancelWake) -> Result<(RexPath, Identity), MoveError> {
+    if source.destination_risk() && !accepted_risk {
+        return Err(crate::undo::source_error(&from.to_path_buf(), false).into());
+    }
+    recorded_move(from, to, false, Some(source), cancel, wake)
 }
 
 pub(crate) fn move_recorded_cancellable(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> io::Result<(RexPath, Identity)> {
+    recorded_move(from, to, unique, source, cancel, wake).map_err(|e| e.error)
+}
+
+fn recorded_move(from: &RexPath, to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, cancel: &AtomicBool, wake: &CancelWake) -> Result<(RexPath, Identity), MoveError> {
     if source.is_some_and(|s| !s.path.same_host(from) || !resolved_name(from, &s.path.path)) {
-        return Err(io::Error::other(changed_host()));
+        return Err(io::Error::other(changed_host()).into());
     }
     // Keep the absolute source even if the account's home moved.
     let from = source.map_or(from, |s| &s.path);
-    let line = rename_request(from, to, unique).and_then(request_line).map_err(io::Error::other)?;
+    let line = rename_request(from, to, unique, source).and_then(request_line).map_err(io::Error::other)?;
     let stream = connect_for_reply(DEFAULT_READ_TIMEOUT, cancel, Some(wake))?;
     if cancel.load(Ordering::Acquire) {
-        return Err(olo_files::progress::cancelled());
+        return Err(olo_files::progress::cancelled().into());
     }
     // Once sent, the move needs its answer. Stop can abandon the
     // following stat, but the confirmed move still belongs to the job.
-    let reply = exchange_line(stream, line).map_err(io::Error::other)?;
-    published(to, unique, source, reply, Some((cancel, wake))).map_err(io::Error::other)
+    let reply = exchange_line(stream, line).map_err(|e| MoveError { error: io::Error::other(e), unconfirmed: true })?;
+    if let Some(reason) = refusal(from, &reply.0, reply.1, source) {
+        return Err(io::Error::other(olo_kit::words::tr(reason)).into());
+    }
+    published(to, unique, source, reply, Some((cancel, wake))).map_err(|e| MoveError { error: io::Error::other(e), unconfirmed: true })
 }
 
 // A successful rename changes ctime. Check the same endpoint and file
 // across the move, then keep the new change time for the next inverse.
 fn published(to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, (reply, sent): (Value, bool), stop: Option<(&AtomicBool, &CancelWake)>) -> Result<(RexPath, Identity), String> {
     let reply = checked_reply(reply, sent, to)?;
+    if source.is_some_and(|id| entry_endpoint(&reply).as_ref() != Some(&id.endpoint)) {
+        return Err(changed_host());
+    }
     let path = reply["path"].as_str().ok_or_else(bad_reply)?;
     let moved = RexPath::new(&to.host, path);
     let requested = if unique { to.parent().ok_or_else(bad_reply)?.join(moved.file_name()) } else { to.clone() };
@@ -1015,10 +1119,8 @@ fn published(to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, (reply
         None => rename_source(&moved, Some(original)).ok().flatten(),
     };
     let current = if let Some(original) = source
-        && entry_endpoint(&reply).as_ref() == Some(&original.endpoint)
         && let Some(Identity::Remote(now)) = verify(original)
-        && now.same_inode(original)
-        && (original.born.is_none() || now.born.is_some())
+        && original.follows_move(&now)
     {
         Identity::Remote(now)
     } else {
@@ -1031,6 +1133,24 @@ fn published(to: &RexPath, unique: bool, source: Option<&RemoteIdentity>, (reply
 pub(super) enum NameError {
     Refused(&'static str),
     Unconfirmed(String),
+}
+
+fn refusal(from: &RexPath, reply: &Value, sent: bool, source: Option<&RemoteIdentity>) -> Option<&'static str> {
+    let same_host = reply.get("host").is_none_or(|v| v.as_str() == Some(from.host.as_str()));
+    let complete = sent && same_host && reply.get("cancelled").is_none_or(|v| v.as_bool() == Some(false));
+    if complete && reply["ok"].as_bool() == Some(false) && reply.get("path").is_none() {
+        match reply["error"].as_str() {
+            Some("ssh error: the SSH endpoint changed before rename") if source.is_some() => return Some("The host or its connection changed. Choose the host again."),
+            Some("a file with that name already exists") => return Some("That name is already in the destination folder."),
+            Some(
+                "the file system can’t move the file without risking an overwrite"
+                | "atomic no-replace rename is not supported on this filesystem"
+                | "atomic no-replace rename is not supported for directories on this filesystem",
+            ) => return Some("Renaming on this drive could replace another file."),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// An inline edit always requests the exact name. Only a definite
@@ -1050,19 +1170,9 @@ pub(super) fn edit_name(old: &Path, typed: &str) -> Result<(PathBuf, Change), Na
     let source = if let Identity::Remote(id) = &previous { Some(id) } else { None };
     let from = source.map_or(&from, |s| &s.path);
     let to = from.parent().unwrap_or(parent).join(typed);
-    let (reply, sent) = rename_reply(from, &to, false).map_err(Unconfirmed)?;
-    let same_host = reply.get("host").is_none_or(|v| v.as_str() == Some(from.host.as_str()));
-    let complete = sent && same_host && reply.get("cancelled").is_none_or(|v| v.as_bool() == Some(false));
-    if complete && reply["ok"].as_bool() == Some(false) && reply.get("path").is_none() {
-        match reply["error"].as_str() {
-            Some("a file with that name already exists") => return Err(Refused("That name is already in the destination folder.")),
-            Some(
-                "the file system can’t move the file without risking an overwrite"
-                | "atomic no-replace rename is not supported on this filesystem"
-                | "atomic no-replace rename is not supported for directories on this filesystem",
-            ) => return Err(Refused("Renaming on this drive could replace another file.")),
-            _ => {}
-        }
+    let (reply, sent) = rename_reply(from, &to, false, source).map_err(Unconfirmed)?;
+    if let Some(reason) = refusal(from, &reply, sent, source) {
+        return Err(Refused(reason));
     }
     let (new, current) = published(&to, false, source, (reply, sent), None).map_err(Unconfirmed)?;
     let new = new.to_path_buf();

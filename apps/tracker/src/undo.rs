@@ -10,11 +10,12 @@ mod identity;
 
 pub use descendants::{Tracked, Transfer, done};
 
-pub use identity::{Identity, source_error};
+pub use identity::{Identity, LocalProof, RenameMatch, source_error};
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 use crate::ops::{Kind, Outcome, Targets};
@@ -36,7 +37,12 @@ impl Item {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     /// The source as it was before the move and the actual published item.
-    Moved(Vec<(Item, Item)>),
+    Moved {
+        items: Vec<(Item, Item)>,
+        /// Only a single Rename can ask for permission. Two renames can
+        /// have identical paths and identities but are separate steps.
+        rename: Option<u64>,
+    },
     /// The Trash receipt still checks the item and its record together.
     Trashed(Vec<(olo_files::trash::Receipt, Identity)>),
     Restored(Vec<Item>),
@@ -44,9 +50,26 @@ pub enum Change {
     Placed(crate::desktop::Placed),
 }
 
+fn rename_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Change {
     pub fn renamed(old: PathBuf, new: PathBuf, previous: Identity, current: Identity) -> Self {
-        Self::Moved(vec![(Item::new(old, previous), Item::new(new, current))])
+        Self::Moved { items: vec![(Item::new(old, previous), Item::new(new, current))], rename: Some(rename_id()) }
+    }
+
+    pub(super) fn rename_id(&self) -> Option<u64> {
+        match self {
+            Self::Moved { rename, .. } => *rename,
+            _ => None,
+        }
+    }
+
+    pub(super) fn asks_about(&self, from: &Path, to: &Path) -> bool {
+        matches!(self, Self::Moved { items, rename: Some(_) }
+            if matches!(items.as_slice(), [(old, new)] if new.path.as_os_str() == from.as_os_str() && old.path.as_os_str() == to.as_os_str()))
     }
 
     pub fn made(paths: Vec<PathBuf>, identities: Vec<Identity>) -> Self {
@@ -57,7 +80,7 @@ impl Change {
 
     pub fn is_empty(&self) -> bool {
         match self {
-            Self::Moved(v) => v.is_empty(),
+            Self::Moved { items, .. } => items.is_empty(),
             Self::Trashed(v) => v.is_empty(),
             Self::Restored(v) | Self::Made(v) => v.is_empty(),
             Self::Placed(v) => v.is_empty(),
@@ -67,7 +90,13 @@ impl Change {
     /// The job that takes this step back. Placing icons needs no job.
     pub fn inverse(&self) -> Option<(Kind, Vec<PathBuf>, Targets)> {
         Some(match self {
-            Self::Moved(pairs) => {
+            Self::Moved { items: pairs, rename } => {
+                if rename.is_some()
+                    && let [(old, new)] = pairs.as_slice()
+                {
+                    let targets = Targets::UndoRename { to: old.path.clone(), identity: new.identity.clone(), approval: None };
+                    return Some((Kind::PutBack, vec![new.path.clone()], targets));
+                }
                 let paths = pairs.iter().map(|(before, _)| before.path.clone()).collect();
                 let (sources, identities) = pairs.iter().map(|(_, to)| (to.path.clone(), to.identity.clone())).unzip();
                 (Kind::PutBack, sources, Targets::Undo { paths, identities })
@@ -88,7 +117,7 @@ impl Change {
         let n = outcome.moved.len();
         let skip = n + usize::from(outcome.stale_source);
         match self {
-            Self::Moved(v) => Self::Moved(v.into_iter().skip(skip).collect()),
+            Self::Moved { items, rename } => Self::Moved { items: items.into_iter().skip(skip).collect(), rename },
             Self::Trashed(v) => Self::Trashed(v.into_iter().skip(n + usize::from(outcome.stale_trash)).collect()),
             Self::Restored(v) => Self::Restored(v.into_iter().skip(skip).collect()),
             Self::Made(v) => Self::Made(v.into_iter().skip(skip).collect()),
@@ -101,7 +130,7 @@ impl Change {
         let leaf = |p: &Path| olo_kit::tr!("“{}”", crate::fs::leaf_name(p));
         let many = |n: usize| format!("({})", olo_kit::words::count(n as u64, "1 item", "{n} items"));
         match self {
-            Self::Moved(pairs) => match pairs.as_slice() {
+            Self::Moved { items, .. } => match items.as_slice() {
                 [(_, to)] => leaf(&to.path),
                 more => many(more.len()),
             },
@@ -129,7 +158,7 @@ impl Change {
         let after = |i, to: &PathBuf| Item::new(to.clone(), recorded(&outcome.identities, count, i));
         let before = |i| recorded(&outcome.previous, count, i);
         let change = match kind {
-            Kind::Move | Kind::PutBack => Self::Moved(outcome.moved.iter().enumerate().map(|(i, (from, to))| (Item::new(from.clone(), before(i)), after(i, to))).collect()),
+            Kind::Move | Kind::PutBack => Self::Moved { items: outcome.moved.iter().enumerate().map(|(i, (from, to))| (Item::new(from.clone(), before(i)), after(i, to))).collect(), rename: None },
             Kind::Trash | Kind::RequestedTrash => Self::Trashed(outcome.trashed.iter().enumerate().map(|(i, r)| (r.clone(), before(i))).collect()),
             Kind::Restore => Self::Restored(outcome.moved.iter().enumerate().map(|(i, (_, to))| after(i, to)).collect()),
             Kind::Copy | Kind::Duplicate | Kind::Compress(_) | Kind::Extract => Self::made(outcome.created.clone(), outcome.identities.clone()),
@@ -199,7 +228,7 @@ fn returned(history: &mut History<Change>, step: &Change, outcome: &Outcome) {
     let mut changed = HashMap::new();
     for (i, ((source, destination), after)) in outcome.moved.iter().zip(&outcome.identities).enumerate() {
         let old = match step {
-            Change::Moved(items) => {
+            Change::Moved { items, .. } => {
                 let Some((old, new)) = items.get(i) else { break };
                 if new.path != *source || old.path != *destination {
                     continue;
@@ -234,7 +263,7 @@ fn returned(history: &mut History<Change>, step: &Change, outcome: &Outcome) {
     let live = |item: &mut Item| update(item.location.as_deref().unwrap_or(&item.path), &mut item.identity);
     history.retain_mut(|change| {
         match change {
-            Change::Moved(pairs) => {
+            Change::Moved { items: pairs, .. } => {
                 for (before, after) in pairs {
                     update(&before.path, &mut before.identity);
                     live(after);
@@ -259,15 +288,25 @@ fn returned(history: &mut History<Change>, step: &Change, outcome: &Outcome) {
 /// Keep the untouched tail on the original stack and put only what the
 /// worker completed on the other one.
 pub fn finish(history: &mut History<Change>, undoing: Option<Change>, purpose: Purpose, name: String, kind: Kind, outcome: &Outcome) {
-    descendants::moved(history, outcome);
+    let rename = undoing.as_ref().and_then(Change::rename_id).is_some();
+    // Consent to rename this item cannot identify anything in an older
+    // step, including an item that another Undo would move to the Trash.
+    if !outcome.rename_uncertain {
+        descendants::moved(history, outcome);
+    }
     if let Some(step) = undoing {
-        returned(history, &step, outcome);
+        if !outcome.rename_uncertain {
+            returned(history, &step, outcome);
+        }
         let left = step.left_after(outcome);
         if !left.is_empty() {
             history.put_back(purpose, name.clone(), left);
         }
     }
-    if let Some(change) = Change::of(kind, outcome) {
+    if let Some(mut change) = Change::of(kind, outcome) {
+        if rename && let Change::Moved { rename, .. } = &mut change {
+            *rename = Some(rename_id());
+        }
         history.record(purpose, name, change);
     }
 }
@@ -291,7 +330,7 @@ pub fn name_of(kind: Kind) -> &'static str {
 }
 
 #[cfg(test)]
-pub(crate) use tests::private_trash;
+pub(crate) use tests::{edited_rename, private_trash};
 
 #[cfg(test)]
 mod tests {
@@ -376,6 +415,25 @@ mod tests {
         }
     }
 
+    /// Start from the evidence a drive without birth times supplies.
+    /// Wait only if the file system put both writes on the same tick.
+    pub(crate) fn edited_rename(path: &Path) -> Identity {
+        use std::{os::unix::fs::MetadataExt, time::Instant};
+
+        sfs::write(path, "first").unwrap();
+        let old = sfs::symlink_metadata(path).unwrap();
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            sfs::write(path, "edited").unwrap();
+            let now = sfs::symlink_metadata(path).unwrap();
+            if (old.ctime(), old.ctime_nsec()) != (now.ctime(), now.ctime_nsec()) {
+                return Identity::changed_only(&old);
+            }
+            assert!(Instant::now() < until, "waiting for the edit to change ctime");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// A rename undone is the old name back; not over something that has
     /// taken it meanwhile, and not of something gone: said, and nothing
     /// touched.
@@ -419,6 +477,153 @@ mod tests {
         assert_eq!(crate::fs::trash_dir(), root.join("data/Trash"));
         sfs::create_dir(root.join("data")).unwrap();
         test(&root);
+    }
+
+    #[test]
+    fn undo_and_redo_ask_again_after_cancel_and_leave_newer_actions_alone() {
+        use crate::{HostedFolders, Hub, Notifier, ToHub};
+        use olo_kit::lint;
+
+        private_trash(|root| {
+            olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+            let (tx, rx) = mpsc::channel();
+            let end = lint::program_that_ends(move |app| {
+                olo_kit::message_handler(app, move |message, _| {
+                    if matches!(message.downcast_ref::<ToHub>(), Some(ToHub::JobDone(..) | ToHub::RenameWarningClosed(_) | ToHub::Asked(crate::FolderAsk::Closed(_)))) {
+                        tx.send(message).unwrap();
+                    }
+                });
+            });
+            let hold = olo_kit::expect_window();
+            let mut hub = Hub::new(Default::default(), None, Notifier::unconnected());
+            let origin = hub.new_folder_window(root.to_owned(), hub.default_view, (560, 380), None, None, |_| {});
+            let folder = hub.folder(origin).unwrap().clone();
+            lint::settle(&folder);
+            let deliver = |hub: &mut Hub| hub.message(rx.recv_timeout(lint::DRAWN_GUARD).expect("the rename worker or its answer"));
+            let enabled = || olo_folder_view::undo_names().map(|(_, enabled)| enabled);
+
+            for (i, (redo, intervening)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
+                hub.history = History::default();
+                let old = root.join(format!("draft {i}"));
+                let new = root.join(format!("notes {i}"));
+                let id = edited_rename(&new);
+                if !redo {
+                    hub.done("New", Change::made(vec![old.clone()], vec![id.clone()]));
+                }
+                let purpose = if redo { Purpose::Undo } else { Purpose::Do };
+                hub.history.record(purpose, "Rename", Change::renamed(old.clone(), new.clone(), id.clone(), id));
+
+                // Return cancels the first question. The next request
+                // must check the item and ask all over again.
+                for approve in [false, true] {
+                    hub.undo_redo(redo, Some(origin));
+                    deliver(&mut hub);
+                    let alert = hub.rename_alert.clone().expect("a fresh rename question");
+                    assert_eq!(enabled(), [false, false]);
+                    hub.undo_redo(!redo, Some(origin));
+                    assert!(!HostedFolders::busy(), "a worker stayed busy while waiting for a button");
+                    if approve && intervening {
+                        let other = root.join(format!("later {i}"));
+                        sfs::write(&other, "another action").unwrap();
+                        hub.done("New", Change::made(vec![other.clone()], vec![Identity::at(&other)]));
+                    }
+                    if approve {
+                        let at = lint::drawn(&alert, |cx| {
+                            cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == "Rename Anyway")).unwrap().bounds.center()
+                        });
+                        for down in [true, false] {
+                            lint::drawn(&alert, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                        }
+                    } else {
+                        lint::drawn(&alert, |cx| cx.headless_key("enter")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                    }
+                    deliver(&mut hub);
+                    if !approve {
+                        assert_eq!(enabled(), [!redo, redo]);
+                        assert_eq!(sfs::read(&new).unwrap(), b"edited");
+                        assert!(!old.exists());
+                    }
+                }
+                if intervening {
+                    assert_eq!(enabled(), [true, false]);
+                    assert!(!HostedFolders::busy());
+                    assert_eq!(hub.history.take_undo().unwrap().name, "New");
+                    assert_eq!(hub.history.next_undo().map(|s| s.name.as_str()), (!redo).then_some("Rename"));
+                    assert_eq!(sfs::read(new).unwrap(), b"edited");
+                    assert!(!old.exists());
+                } else {
+                    deliver(&mut hub);
+                    assert_eq!(sfs::read(&old).unwrap(), b"edited");
+                    assert!(!new.exists());
+                    assert_eq!(enabled(), [true, !redo]);
+                    if !redo {
+                        // The earlier New cannot adopt the approved
+                        // file as its own or take it to the Trash.
+                        let refused = turn(&mut hub.history.clone(), false);
+                        assert!(refused.stale_source && refused.moved.is_empty());
+                        assert_eq!(sfs::read(&old).unwrap(), b"edited");
+                    }
+                    hub.undo_redo(!redo, Some(origin));
+                    deliver(&mut hub);
+                    assert_eq!(sfs::read(new).unwrap(), b"edited");
+                    assert!(!old.exists());
+                }
+            }
+            // Close either kind of origin with its Undo question in
+            // front or queued behind another rename warning.
+            for (i, (desktop, queued)) in [(false, false), (true, false), (false, true), (true, true)].into_iter().enumerate() {
+                hub.history = History::default();
+                let (owner, close): (u64, Box<dyn FnOnce()>) = if desktop {
+                    let id = hub.take_id();
+                    let window = olo_kit::open_window(olo_kit::WindowOptions::new("Desktop", 1280., 800.), move |cx| crate::desktop::Desktop::new(id, vec![], cx));
+                    window.messenger().send(crate::desktop::first_listing());
+                    lint::settle(&window);
+                    hub.windows.push(crate::Shown { id, win: crate::Win::Desktop(window.clone()), path: None });
+                    (id, Box::new(move || window.close()))
+                } else {
+                    let id = hub.new_folder_window(root.to_owned(), hub.default_view, (560, 380), None, None, |_| {});
+                    let window = hub.folder(id).unwrap().clone();
+                    lint::settle(&window);
+                    (id, Box::new(move || window.close()))
+                };
+
+                let unrelated = |hub: &mut Hub, name: &str| hub.rename_warning(None, None, &root.join(name), name, None, "That name is already in the destination folder.");
+                if queued {
+                    unrelated(&mut hub, "First");
+                }
+                let (old, new) = (root.join(format!("closed {i}")), root.join(format!("kept {i}")));
+                let id = edited_rename(&new);
+                hub.done("Rename", Change::renamed(old.clone(), new.clone(), id.clone(), id));
+                hub.undo_redo(false, Some(owner));
+                deliver(&mut hub);
+                let first = hub.rename_alert.as_ref().unwrap().id();
+                unrelated(&mut hub, "Second");
+                unrelated(&mut hub, "Third");
+                assert_eq!(enabled(), [false, false]);
+                close();
+                deliver(&mut hub);
+                if !queued {
+                    deliver(&mut hub);
+                }
+                assert_eq!(enabled(), [true, false]);
+                assert!(!HostedFolders::busy());
+                assert!(folder.is_open());
+                assert_eq!(hub.rename_alert.as_ref().unwrap().id() == first, queued);
+                for name in ["First", "Second", "Third"].into_iter().skip(usize::from(!queued)) {
+                    let alert = hub.rename_alert.clone().unwrap();
+                    assert!(lint::drawn(&alert, move |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains(name)))));
+                    alert.close();
+                    deliver(&mut hub);
+                }
+                assert!(hub.rename_alert.is_none());
+                assert_eq!(enabled(), [true, false]);
+                assert_eq!(sfs::read(new).unwrap(), b"edited");
+                assert!(!old.exists());
+            }
+            folder.close();
+            drop(hold);
+            end.recv_timeout(lint::DRAWN_GUARD).expect("Tracker did not exit");
+        });
     }
 
     #[test]
@@ -719,7 +924,7 @@ mod tests {
                 let before = Identity::at(&child);
                 sfs::copy(&child, &b).unwrap();
                 sfs::remove_file(&child).unwrap();
-                h.done("Move", Change::renamed(child.clone(), b.clone(), before, Identity::at(&b)));
+                h.done("Move", Change::Moved { items: vec![(Item::new(child.clone(), before), Item::new(b.clone(), Identity::at(&b)))], rename: None });
                 assert!(turn(&mut h, false).error.is_none() && child.exists());
                 assert!(turn(&mut h, false).error.is_none() && a.exists());
                 let undo_new = turn(&mut h, false);

@@ -423,6 +423,128 @@ fn rename_path(from: &Path, to: &Path, explain: impl Fn(io::Error) -> io::Error)
         .unwrap_or_else(|unshut| unshut.undone_or_moved(&to_c, || give(&to_c, &from_c)))
 }
 
+/// Only a person's Edit Name, Undo Rename or Redo Rename can ask to
+/// continue if the drive refuses to protect the other name.
+#[derive(Debug)]
+#[must_use]
+pub enum RenameAttempt {
+    Renamed,
+    NeedsConfirmation(PendingRename),
+}
+
+/// Permission to try one particular rename after a warning. The folder
+/// and item stay open so their inode numbers cannot be reused meanwhile.
+/// Dropping the request cancels it.
+#[derive(Debug)]
+pub struct PendingRename {
+    dir: File,
+    parent: std::path::PathBuf,
+    source: OwnedFd,
+    original: crate::kept::Was,
+    kind: libc::mode_t,
+    from: std::ffi::CString,
+    to: std::ffi::CString,
+}
+
+fn changed_item() -> io::Error {
+    io::Error::other("The item or its folder changed. Try renaming it again.")
+}
+
+impl PendingRename {
+    fn check(&self) -> io::Result<()> {
+        use crate::kept::{id_of, stat_at, stat_of, was};
+        use std::os::unix::fs::MetadataExt as _;
+
+        let dir = stat_of(&self.dir)?;
+        // A shortcut to a folder is fine while it leads to that folder.
+        // Neither leaf is followed, even when a link points nowhere.
+        let parent = fs::metadata(&self.parent)?;
+        if dir.st_ino == 0 || id_of(&dir) != (parent.dev(), parent.ino()) || !parent.is_dir() {
+            return Err(changed_item());
+        }
+        let item = stat_at(&self.dir, &self.from)?;
+        if there(self.dir.as_raw_fd(), &self.to)?.is_some() {
+            return Err(io::Error::from_raw_os_error(libc::EEXIST));
+        }
+        if item.st_ino == 0 || item.st_dev != dir.st_dev || item.st_mode & libc::S_IFMT != self.kind || was(&item) != self.original {
+            return Err(changed_item());
+        }
+        Ok(())
+    }
+
+    /// Run on a worker after the person chooses Rename Anyway. Another
+    /// writer can still take the name between the last check and renameat.
+    pub fn confirm(self) -> io::Result<()> {
+        use crate::kept::{open_at, stat_of, was};
+
+        // rclone can give a replacement the same file number and times.
+        // Check that the open file still has the name we are about to move.
+        let named = open_at(&self.dir, &self.from, libc::O_PATH)?;
+        let path = |fd: &OwnedFd| fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).map_err(|_| changed_item());
+        if path(&self.source)? != path(&named)? {
+            return Err(changed_item());
+        }
+        let dir = self.dir.as_raw_fd();
+        // A new hard link at the destination changes the source's ctime
+        // too. Report the occupied name before comparing the stamps.
+        let held = was(&stat_of(&self.source)?);
+        self.check()?;
+        if held != self.original {
+            return Err(changed_item());
+        }
+        // SAFETY: both names are NUL-terminated leaves in the same open folder.
+        if unsafe { libc::renameat(dir, self.from.as_ptr(), dir, self.to.as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    }
+}
+
+/// Try a protected sibling rename of the item the person selected.
+/// Only a refusal of the protection itself can produce a question.
+pub fn try_rename_item(from: &Path, to: &Path, expected: crate::kept::Id, held_dir: Option<&File>) -> io::Result<RenameAttempt> {
+    use crate::kept::{id_of, open_at, stat_of, was};
+
+    let parent = from.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if from == to || Some(parent.as_os_str()) != to.parent().map(Path::as_os_str) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let leaf = |path: &Path| {
+        let name = path.file_name().filter(|name| path.as_os_str().as_bytes().ends_with(name.as_bytes())).ok_or(io::ErrorKind::InvalidInput)?;
+        cstr(name)
+    };
+    let (from, to) = (leaf(from)?, leaf(to)?);
+    let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+    let dir = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(parent)?;
+    if let Some(held_dir) = held_dir
+        && id_of(&stat_of(&dir)?) != id_of(&stat_of(held_dir)?)
+    {
+        return Err(changed_item());
+    }
+    let source = open_at(&dir, &from, libc::O_PATH)?;
+    let item = stat_of(&source)?;
+    let original = was(&item);
+    let kind = item.st_mode & libc::S_IFMT;
+    if expected.1 == 0 || original.0 != expected {
+        return Err(changed_item());
+    }
+    let fd = dir.as_raw_fd();
+    // A permissions or recovery error can have the same errno. Only
+    // ask about the drive when the protected rename itself refused it.
+    let unsupported = Cell::new(false);
+    let attempt = || renamed(fd, &from, fd, &to).inspect_err(|e| unsupported.set(cannot_leave_alone(e)));
+    match moving_own_folder(fd, &from, |own| own.widen(TO_MOVE), attempt, OwnFolder::shut) {
+        Ok(Ok(())) => Ok(RenameAttempt::Renamed),
+        Ok(Err(_)) if unsupported.get() => {
+            let pending = PendingRename { dir, parent: parent.to_owned(), source, original, kind, from, to };
+            pending.check()?;
+            Ok(RenameAttempt::NeedsConfirmation(pending))
+        }
+        Ok(Err(e)) => Err(e),
+        Err(unshut) => match unshut.undone((fd, &to), || renamed(fd, &to, fd, &from), OwnFolder::shut) {
+            Err(e) if !StillMoved::says(&e) => Err(e),
+            _ => Ok(RenameAttempt::Renamed),
+        },
+    }
+}
+
 /// How a file has the name [`publish_new`] gave it.
 #[derive(Debug)]
 #[must_use]
@@ -665,6 +787,145 @@ pub(crate) mod tests {
         assert_eq!(refusal(&target, libc::EINVAL).kind(), io::ErrorKind::Unsupported);
         assert_eq!(fs::read(&source).unwrap(), b"mine");
         assert_eq!(fs::read(&target).unwrap(), b"theirs");
+    }
+
+    fn refused_edit(from: &Path, to: &Path, errno: i32) -> io::Result<RenameAttempt> {
+        use std::os::unix::fs::MetadataExt as _;
+        let listed = from.symlink_metadata().unwrap();
+        RENAME_ERROR.set(Some(errno));
+        let result = try_rename_item(from, to, (listed.dev(), listed.ino()), None);
+        RENAME_ERROR.set(None);
+        result
+    }
+
+    fn question(from: &Path, to: &Path) -> PendingRename {
+        let RenameAttempt::NeedsConfirmation(request) = refused_edit(from, to, libc::EINVAL).unwrap() else { panic!("unconfirmed rename") };
+        request
+    }
+
+    #[test]
+    fn only_a_refused_sibling_rename_can_be_confirmed() {
+        use std::os::unix::fs::symlink;
+        let scratch = crate::test_dir::new("rename-question-");
+        let dir = scratch.path();
+        let (old, new) = (dir.join("draft"), dir.join("finished"));
+        fs::write(&old, "mine").unwrap();
+        for error in [libc::EXDEV, libc::EIO, libc::EACCES, libc::EEXIST, libc::ENAMETOOLONG] {
+            assert_eq!(refused_edit(&old, &new, error).unwrap_err().raw_os_error(), Some(error));
+        }
+        for invalid in ["draft", "away/name", "finished/", "finished/.", ".", "..", "a\0b"] {
+            assert_eq!(refused_edit(&old, &dir.join(invalid), libc::EINVAL).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
+        drop(question(&old, &new));
+        assert_eq!(fs::read(&old).unwrap(), b"mine");
+        assert!(!new.exists());
+        let held = File::open(&old).unwrap();
+        let expected = crate::kept::id_of(&crate::kept::stat_of(&held).unwrap());
+        assert!(matches!(try_rename_item(&old, &new, expected, None).unwrap(), RenameAttempt::Renamed));
+        assert_eq!(fs::read(&new).unwrap(), b"mine");
+        // The mount need not support hard links. Rename the folder
+        // itself, then a link whose target does not exist.
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("item"), "inside").unwrap();
+        symlink("missing", dir.join("shortcut")).unwrap();
+        for (name, errno) in [("finished", libc::EINVAL), ("draft", libc::ENOSYS), ("shortcut", libc::EOPNOTSUPP)] {
+            let from = dir.join(name);
+            let to = dir.join(format!("saved-{name}"));
+            let RenameAttempt::NeedsConfirmation(request) = refused_edit(&from, &to, errno).unwrap() else { panic!("unconfirmed rename") };
+            assert!(from.symlink_metadata().is_ok() && to.symlink_metadata().is_err());
+            request.confirm().unwrap();
+            assert!(from.symlink_metadata().is_err());
+        }
+        assert_eq!(fs::read(dir.join("saved-finished")).unwrap(), b"mine");
+        assert_eq!(fs::read(dir.join("saved-draft/item")).unwrap(), b"inside");
+        assert_eq!(fs::read_link(dir.join("saved-shortcut")).unwrap(), Path::new("missing"));
+    }
+
+    #[test]
+    fn a_rename_question_never_authorizes_an_occupied_name() {
+        use std::os::unix::fs::symlink;
+        let scratch = crate::test_dir::new("rename-collision-");
+        let root = scratch.path();
+        let old = root.join("draft");
+        fs::write(&old, "mine").unwrap();
+        for name in ["file", "folder", "link", "dangling", "hard-link"] {
+            let to = root.join(name);
+            let request = question(&old, &to);
+            match name {
+                "file" => fs::write(&to, "theirs").unwrap(),
+                "folder" => fs::create_dir(&to).unwrap(),
+                "link" => symlink(&old, &to).unwrap(),
+                "dangling" => symlink("missing", &to).unwrap(),
+                _ => fs::hard_link(&old, &to).unwrap(),
+            }
+            assert_eq!(request.confirm().unwrap_err().kind(), io::ErrorKind::AlreadyExists, "{name}");
+            assert_eq!(refused_edit(&old, &to, libc::EINVAL).unwrap_err().kind(), io::ErrorKind::AlreadyExists, "{name}");
+        }
+        assert_eq!(fs::read(&old).unwrap(), b"mine");
+        assert_eq!(fs::read(root.join("file")).unwrap(), b"theirs");
+        assert!(root.join("folder").is_dir());
+        assert_eq!(fs::read_link(root.join("link")).unwrap(), old);
+        assert_eq!(fs::read_link(root.join("dangling")).unwrap(), Path::new("missing"));
+        assert_eq!(fs::read(root.join("hard-link")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn a_rename_answer_does_not_follow_a_reused_name_with_identical_metadata() {
+        let scratch = crate::test_dir::new("rename-reused-");
+        let (old, new, saved) = (scratch.path().join("draft"), scratch.path().join("finished"), scratch.path().join("saved"));
+        fs::write(&old, "notes").unwrap();
+        let mut request = question(&old, &new);
+        fs::rename(&old, &saved).unwrap();
+        fs::hard_link(&saved, &old).unwrap();
+        // Both names have identical metadata. Simulate a drive that reports
+        // mtime as ctime, so it shows no timestamp change for these moves.
+        let item = crate::kept::stat_of(&File::open(&old).unwrap()).unwrap();
+        request.original.1 = crate::kept::stamp(&item);
+        assert!(request.confirm().is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"notes");
+        assert_eq!(fs::read(&saved).unwrap(), b"notes");
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn a_confirmed_rename_stays_with_the_original_entry_and_folder() {
+        use std::os::unix::fs::symlink;
+        let scratch = crate::test_dir::new("rename-change-");
+        let root = scratch.path();
+        let (first, second, folder) = (root.join("first"), root.join("second"), root.join("alias"));
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        symlink(&first, &folder).unwrap();
+        let (old, new) = (folder.join("draft"), folder.join("finished"));
+        fs::write(&old, "mine").unwrap();
+        let held = File::open(&old).unwrap();
+        let expected = crate::kept::id_of(&crate::kept::stat_of(&held).unwrap());
+        let request = question(&old, &new);
+        fs::rename(&old, first.join("saved")).unwrap();
+        fs::write(&old, "mine").unwrap();
+        assert!(request.confirm().is_err());
+        assert!(try_rename_item(&old, &new, expected, None).is_err());
+        assert!(!new.exists());
+        let request = question(&old, &new);
+        fs::write(&old, "changed").unwrap();
+        assert!(request.confirm().is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"changed");
+        // Even the same inode can have another name in another folder.
+        fs::hard_link(&old, second.join("draft")).unwrap();
+        let held = File::open(&old).unwrap();
+        let expected = crate::kept::id_of(&crate::kept::stat_of(&held).unwrap());
+        let parent = File::open(&folder).unwrap();
+        let request = question(&old, &new);
+        fs::remove_file(&folder).unwrap();
+        symlink(&second, &folder).unwrap();
+        assert!(request.confirm().is_err());
+        assert!(try_rename_item(&old, &new, expected, Some(&parent)).is_err());
+        assert_eq!(fs::read(first.join("draft")).unwrap(), b"changed");
+        assert_eq!(fs::read(&old).unwrap(), b"changed");
+        assert!(!new.exists() && !first.join("finished").exists());
+        question(&old, &new).confirm().unwrap();
+        assert_eq!(fs::read(&new).unwrap(), b"changed");
+        assert_eq!(fs::read(first.join("draft")).unwrap(), b"changed");
     }
 
     #[test]

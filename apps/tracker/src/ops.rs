@@ -33,7 +33,7 @@ use std::{
 
 use crate::{
     fs,
-    undo::{Identity, Tracked, Transfer},
+    undo::{Identity, LocalProof, RenameMatch, Tracked, Transfer},
 };
 use olo_files::kept::Locked;
 use olo_files::trash::{Folders, GivesModes, MODES, OpenedUp, Receipt, ReceiptMove, Restored, Unshut, hold_folders};
@@ -101,15 +101,71 @@ impl Job {
     }
 }
 
+/// A question about exactly one Undo or Redo Rename. The worker keeps
+/// its observation only until the answer, never in the history.
+#[derive(Debug)]
+pub struct RenameQuestion {
+    from: PathBuf,
+    to: PathBuf,
+    identity: Identity,
+    observed: Observed,
+}
+
+#[derive(Debug)]
+enum Observed {
+    Local { proof: LocalProof, action: LocalConsent },
+    Remote(crate::rex::RemoteIdentity),
+}
+
+#[derive(Debug)]
+enum LocalConsent {
+    // Another link to this file in a different folder is not this name.
+    Identity { parent: File, held: File, fallback: bool },
+    Destination { pending: fs::PendingRename, uncertain: bool },
+}
+
+impl RenameQuestion {
+    pub(crate) fn from(&self) -> &Path {
+        &self.from
+    }
+
+    pub(crate) fn to(&self) -> &Path {
+        &self.to
+    }
+
+    pub(crate) fn destination_risk(&self) -> bool {
+        match &self.observed {
+            Observed::Local { action, .. } => matches!(action, LocalConsent::Destination { .. } | LocalConsent::Identity { fallback: true, .. }),
+            Observed::Remote(entry) => entry.destination_risk(),
+        }
+    }
+
+    pub(crate) fn identity_uncertain(&self) -> bool {
+        !matches!(self.observed, Observed::Local { action: LocalConsent::Destination { uncertain: false, .. }, .. })
+    }
+
+    pub(crate) fn approved(self: Box<Self>) -> Targets {
+        Targets::UndoRename { to: self.to.clone(), identity: self.identity.clone(), approval: Some(self) }
+    }
+}
+
 /// An Undo of a Trash move needs the original pair, even when its
 /// slot has the same name as the item there today.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub enum Targets {
     Paths(Vec<PathBuf>),
+    /// Only the archive named in the saved password request. Never number it.
+    SavedArchive(PathBuf),
     /// One source identity per item. Put Back also needs its original path.
     Undo {
         paths: Vec<PathBuf>,
         identities: Vec<Identity>,
+    },
+    /// A single rename can ask the user. Never extend that consent to a move.
+    UndoRename {
+        to: PathBuf,
+        identity: Identity,
+        approval: Option<Box<RenameQuestion>>,
     },
     Trashed(Vec<Receipt>),
     /// Only receipts present when this job was requested.
@@ -139,6 +195,11 @@ pub struct Outcome {
     pub descendants: Vec<Transfer>,
     /// The next Undo item no longer names the original file.
     pub stale_source: bool,
+    pub rename_question: Option<Box<RenameQuestion>>,
+    /// A desktop icon can move to another number when its name changes.
+    pub renamed_fuse: Option<Box<fs::FuseFile>>,
+    /// This rename cannot prove a link to any older Undo entry.
+    pub rename_uncertain: bool,
     pub trashed: Vec<Receipt>,
     /// Drop this entry from Undo even if something else occupies its slot.
     pub stale_trash: bool,
@@ -376,9 +437,17 @@ pub fn start_recorded(id: u64, kind: Kind, sources: Vec<PathBuf>, dest: Option<P
         .spawn(move || {
             let w = Worker { p: &progress, cancel: &cancel, cancel_wake: &cancel_wake };
             let mut out = Outcome::default();
-            let r = match (&targets, kind) {
-                (Targets::Paths(paths), Kind::Compress(_) | Kind::Extract) => w.archive(kind, &sources, dest.as_deref(), paths.first().map(PathBuf::as_path), password.as_deref(), &mut out),
-                _ => w.run(kind, &sources, dest.as_deref(), &targets, tracked.as_ref(), &mut out),
+            let r = match (targets, kind) {
+                (Targets::UndoRename { to, identity, approval }, Kind::PutBack) if dest.is_none() => w.undo_rename(&sources, to, identity, approval, LocalProof::observe, &mut out),
+                (Targets::SavedArchive(path), Kind::Compress(format)) if format.takes_password() && password.as_deref().is_some_and(|p| !p.is_empty()) && path.parent() == dest.as_deref() => {
+                    w.archive(kind, &sources, dest.as_deref(), Some(path), password.as_deref(), &mut out)
+                }
+                (Targets::Paths(_), Kind::Extract) => w.archive(kind, &sources, dest.as_deref(), None, password.as_deref(), &mut out),
+                (Targets::Paths(paths), Kind::Compress(_)) => {
+                    let named = paths.first().map(|p| olo_archive::unique(p));
+                    w.archive(kind, &sources, dest.as_deref(), named, password.as_deref(), &mut out)
+                }
+                (targets, _) => w.run(kind, &sources, dest.as_deref(), &targets, tracked.as_ref(), &mut out),
             };
             match r {
                 Ok(()) => {}
@@ -463,7 +532,7 @@ fn context(e: io::Error, p: &Path) -> io::Error {
 impl Worker<'_> {
     /// Compress or extract (`olo_archive`), its progress as bytes of the
     /// whole; what it made in `out.created`.
-    fn archive(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, named: Option<&Path>, password: Option<&str>, out: &mut Outcome) -> io::Result<()> {
+    fn archive(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, named: Option<PathBuf>, password: Option<&str>, out: &mut Outcome) -> io::Result<()> {
         let p = self.p;
         let mut progress = |pr: &olo_archive::Progress| {
             p.total_bytes.store(pr.total, Ordering::Relaxed);
@@ -482,7 +551,7 @@ impl Worker<'_> {
                     None => sources.first().and_then(|s| s.parent()).unwrap_or(Path::new("/")).to_owned(),
                 };
                 // (Named by Compress As…, or after what's in it.)
-                let to = olo_archive::unique(&named.map(Path::to_owned).unwrap_or_else(|| dir.join(olo_archive::archive_name(sources, format))));
+                let to = named.unwrap_or_else(|| olo_archive::unique(&dir.join(olo_archive::archive_name(sources, format))));
                 let mut identity = Identity::Unverified;
                 let mut record = |path: &Path, metadata: sfs::Metadata| {
                     if path == to {
@@ -529,6 +598,209 @@ impl Worker<'_> {
 
     fn check(&self) -> io::Result<()> {
         if self.cancel.load(Ordering::Relaxed) { Err(cancelled()) } else { Ok(()) }
+    }
+
+    /// A Rename stays in one folder. Only this job can ask about an
+    /// uncertain entry or a drive without no-replace support. A fresh
+    /// worker sees the same paths and checks both names after each answer.
+    fn undo_rename(
+        &self,
+        sources: &[PathBuf],
+        to: PathBuf,
+        identity: Identity,
+        approval: Option<Box<RenameQuestion>>,
+        observe: impl Fn(&File) -> io::Result<LocalProof>,
+        out: &mut Outcome,
+    ) -> io::Result<()> {
+        self.check()?;
+        let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "Undo Rename needs one item and its original name in the same folder");
+        let [from] = sources else { return Err(invalid()) };
+        let parent = fs::parent_of(from).ok_or_else(invalid)?;
+        let (Some(old_name), Some(new_name)) = (from.file_name(), to.file_name()) else { return Err(invalid()) };
+        if from == &to || fs::parent_of(&to).as_ref() != Some(&parent) {
+            return Err(invalid());
+        }
+        let approved = match approval {
+            Some(q) if q.from.as_os_str() == from.as_os_str() && q.to.as_os_str() == to.as_os_str() && q.identity == identity => Some(q.observed),
+            Some(_) => return Err(invalid()),
+            None => None,
+        };
+        self.p.total_items.store(1, Ordering::Relaxed);
+        self.p.counting.store(false, Ordering::Relaxed);
+        self.p.set_current(fs::leaf_name(from));
+        let question = |observed| Some(Box::new(RenameQuestion { from: from.clone(), to: to.clone(), identity: identity.clone(), observed }));
+        let occupied = || io::Error::other(olo_kit::tr!("something else is called “{}” there now", fs::leaf_name(&to)));
+        let missing = || io::Error::other(olo_kit::tr!("“{}” isn’t there any more", fs::leaf_name(from)));
+        if matches!(identity, Identity::Unverified) {
+            out.stale_source = true;
+            return Err(crate::undo::source_error(from, false));
+        }
+        let (before, after, uncertain) = if fs::is_remote(from) || fs::is_remote(&to) {
+            let Identity::Remote(original) = &identity else {
+                return Err(crate::undo::source_error(from, false));
+            };
+            let (Some(src), Some(dst)) = (fs::rex_path(from), fs::rex_path(&to)) else { return Err(invalid()) };
+            if !src.same_host(&dst) || original.location() != *from {
+                return Err(crate::undo::source_error(from, false));
+            }
+            let observed = match approved {
+                Some(Observed::Remote(entry)) => Some(entry),
+                None => None,
+                _ => return Err(invalid()),
+            };
+            let stat = |p| crate::rex::rename_source_cancellable(p, Some(original), self.cancel, self.cancel_wake);
+            let taken = stat(&dst).map_err(|e| context(e, &to))?.is_some();
+            self.check()?;
+            let Some(current) = stat(&src).map_err(|e| context(e, from))? else {
+                out.stale_source = true;
+                return Err(missing());
+            };
+            let Identity::Remote(found) = &current else { return Err(crate::undo::source_error(from, false)) };
+            let status = original.compare_rename(found);
+            if status == RenameMatch::Replaced || observed.as_ref().is_some_and(|entry| entry.compare_rename(found) == RenameMatch::Replaced) {
+                out.stale_source = true;
+                return Err(crate::undo::source_error(from, true));
+            }
+            if taken {
+                return Err(occupied());
+            }
+            self.check()?;
+            if status == RenameMatch::Unavailable || observed.as_ref().is_some_and(|entry| entry != found) {
+                return Err(crate::undo::source_error(from, false));
+            }
+            // A legacy host may check the name and rename in two steps.
+            // The same question must cover both risks before sending.
+            let uncertain = status == RenameMatch::Ambiguous || found.destination_risk();
+            if uncertain && observed.is_none() {
+                out.rename_question = question(Observed::Remote(found.clone()));
+                return Ok(());
+            }
+            // A lost reply cannot authorize another attempt. A confirmed
+            // move survives Stop even if the final stat was interrupted.
+            let risk_accepted = observed.as_ref().is_some_and(|entry| entry.destination_risk());
+            let (_, after) = crate::rex::put_back_cancellable(&src, &dst, found, risk_accepted, self.cancel, self.cancel_wake).map_err(|failure| {
+                out.stale_source = failure.unconfirmed;
+                context(failure.error, from)
+            })?;
+            (current, after, uncertain)
+        } else {
+            if !matches!(identity, Identity::Local(_)) {
+                return Err(crate::undo::source_error(from, false));
+            }
+            let mut no_source = |e: io::Error| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    out.stale_source = true;
+                    missing()
+                } else {
+                    context(e, from)
+                }
+            };
+            let dir = if parent.as_os_str().is_empty() { Path::new(".") } else { &parent };
+            let folder = sfs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(dir).map_err(&mut no_source)?;
+            let at = by_fd(&folder);
+            let taken = match sfs::symlink_metadata(at.join(new_name)) {
+                Ok(_) => true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                Err(e) => return Err(context(e, &to)),
+            };
+            let held = hold_item(&at.join(old_name)).map_err(no_source)?;
+            let current = observe(&held).map_err(|e| context(e, from))?;
+            let status = identity.rename_match(&current);
+            if status == RenameMatch::Replaced {
+                out.stale_source = true;
+                return Err(crate::undo::source_error(from, true));
+            }
+            if status == RenameMatch::Unavailable {
+                return Err(crate::undo::source_error(from, false));
+            }
+            if taken {
+                return Err(occupied());
+            }
+            let changed = || io::Error::other(olo_kit::words::tr("The item or its folder changed. Try renaming it again."));
+            // The original file must still have this name. Both open
+            // descriptors must agree now, even if the number changed.
+            let verify = |proof: &LocalProof, original: &File, now: &LocalProof, named: &File| {
+                if !proof.matches(now)
+                    || observe(original).ok().as_ref() != Some(now)
+                    || sfs::read_link(by_fd(original)).map_err(|_| changed())? != sfs::read_link(by_fd(named)).map_err(|_| changed())?
+                {
+                    return Err(changed());
+                }
+                Ok(())
+            };
+            let consent = match approved {
+                Some(Observed::Local { proof, action }) => {
+                    if proof.unstable || current.unstable {
+                        let LocalConsent::Identity { held: original, fallback: true, .. } = &action else { return Err(changed()) };
+                        verify(&proof, original, &current, &held)?;
+                    } else {
+                        if proof.identity().rename_match(&current) == RenameMatch::Replaced {
+                            out.stale_source = true;
+                            return Err(crate::undo::source_error(from, true));
+                        }
+                        if !proof.matches(&current) {
+                            return Err(crate::undo::source_error(from, false));
+                        }
+                    }
+                    Some(action)
+                }
+                Some(_) => return Err(invalid()),
+                None => None,
+            };
+            self.check()?;
+            let uncertain = status == RenameMatch::Ambiguous;
+            if uncertain && consent.is_none() {
+                let action = LocalConsent::Identity { parent: folder, held, fallback: current.unstable };
+                out.rename_question = question(Observed::Local { proof: current, action });
+                return Ok(());
+            }
+            let failure = |e: io::Error| match e.kind() {
+                io::ErrorKind::AlreadyExists => occupied(),
+                io::ErrorKind::Interrupted => e,
+                kind => context(io::Error::new(kind, olo_kit::words::of_said(&e.to_string())), from),
+            };
+            if let Some(LocalConsent::Destination { pending, .. }) = consent {
+                pending.confirm().map_err(failure)?;
+            } else {
+                let (dir, original) = match &consent {
+                    Some(LocalConsent::Identity { parent, held, fallback }) => (parent, fallback.then_some(held)),
+                    _ => (&folder, None),
+                };
+                if let fs::RenameAttempt::NeedsConfirmation(pending) = fs::try_rename_open_item(from, &to, &held, Some(dir)).map_err(failure)? {
+                    self.check()?;
+                    if let Some(original) = original {
+                        // The question covered both risks. A failed protected
+                        // rename may have taken time. Check the source again
+                        // before PendingRename checks the folder and both names.
+                        let named = hold_item(&at.join(old_name)).map_err(|_| changed())?;
+                        verify(&current, original, &observe(&named).map_err(|_| changed())?, &named)?;
+                        self.check()?;
+                        pending.confirm().map_err(failure)?;
+                    } else {
+                        let action = LocalConsent::Destination { pending, uncertain };
+                        out.rename_question = question(Observed::Local { proof: current, action });
+                        return Ok(());
+                    }
+                }
+            }
+            let after = observe(&held).map_or(Identity::Unverified, |item| item.identity());
+            if current.unstable
+                && parent == crate::desktop::desktop_dir()
+                && let Ok(meta) = held.metadata()
+                && meta.is_file()
+                && after.matches_local(&meta) == Some(true)
+            {
+                out.renamed_fuse = Some(fs::FuseFile::after_rename(meta));
+            }
+            (current.identity(), after, uncertain)
+        };
+        out.previous.push(before);
+        out.identities.push(after);
+        out.rename_uncertain = uncertain;
+        out.moved.push((from.clone(), to.clone()));
+        out.created.push(to);
+        self.p.done_items.store(1, Ordering::Relaxed);
+        self.check()
     }
 
     fn run(&self, kind: Kind, sources: &[PathBuf], dest: Option<&Path>, targets: &Targets, tracked: Option<&Tracked>, out: &mut Outcome) -> io::Result<()> {
@@ -6752,7 +7024,11 @@ mod tests {
                 restored.identities[0] = Identity::at(&root.join("09"));
                 crate::undo::finish(&mut history, Some(step.change), crate::undo::Purpose::Undo, step.name, kind, &restored);
                 let (kind, sources, targets) = history.take_undo().unwrap().change.inverse().unwrap();
-                worker.run(kind, &sources, None, &targets, None, &mut Outcome::default()).unwrap();
+                // The child rename follows the same dispatch as Undo in Tracker.
+                let (tx, rx) = mpsc::channel();
+                start(1, kind, sources, None, targets, move |o| tx.send(o).unwrap());
+                let renamed = wait_for_worker(kind, rx);
+                assert!(renamed.error.is_none() && renamed.rename_question.is_none(), "{renamed:?}");
                 assert_eq!(sfs::read(root.join("09/draft")).unwrap(), b"original");
                 assert_eq!(sfs::read(files.join("09")).unwrap(), b"later");
                 assert!(files.join("08/sub").is_dir());
@@ -7014,6 +7290,33 @@ mod tests {
         wait_for_worker(kind, rx)
     }
 
+    #[test]
+    fn a_saved_archive_password_never_follows_a_numbered_name() {
+        let scratch = crate::test_dir::new("archive-name-");
+        let dir = scratch.path();
+        let source = dir.join("Notes");
+        let chosen = dir.join("Trip.zip");
+        let numbered = dir.join("Trip 2.zip");
+        sfs::write(&source, "sample").unwrap();
+        sfs::write(&chosen, "other").unwrap();
+        let create = |targets| {
+            let (tx, rx) = mpsc::channel();
+            let kind = Kind::Compress(olo_archive::Format::Zip);
+            let options = JobOptions { password: Some("fixture".into()), ..Default::default() };
+            start_recorded(1, kind, vec![source.clone()], Some(dir.to_owned()), targets, options, move |o| tx.send(o).unwrap());
+            wait_for_worker(kind, rx)
+        };
+        let held = create(Targets::SavedArchive(chosen.clone()));
+        assert!(held.error.is_some() && held.created.is_empty() && !numbered.exists());
+        assert_eq!(sfs::read_to_string(&chosen).unwrap(), "other");
+        let manual = create(Targets::Paths(vec![chosen.clone()]));
+        assert_eq!(manual.created, [numbered]);
+        sfs::remove_file(&chosen).unwrap();
+        let saved = create(Targets::SavedArchive(chosen.clone()));
+        assert_eq!(saved.created, [chosen.clone()]);
+        assert_eq!(run(Kind::Extract, vec![chosen], None).needs_password, Some(false));
+    }
+
     /// Compress beside, extract beside (into a folder named for it when
     /// it holds several things), a password asked for and checked.
     #[test]
@@ -7228,6 +7531,186 @@ mod tests {
         assert_eq!(sfs::read(&moved).unwrap(), b"first");
         assert_eq!(sfs::read(to.join("February")).unwrap(), b"replacement");
         assert_eq!(out.descendants, [Transfer::new(child, before, moved.clone(), Identity::at(&moved))]);
+    }
+
+    fn put_name(from: &Path, target: Targets) -> Outcome {
+        let (tx, rx) = mpsc::channel();
+        start(1, Kind::PutBack, vec![from.to_owned()], None, target, move |o| tx.send(o).unwrap());
+        wait_for_worker(Kind::PutBack, rx)
+    }
+
+    // Stand in only for the metadata from the rclone mount. Both names,
+    // open descriptors, the worker, and the actual rename are real.
+    fn fuse_rename(from: &Path, target: Targets, number: u64) -> Outcome {
+        let Targets::UndoRename { to, identity, approval } = target else { panic!("expected a rename") };
+        let w = Worker { p: &Progress::default(), cancel: &AtomicBool::new(false), cancel_wake: &CancelWake::new() };
+        let mut out = Outcome::default();
+        if let Err(e) = w.undo_rename(&[from.to_owned()], to, identity, approval, |file| LocalProof::fuse(file, number), &mut out) {
+            out.error = Some(e.to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn a_fuse_rename_asks_again_on_undo_and_redo_despite_changing_file_numbers() {
+        use crate::undo::{Change, History, Purpose, finish};
+        let scratch = crate::test_dir::new("rename-fuse-");
+        let (a, b) = (scratch.path().join("draft"), scratch.path().join("finished"));
+        sfs::write(&a, "notes").unwrap();
+        let before = LocalProof::fuse(&hold_item(&a).unwrap(), 81).unwrap().identity();
+        sfs::rename(&a, &b).unwrap();
+        let after = before.after_renumbering(&LocalProof::fuse(&hold_item(&b).unwrap(), 31).unwrap());
+        let mut history = History::default();
+        history.done("Rename", Change::renamed(a.clone(), b.clone(), before, after));
+        for (redo, from, to) in [(false, &b, &a), (true, &a, &b)] {
+            let step = if redo { history.take_redo() } else { history.take_undo() }.unwrap();
+            let ask = || {
+                let (kind, sources, targets) = step.change.inverse().unwrap();
+                assert_eq!(kind, Kind::PutBack);
+                assert_eq!(sources, [from.clone()]);
+                let first = fuse_rename(from, targets, 31);
+                assert!(first.error.is_none() && first.moved.is_empty() && !first.stale_source && !to.exists(), "{first:?}");
+                let question = first.rename_question.unwrap();
+                assert!(question.identity_uncertain() && question.destination_risk());
+                question
+            };
+            drop(ask());
+            assert_eq!(sfs::read(from).unwrap(), b"notes");
+            let occupied = ask();
+            sfs::write(to, "another").unwrap();
+            let refused = fuse_rename(from, occupied.approved(), 81);
+            assert!(refused.error.is_some() && !refused.stale_source && refused.moved.is_empty());
+            assert_eq!(sfs::read(to).unwrap(), b"another");
+            sfs::remove_file(to).unwrap();
+            let out = fuse_rename(from, ask().approved(), 81);
+            assert!(out.rename_question.is_none() && out.error.is_none() && out.rename_uncertain, "{out:?}");
+            assert_eq!(out.moved, [(from.clone(), to.clone())]);
+            assert!(!from.exists());
+            assert_eq!(sfs::read(to).unwrap(), b"notes");
+            finish(&mut history, Some(step.change), if redo { Purpose::Redo } else { Purpose::Undo }, step.name, Kind::PutBack, &out);
+        }
+    }
+
+    #[test]
+    fn a_fuse_answer_never_accepts_a_change_or_a_replacement_with_the_same_number() {
+        let scratch = crate::test_dir::new("rename-fuse-changed-");
+        let (from, to, saved) = (scratch.path().join("new"), scratch.path().join("old"), scratch.path().join("saved"));
+        sfs::write(&from, "notes").unwrap();
+        let identity = LocalProof::fuse(&hold_item(&from).unwrap(), 31).unwrap().identity();
+        let request = || Targets::UndoRename { to: to.clone(), identity: identity.clone(), approval: None };
+        let ask = || fuse_rename(&from, request(), 31).rename_question.unwrap();
+        let refuse = |q: Box<RenameQuestion>| {
+            let out = fuse_rename(&from, q.approved(), 31);
+            assert!(out.error.is_some() && !out.stale_source && out.rename_question.is_none() && out.moved.is_empty() && !to.exists(), "{out:?}");
+        };
+        let question = ask();
+        let modified = from.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(8);
+        File::options().write(true).open(&from).unwrap().set_modified(modified).unwrap();
+        refuse(question);
+        let question = ask();
+        sfs::rename(&from, &saved).unwrap();
+        sfs::write(&from, "other").unwrap();
+        // Even the reported times, number and size are identical here.
+        File::options().write(true).open(&from).unwrap().set_modified(modified).unwrap();
+        refuse(question);
+        assert_eq!(sfs::read(&from).unwrap(), b"other");
+        assert_eq!(sfs::read(&saved).unwrap(), b"notes");
+        let question = ask();
+        sfs::remove_file(&from).unwrap();
+        std::os::unix::fs::symlink(&saved, &from).unwrap();
+        let changed = fuse_rename(&from, question.approved(), 31);
+        assert!(changed.error.is_some() && changed.stale_source && changed.moved.is_empty() && !to.exists());
+        assert_eq!(sfs::read_link(&from).unwrap(), saved);
+    }
+
+    #[test]
+    fn undo_rename_needs_a_fresh_answer_after_another_edit() {
+        let scratch = crate::test_dir::new("undo-rename-edit-");
+        let (a, b) = (scratch.path().join("First"), scratch.path().join("Second"));
+        let identity = crate::undo::edited_rename(&b);
+        // Undo Move never offers Rename's exception, even for one name.
+        let ordinary = put_name(&b, Targets::Undo { paths: vec![a.clone()], identities: vec![identity.clone()] });
+        assert!(ordinary.error.is_some() && ordinary.rename_question.is_none() && ordinary.stale_source);
+        let ask = || {
+            let out = put_name(&b, Targets::UndoRename { to: a.clone(), identity: identity.clone(), approval: None });
+            assert!(out.moved.is_empty() && out.error.is_none() && !out.stale_source && !a.exists(), "{out:?}");
+            let question = out.rename_question.unwrap();
+            assert!(question.identity_uncertain() && !question.destination_risk());
+            assert_eq!((question.from(), question.to()), (b.as_path(), a.as_path()));
+            question
+        };
+        drop(ask());
+        assert_eq!(sfs::read(&b).unwrap(), b"edited");
+        let first = ask();
+        sfs::write(&b, "a second edit").unwrap();
+        let changed = put_name(&b, first.approved());
+        assert!(changed.error.is_some() && !changed.stale_source && changed.moved.is_empty() && changed.rename_question.is_none());
+        let moved = put_name(&b, ask().approved());
+        assert!(moved.error.is_none() && moved.rename_uncertain, "{moved:?}");
+        assert_eq!(moved.moved, [(b.clone(), a.clone())]);
+        assert_eq!(moved.identities, [Identity::at(&a)]);
+        assert_eq!(sfs::read(&a).unwrap(), b"a second edit");
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn undo_rename_cannot_approve_another_name_or_a_replacement() {
+        let scratch = crate::test_dir::new("undo-rename-new-");
+        let (a, b, other) = (scratch.path().join("First"), scratch.path().join("Second"), scratch.path().join("Other"));
+        let identity = crate::undo::edited_rename(&b);
+        let ask = || put_name(&b, Targets::UndoRename { to: a.clone(), identity: identity.clone(), approval: None }).rename_question.unwrap();
+
+        let mut approval = ask().approved();
+        let Targets::UndoRename { to, .. } = &mut approval else { unreachable!() };
+        *to = other.clone();
+        let wrong_name = put_name(&b, approval);
+        assert!(wrong_name.error.is_some() && !other.exists() && !a.exists());
+
+        let question = ask();
+        std::os::unix::fs::symlink("missing", &a).unwrap();
+        let occupied = put_name(&b, question.approved());
+        assert!(occupied.error.is_some() && !occupied.stale_source && occupied.rename_question.is_none());
+        assert_eq!(sfs::read_link(&a).unwrap(), Path::new("missing"));
+        sfs::remove_file(&a).unwrap();
+
+        let question = ask();
+        sfs::rename(&b, &other).unwrap();
+        sfs::write(&b, "different file").unwrap();
+        let refused = put_name(&b, question.approved());
+        assert!(refused.error.is_some() && refused.stale_source && refused.rename_question.is_none() && !a.exists());
+        assert_eq!(sfs::read(&b).unwrap(), b"different file");
+        assert_eq!(sfs::read(&other).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn confirming_undo_rename_keeps_the_folder_even_between_hard_links() {
+        crate::test_language::in_language("de", || {
+            use std::os::unix::fs::symlink;
+            let scratch = crate::test_dir::new("undo-folder-alias-");
+            let (first, second, alias) = (scratch.path().join("First"), scratch.path().join("Second"), scratch.path().join("View"));
+            sfs::create_dir(&first).unwrap();
+            sfs::create_dir(&second).unwrap();
+            symlink(&first, &alias).unwrap();
+            let from = alias.join("Open");
+            let to = alias.join("Original");
+            let identity = crate::undo::edited_rename(&from);
+            sfs::hard_link(&from, second.join("Open")).unwrap();
+            let ask = || put_name(&from, Targets::UndoRename { to: to.clone(), identity: identity.clone(), approval: None }).rename_question.unwrap();
+            let question = ask();
+            sfs::remove_file(&alias).unwrap();
+            symlink(&second, &alias).unwrap();
+            let refused = put_name(&from, question.approved());
+            assert!(refused.error.is_some() && refused.moved.is_empty() && !refused.stale_source && !to.exists());
+            let reason = olo_kit::words::tr("The item or its folder changed. Try renaming it again.");
+            assert!(reason.starts_with("Das Objekt"), "{reason}");
+            assert_eq!(refused.error.unwrap(), format!("“Open”: {reason}"));
+            assert!(first.join("Open").exists() && second.join("Open").exists());
+            sfs::remove_file(&alias).unwrap();
+            symlink(&first, &alias).unwrap();
+            let done = put_name(&from, ask().approved());
+            assert!(done.error.is_none() && first.join("Original").exists() && !first.join("Open").exists());
+            assert!(second.join("Open").exists() && !second.join("Original").exists());
+        });
     }
 
     #[test]

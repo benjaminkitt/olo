@@ -37,11 +37,15 @@ impl Holder for Tracker {
     }
 
     fn rename_local(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
-        crate::to_hub(ToHub::EditName { win, path, name, attempt });
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: None, edits_label: None });
+    }
+
+    fn rename_listed(&self, win: u64, path: PathBuf, name: String, attempt: u64, expected: Option<(u64, u64)>, edits_label: bool) {
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: expected.filter(|_| !self.hosted), edits_label: Some(edits_label) });
     }
 
     fn rename_remote(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
-        crate::to_hub(ToHub::EditName { win, path, name, attempt });
+        crate::to_hub(ToHub::EditName { win, path, name, attempt, expected: None, edits_label: None });
     }
 
     fn saved(&self, folder: SavedFolder) -> Option<String> {

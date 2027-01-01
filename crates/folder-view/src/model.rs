@@ -35,6 +35,7 @@ pub enum PendingSelection {
         ident: Option<(u64, u64)>,
         rex: Option<Box<RexListing>>,
         new: Option<PathBuf>,
+        fuse: Option<Box<fs::FuseFile>>,
     },
     /// Only the response to this guarded listing may select these files.
     Revealed(u64, Vec<PathBuf>),
@@ -822,7 +823,19 @@ impl FolderWin {
     pub(crate) fn select_pending(&mut self, k: usize, landed: bool) {
         let dir = self.column_at(k).0.to_owned();
         let Some((_, selection)) = self.pending_select.iter().find(|(d, _)| *d == dir).cloned() else { return };
-        if let PendingSelection::Rename { new, rex, .. } = &selection {
+        if let PendingSelection::Rename { new, rex, fuse, .. } = &selection {
+            if fuse.is_some() {
+                // A watch can see the old number before the reload arrives.
+                // Match once, on the settled listing after this rename.
+                let loading = if k == 0 { self.loading } else { self.panes[k - 1].loading };
+                if !loading {
+                    self.pending_select.retain(|(d, _)| *d != dir);
+                    if self.current_dir() == dir {
+                        self.select_in(k, &selection);
+                    }
+                }
+                return;
+            }
             if let Some(source) = rex {
                 if !landed {
                     return;
@@ -902,7 +915,7 @@ impl FolderWin {
     fn select_in(&mut self, k: usize, selection: &PendingSelection) -> bool {
         let paths = selection.as_slice();
         let (_, entries, list) = self.column_at(k);
-        let rows: Vec<usize> = if let PendingSelection::Rename { old, new: Some(new), typed, ident, rex, .. } = selection {
+        let rows: Vec<usize> = if let PendingSelection::Rename { old, new: Some(new), typed, ident, rex, fuse, .. } = selection {
             // A filename edit can change the file kind. A trusted
             // launcher label edit keeps the name and replaces the file.
             entries
@@ -914,6 +927,9 @@ impl FolderWin {
                     if let Some(source) = rex {
                         // A successful rename can change ctime.
                         return e.ident == *ident && e.shown.rex_endpoint() == source.endpoint.as_ref() && e.is_link == source.link && e.is_dir == source.directory;
+                    }
+                    if let Some(file) = fuse {
+                        return file.matches(e);
                     }
                     if old == new { e.active_launcher().and_then(|l| l.application_name()) == Some(typed.as_str()) } else { e.ident == *ident }
                 })
@@ -1149,7 +1165,7 @@ mod tests {
                         let mut renamed = after.clone();
                         renamed.path = root.join(typed.trim()).to_path_buf();
                         renamed.name = typed.trim().to_owned();
-                        view.message(FolderMsg::Renamed { attempt: sent, old: draft.path.clone(), new: renamed.path.clone() }, cx);
+                        view.message(FolderMsg::Renamed { attempt: sent, old: draft.path.clone(), new: renamed.path.clone(), fuse: None }, cx);
                         view.request(None);
                         listed(view, cx, &renamed);
                         assert_eq!(view.selected_paths(), [renamed.path]);
