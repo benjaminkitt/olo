@@ -423,12 +423,21 @@ esac
         for case in ("ok", "failed", "nested", "open", "edits"):
             with self.subTest(case=case):
                 previous = set(self.root.glob("*.out"))
-                result = self.budget(tool, ["--release", "--repo", self.root, "--keep"], dict(env, CASE=case))
+                result = self.budget(tool, ["--release", "--repo", self.root, "--keep", "--progress"], dict(env, CASE=case))
                 self.assertEqual(result.returncode == 0, case == "ok", result.stdout + result.stderr)
                 if case == "edits":
                     self.assertFalse((self.root / "target/test-budget-built.json").exists())
                     continue
                 output, = set(self.root.glob("*.out")) - previous
+                self.assertNotIn("test nested", result.stderr)
+                if case == "failed":
+                    build = self.root / "target/test-budget-built.json"
+                    archived = output.with_suffix(".build.json")
+                    record = build.read_bytes()
+                    build.write_bytes(b"newer build")
+                    self.assertEqual(archived.read_bytes(), record)
+                    self.assertLessEqual(archived.stat().st_mtime_ns, output.stat().st_mtime_ns)
+                    self.assertEqual(archived.stat().st_mode & 0o777, 0o600)
 
                 def replay():
                     return subprocess.run([sys.executable, "-IB", tool, "--read", output], env=env, timeout=5, capture_output=True, text=True)

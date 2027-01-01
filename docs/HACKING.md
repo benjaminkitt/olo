@@ -11292,8 +11292,12 @@ The runner uses the checkout’s data and removes desktop connections
 and account overrides for both passes. Cargo starts test programs with
 a temporary home and runtime directory. Build scripts keep their
 original home and cache. Only the caller can read the logs in
-`/var/tmp`. The publisher builds release artifacts in the container
-after the suite passes.
+`/var/tmp`. The publisher passes `--progress` so `publish.log`
+shows the name and count of test programs as Cargo starts them.
+The last program can still be running when the count reaches the
+total. Wait for the suite's verdict, which includes doctests, before
+reporting success. The publisher builds release artifacts in the
+container after the suite passes.
 
 If a full local release run finishes with named failures and only
 tests or their tooling need fixes, the lead can reuse the passing

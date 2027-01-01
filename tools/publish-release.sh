@@ -1125,9 +1125,9 @@ fi
 # time, as Jato keys a build by them.)
 suite() {
     if [ -n "$MACHINE" ]; then
-        "$VM" ssh "$MACHINE" "cd $(printf '%q' "$SRC_AT") && exec env $SUITE_ENV /usr/bin/python3 $(printf '%q' "$WORK/test-budget") --repo $(printf '%q' "$SRC_AT") $*"
+        "$VM" ssh "$MACHINE" "cd $(printf '%q' "$SRC_AT") && exec env $SUITE_ENV /usr/bin/python3 $(printf '%q' "$WORK/test-budget") --progress --repo $(printf '%q' "$SRC_AT") $*"
     else
-        /usr/bin/python3 "$WORK/test-budget" --repo "$ROOT" "$@"
+        /usr/bin/python3 "$WORK/test-budget" --progress --repo "$ROOT" "$@"
     fi
 }
 # (Where it fails, its own output, which is in the machine's /var/tmp and

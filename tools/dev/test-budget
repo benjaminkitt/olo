@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The whole suite, every test forced to run, its time beside the five-minute goal.
 
-  tools/dev/test-budget [--seconds N] [--release] [--keep] [--repo PATH]
+  tools/dev/test-budget [--seconds N] [--release] [--keep] [--repo PATH] [--progress]
                         [--build-only | --run-only | --retry-failed FILE]
   tools/dev/test-budget --read OUTPUT
 
@@ -30,6 +30,9 @@ After a complete suite and test-only fixes, --retry-failed FILE takes
 the previous run's .out file. It checks the workspace selection again,
 then runs the failed tests by exact name. Each must pass in its own
 original program. The report covers this retry alone.
+
+--progress writes the name and count of test programs as Cargo starts
+them to stderr. Only the completed report decides whether the suite passed.
 
 --repo PATH tests the tree at PATH (a release's copy) with this program
 (else the tree it is in). Its tests start with Olo's own number of open
@@ -261,6 +264,7 @@ if "--read" in sys.argv:
 repo = Path(option("--repo") or Path(__file__).resolve().parent.parent.parent).resolve()
 budget = 300
 keep = "--keep" in sys.argv
+progress = "--progress" in sys.argv
 runner = ["jato", "cargo", "test"] if shutil.which("jato") else ["cargo", "test"]
 profile = ["--release"] if "--release" in sys.argv else []
 heading = HEADER + ("release" if profile else "debug") + "\n"
@@ -471,6 +475,8 @@ retry_programs, retry = prior_failures(Path(retry_log)) if retry_log is not None
 # that is minutes of compiling, and the goal is about the run.)
 if not run_only:
     built_at.unlink(missing_ok=True)
+    if progress:
+        print("test-budget: building the test programs", file=sys.stderr, flush=True)
     source = tree()
     build_began = time.monotonic()
     with private_log(".build", "wb", buffering=0) as log, tempfile.TemporaryFile(dir="/var/tmp") as output:
@@ -587,20 +593,22 @@ run = subprocess.Popen(
 writing = threading.Lock()
 testing = False
 
-def capture(stream, log):
+def capture(stream, log, follow):
     # A test can leave a writer open after Cargo exits. Save what arrived
-    # even if a diagnostic ends without a newline. Only startup checks need
-    # complete lines.
+    # even if a diagnostic ends without a newline. After startup only
+    # Cargo's announcements need complete lines.
     pending = bytearray()
     while block := stream.read1(64 * 1024):
         with writing:
             if output_log.closed:
                 return
             log.write(block)
-        if testing:
+        if testing and not follow:
             continue
         for piece in block.splitlines(keepends=True):
-            pending.extend(piece)
+            # Bound the copy for progress. The log above keeps every byte.
+            if not testing or len(pending) < 8192:
+                pending.extend(piece)
             if piece.endswith(b"\n"):
                 yield pending
                 pending.clear()
@@ -609,14 +617,30 @@ def capture(stream, log):
 
 def watch(stream, log) -> None:
     global testing
+    follow = progress and log is output_log
+    if follow:
+        programs = {Path(p).name for p in made["programs"]}
+        started = set()
     with stream:
-        for line in capture(stream, log):
+        for line in capture(stream, log, follow):
+            plain = ANSI.sub(b"", line).strip(b"\r\n")
+            if follow:
+                # The publisher collects stdout for the verdict. Give its
+                # live log only executable names from the verified build.
+                match = RUNNING.match(plain.decode(errors="replace"))
+                if match:
+                    name = Path(match.group(2)).name
+                    if name in programs and name not in started:
+                        started.add(name)
+                        print(f"test-budget: started {len(started)}/{len(programs)} {HASHED.sub('', name)}",
+                              file=sys.stderr, flush=True)
+                elif plain.startswith((b"error: test failed", b"error: doctest failed")):
+                    print("test-budget: Cargo reported a failure. Waiting for the full report.", file=sys.stderr, flush=True)
             with writing:
                 if output_log.closed:
                     return
                 if testing:
                     continue
-                plain = ANSI.sub(b"", line).strip(b"\r\n")
                 if STARTED.match(plain):
                     testing = True
                 elif COMPILING.match(plain):
@@ -696,10 +720,12 @@ if wall > budget:
 if failing:
     record_verdict(FAILED)
     if not retry:
-        # A later package build can fail after the retry passes. Preserve
-        # the full build's record alongside its log across further attempts.
+        # The VM keeps the target and logs on different disks. Make a
+        # private copy beside the log, keeping the build time for retries.
         try:
-            os.link(built_at, out.with_suffix(".build.json"))
+            with tempfile.NamedTemporaryFile(dir=out.parent) as saved:
+                shutil.copy2(built_at, saved.name)
+                os.link(saved.name, out.with_suffix(".build.json"))
         except OSError as error:
             print(f"test-budget: could not keep a separate build record ({error})")
     print("test-budget: " + "; ".join(failing) + f" (output {out})")
