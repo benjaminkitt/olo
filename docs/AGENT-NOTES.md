@@ -2979,6 +2979,20 @@ and verify the bytes on disk. Include a disconnect after the display
 list arrives and before the first window opens. Use copies of the
 executables since the check changes their timestamps.
 
+### Keep the release machine’s workspace target empty until Cargo starts
+
+Jato 0.23.3 rejected the first Fedora 44 `jato cargo build --release
+--workspace` after all packages compiled. CMake had changed the mode
+of a temporary `pkgRedirects` directory while building Whisper. Jato
+couldn’t verify that change against an existing target. The publisher
+had already put the host build folders, the elevation payloads and
+Browser’s staging directory there.
+
+Let Cargo create the host folders. Build the elevation files in the
+container’s home, then copy them into the target for the packaging
+check. Create Browser’s staging directory after the workspace build.
+Keep the Jato cache between releases.
+
 ### Linking Browser on Fedora 45 for Fedora 44
 
 On this Fedora 45 host, GCC looked in `/usr/lib64` before the directory

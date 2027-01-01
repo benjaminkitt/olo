@@ -57,6 +57,56 @@ suite_failed "expected failure" "test output"
             self.assertEqual(result.stdout.splitlines(), [*map(str, folders), "built"])
             self.assertEqual((folders[0] / "suite" / log.name).read_text(), log.read_text())
 
+    def test_workspace_starts_empty_and_packages_the_elevation_files_it_used(self):
+        script = (TOOLS / "publish-release.sh").read_text()
+        build = script[script.index("release_rc=0"):script.index("    memory_stop", script.index("release_rc=0"))]
+        harness = r"""
+set -euo pipefail
+MACHINE=guest LOG=build.log OLO_RELEASE_REPO=local/olo PUBLISH_REPO=local/olo
+TAG=v2027.01.01 VERSION=2027.01.01-test
+browser_args=()
+in_image() { sh -c "$IN"; }
+""" + build + """
+    exit "$release_rc"
+fi
+"""
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            work = Path(tmp)
+            env = private_env(work, "bash", "sh", "dirname", "mkdir", "cp", "mktemp", "realpath",
+                              "mv", "rm", "ls", "cat", "true", OLO_RELEASE_VERSION="test",
+                              OLO_BROWSER_CHROMIUM=work, OLO_BROWSER_CODECS=work, OLO_LADYBIRD_SRC=work,
+                              OLO_BROWSER_SIGNING_PUBLIC="0" * 64, OLO_BROWSER_SIGNATURE=work / "signature")
+            for name in ("signature", "Chromium.json", "Codecs.json"):
+                (work / name).touch()
+            (work / "target").mkdir()
+            tools = work / "tools/browser"
+            tools.mkdir(parents=True)
+            (tools / "release-engine").symlink_to(TOOLS / "browser/release-engine")
+            stage = tools / "stage-engine"
+            stage.write_text('#!/bin/bash\nmkdir "${!#}"\n')
+            stage.chmod(0o700)
+            jato = work / "jato"
+            jato.write_text("""#!/bin/bash
+set -eu
+if [ "$3" = --manifest-path ]; then
+    dest=${!#}/release
+    mkdir -p "$dest"
+    echo helper > "$dest/olo-armada-elevation"
+    echo plugin > "$dest/libolo_elevation_group.so"
+else
+    test -z "$(ls -A target)"
+    mkdir -p target/release
+    cat "$OLO_ARMADA_ELEVATION_PAYLOADS/"* > embedded
+    cp true target/release/olo-browser-package
+fi
+""")
+            jato.chmod(0o700)
+            run = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr + (work / "build.log").read_text())
+            packaged = work / "target/elevation/release"
+            self.assertEqual((work / "embedded").read_bytes(),
+                             (packaged / "libolo_elevation_group.so").read_bytes() + (packaged / "olo-armada-elevation").read_bytes())
+
     def test_publication_uses_the_files_checked_in_this_run(self):
         script = (TOOLS / "publish-release.sh").read_text()
         pack = script[script.index('step "3.'):script.index('step "3b.')]
@@ -90,7 +140,7 @@ PUBLISH_REPO=local/olo
 TAG=v2026.12.16
 TITLE=Olo
 MACHINE=guest
-if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$WORK/target"; fi
+if [ "$CASE" = local ]; then MACHINE=; TARGET_AT="$IMAGE_DIR/target"; mkdir "$TARGET_AT"; fi
 DRY=1
 OLO_NO_README_UPDATE=1
 """ + pack + r"""
@@ -116,7 +166,7 @@ if [ "$CASE" = replaced ]; then printf xxx > target/dist/oa-linux-aarch64; fi
                         (dist / f"{name}.{algorithm}").write_text("".join(f"{digest}  {f}\n" for f in names))
                 if case == "checksum":
                     (dist / f"{archive}.sha512").write_text("invalid\n")
-                env = private_env(work, "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut", "sed", "cat", CASE=case)
+                env = private_env(work, "mkdir", "rm", "cp", "sha256sum", "sha512sum", "du", "tail", "cut", "sed", "cat", CASE=case)
                 result = subprocess.run(["/bin/bash", "-c", harness], cwd=work, env=env, timeout=10,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0 if case in ("ok", "local") else 7, result.stdout + result.stderr)

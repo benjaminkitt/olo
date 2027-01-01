@@ -470,7 +470,10 @@ guest() { "$VM" ssh "$MACHINE" "$(printf '%q ' "$@")"; }
 # wouldn't reach this computer's cargo, and Jato's index is a memory map
 # 9p can't give: "libmdbx error 22: Invalid argument", the first dry run's
 # step 4, 2026-12-08), Jato a copy in the work folder.)
-TARGET_AT="$WORK/target"
+# A direct container needs the same empty target as the machine.
+# Keep its compiler cache across releases and only its checked downloads.
+TARGET_AT="$IMAGE_DIR/target"
+if [ -z "$MACHINE" ]; then mkdir "$TARGET_AT" || fail "couldn't create the release target"; fi
 REGISTRY_AT="$CARGO_AT/registry"
 JATO_AT=$(command -v jato)
 JATO_CACHE_AT="$WORK/jato"
@@ -1160,7 +1163,15 @@ if [ -n "$MACHINE" ]; then
     SAMPLER=$!
 fi
 release_rc=0
-IN='mkdir -p target/armadad target/rex-link target/pool-host target/diskbackup-host && jato cargo build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir target/elevation && OLO_ARMADA_ELEVATION_PAYLOADS="$PWD/target/elevation/release" tools/browser/release-engine --workspace' \
+# The release machine gives Jato an empty workspace target. Build the
+# elevation files in the container's own home so Jato can see that the
+# workspace starts empty. The nested Cargo builds make their own folders.
+IN='set -eu
+    elevation="$HOME/elevation"
+    jato cargo build --manifest-path tools/armada-elevation/Cargo.toml --release --locked --target-dir "$elevation"
+    OLO_ARMADA_ELEVATION_PAYLOADS="$elevation/release" tools/browser/release-engine --workspace
+    mkdir -p target/elevation/release
+    cp "$elevation/release/olo-armada-elevation" "$elevation/release/libolo_elevation_group.so" target/elevation/release/' \
     in_image "${browser_args[@]}" -e "OLO_RELEASE_TAG=$TAG" -e "OLO_RELEASE_VERSION=$VERSION" -e "OLO_RELEASE_REPO=$PUBLISH_REPO" >> "$LOG" 2>&1 || release_rc=$?
 if [ -n "$MACHINE" ]; then
     memory_stop
@@ -1196,13 +1207,15 @@ DIGESTS=$("${release_files[@]}" 2>> "$LOG") \
     || fail "the files don't match the release or its checksums (see $LOG)"
 FILES=()
 while read -r digest name; do FILES+=("$DIST/$name"); done <<< "$DIGESTS"
-# Setup tests the guest's copy. The live upgrade and the upload use the
+# Setup tests the build's copy. The live upgrade and the upload use the
 # copy on the host. Both must match the same list of checked files.
 if [ -n "$MACHINE" ]; then
     guest cp -a "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the files couldn't be copied out of the machine (see $LOG)"
-    (cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
-        || fail "the files copied from the release machine don't match the build (see $LOG)"
+else
+    cp -a --reflink=auto "$TARGET_AT/dist" "$WORK/target/" >> "$LOG" 2>&1 || fail "the release files couldn't be copied (see $LOG)"
 fi
+(cd "$DIST" && sha256sum --strict --check - <<< "$DIGESTS") >> "$LOG" 2>&1 \
+    || fail "the copied release files don't match the build (see $LOG)"
 say "Olo $VERSION: $(du -ch "${FILES[@]}" | tail -1 | cut -f1) in ${#FILES[@]} files"
 lap "files"
 
