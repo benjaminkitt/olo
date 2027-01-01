@@ -61,21 +61,18 @@ pub(crate) enum DisplayEvent {
     SessionEnd(crate::SessionEndEvent),
 }
 
-/// Who hears what happens to the program as a whole (`set_events`), and
-/// what of the session's end came before anyone did, kept for the first
-/// who does. Before, an `ending` that came as a program started (its
-/// turn come while it connected) was dropped, and the person waited out
-/// the program's whole wait for an answer it never gave.
+/// A session can end or app_server can restart before the app starts
+/// listening. Keep those events in order for the first listener.
 pub(crate) struct Events<T> {
     to: Option<T>,
-    held: Vec<crate::SessionEndEvent>,
+    held: Vec<DisplayEvent>,
 }
 
 impl<T> Events<T> {
     fn tell(&mut self, event: DisplayEvent, send: impl Fn(&T, DisplayEvent)) {
         match (&self.to, event) {
             (Some(to), event) => send(to, event),
-            (None, DisplayEvent::SessionEnd(event)) => self.held.push(event),
+            (None, event @ (DisplayEvent::SessionEnd(_) | DisplayEvent::CompositorLost)) => self.held.push(event),
             // (Nobody yet: what the program reads as it starts covers the
             // rest.)
             (None, _) => {}
@@ -86,7 +83,7 @@ impl<T> Events<T> {
         self.to = to;
         if let Some(to) = &self.to {
             for event in self.held.drain(..) {
-                send(to, DisplayEvent::SessionEnd(event));
+                send(to, event);
             }
         }
     }
@@ -530,7 +527,7 @@ impl Display {
             })
             .expect("no thread for the display");
         let (commands, text_system, headless, displays, held, interrupt) = ready_rx.recv().expect("the display thread ended as it began");
-        let events = Mutex::new(Events { to: None, held });
+        let events = Mutex::new(Events { to: None, held: held.into_iter().map(DisplayEvent::SessionEnd).collect() });
         let ending = Mutex::new(Some(Ending { interrupt, stopped, released, thread }));
         Display { commands, ending, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
     }
@@ -612,8 +609,7 @@ impl Display {
         WindowId(self.next_window.fetch_add(1, Ordering::Relaxed))
     }
 
-    /// Who hears what happens to the program as a whole: told at once
-    /// what of the session's end came before.
+    /// Tell the listener if the session or compositor ended during startup.
     pub(crate) fn set_events(&self, to: Option<Messenger<DisplayEvent>>) {
         self.events.lock().unwrap_or_else(|e| e.into_inner()).set(to, |to, event| {
             to.send(event);
@@ -674,18 +670,26 @@ mod tests {
     use super::*;
     use crate::{SessionEnd, SessionEndEvent};
 
-    /// Log Out's question, come before the program listened, reaches it
-    /// once it does, with the cancel after it, in order.
+    /// A cancelled logout and a subsequent restart during startup must
+    /// reach the app in order once it starts listening.
     #[test]
     fn the_session_ending_before_the_program_listens_is_kept_for_it() {
         let mut events: Events<RefCell<Vec<DisplayEvent>>> = Events { to: None, held: Vec::new() };
         let send = |to: &RefCell<Vec<DisplayEvent>>, event| to.borrow_mut().push(event);
         events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), send);
         events.tell(DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 }), send);
+        events.tell(DisplayEvent::CompositorLost, send);
         events.set(Some(RefCell::new(Vec::new())), send);
         let told = events.to.as_ref().unwrap().borrow();
         assert!(
-            matches!(told.as_slice(), [DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }), DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 })]),
+            matches!(
+                told.as_slice(),
+                [
+                    DisplayEvent::SessionEnd(SessionEndEvent::Ending { serial: 4, why: SessionEnd::LogOut }),
+                    DisplayEvent::SessionEnd(SessionEndEvent::Cancelled { serial: 4 }),
+                    DisplayEvent::CompositorLost
+                ]
+            ),
             "the program heard {told:?}"
         );
     }

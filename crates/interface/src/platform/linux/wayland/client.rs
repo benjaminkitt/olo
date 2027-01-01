@@ -1191,6 +1191,15 @@ impl WaylandClientStatePtr {
 #[derive(Clone)]
 pub struct WaylandClient(Rc<RefCell<WaylandClientState>>);
 
+/// The parts of startup that belong to the app across connections.
+/// The Vulkan driver can be waiting for a Wayland reply of its own.
+/// Keep its worker for the first window so reconnecting never waits on it.
+struct Startup {
+    common: LinuxCommon,
+    event_loop: EventLoop<'static, WaylandClientStatePtr>,
+    gpu_context_ahead: Option<std::thread::JoinHandle<anyhow::Result<BladeContext>>>,
+}
+
 impl Drop for WaylandClient {
     fn drop(&mut self) {
         let mut state = self.0.borrow_mut();
@@ -1270,40 +1279,42 @@ impl WaylandClient {
     }
 
     pub(crate) fn new() -> Self {
-        // Olo: a compositor restarting in place (an upgrade) is back
-        // within a second or two; a program re-executing to reconnect
-        // waits for it rather than fail, and connects again if it goes
-        // once more before answering (an upgrade restarting olo-wlproxy
-        // and app_server one after the other: Telegram's panic on
-        // `registry_queue_init`, 2026-11-02).
-        let (conn, globals, mut event_queue) = {
-            let mut tries = 0;
-            loop {
-                let made = connect().map_err(|e| e.to_string()).and_then(|c| match registry_queue_init::<WaylandClientStatePtr>(&c) {
-                    Ok((globals, queue)) => Ok((c, globals, queue)),
-                    Err(e) => Err(e.to_string()),
-                });
-                match made {
-                    Ok(made) => break made,
-                    Err(e) if tries < 150 => {
-                        if tries == 0 {
-                            log::warn!("no compositor yet ({e}); waiting for it");
-                        }
-                        tries += 1;
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+        // A program can reconnect to the old app_server as it exits.
+        // Wait for both the registry and the display details before the
+        // app consumes its saved windows. Tracker used to lose its folders
+        // when the display thread ended between those two replies.
+        // The lock screen's inherited socket can only be used once.
+        let handed = std::env::var_os("WAYLAND_SOCKET").is_some();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut retry = None;
+        let mut warned = false;
+        loop {
+            match Self::start(&mut retry) {
+                Ok(client) => return client,
+                Err(e) if !handed && Instant::now() < deadline => {
+                    if !warned {
+                        log::warn!("no compositor yet ({e}), waiting for it");
+                        warned = true;
                     }
-                    // (None came: its session or screen has ended, or there
-                    // never was one. That's where it runs, not a fault of
-                    // its own: said, and ended, not a crash to report, which
-                    // the person was told of for every stopped screen.)
-                    Err(e) => {
-                        log::error!("no compositor to connect to ({e}): ending");
-                        eprintln!("{}: no Wayland compositor to show its windows on ({e})", std::env::args().next().unwrap_or_default());
-                        std::process::exit(1);
+                    std::thread::sleep(Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())));
+                }
+                Err(e) => {
+                    log::error!("no compositor to connect to ({e}): ending");
+                    eprintln!("{}: no Wayland compositor to show its windows on ({e})", std::env::args().next().unwrap_or_default());
+                    if retry.as_ref().and_then(|s| s.gpu_context_ahead.as_ref()).is_some_and(|thread| !thread.is_finished()) {
+                        // SAFETY: As in Display::wait_until_ended, skip exit
+                        // handlers that could unload the driver under its worker.
+                        unsafe { libc::_exit(libc::EXIT_FAILURE) };
                     }
+                    std::process::exit(1);
                 }
             }
-        };
+        }
+    }
+
+    fn start(retry: &mut Option<Startup>) -> anyhow::Result<Self> {
+        let conn = connect()?;
+        let (globals, mut event_queue) = registry_queue_init::<WaylandClientStatePtr>(&conn)?;
         let qh = event_queue.handle();
 
         let mut seat: Option<wl_seat::WlSeat> = None;
@@ -1328,23 +1339,33 @@ impl WaylandClient {
             }
         });
 
-        let event_loop = EventLoop::<WaylandClientStatePtr>::try_new().unwrap();
-
-        let (common, main_receiver) = LinuxCommon::new(event_loop.get_signal());
-
-        let handle = event_loop.handle();
-        handle
-            .insert_source(main_receiver, {
-                let handle = handle.clone();
-                move |event, _, _: &mut WaylandClientStatePtr| {
-                    if let calloop::channel::Event::Msg(runnable) = event {
-                        handle.insert_idle(|_| {
-                            runnable.run();
-                        });
+        let Startup { common, event_loop, gpu_context_ahead } = retry.take().unwrap_or_else(|| {
+            let event_loop = EventLoop::<WaylandClientStatePtr>::try_new().unwrap();
+            let (common, main_receiver) = LinuxCommon::new(event_loop.get_signal());
+            let handle = event_loop.handle();
+            handle
+                .insert_source(main_receiver, {
+                    let handle = handle.clone();
+                    move |event, _, _: &mut WaylandClientStatePtr| {
+                        if let calloop::channel::Event::Msg(runnable) = event {
+                            handle.insert_idle(|_| {
+                                runnable.run();
+                            });
+                        }
                     }
-                }
-            })
-            .unwrap();
+                })
+                .unwrap();
+            Startup {
+                common,
+                event_loop,
+                #[cfg(not(gles))]
+                gpu_context_ahead: Some(BladeContext::ahead()),
+                // Create EGL on the display thread when the first window opens.
+                #[cfg(gles)]
+                gpu_context_ahead: None,
+            }
+        });
+        let handle = event_loop.handle();
 
         let seat = seat.unwrap();
         tablet::bind(&globals, &seat, &qh);
@@ -1360,23 +1381,19 @@ impl WaylandClient {
 
         let data_device = globals.data_device_manager.as_ref().map(|data_device_manager| data_device_manager.get_data_device(&seat, &qh, ()));
 
-        let mut cursor = Cursor::new(&conn, &globals, 24);
+        let cursor = Cursor::new(&conn, &globals, 24);
 
         // (Olo: no desktop portal watched for the colour scheme and the
         // cursor's theme and size. olo-kit takes the look from app_server,
         // which draws the pointer; the portal's settings over D-Bus kept a
         // thread of the `blocking` pool waking in every app.)
 
-        let mut state = Rc::new(RefCell::new(WaylandClientState {
+        let state = Rc::new(RefCell::new(WaylandClientState {
             pens: FxHashMap::default(),
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context: None,
-            #[cfg(not(gles))]
-            gpu_context_ahead: Some(BladeContext::ahead()),
-            // Create EGL on this display thread when the first window opens.
-            #[cfg(gles)]
-            gpu_context_ahead: None,
+            gpu_context_ahead,
             session_lock: None,
             connection: conn.clone(),
             wl_seat: seat,
@@ -1457,11 +1474,20 @@ impl WaylandClient {
         // window opens: it draws its first frame for the one it opens on.
         // The dmabufs the compositor takes come with them.
         if let Err(e) = event_queue.roundtrip(&mut WaylandClientStatePtr(Rc::downgrade(&state))) {
+            if matches!(e, wayland_client::DispatchError::Backend(WaylandError::Io(_))) && !crate::session_ended() {
+                // Only this thread knows the client yet. Reuse the app's
+                // dispatcher and its timers, and discard everything bound
+                // to the old socket before trying the next one.
+                let mut failed = Rc::into_inner(state).expect("the startup queue holds only weak references").into_inner();
+                failed.common.callbacks.session_end_early.clear();
+                *retry = Some(Startup { common: failed.common, event_loop: failed.event_loop.take().unwrap(), gpu_context_ahead: failed.gpu_context_ahead });
+                return Err(e.into());
+            }
             log::warn!("reading the displays: {e}");
         }
         WaylandSource::new(conn, event_queue).insert(handle).unwrap();
 
-        Self(state)
+        Ok(Self(state))
     }
 }
 
@@ -3789,6 +3815,9 @@ mod test_invocation;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "../../../../../../tools/dev/test_child.rs"]
 mod test_child;
+
+#[cfg(test)]
+mod startup_tests;
 
 #[cfg(test)]
 mod hung_up_tests {
