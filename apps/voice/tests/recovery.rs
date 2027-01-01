@@ -1850,7 +1850,7 @@ fn a_relay_tells_a_call_cut_short_from_one_that_ended() {
     // Two whole messages, then the call's end.
     let (mut asking, mut server, relay) = ends();
     asking.write_all(&two).unwrap();
-    drop(asking);
+    asking.shutdown(Shutdown::Write).unwrap();
     let mut got = Vec::new();
     server.read_to_end(&mut got).unwrap();
     assert_eq!((ended(relay), got), (Ok(2), two.clone()));
@@ -1859,19 +1859,23 @@ fn a_relay_tells_a_call_cut_short_from_one_that_ended() {
     let (mut asking, mut server, relay) = ends();
     asking.write_all(&two).unwrap();
     asking.write_all(&third[..third.len() - 3]).unwrap();
-    drop(asking);
+    asking.shutdown(Shutdown::Write).unwrap();
     let mut got = Vec::new();
     server.read_to_end(&mut got).unwrap();
     let ended_as = ended(relay);
     assert!(ended_as.is_err() && got == two, "a call cut short in its third message ended as {ended_as:?}, {} bytes passed on", got.len());
 
-    // The server gone after two, before a third reaches it.
+    // Stop reading after the second message. A concurrent test can fork
+    // with a copy of the socket. Closing our descriptor alone can let
+    // the third write succeed before that child reaches exec.
     let (mut asking, mut server, relay) = ends();
     asking.write_all(&two).unwrap();
     let mut got = vec![0; two.len()];
     server.read_exact(&mut got).unwrap();
-    drop(server);
+    assert_eq!(got, two);
+    server.shutdown(Shutdown::Read).unwrap();
     asking.write_all(&third).unwrap();
+    asking.shutdown(Shutdown::Write).unwrap();
     let ended_as = ended(relay);
     assert!(ended_as.is_err(), "a third message the server did not take ended as {ended_as:?}");
 }
