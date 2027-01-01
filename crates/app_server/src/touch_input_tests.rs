@@ -945,12 +945,22 @@ impl Window {
 
     /// Leave the window where app_server placed it, including on reload.
     fn mapped(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool, state: ClientState) -> (Self, crate::shell::WindowElement) {
+        Self::map_client(rig, n, state, Client { wants_touch, frame, ..Client::default() }, None)
+    }
+
+    /// Draw at each requested size from the first configure and keep the restored position.
+    pub(super) fn returning(rig: &mut Rig, n: i32, fullscreen: Option<&str>) -> (Self, crate::shell::WindowElement) {
+        let client = Client { frame: fullscreen.is_none(), follows: true, ..Client::default() };
+        Self::map_client(rig, n, ClientState::default(), client, fullscreen)
+    }
+
+    fn map_client(rig: &mut Rig, n: i32, state: ClientState, mut client: Client, fullscreen: Option<&str>) -> (Self, crate::shell::WindowElement) {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
-        let mut client = Client { wants_touch, frame, ..Client::default() };
+        let (wants_touch, frame) = (client.wants_touch, client.frame);
         let _registry = connection.display().get_registry(&qh, ());
         Self::roundtrip(rig, &connection, &mut queue, &mut client);
         Self::roundtrip(rig, &connection, &mut queue, &mut client);
@@ -964,6 +974,10 @@ impl Window {
         }
         let app_id = format!("olo.test.touch-{n}");
         toplevel.set_app_id(app_id.clone());
+        if let Some(name) = fullscreen {
+            let output = client.outputs.values().find(|o| o.name == name).unwrap();
+            toplevel.set_fullscreen(Some(&output.wl));
+        }
         surface.commit();
         let mut window = Self { connection, queue, client, _surface: surface, _xdg: xdg, _toplevel: toplevel };
         let deadline = Instant::now() + HANG_GUARD;

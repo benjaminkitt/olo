@@ -255,6 +255,9 @@ pub struct Placement {
     pub stacking: Option<(Vec<u64>, Vec<u64>)>,
     #[serde(skip)]
     pub id: u64,
+    /// When its client disconnected without closing this window first.
+    #[serde(skip)]
+    pub(crate) disconnected: Option<std::time::Instant>,
     /// The key its app gave the window to be known by when it comes back
     /// (`restore_key`): found by that first, whatever its title says by
     /// then or however many have the same.
@@ -491,6 +494,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             floating: Self::float_override(w),
             slot: 0,
             stacking: None,
+            disconnected: None,
             id: w.id(),
         })
     }
@@ -552,6 +556,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(mut p) = self.placement_of(w, focused.as_ref()) {
             p.closed = true;
             p.closed_here = true;
+            p.disconnected = disconnected.then(std::time::Instant::now);
             // Destroying the toplevel on a live connection closes this window.
             // Its geometry may still be useful if the app starts again.
             if !disconnected {
@@ -696,6 +701,21 @@ impl<B: Backend + 'static> AnvilState<B> {
         for (p, slot) in list.iter_mut().zip(parent_slots) {
             p.parent_slot = slot;
         }
+        // During an upgrade several programs can re-exec before app_server
+        // stops. Ignore the keyboard handoffs between those disconnects.
+        // Leave a later choice alone, and skip clients that closed their
+        // windows or exited.
+        let reconnecting: std::collections::HashSet<u64> = list
+            .iter()
+            .filter(|p| p.id != 0 && p.disconnected.is_some_and(|t| t.elapsed() < KEEP && !self.chose_since(t)) && p.pid > 0 && std::path::Path::new(&format!("/proc/{}", p.pid)).exists())
+            .map(|p| p.id)
+            .collect();
+        if let Some(first) = list.iter().filter(|p| p.focused && reconnecting.contains(&p.id)).min_by_key(|p| p.disconnected).map(|p| p.id) {
+            for p in list.iter_mut().filter(|p| !p.closed || reconnecting.contains(&p.id)) {
+                p.focused = p.id == first;
+            }
+        }
+        let layouts = self.auto_trees_as_laid_out(&reconnecting, &mut list);
         // Each tile names its window's slot or all its group's slots.
         let slot_of = |id: u64| here.iter().position(|w| w.id == id).map(|i| list[i].slot);
         // A tile with only an app and title must name the slot the
@@ -723,8 +743,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
             out
         };
-        let trees: Vec<crate::shell::autotile::SavedTree> = self
-            .auto_trees_as_laid_out()
+        let trees: Vec<crate::shell::autotile::SavedTree> = layouts
             .into_iter()
             .map(|((workspace, output), t)| {
                 // (Its main window pinned and any locked slots: by saved place.)
@@ -867,6 +886,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         // text, or the version drawing it, may have changed since.
         if p.width > 0
             && p.height > 0
+            // A fullscreen request before the first commit already set the size of its output.
+            && !window.meta().fullscreen.get()
             && crate::shell::tiling::resizable(&window)
             && let Some(toplevel) = window.0.toplevel()
         {
@@ -918,6 +939,15 @@ impl<B: Backend + 'static> AnvilState<B> {
             info!(window = window.id(), app_id = window.app_id(), "started again and pinned: to its pin, not where it was");
             return true;
         }
+        // An app can request full screen on a different display before it draws.
+        // The first configure and the later placement check must agree on that display.
+        if meta.fullscreen.get()
+            && let Some(at) = self.space.element_location(&window)
+        {
+            (p.x, p.y) = (at.x, at.y);
+            p.screen = self.screen_of(&window);
+            p.screen_key = self.display_of(&window).map(|o| crate::desktop::display_key(&o));
+        }
         // Its display not found yet (just after a restart: DRM finds them
         // after the clients are back): it waits out of sight, its place
         // kept, rather than be fitted onto another (`displays_changed`).
@@ -938,6 +968,26 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Back in the tile kept for it (`auto_claim_returning`): where
         // that is now, at its size, not where it was saved.
         let in_tile = self.in_auto_tile(&window);
+        // A hidden Scrolling column can lie wholly beyond either edge. Without
+        // its strip, fit the whole column before the tile solver moves its
+        // edges independently and squeezes it to the client's minimum width.
+        if !in_tile
+            && !meta.fullscreen.get()
+            && p.tile == Some(olo_protocol::Tile::Cell)
+            && p.arrangement.is_none()
+            && let Some((x, y, width, height)) = p.part
+            && (x < 0.0 || x + width > 1.0)
+            && let Some(output) = self.saved_display(&p).or_else(|| self.window_output(&window))
+            && let Some(area) = self.tile_area(&output)
+        {
+            // Scrolling recorded the frame after taking out the gap.
+            let width = width.min(1.0);
+            let visible = (x.clamp(0.0, 1.0 - width), y, width, height);
+            let frame = crate::shell::tiling::part(area, visible, 0);
+            p.part = Some(crate::shell::tiling::fraction_of(area, frame, self.tile_gap()));
+            let at = frame.loc - self.saved_shift(&p);
+            (p.x, p.y) = (at.x, at.y);
+        }
         let at = self.space.element_location(&window).filter(|_| in_tile).unwrap_or_else(|| self.saved_location(&p));
         // A later window of an act not raised yet, or a window of a group
         // superseded: the act gives the keyboard (raise_group.rs), and
@@ -1021,7 +1071,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.refit(&window);
         }
         // Zoomed again, Restore going back to the frame it had.
-        if p.zoomed && !in_tile {
+        if p.zoomed && !in_tile && !meta.fullscreen.get() {
             let pre = p.pre_zoom.map(|(x, y, w, h)| smithay::utils::Rectangle::new(Point::from((x, y)) + self.saved_shift(&p), (w, h).into()));
             self.zoom_restored(&window, pre);
         }
