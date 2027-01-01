@@ -682,6 +682,7 @@ fn cancel_discards_the_sign_in_and_closes_in_one_press() {
             cx.after_flush(move |_| tx.send(()).unwrap());
         });
         rx.recv_timeout(HANG_GUARD).unwrap();
+        olo_kit::lint::settle(&win);
         let cancel = olo_kit::lint::nodes(&win).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr("Cancel"))).expect("a Cancel button");
         let at = olo_kit::point(olo_kit::px(cancel.x + cancel.width / 2.), olo_kit::px(cancel.y + cancel.height / 2.));
         win.update(move |_, cx| {

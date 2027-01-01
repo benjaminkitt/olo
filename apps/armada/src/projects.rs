@@ -472,6 +472,8 @@ pub(crate) mod test_host {
     /// Check the title bar's close button separately from the dialog's actions.
     #[track_caller]
     pub(crate) fn dialog_buttons<V: View>(window: &WindowHandle<V>, csd: bool) -> Vec<String> {
+        // A fitted dialog holds its first frame until the display answers the resize.
+        olo_kit::lint::settle(window);
         let nodes = olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes);
         let mut buttons = nodes.into_iter().filter(|n| n.role == "Button");
         if csd {

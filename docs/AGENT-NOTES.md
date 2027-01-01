@@ -6455,6 +6455,13 @@ failed at load 130 whenever the refusing stand-in ended first). To see
 such a race fail once, hold the writing thread on a channel until the
 child has been waited for.
 
+Before checking visibility or clicking a control in a fitted dialog,
+call `olo_kit::lint::settle(&window)` after changing the contents.
+Both `after_flush` and `lint::drawn` can run while the display is
+answering the resize. The kit marks every control offscreen until it
+can present the frame. This made Armada's sign-in test occasionally
+report that the title bar's Close button was offscreen.
+
 A test never waits for the flush of a window its own message closes
 (2026-12-10: `a_project_is_made_as_its_host_makes_one` sent Make Folder
 with `test_host::ask`, which answers from `after_flush`, and failed once
