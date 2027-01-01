@@ -51,6 +51,13 @@ enum Request {
 fn conf(c: &NetConf) -> Result<(), String> {
     c.check()?;
     let was = NetConf::read();
+    let alone = |c: &NetConf| if c.searches_alone() { c.dns.searches.clone() } else { Vec::new() };
+    let (old, new) = (alone(&was), alone(c));
+    let detail = |e| match e {
+        olo_system::Error::Failure(reason) if reason == network::ADDRESS_LABEL => reason,
+        _ => format!("the connections' search domains: {e}"),
+    };
+    let searches = (old != new).then(|| network::prepare_profile_searches(&old, &new)).transpose().map_err(detail)?;
     let path = netconf::path();
     match c.render() {
         Some(text) => {
@@ -64,10 +71,8 @@ fn conf(c: &NetConf) -> Result<(), String> {
             _ => {}
         },
     }
-    let alone = |c: &NetConf| if c.searches_alone() { c.dns.searches.clone() } else { Vec::new() };
-    let (old, new) = (alone(&was), alone(c));
-    if old != new {
-        network::set_profile_searches(&old, &new).map_err(|e| format!("the connections' search domains: {e}"))?;
+    if let Some(apply) = searches {
+        apply().map_err(detail)?;
     }
     network::reload().map_err(|e| format!("NetworkManager didn't read it again: {e}"))?;
     network::reapply_all().map_err(|e| format!("the links didn't take it: {e}"))

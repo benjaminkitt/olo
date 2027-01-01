@@ -553,6 +553,7 @@ fn change(req: Request, admin: &mut admin::Admin) -> Change {
             said = Some(match (request.get("edited_profile"), e.as_str()) {
                 (Some(_), nm::observed::WIRED_CHANGED) => tr(nm::observed::WIRED_CHANGED).to_owned(),
                 (Some(_), nm::LEGACY_ADDRESSES) => tr(nm::LEGACY_ADDRESSES).to_owned(),
+                (_, nm::ADDRESS_LABEL) => tr(nm::ADDRESS_LABEL).to_owned(),
                 (Some(_), _) => tr("The connection couldn’t be changed.").to_owned(),
                 _ => e.clone(),
             });
@@ -603,6 +604,7 @@ fn change(req: Request, admin: &mut admin::Admin) -> Change {
                     let detail = match &e {
                         olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED => nm::observed::WIRED_CHANGED,
                         olo_system::Error::Failure(msg) if msg == nm::LEGACY_ADDRESSES => nm::LEGACY_ADDRESSES,
+                        olo_system::Error::Failure(msg) if msg == nm::ADDRESS_LABEL => nm::ADDRESS_LABEL,
                         _ => "The connection couldn’t be changed.",
                     };
                     (e, tr(detail))

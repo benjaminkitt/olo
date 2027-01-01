@@ -1096,6 +1096,7 @@ pub fn profile_settings(profile: &str) -> Result<Settings> {
 /// NetworkManager keeps them when none are given).
 pub fn update_profile(profile: &str, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<()> {
     let mut s = profile_settings(profile)?;
+    check_stored_aliases(profile, &s)?;
     change(&mut s)?;
     // NM_SETTINGS_UPDATE2_FLAG_TO_DISK.
     let _: HashMap<String, OwnedValue> = bus::call(conn()?, DEST, profile, CONNECTION, "Update2", &(s, 1u32, HashMap::<String, Value>::new()))?;
@@ -1104,16 +1105,23 @@ pub fn update_profile(profile: &str, change: impl FnOnce(&mut Settings) -> Resul
 
 /// Every Ethernet and Wi-Fi connection saved.
 pub fn link_profiles() -> Result<Vec<String>> {
+    Ok(link_settings(&[])?.into_iter().map(|(path, _)| path.to_string()).collect())
+}
+
+fn link_settings(external: &[OwnedObjectPath]) -> Result<Vec<(OwnedObjectPath, Settings)>> {
     let paths: Vec<OwnedObjectPath> = bus::call(conn()?, DEST, SETTINGS_PATH, SETTINGS, "ListConnections", &())?;
-    Ok(paths
-        .into_iter()
-        .filter(|p| {
-            profile_settings(p.as_str())
-                .ok()
-                .is_some_and(|s| matches!(get(&s, "connection", "type").and_then(|v| String::try_from(v.clone()).ok()).as_deref(), Some("802-3-ethernet" | "802-11-wireless")))
-        })
-        .map(|p| p.as_str().to_owned())
-        .collect())
+    let mut profiles = Vec::new();
+    for path in paths {
+        if external.contains(&path) {
+            continue;
+        }
+        // A failed read could hide a profile that needs the new search domains.
+        let settings = profile_settings(path.as_str())?;
+        if matches!(get(&settings, "connection", "type").and_then(|v| <&str>::try_from(v).ok()), Some("802-3-ethernet" | "802-11-wireless")) {
+            profiles.push((path, settings));
+        }
+    }
+    Ok(profiles)
 }
 
 /// A link's connection again, as saved now and with NetworkManager's
@@ -1273,6 +1281,48 @@ pub fn profile_addressing(profile: &str) -> Result<Addressing> {
 
 pub const LEGACY_ADDRESSES: &str = "Olo can’t change the address or router without losing other saved addresses.";
 
+pub const ADDRESS_LABEL: &str = "Olo can’t save this change without losing an IPv4 address label.";
+
+// NetworkManager's ifcfg-rh reader accepts names such as usb-dock:1.
+// Its writer removes the old aliases, then skips names containing a
+// hyphen or dot. A secondary address can disappear even on a DNS edit.
+// Check the storage reported for this profile, never the live NIC name.
+fn check_aliases(s: &Settings, storage: impl FnOnce() -> Option<HashMap<String, OwnedValue>>) -> Result<()> {
+    let Some(ip) = s.get("ipv4") else { return Ok(()) };
+    let rows = ip.get("address-data").and_then(|v| Vec::<HashMap<String, OwnedValue>>::try_from(v.clone()).ok());
+    let count = match &rows {
+        Some(rows) => rows.len(),
+        None => ip.get("addresses").and_then(|v| <&zvariant::Array>::try_from(v).ok()).map_or(0, |a| a.inner().len()),
+    };
+    let parallel = ip.get("address-labels").and_then(|v| Vec::<String>::try_from(v.clone()).ok()).unwrap_or_default();
+    let inline = rows.iter().flatten().filter_map(|row| row.get("label").and_then(|v| <&str>::try_from(v).ok()));
+    let mut affected = inline
+        .chain(parallel.iter().take(count).map(String::as_str))
+        .filter_map(|label| {
+            let (name, alias) = label.split_once(':')?;
+            let supported = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            (!alias.is_empty() && supported(alias) && !supported(name)).then_some(name)
+        })
+        .peekable();
+    if affected.peek().is_none() {
+        return Ok(());
+    }
+    let Some(storage) = storage() else { return Ok(()) };
+    if storage.get("Unsaved").and_then(|v| bool::try_from(v).ok()) == Some(false)
+        && let Some(filename) = storage.get("Filename").and_then(|v| <&str>::try_from(v).ok())
+        && let Some(base) = filename.strip_prefix("/etc/sysconfig/network-scripts/ifcfg-")
+        && !base.contains('/')
+        && affected.any(|name| name == base)
+    {
+        return Err(zbus::Error::Failure(ADDRESS_LABEL.into()));
+    }
+    Ok(())
+}
+
+fn check_stored_aliases(profile: &str, s: &Settings) -> Result<()> {
+    check_aliases(s, || bus::call(conn().ok()?, DEST, profile, "org.freedesktop.DBus.Properties", "GetAll", &(CONNECTION,)).ok())
+}
+
 pub fn addressing_of(s: &Settings) -> Addressing {
     let text = |k: &str| get(s, "ipv4", k).and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
     let (address, gateway) = match get(s, "ipv4", "address-data") {
@@ -1324,7 +1374,16 @@ pub fn set_addressing_in(s: &mut Settings, v: &Addressing) -> Result<()> {
 // GetSettings can return two representations. When both are sent,
 // NetworkManager reads the older one, losing attributes and ignoring
 // a separate gateway. Keep the detailed forms even on an MTU-only edit.
-fn detailed_ip_settings(ip: &mut HashMap<String, OwnedValue>) -> Result<()> {
+fn detailed_ip_settings(s: &mut Settings) -> Result<()> {
+    for family in ["ipv4", "ipv6"] {
+        if let Some(ip) = s.get_mut(family) {
+            detailed_ip_group(ip)?;
+        }
+    }
+    Ok(())
+}
+
+fn detailed_ip_group(ip: &mut HashMap<String, OwnedValue>) -> Result<()> {
     if ip.contains_key("address-data") {
         ip.remove("addresses");
         if let Some(labels) = ip.remove("address-labels") {
@@ -1349,11 +1408,7 @@ fn detailed_ip_settings(ip: &mut HashMap<String, OwnedValue>) -> Result<()> {
 /// original NetworkManager values wherever the person made no change.
 fn write_addressing(s: &mut Settings, before: &Addressing, v: &Addressing) -> Result<()> {
     v.check().map_err(zbus::Error::Failure)?;
-    for name in ["ipv4", "ipv6"] {
-        if let Some(ip) = s.get_mut(name) {
-            detailed_ip_settings(ip)?;
-        }
-    }
+    detailed_ip_settings(s)?;
     // A legacy-only list has no editable row in the panel. Refuse
     // to discard it or submit a gateway the daemon would ignore.
     if (before.manual != v.manual || before.address != v.address || before.gateway != v.gateway)
@@ -1424,19 +1479,26 @@ fn write_addressing(s: &mut Settings, before: &Addressing, v: &Addressing) -> Re
 /// Each Ethernet and Wi-Fi connection's search domains: `remove` taken
 /// out (what Olo gave them before), `add` put in.
 pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
+    prepare_profile_searches(remove, add)?()
+}
+
+fn external_profiles() -> Result<Vec<OwnedObjectPath>> {
     let c = conn()?;
-    let mut profiles = link_profiles()?;
-    // NetworkManager lists Ethernet and Wi-Fi profiles for links set
-    // up by another program too. Check ownership before any updates.
-    let active: Vec<OwnedObjectPath> = bus::property(c, DEST, NM_PATH, NM, "ActiveConnections")?;
-    for link in active {
-        let profile: OwnedObjectPath = bus::property(c, DEST, link.as_str(), ACTIVE, "Connection")?;
-        if profiles.iter().any(|p| p == profile.as_str()) && bus::property::<u32>(c, DEST, link.as_str(), ACTIVE, "StateFlags")? & EXTERNAL != 0 {
-            profiles.retain(|p| p != profile.as_str());
+    let mut external = Vec::new();
+    for link in active_connections()? {
+        if bus::property::<u32>(c, DEST, &link, ACTIVE, "StateFlags")? & EXTERNAL != 0 {
+            external.push(bus::property(c, DEST, &link, ACTIVE, "Connection")?);
         }
     }
-    for p in profiles {
-        let s = profile_settings(&p)?;
+    Ok(external)
+}
+
+/// Check all affected profiles before the helper saves the global
+/// configuration. Recheck each profile before sending its update.
+pub fn prepare_profile_searches(remove: &[String], add: &[String]) -> Result<impl FnOnce() -> Result<()> + use<>> {
+    let c = conn()?;
+    let mut updates = Vec::new();
+    for (p, s) in link_settings(&external_profiles()?)? {
         let mut changed = false;
         let mut next = s.clone();
         for family in ["ipv4", "ipv6"] {
@@ -1454,10 +1516,29 @@ pub fn set_profile_searches(remove: &[String], add: &[String]) -> Result<()> {
             }
         }
         if changed {
-            let _: HashMap<String, OwnedValue> = bus::call(c, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
+            check_stored_aliases(p.as_str(), &s)?;
+            detailed_ip_settings(&mut next)?;
+            updates.push((p, s, next));
         }
     }
-    Ok(())
+    Ok(move || {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        // Another program can take over a link without changing GetSettings.
+        let external = external_profiles()?;
+        for (p, original, next) in updates {
+            if external.contains(&p) {
+                continue;
+            }
+            if profile_settings(p.as_str())? != original {
+                return Err(zbus::Error::Failure(observed::WIRED_CHANGED.into()));
+            }
+            check_stored_aliases(p.as_str(), &original)?;
+            let _: HashMap<String, OwnedValue> = bus::call(c, DEST, p.as_str(), CONNECTION, "Update2", &(next, 1u32, HashMap::<String, Value>::new()))?;
+        }
+        Ok(())
+    })
 }
 
 /// A saved Wi-Fi network as a backup carries it to another computer: its

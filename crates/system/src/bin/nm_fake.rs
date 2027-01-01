@@ -317,6 +317,7 @@ struct Model {
     dock_speed: u32,
     device_error: Option<zbus::fdo::Error>,
     settings_timeout: Option<usize>,
+    saved_filename: Option<(usize, String)>,
     update2_calls: u64,
     applied_reads: u64,
     dock: Option<Dock>,
@@ -1480,6 +1481,16 @@ impl Connection {
 
 #[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
 impl Connection {
+    #[zbus(property)]
+    fn filename(&self) -> String {
+        self.model.lock().unwrap().saved_filename.as_ref().filter(|(n, _)| *n == self.n).map(|(_, name)| name.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    fn unsaved(&self) -> bool {
+        false
+    }
+
     fn get_settings(&self) -> zbus::fdo::Result<Settings> {
         let m = self.model.lock().unwrap();
         if m.settings_timeout == Some(self.n) {
@@ -1636,6 +1647,10 @@ impl Control {
             let before = m.seen();
             let kind = |w: &str| if w == "wired" { TYPE_ETHERNET } else { TYPE_WIFI };
             match words.as_slice() {
+                ["wired", "filename", name] => {
+                    let n = m.devices.iter().filter(|d| d.kind == TYPE_ETHERNET).find_map(|d| d.active).ok_or_else(|| fail("no active wired profile"))?;
+                    m.saved_filename = Some((n, (*name).to_owned()));
+                }
                 ["dock", "negotiating"] => {
                     m.change_dock("replug")?;
                     m.dock_speed = 0;
@@ -1838,6 +1853,7 @@ fn main() {
         dock_speed: 1000,
         device_error: None,
         settings_timeout: None,
+        saved_filename: None,
         update2_calls: 0,
         applied_reads: 0,
     };

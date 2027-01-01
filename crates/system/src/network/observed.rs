@@ -133,9 +133,8 @@ fn apply_wired(device: &str, profile: &str, identity: Option<&WiredProfile>, ori
     let mut args = Props::new();
     // Where NetworkManager exposes the saved connection's version, keep
     // Update2 from racing another editor after the last GetSettings.
-    if original.is_some()
-        && let Some(version) = field::<u64>(&wire.all(profile, CONNECTION)?, "VersionId").filter(|v| *v != 0)
-    {
+    let storage = original.map(|_| wire.all(profile, CONNECTION)).transpose()?;
+    if let Some(version) = storage.as_ref().and_then(|info| field::<u64>(info, "VersionId")).filter(|v| *v != 0) {
         args.insert("version-id".into(), owned(Value::from(version))?);
     }
     let mut saved: Settings = wire.call(profile, CONNECTION, "GetSettings", &())?;
@@ -149,6 +148,7 @@ fn apply_wired(device: &str, profile: &str, identity: Option<&WiredProfile>, ori
     {
         return Err(changed());
     }
+    check_aliases(&saved, || storage.or_else(|| wire.all(profile, CONNECTION).ok()))?;
     write_addressing(&mut saved, &before, ipv4)?;
     let check = || {
         let link = wire.all(device, DEVICE)?;
