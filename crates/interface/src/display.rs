@@ -344,6 +344,7 @@ thread_local! {
 pub(crate) struct Display {
     commands: calloop::channel::Sender<Command>,
     ending: Mutex<Option<Ending>>,
+    lost: AtomicBool,
     /// The program's text system (fonts, shaping, glyphs): one, shared by
     /// every window's looper.
     pub(crate) text_system: Arc<TextSystem>,
@@ -469,7 +470,11 @@ impl Display {
                             display().tell(DisplayEvent::DisplaysChanged);
                         });
                     }));
-                    common.callbacks.compositor_lost = Some(Box::new(|| display().tell(DisplayEvent::CompositorLost)));
+                    common.callbacks.compositor_lost = Some(Box::new(|| {
+                        let display = display();
+                        display.lost.store(true, Ordering::Release);
+                        display.tell(DisplayEvent::CompositorLost);
+                    }));
                     common.callbacks.clipboard_changed = Some(Box::new(|| {
                         // (Looked at once this turn is over: what told us may be in the middle of it.)
                         display().post(|on| {
@@ -529,7 +534,7 @@ impl Display {
         let (commands, text_system, headless, displays, held, interrupt) = ready_rx.recv().expect("the display thread ended as it began");
         let events = Mutex::new(Events { to: None, held: held.into_iter().map(DisplayEvent::SessionEnd).collect() });
         let ending = Mutex::new(Some(Ending { interrupt, stopped, released, thread }));
-        Display { commands, ending, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
+        Display { commands, ending, lost: AtomicBool::new(false), text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
     }
 
     /// Leave the compositor connection open while this app still owns the
@@ -654,7 +659,25 @@ impl Display {
     /// looper commits. Waits for the display thread (a few milliseconds:
     /// the GPU's side of a window is made here).
     pub(crate) fn open_window(&self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
-        self.ask(move |on| on.open_window(id, params, link)).unwrap_or_else(|| Err(anyhow::anyhow!("the display thread has ended")))
+        #[cfg(target_os = "linux")]
+        let independent = (!params.closes_with_parent
+            && (params.opener.is_none() || params.independent)
+            && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::LayerShell))
+        .then_some(params.bounds.size);
+        if let Some(answer) = self.ask(move |on| on.open_window(id, params, link)) {
+            return answer;
+        }
+        // A disconnect can interrupt startup after the app has handed
+        // its drafts to the window builders. Let those views answer the
+        // next save request even though there is no surface to draw on.
+        #[cfg(target_os = "linux")]
+        if let Some(size) = independent
+            && self.lost.load(Ordering::Acquire)
+            && crate::app::reconnects()
+        {
+            return Ok(crate::HeadlessWindow::waiting_for_reconnect(size));
+        }
+        anyhow::bail!("the display thread has ended")
     }
 
     /// Sends a command whose caller needs to know if the display has gone.

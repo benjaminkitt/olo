@@ -80,6 +80,24 @@ pub(crate) enum SightNote {
 }
 
 impl HeadlessWindow {
+    /// The view can save its state as soon as it is built. Until the
+    /// next process makes a surface, it has no size from the compositor
+    /// so the looper skips layout and drawing.
+    pub(crate) fn waiting_for_reconnect(size: Size<Pixels>) -> crate::stage::Opened {
+        crate::stage::Opened {
+            pace: Default::default(),
+            size,
+            scale: 1.0,
+            atlas: Arc::new(HeadlessAtlas::default()),
+            text_rendering: Default::default(),
+            surface_id: None,
+            display: None,
+            refresh_mhz: 0,
+            pointer: Default::default(),
+            awaits_size: true,
+        }
+    }
+
     pub(crate) fn new(params: WindowParams) -> HeadlessWindow {
         let (offscreen, scale) = match params.kind {
             crate::WindowKind::Offscreen { scale_hundredths } => (true, scale_hundredths as f32 / 100.0),

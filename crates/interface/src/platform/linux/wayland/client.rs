@@ -1781,12 +1781,6 @@ impl LinuxClient for WaylandClient {
             let Some(state) = ptr.0.upgrade() else { return };
             compositor_lost_check(&state, false);
         });
-        // Windows can hold loop handles after dispatch ends. Disconnect
-        // the queue now so callers waiting for replies wake up at Log Out.
-        let commands = self.0.borrow_mut().command_source.take();
-        if let Some(token) = commands {
-            event_loop.handle().remove(token);
-        }
         // (The loop may end on the error itself, before a turn's check.
         // An error from a connection that has gone is that going, said
         // once below, not an error of its own: every upgrade wrote
@@ -1817,6 +1811,12 @@ impl LinuxClient for WaylandClient {
                 compositor_lost_check(&self.0, true);
             }
             Ok(()) => compositor_lost_check(&self.0, false),
+        }
+        // Publish the loss before waking windows still waiting to open.
+        // Windows can hold loop handles past Log Out, so release the queue here.
+        let commands = self.0.borrow_mut().command_source.take();
+        if let Some(token) = commands {
+            event_loop.handle().remove(token);
         }
         // Olo: what the last turn asked (the windows quitting destroyed)
         // reaches the compositor now: a program that carries on after its

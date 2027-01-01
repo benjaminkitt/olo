@@ -62,6 +62,13 @@ pub fn on_compositor_lost(f: impl Fn() + Send + Sync + 'static) {
     *LOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(f));
 }
 
+/// The display thread can end before the app's looper takes the notice.
+/// Its handler will need the views that the app is still restoring.
+#[cfg(target_os = "linux")]
+pub(crate) fn reconnects() -> bool {
+    !crate::session_ended() && !is_quitting() && LOST.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
 /// Has `f` run (on the app's looper) whenever a display comes, goes or
 /// changes: [`displays`] lists them then.
 pub fn on_displays_changed(f: impl Fn() + Send + Sync + 'static) {
@@ -1094,6 +1101,61 @@ mod quit_tests {
             .unwrap();
         assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(10)).success());
         false
+    }
+
+    #[test]
+    fn a_disconnect_during_restore_keeps_each_open_draft() {
+        use crate::IntoElement as _;
+        use std::sync::mpsc;
+
+        if !in_own_process() {
+            return;
+        }
+        struct Draft(&'static str);
+        impl View for Draft {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> crate::Element {
+                assert_eq!(self.0, "already open", "the display is gone");
+                crate::div().into_element()
+            }
+
+            fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
+                Some(self.0.to_owned())
+            }
+        }
+
+        let (send, saved) = mpsc::channel();
+        run("olo.test-drafts", move |_| {
+            on_compositor_lost(move || {
+                let send = send.clone();
+                std::thread::spawn(move || {
+                    let replies = ask_windows_complete(Duration::from_secs(2), |cx| cx.save_state());
+                    send.send(replies).unwrap();
+                    quit();
+                });
+            });
+            let open = |text: &'static str| open_window(WindowSpec::new("Untitled", 240., 160.), move |_| Draft(text));
+            let first = open("already open");
+            let (ready, built) = mpsc::channel();
+            first.with(move |_| ready.send(()).unwrap());
+            built.recv_timeout(Duration::from_secs(2)).unwrap();
+
+            // Lose the display after the first document opens. The app
+            // can only take the notice once it finishes requesting windows.
+            display().post(|on| {
+                on.client.with_common(|common| common.callbacks.compositor_lost.take().unwrap()());
+                on.stop();
+            });
+            display().wait_until_ended(Some(Duration::from_secs(2)));
+            let _second = open("second draft");
+            let _third = open("third draft");
+            let discarded = open("closed");
+            discarded.close();
+        });
+        let mut drafts = saved.try_recv().unwrap().unwrap();
+        drafts.sort();
+        assert_eq!(drafts, ["already open", "second draft", "third draft"]);
     }
 
     #[test]
