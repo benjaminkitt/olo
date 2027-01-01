@@ -26,14 +26,6 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Building Browser from a fresh Chromium archive.** The build
-  stops before compiling when the archive has a blank Clang revision.
-
-- **Draft for the next release notes.** If you use Olo’s BBRv3
-  module, open Olo Doctor and choose “Update It” under “Update the
-  BBRv3 service”. Then restart the computer to load the new module.
-  Earlier builds leaked 256 bytes per outgoing TCP connection.
-
 - **Browser (issue #56).** Build all required first-release functionality
   on top of the approved Ladybird design, including polished native Olo
   Passwords integration (field-anchored suggestions, right-click Passwords
@@ -31830,6 +31822,21 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Building Browser from a fresh Chromium archive (`ffd28a327`).**~~
+  The SDK builder restores a missing or blank Clang revision after
+  verifying the bundled compiler and its package. This change follows
+  the January 1 tag. The release used the previous verified SDK.
+
+- ~~**[Olo v2027.01.01](https://github.com/benmyles/olo/releases/tag/v2027.01.01) (`b07429125`).**~~
+  The release notes explain when to update the
+  BBRv3 service in Olo Doctor and restart the computer. The December 13
+  desktop upgraded directly with an unsaved document open. The publisher
+  verified all 22 downloads on GitHub. The hardware checks remain
+  open in [#241](https://github.com/benmyles/olo/issues/241) and
+  [#224](https://github.com/benmyles/olo/issues/224).
+  [Preparing a release](HACKING.md#preparing-a-release) covers the
+  publisher's archive review and the checks to run before upload.
 
 - ~~**Restoring unsaved documents (`3b671e978`).**~~ StyledEdit
   keeps the latest text if the display disconnects while the app

@@ -33,6 +33,35 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2027.01.01", "date": "2027-01-01", "title": "Choose Ladybird or Chromium in Browser"} -->
+### `v2027.01.01` (2027-01-01)
+
+Choose Ladybird or Chromium in Browser. Turn on OTalk in Preferences ▸ Experimental to open Draw, Paint, Databases and Remote Desktop from Deskbar. An upgrade keeps your unsaved StyledEdit drafts even if the display restarts as a document opens.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2027.01.01/151400-switch-engines-in-browser-preferences.webp" alt="Browser keeps your tabs and bookmarks when you switch between Ladybird and Chromium"><br>
+<sub>Browser keeps your tabs and bookmarks when you switch between Ladybird and Chromium.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2027.01.01/202340-passwords-asks-before-databases-signs-in.webp" alt="Passwords shows the server and account before you let Databases sign in"><br>
+<sub>Passwords shows the server and account before you let Databases sign in.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2027.01.01/180704-paint-with-named-layers.webp" alt="Paint keeps the boats, lighthouse and sky on separate layers when you save"><br>
+<sub>Paint keeps the boats, lighthouse and sky on separate layers when you save.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2027.01.01/180703-connect-shapes-in-draw.webp" alt="Drag the draft map in Draw and the arrows follow it"><br>
+<sub>Drag the draft map in Draw and the arrows follow it.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2027.01.01 -->
+
 <!-- release:start {"tag": "v2026.12.29", "date": "2026-12-29", "title": "Edit a running OTalk app"} -->
 ### `v2026.12.29` (2026-12-29)
 
@@ -63,7 +92,10 @@ Turn on OTalk in Preferences ▸ Experimental to try the new Rex client and apps
 <!-- release:end v2026.12.29 -->
 
 <!-- release:start {"tag": "v2026.12.25", "date": "2026-12-25", "title": "Armada File Manager, Pins v2, Activity search, Remote Desktop and xkb layouts"} -->
-### `v2026.12.25` (2026-12-25)
+<details>
+<summary><strong><code>v2026.12.25</code></strong> (2026-12-25): Armada File Manager, Pins v2, Activity search, Remote Desktop and xkb layouts</summary>
+
+<br>
 
 Olo Agent Armada gains full host file operations, Quick Look, Find, whole-history Activity search, Copy Reference, multi-item Activity actions, Agent Pins v2 with bands and comments, and fixes the busy remote terminal disconnect loop. The desktop adds built-in Remote Desktop over RDP, full xkb keyboard layouts with shortcuts by letter, opt-in background work CPU core limits, edge-snap window placement, a Deskbar Bluetooth tray icon, local HTML browsing and hybrid GPU fixes.
 
@@ -89,6 +121,8 @@ Olo Agent Armada gains full host file operations, Quick Look, Find, whole-histor
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.25 -->
 
 <!-- release:start {"tag": "v2026.12.23", "date": "2026-12-23", "title": "Save All expands to Viewer, Mail and Screenshot, and session end asks first"} -->
@@ -158,40 +192,6 @@ In this release, Olo Agent Armada rebuilds its sidebar under a location field wi
 
 </details>
 <!-- release:end v2026.12.20 -->
-
-<!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
-<details>
-<summary><strong><code>v2026.12.17</code></strong> (2026-12-17): Olo Browser, built on the Ladybird engine</summary>
-
-<br>
-
-This release adds Olo Browser, a web browser built on the Ladybird engine that fills logins from Olo Passwords. Preferences groups its panels and finds a setting as you type, Helm shows three lead terminals side by side and Deskbar gains a workspace pager.
-
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.17/olo-browser.webp" alt="Olo Browser"><br>
-<sub><b>Olo Browser</b>: Open Browser from Deskbar or Palette. It ships with its own Ladybird engine and fills logins from Olo Passwords. Your default browser stays as it is.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.17/preferences-in-groups-with-search.webp" alt="Preferences in groups, with search"><br>
-<sub><b>Preferences in groups, with search</b>: Panels sit under Desktop, Devices, Connections, Personal and Maintenance &amp; security. Type in Find a setting… to go to a control in any panel.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.17/three-lead-terminals-in-helm.webp" alt="Three lead terminals in Helm"><br>
-<sub><b>Three lead terminals in Helm</b>: Helm shows each project lead’s terminal live. When the window gets narrower, scroll sideways to reach the others. Page Up pauses a preview and Go Live follows it again.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.17/a-workspace-pager-in-deskbar.webp" alt="A workspace pager in Deskbar"><br>
-<sub><b>A workspace pager in Deskbar</b>: Add the Workspace Pager widget in Deskbar preferences. Click a workspace to switch to it, or drag a window onto another workspace to move it. A community contribution.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.17 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing
