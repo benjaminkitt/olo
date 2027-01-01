@@ -340,7 +340,7 @@ fn fingers(ui: &mut Ui, st: &mut State) {
             }))
             // (An id of its own: Security Keys also has a Remove,
             // and buttons with one id lose their clicks.)
-            .child(Button::new("Remove").id("finger-remove").enabled(idle && selected.is_some()).on_click(remove)),
+            .child(Button::new("Remove").id("finger-remove").enabled(idle && selected.is_some() && st.confirm.is_none()).on_click(remove)),
     );
 
     if let Some((finger, stages, passed, message, stop)) = enrolling {
@@ -394,14 +394,37 @@ mod tests {
     use super::*;
     use olo_kit::lint::{Lint, drawn};
 
+    fn security_window() -> olo_kit::WindowHandle<PanelView> {
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::Security;
+        let (w, h) = panel.design();
+        olo_kit::open_window(olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx))
+    }
+
+    #[test]
+    fn only_the_confirmation_can_remove_a_fingerprint() {
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = security_window();
+            let remove = |nodes: Vec<olo_kit::commands::UiNode>| nodes.into_iter().filter(|n| n.role == "Button" && n.name.as_deref() == Some("Remove")).map(|n| n.enabled).collect::<Vec<_>>();
+            let selected = remove(crate::lint::click(&window, "Row", "Right index finger"));
+            assert!(selected[0]);
+            let prompt = crate::lint::click(&window, "Button", "Remove");
+            assert!(prompt.iter().any(|n| n.name.as_deref() == Some("Remove the right index finger? It will no longer unlock anything.")));
+            // Security keys have their own Remove buttons below the fingerprints.
+            let mut pending = selected.clone();
+            pending.insert(0, false);
+            assert_eq!(remove(prompt), pending);
+            assert_eq!(remove(crate::lint::click(&window, "Button", "Cancel")), selected);
+            window.close();
+        });
+    }
+
     #[test]
     fn enrollment_replaces_a_retry_with_the_reader_error() {
         crate::test_language::in_language("de", || {
             let _lint = Lint::new();
-            crate::set_for_tests(crate::lint::fresh_prefs());
-            let panel = panel::Panel::Security;
-            let (w, h) = panel.design();
-            let window = olo_kit::open_window(olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+            let window = security_window();
             let shared = drawn(&window, |cx| cx.update_main_view(|view: &mut PanelView, _| state_of(view).unwrap().link.shared.clone()).unwrap());
             shared.lock().unwrap().enrolling =
                 Some(Enrolling { finger: "left-index-finger".into(), stages: 0, passed: 0, swipe: false, message: "Getting the sensor ready…", stop: Stop::default() });
