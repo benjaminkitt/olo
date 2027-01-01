@@ -805,6 +805,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn(bool) +
             let shared = source.shared.as_ref();
             let mut feeder = io::Feeder::default();
             let mut brush = BrushCheck::default();
+            let mut program = None;
             let code = loop {
                 let chunk = match feeder.deadline() {
                     Some(d) => match rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())) {
@@ -832,8 +833,9 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn(bool) +
                     },
                 };
                 match chunk {
+                    Chunk::Program(pid) => program = Some(pid),
                     Chunk::Attached { pid, pty, replay } => {
-                        brush = BrushCheck::default();
+                        brush = BrushCheck { program: program.take() == Some(pid), ..Default::default() };
                         *shared.external_brush.lock().unwrap() = None;
                         shared.pid.store(pid, Ordering::Relaxed);
                         selected(&source.shared, TabChange::Attached);
@@ -896,6 +898,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn(bool) +
 /// once per executable, only for a report at odds with its directory.
 #[derive(Default)]
 struct BrushCheck {
+    program: bool,
     image: Option<(libc::pid_t, u64, u64)>,
     external: bool,
 }
@@ -905,7 +908,9 @@ impl BrushCheck {
         if !shared.check_brush.load(Ordering::Acquire) {
             return;
         }
-        let checked = self.identify(shared);
+        // A program started with -e can be named brush too. Its output
+        // cannot establish the login shell's working folder.
+        let checked = if self.program { None } else { self.identify(shared) };
         *shared.external_brush.lock().unwrap() = checked;
         shared.check_brush.store(false, Ordering::Release);
     }
@@ -1261,6 +1266,24 @@ mod tests {
         // A replay has to identify its own shell too. Replace an external
         // brush at the same path with the copy Doctor would have installed.
         if matches!(shell, FixtureShell::ExternalBrush) {
+            // An explicit command with the same executable and the same
+            // report cannot redirect New Tab, on reattach or on later output.
+            session.woke();
+            link.test_program(session.id, child.0);
+            link.test_attached(session.id, child.0, master.try_clone().unwrap().into(), output.clone());
+            drawn.recv_timeout(WAKE_GUARD).expect("attached to a command");
+            assert_eq!(session.cwd().as_deref(), Some(launch_dir.as_path()));
+            session.woke();
+            link.test_output(session.id, std::str::from_utf8(&output).unwrap());
+            drawn.recv_timeout(WAKE_GUARD).expect("command output");
+            assert!(matches!(session.new_shell_here(), Start::Spawn { cwd: here, .. } if here.as_deref() == Some(launch_dir.as_path())));
+
+            // A fresh shell attachment must not inherit the command marker.
+            session.woke();
+            link.test_attached(session.id, child.0, master.try_clone().unwrap().into(), output.clone());
+            drawn.recv_timeout(WAKE_GUARD).expect("attached to the shell");
+            assert_eq!(session.foreground_cwd(), cwd);
+
             // A rename leaves the process in the same folder. The new tab
             // follows the command folder, even after someone reuses the name.
             let moved = root.path().join("moved");

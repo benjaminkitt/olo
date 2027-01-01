@@ -29,6 +29,7 @@ pub enum Chunk {
         pty: Option<OwnedFd>,
         replay: Vec<u8>,
     },
+    Program(i32),
     Output(Vec<u8>),
     Exited(Option<i32>),
     /// Another Terminal has it now.
@@ -210,6 +211,11 @@ impl Link {
     #[cfg(test)]
     pub(crate) fn test_output(&self, id: u64, text: &str) {
         self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Output(text.as_bytes().to_vec())).unwrap();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_program(&self, id: u64, pid: i32) {
+        self.dispatch(Frame::new(wire::PROGRAM, id, pid.to_le_bytes().to_vec()));
     }
 
     #[cfg(test)]
@@ -404,6 +410,7 @@ impl Link {
                 f.data.drain(..4);
                 Chunk::Attached { pid, pty: f.fd.take(), replay: f.data }
             }
+            wire::PROGRAM if f.data.len() == 4 => Chunk::Program(i32::from_le_bytes(f.data[..4].try_into().unwrap())),
             wire::OUTPUT => Chunk::Output(f.data),
             wire::EXITED => Chunk::Exited(f.parse::<Option<i32>>().flatten()),
             wire::DETACHED => Chunk::Detached,
