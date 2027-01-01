@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Scrolling keeps Tracker one column to the left
+
+*20:37*
+
+Terminal and StyledEdit fill the display. When you switch to Standard, the Tracker window to their left comes back at a usable width.
+
+![Scrolling keeps Tracker one column to the left](2026-12-31/203734-scrolling-keeps-tracker-one-column-to-the-left.png)
+
+### Touch ID knows when to ask for a swipe
+
+*20:23*
+
+The reader is ready for the first of three scans. Touch ID shows the finger you picked and asks you to swipe it across the sensor.
+
+![Touch ID knows when to ask for a swipe](2026-12-31/202341-touch-id-knows-when-to-ask-for-a-swipe.png)
+
+### Passwords asks before Databases signs in
+
+*20:23*
+
+Check the server, port and account before choosing Allow Once or Always Allow. Cancel leaves the connection closed.
+
+![Passwords asks before Databases signs in](2026-12-31/202340-passwords-asks-before-databases-signs-in.png)
+
 ### Remote Desktop offers a saved login
 
 *20:06*
