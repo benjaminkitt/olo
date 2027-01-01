@@ -263,18 +263,32 @@ fn paint_with(g: &mut Painter, b: Bounds<Pixels>, name: &str, ink: Ink) -> bool 
     paint_themed(g, b, olo_xdg::themes::current().id, name, ink)
 }
 
+// A worker may already have finished since the lookup missed. In that
+// case the pending wake still needs to repaint this canvas.
+fn awaiting_image(g: &mut Painter, theme: &'static str, name: &str, px_size: u32) -> bool {
+    if matches!(cache().lock().unwrap().get(theme, name, px_size), Some(Slot::Missing)) {
+        return false;
+    }
+    g.paint_unfinished();
+    true
+}
+
+/// Wait for the art's top before painting. An icon loaded between
+/// measuring and painting would otherwise keep the wrong position.
+pub(crate) fn paint_headroom(g: &mut Painter, name: &str, px_size: u32) -> Option<u32> {
+    let rows = headroom(name, px_size);
+    if rows.is_none() {
+        awaiting_image(g, olo_xdg::themes::current().id, name, px_size);
+    }
+    rows
+}
+
 fn paint_themed(g: &mut Painter, b: Bounds<Pixels>, theme: &'static str, name: &str, ink: Ink) -> bool {
     let scale = g.scale_factor();
     let logical = f32::from(b.size.width.max(b.size.height));
     let px_size = (logical * scale).round().max(1.0) as u32;
     let Some(img) = image_in(theme, name, px_size) else {
-        let c = cache().lock().unwrap();
-        let loading = !matches!(c.get(theme, name, px_size), Some(Slot::Missing));
-        if loading {
-            // (What's painted now isn't what will show: not kept.)
-            g.paint_unfinished();
-        }
-        return loading;
+        return awaiting_image(g, theme, name, px_size);
     };
     let s = img.size(0);
     let (w, h) = (s.width.0 as f32 / scale, s.height.0 as f32 / scale);

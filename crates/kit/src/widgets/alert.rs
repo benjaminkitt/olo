@@ -82,7 +82,8 @@ impl IntoElement for AlertFrame {
                 // and set by its box it stood that much lower than the
                 // title's capitals, `icons::headroom`.)
                 let s = g.scale_factor();
-                let room = icons::headroom(&icon, (ALERT_ICON * s).round() as u32).map_or(0.0, |rows| rows as f32 / s);
+                let Some(rows) = icons::paint_headroom(g, &icon, (ALERT_ICON * s).round() as u32) else { return };
+                let room = rows as f32 / s;
                 let top = style::snap_coord(g, b.top() + px(m::WINDOW_INSET + lower - room));
                 let at = Bounds { origin: point(b.left() + px(ALERT_STRIPE - ALERT_ICON / 2.0), top), size: size(px(ALERT_ICON), px(ALERT_ICON)) };
                 icons::paint(g, at, &icon);
