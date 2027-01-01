@@ -16,6 +16,7 @@ cmd:nasm nasm
 cmd:mold mold
 cmd:pkg-config pkgconf
 cmd:make make
+cmd:cmake cmake
 cmd:perl perl
 cmd:python3 python
 cmd:m4 m4
