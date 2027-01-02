@@ -255,6 +255,8 @@ impl ArmadaEngine {
                 self.told(&agent);
             }
         }
+        // (Providers says the reason, and which buttons it offers goes by it.)
+        self.account_view_changed();
         now
     }
 

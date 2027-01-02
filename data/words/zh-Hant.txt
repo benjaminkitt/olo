@@ -34285,11 +34285,11 @@ This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 此主機上的 Account Pool 沒有已啟用的 {} 帳號。請在「供應商」中新增一個，然後再試一次。
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停止 `{}`，再啟動此代理程式。
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停止「{}」，再啟動此代理程式。
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool 在一台主機上一次只執行一個 {0} 代理程式。請先停止專案「{2}」中的 `{1}`，再啟動此代理程式。
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool 在一台主機上一次只執行一個 {0} 代理程式。請先停止專案「{2}」中的「{1}」，再啟動此代理程式。
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停止執行中的代理程式，再啟動此代理程式。
@@ -34297,11 +34297,11 @@ Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停
 The last run with this account is still ending. Try again in a moment.
 使用此帳號的上一次執行仍在結束中。請稍後再試。
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}`（行程 {}）仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+「{}」（行程 {}）仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux 不允許 Armada 檢查 `{}`（行程 {}）是否仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux 不允許 Armada 檢查「{}」（行程 {}）是否仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} 正在變更登入方式或使用的帳號。請在「供應商」中查看進度，然後再試一次。
@@ -34315,8 +34315,8 @@ An account change didn’t finish. See what it needs in Providers, then start th
 See the daemon’s log on the host, then choose Retry.
 請查看主機上的常駐程式記錄，然後選擇「重試」。
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` 在新的工作階段開始前結束了兩次。請查看它的終端機，然後選擇「重試」。
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+「{}」在新的工作階段開始前結束了兩次。請查看它的終端機，然後選擇「重試」。
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 有人正在此主機上登入 {} 帳號。請完成或取消該次登入，然後再試一次。
@@ -34324,11 +34324,11 @@ Someone is signing in to a {} account on this host. Finish or cancel that sign-i
 Armada is updating itself on this host. Try again in a moment.
 Armada 正在此主機上更新。請稍後再試。
 
-`{}` is starting. Try again when it has started.
-`{}` 正在啟動。請在啟動完成後再試一次。
+“{}” is starting. Try again when it has started.
+「{}」正在啟動。請在啟動完成後再試一次。
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` 尚未收到第一則提示詞，新版本無法接手這樣的執行。請向它傳送提示詞或將其停止，然後再次更新。
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+「{}」尚未收到第一則提示詞，新版本無法接手這樣的執行。請向它傳送提示詞或將其停止，然後再次更新。
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 主機上的 Token Manager 沒有回應。請稍後再試。如果仍無回應，請將其重新啟動。
@@ -39354,6 +39354,21 @@ Preview the change again.
 
 Mode unchanged
 模式未變更
+
+Mode change stopped
+模式變更已停止
+
+Account change stopped
+帳戶切換已停止
+
+Claude Code accounts
+Claude Code 帳號
+
+Codex accounts
+Codex 帳號
+
+Antigravity accounts
+Antigravity 帳號
 
 Active
 使用中

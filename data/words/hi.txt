@@ -34676,11 +34676,11 @@ This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 इस होस्ट पर Account Pool में {} का कोई सक्रिय खाता नहीं है। प्रदाता में एक खाता जोड़ें, फिर कोशिश करें।
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है। इसे शुरू करने से पहले `{}` को रोकें।
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है। इसे शुरू करने से पहले “{}” को रोकें।
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {0} एजेंट चलाता है। इसे शुरू करने से पहले प्रोजेक्ट “{2}” में `{1}` को रोकें।
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {0} एजेंट चलाता है। इसे शुरू करने से पहले प्रोजेक्ट “{2}” में “{1}” को रोकें।
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है। इसे शुरू करने से पहले चल रहे एजेंट को रोकें।
@@ -34688,11 +34688,11 @@ Account Pool एक होस्ट पर एक बार में सिर�
 The last run with this account is still ending. Try again in a moment.
 इस खाते से पिछली बार चलाया गया एजेंट अभी बंद हो रहा है। थोड़ी देर में फिर कोशिश करें।
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}` (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है। इसे बंद करें, फिर कोशिश करें।
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+“{}” (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है। इसे बंद करें, फिर कोशिश करें।
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux, Armada को यह जाँचने नहीं देता कि `{}` (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है या नहीं। इसे बंद करें, फिर कोशिश करें।
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux, Armada को यह जाँचने नहीं देता कि “{}” (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है या नहीं। इसे बंद करें, फिर कोशिश करें।
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} साइन इन का तरीका या अपना खाता बदल रहा है। प्रदाता में इसकी प्रगति देखें, फिर कोशिश करें।
@@ -34706,8 +34706,8 @@ An account change didn’t finish. See what it needs in Providers, then start th
 See the daemon’s log on the host, then choose Retry.
 होस्ट पर डेमन का लॉग देखें, उसके बाद “फिर कोशिश करें” चुनें।
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` अपना नया सत्र शुरू होने से पहले दो बार बंद हो गया। इसका टर्मिनल देखें, उसके बाद “फिर कोशिश करें” चुनें।
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+“{}” अपना नया सत्र शुरू होने से पहले दो बार बंद हो गया। इसका टर्मिनल देखें, उसके बाद “फिर कोशिश करें” चुनें।
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 इस होस्ट पर कोई {} के खाते में साइन इन कर रहा है। उस साइन इन को पूरा या रद्द करें, फिर कोशिश करें।
@@ -34715,11 +34715,11 @@ Someone is signing in to a {} account on this host. Finish or cancel that sign-i
 Armada is updating itself on this host. Try again in a moment.
 Armada इस होस्ट पर ख़ुद को अपडेट कर रहा है। थोड़ी देर में फिर कोशिश करें।
 
-`{}` is starting. Try again when it has started.
-`{}` शुरू हो रहा है। इसके शुरू होने के बाद फिर कोशिश करें।
+“{}” is starting. Try again when it has started.
+“{}” शुरू हो रहा है। इसके शुरू होने के बाद फिर कोशिश करें।
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` को अभी पहला प्रॉम्प्ट नहीं मिला है, और नया बिल्ड ऐसे एजेंट को सँभाल नहीं सकता। उसे प्रॉम्प्ट भेजें या रोकें, फिर दोबारा अपडेट करें।
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+“{}” को अभी पहला प्रॉम्प्ट नहीं मिला है, और नया बिल्ड ऐसे एजेंट को सँभाल नहीं सकता। उसे प्रॉम्प्ट भेजें या रोकें, फिर दोबारा अपडेट करें।
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 होस्ट पर Token Manager ने जवाब नहीं दिया। थोड़ी देर में फिर कोशिश करें। अगर तब भी जवाब न मिले, तो इसे रीस्टार्ट करें।
@@ -39772,6 +39772,21 @@ Preview the change again.
 
 Mode unchanged
 मोड नहीं बदला
+
+Mode change stopped
+मोड बदलना रुक गया
+
+Account change stopped
+खाता बदलना रुक गया
+
+Claude Code accounts
+Claude Code के खाते
+
+Codex accounts
+Codex के खाते
+
+Antigravity accounts
+Antigravity के खाते
 
 Active
 सक्रिय

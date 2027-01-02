@@ -34676,11 +34676,11 @@ Esta versão não é compatível com o Account Pool. Instale a versão correspon
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 O Account Pool não tem nenhuma conta ativa do {} neste host. Adicione uma em Provedores e tente de novo.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-O Account Pool executa um agente do {} por vez em cada host. Pare `{}` antes de iniciar este.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+O Account Pool executa um agente do {} por vez em cada host. Pare “{}” antes de iniciar este.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-O Account Pool executa um agente do {} por vez em cada host. Pare `{}` no projeto “{}” antes de iniciar este.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+O Account Pool executa um agente do {} por vez em cada host. Pare “{}” no projeto “{}” antes de iniciar este.
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 O Account Pool executa um agente do {} por vez em cada host. Pare o que está em execução antes de iniciar este.
@@ -34688,11 +34688,11 @@ O Account Pool executa um agente do {} por vez em cada host. Pare o que está em
 The last run with this account is still ending. Try again in a moment.
 A última execução com esta conta ainda está terminando. Tente de novo em instantes.
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}` (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+“{}” (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-O Linux não deixa o Armada verificar se `{}` (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+O Linux não deixa o Armada verificar se “{}” (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} está mudando a forma de login ou a conta que usa. Veja o progresso em Provedores e tente de novo.
@@ -34706,8 +34706,8 @@ Uma troca de conta não foi concluída. Veja em Provedores o que falta e inicie 
 See the daemon’s log on the host, then choose Retry.
 Veja o registro do daemon no host e depois escolha “Tentar de novo”.
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` parou duas vezes antes de a nova sessão começar. Veja o terminal dele e depois escolha “Tentar de novo”.
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+“{}” parou duas vezes antes de a nova sessão começar. Veja o terminal dele e depois escolha “Tentar de novo”.
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Alguém está entrando em uma conta do {} neste host. Conclua ou cancele esse login e tente de novo.
@@ -34715,11 +34715,11 @@ Alguém está entrando em uma conta do {} neste host. Conclua ou cancele esse lo
 Armada is updating itself on this host. Try again in a moment.
 O Armada está se atualizando neste host. Tente de novo em instantes.
 
-`{}` is starting. Try again when it has started.
-`{}` está iniciando. Tente de novo depois que ele iniciar.
+“{}” is starting. Try again when it has started.
+“{}” está iniciando. Tente de novo depois que ele iniciar.
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` ainda não recebeu o primeiro prompt, e a nova versão não consegue assumir uma execução assim. Envie um prompt ou pare o agente e atualize de novo.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+“{}” ainda não recebeu o primeiro prompt, e a nova versão não consegue assumir uma execução assim. Envie um prompt ou pare o agente e atualize de novo.
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 O Token Manager no host não respondeu. Tente de novo em instantes. Se ele ainda não responder, reinicie-o.
@@ -39772,6 +39772,21 @@ Veja a prévia da alteração de novo.
 
 Mode unchanged
 Modo inalterado
+
+Mode change stopped
+Troca de modo interrompida
+
+Account change stopped
+Troca de conta interrompida
+
+Claude Code accounts
+Contas do Claude Code
+
+Codex accounts
+Contas do Codex
+
+Antigravity accounts
+Contas do Antigravity
 
 Active
 Ativa

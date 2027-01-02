@@ -35458,11 +35458,11 @@ This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 В Account Pool на этом хосте нет активного аккаунта {}. Добавьте его в разделе «Провайдеры» и повторите попытку.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool запускает на хосте не более одного агента {} одновременно. Остановите `{}`, прежде чем запускать этого агента.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool запускает на хосте не более одного агента {} одновременно. Остановите «{}», прежде чем запускать этого агента.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool запускает на хосте не более одного агента {} одновременно. Остановите `{}` в проекте «{}», прежде чем запускать этого агента.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool запускает на хосте не более одного агента {} одновременно. Остановите «{}» в проекте «{}», прежде чем запускать этого агента.
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool запускает на хосте не более одного агента {} одновременно. Остановите работающего агента, прежде чем запускать этого.
@@ -35470,11 +35470,11 @@ Account Pool запускает на хосте не более одного а�
 The last run with this account is still ending. Try again in a moment.
 Последний запуск с этим аккаунтом ещё завершается. Повторите попытку чуть позже.
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}` (процесс {}) ещё использует папку с данными входа этого аккаунта. Завершите его и повторите попытку.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+«{}» (процесс {}) ещё использует папку с данными входа этого аккаунта. Завершите его и повторите попытку.
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux не даёт Armada проверить, использует ли ещё `{}` (процесс {}) папку с данными входа этого аккаунта. Завершите его и повторите попытку.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux не даёт Armada проверить, использует ли ещё «{}» (процесс {}) папку с данными входа этого аккаунта. Завершите его и повторите попытку.
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} меняет способ входа или используемый аккаунт. Посмотрите ход в разделе «Провайдеры» и повторите попытку.
@@ -35488,8 +35488,8 @@ An account change didn’t finish. See what it needs in Providers, then start th
 See the daemon’s log on the host, then choose Retry.
 Посмотрите журнал демона на хосте, затем нажмите «Повторить».
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` дважды завершил работу до начала нового сеанса. Посмотрите его терминал, затем нажмите «Повторить».
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+«{}» дважды завершил работу до начала нового сеанса. Посмотрите его терминал, затем нажмите «Повторить».
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Кто-то входит в аккаунт {} на этом хосте. Завершите или отмените этот вход и повторите попытку.
@@ -35497,11 +35497,11 @@ Someone is signing in to a {} account on this host. Finish or cancel that sign-i
 Armada is updating itself on this host. Try again in a moment.
 Armada обновляется на этом хосте. Повторите попытку чуть позже.
 
-`{}` is starting. Try again when it has started.
-`{}` запускается. Повторите попытку, когда он запустится.
+“{}” is starting. Try again when it has started.
+«{}» запускается. Повторите попытку, когда он запустится.
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` ещё не получил первый запрос, а новая сборка не может принять такой запуск. Отправьте ему запрос или остановите его, а затем повторите обновление.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+«{}» ещё не получил первый запрос, а новая сборка не может принять такой запуск. Отправьте ему запрос или остановите его, а затем повторите обновление.
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 Token Manager на хосте не ответил. Повторите попытку чуть позже. Если он по-прежнему не отвечает, перезапустите его.
@@ -40608,6 +40608,21 @@ Preview the change again.
 
 Mode unchanged
 Режим прежний
+
+Mode change stopped
+Смена режима остановлена
+
+Account change stopped
+Смена аккаунта остановлена
+
+Claude Code accounts
+Учётные записи Claude Code
+
+Codex accounts
+Учётные записи Codex
+
+Antigravity accounts
+Учётные записи Antigravity
 
 Active
 Активен

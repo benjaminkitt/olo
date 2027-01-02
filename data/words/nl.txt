@@ -34676,11 +34676,11 @@ Deze versie ondersteunt Account Pool niet. Installeer de bijbehorende versie van
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 Account Pool heeft geen actief {}-account op deze host. Voeg er een toe bij Aanbieders en probeer het opnieuw.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool voert op een host maar één {}-agent tegelijk uit. Stop `{}` voordat u deze start.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool voert op een host maar één {}-agent tegelijk uit. Stop ‘{}’ voordat u deze start.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool voert op een host maar één {}-agent tegelijk uit. Stop `{}` in project ‘{}’ voordat u deze start.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool voert op een host maar één {}-agent tegelijk uit. Stop ‘{}’ in project ‘{}’ voordat u deze start.
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool voert op een host maar één {}-agent tegelijk uit. Stop de agent die al actief is voordat u deze start.
@@ -34688,11 +34688,11 @@ Account Pool voert op een host maar één {}-agent tegelijk uit. Stop de agent d
 The last run with this account is still ending. Try again in a moment.
 De laatste uitvoering met dit account wordt nog afgesloten. Probeer het zo meteen opnieuw.
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}` (proces {}) gebruikt de aanmeldmap van dit account nog. Beëindig het proces en probeer het opnieuw.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’ (proces {}) gebruikt de aanmeldmap van dit account nog. Beëindig het proces en probeer het opnieuw.
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux laat Armada niet controleren of `{}` (proces {}) de aanmeldmap van dit account nog gebruikt. Beëindig het proces en probeer het opnieuw.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux laat Armada niet controleren of ‘{}’ (proces {}) de aanmeldmap van dit account nog gebruikt. Beëindig het proces en probeer het opnieuw.
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} wijzigt de aanmeldmethode of het gebruikte account. Bekijk de voortgang bij Aanbieders en probeer het opnieuw.
@@ -34706,8 +34706,8 @@ Een accountwissel is niet voltooid. Kijk bij Aanbieders wat er nodig is en start
 See the daemon’s log on the host, then choose Retry.
 Bekijk het logboek van de daemon op de host en kies dan Opnieuw proberen.
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` is twee keer gestopt voordat de nieuwe sessie begon. Bekijk de terminal en kies dan Opnieuw proberen.
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+‘{}’ is twee keer gestopt voordat de nieuwe sessie begon. Bekijk de terminal en kies dan Opnieuw proberen.
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Iemand meldt zich op deze host aan bij een {}-account. Voltooi of annuleer die aanmelding en probeer het opnieuw.
@@ -34715,11 +34715,11 @@ Iemand meldt zich op deze host aan bij een {}-account. Voltooi of annuleer die a
 Armada is updating itself on this host. Try again in a moment.
 Armada werkt zichzelf bij op deze host. Probeer het zo meteen opnieuw.
 
-`{}` is starting. Try again when it has started.
-`{}` wordt gestart. Probeer het opnieuw als de agent is gestart.
+“{}” is starting. Try again when it has started.
+‘{}’ wordt gestart. Probeer het opnieuw als de agent is gestart.
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` heeft nog geen eerste prompt gekregen en de nieuwe build kan zo’n uitvoering niet overnemen. Stuur een prompt of stop de agent en werk dan opnieuw bij.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+‘{}’ heeft nog geen eerste prompt gekregen en de nieuwe build kan zo’n uitvoering niet overnemen. Stuur een prompt of stop de agent en werk dan opnieuw bij.
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 Token Manager op de host heeft niet geantwoord. Probeer het zo meteen opnieuw. Start Token Manager opnieuw als het dan nog niet antwoordt.
@@ -39772,6 +39772,21 @@ Bekijk het voorbeeld van de wijziging opnieuw.
 
 Mode unchanged
 Modus ongewijzigd
+
+Mode change stopped
+Moduswissel gestopt
+
+Account change stopped
+Accountwissel gestopt
+
+Claude Code accounts
+Claude Code-accounts
+
+Codex accounts
+Codex-accounts
+
+Antigravity accounts
+Antigravity-accounts
 
 Active
 Actief

@@ -78,6 +78,9 @@ pub(super) struct Drain {
     ended: Option<Run>,
     saved: bool,
     jobs_done: bool,
+    // What open pages were last told of: how many runs the pause has, and how many of them
+    // are still starting, have yet to pause, are paused, stopped and saved.
+    shown: Option<[usize; 6]>,
     // The run was an earlier daemon's. Its work is ended once its sign-in is saved.
     cut_off: bool,
 }
@@ -152,7 +155,10 @@ impl Drain {
         self.limit = Some(action);
         let mut pause = match state {
             RosterState::Active(starts) => match starts.close(engine.clock_ms(), action) {
-                Ok(pause) => Box::new(pause),
+                Ok(pause) => {
+                    self.shown = None;
+                    Box::new(pause)
+                }
                 Err((_, starts)) => {
                     // Keep the same intent. Retry once without depending
                     // on a later reading. A persistent failure stays shut.
@@ -171,6 +177,7 @@ impl Drain {
             RosterState::Held(pause) => pause,
         };
         if pause.retry().is_err() || pause.change.limit(&engine.db, action).is_err() {
+            self.show(engine, &pause.change);
             return RosterState::Held(pause);
         }
         let mut member = pause.launches.live.values().find(|r| r.spawn == spawn).cloned();
@@ -195,7 +202,19 @@ impl Drain {
             }
             self.drive(engine, source, &pause);
         }
+        self.show(engine, &pause.change);
         RosterState::Held(pause)
+    }
+
+    /// Tells open pages when what they show of a pause has changed: it began, or another of
+    /// its runs is paused, stopped or saved. A reading that changes none of it tells nobody.
+    fn show(&mut self, engine: &ArmadaEngine, change: &Change) {
+        let mut counts = olo_armada_proto::provider_accounts::Counts::default();
+        change.counts(&mut counts);
+        let now = [counts.runs, counts.pending, counts.missing, counts.paused, counts.stopped, counts.saved];
+        if self.shown.replace(now) != Some(now) {
+            engine.account_view_changed();
+        }
     }
 
     pub(super) fn refresh(&mut self, roster: &RosterState<'_>) {
@@ -216,11 +235,15 @@ impl Drain {
                 if pause.change.stopping(&run) {
                     if let Some(engine) = engine.upgrade() && pause.change.exited(&engine.db, &run).is_ok() {
                         self.ended = Some(run);
+                        self.show(&engine, &pause.change);
                     }
                 } else if pause.manual(&run) {
                     let _ = pause.retry();
                     self.terminal = None;
-                    if let Some(engine) = engine.upgrade() { let_go(&engine, &run); }
+                    if let Some(engine) = engine.upgrade() {
+                        let_go(&engine, &run);
+                        self.show(&engine, &pause.change);
+                    }
                 }
             }
         }
@@ -247,7 +270,6 @@ impl Drain {
             }
             Event::Rests(caller, rests) => {
                 if !pause.change.rests(db, &caller, rests).unwrap_or(false) { return }
-                engine.account_view_changed();
             }
             Event::Ready(run, id, reply) => {
                 let result = self.terminal.as_ref()
@@ -298,6 +320,7 @@ impl Drain {
         } else {
             self.drive(engine, source, pause);
         }
+        self.show(engine, &pause.change);
     }
 
     /// Says so in the Activity of the agent it waits for. `false` where there is none.
@@ -655,4 +678,23 @@ fn a_verified_stop_interrupts_a_full_sign_in_queue() {
         // program and let go of the stage.
         assert_eq!(peer.read(&mut [0]).unwrap_err().kind(), waiting, "what the pool heard at the stop");
     });
+}
+
+/// Providers went on saying Ready, with Change Account beside it, for as long as a change that
+/// an agent's `oa` or a quota reading had begun went on. Only Refresh corrected it.
+#[test]
+fn an_open_providers_page_hears_once_that_a_change_began() {
+    let (engine, _dir) = crate::engine::tests::test_engine();
+    let owner = Account { program: CliKind::Codex, id: "000000000000000a", generation: 4, sign_in: 2 };
+    let state = RosterState::Active(Box::new(Launches::new(&engine.db, owner, &engine.endpoints)));
+    // (The page asked for its rows when it was opened.)
+    engine.provider_configs();
+    let pushes = engine.subscribe_push();
+    let told = || pushes.try_iter().filter(|p| matches!(p, olo_armada_proto::ServerPush::ProvidersUpdated(_))).count();
+    let mut drain = Drain::default();
+    let state = drain.advance(&engine, &owner.into(), state, Action::Pause, 1, "terminal");
+    assert_eq!(told(), 1, "pushes as the change began");
+    // The next reading over the same limit changes nothing that the page shows.
+    drain.advance(&engine, &owner.into(), state, Action::Pause, 1, "terminal");
+    assert_eq!(told(), 0, "pushes for a reading that changed nothing");
 }

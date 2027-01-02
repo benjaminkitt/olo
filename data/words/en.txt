@@ -11426,21 +11426,21 @@ Token Manager is offline. Restart it.
 Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 The last run with this account is still ending. Try again in a moment.
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 See the daemon’s log on the host, then choose Retry.
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Armada is updating itself on this host. Try again in a moment.
-`{}` is starting. Try again when it has started.
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+“{}” is starting. Try again when it has started.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
 Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
@@ -13116,6 +13116,11 @@ Another change was in progress.
 See Activity and the daemon’s log on the host, then choose Retry.
 Preview the change again.
 Mode unchanged
+Mode change stopped
+Account change stopped
+Claude Code accounts
+Codex accounts
+Antigravity accounts
 Active
 Disabled
 Sign in again

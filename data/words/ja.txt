@@ -34285,11 +34285,11 @@ This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 このホストの Account Pool には、有効な {} アカウントがありません。「プロバイダー」で追加してから、もう一度お試しください。
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。これを起動する前に `{}` を停止してください。
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。これを起動する前に「{}」を停止してください。
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool が 1つのホストで同時に実行する {0} エージェントは 1つだけです。これを起動する前に、プロジェクト「{2}」の `{1}` を停止してください。
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool が 1つのホストで同時に実行する {0} エージェントは 1つだけです。これを起動する前に、プロジェクト「{2}」の「{1}」を停止してください。
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。これを起動する前に、実行中のエージェントを停止してください。
@@ -34297,11 +34297,11 @@ Account Pool が 1つのホストで同時に実行する {} エージェント�
 The last run with this account is still ending. Try again in a moment.
 このアカウントでの前回の実行がまだ終了処理中です。少し待ってからもう一度お試しください。
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}`（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っています。終了してから、もう一度お試しください。
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+「{}」（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っています。終了してから、もう一度お試しください。
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}`（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っているかどうかは、Linux の制限により Armada から確認できません。終了してから、もう一度お試しください。
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+「{}」（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っているかどうかは、Linux の制限により Armada から確認できません。終了してから、もう一度お試しください。
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} はサインイン方法または使うアカウントを切り替えています。「プロバイダー」で進行状況を確認してから、もう一度お試しください。
@@ -34315,8 +34315,8 @@ An account change didn’t finish. See what it needs in Providers, then start th
 See the daemon’s log on the host, then choose Retry.
 ホストでデーモンのログを確認してから、「再試行」を選んでください。
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` は、新しいセッションが始まる前に 2回終了しました。ターミナルを確認してから、「再試行」を選んでください。
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+「{}」は、新しいセッションが始まる前に 2回終了しました。ターミナルを確認してから、「再試行」を選んでください。
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 このホストで {} アカウントへのサインインが進行中です。そのサインインを完了またはキャンセルしてから、もう一度お試しください。
@@ -34324,11 +34324,11 @@ Someone is signing in to a {} account on this host. Finish or cancel that sign-i
 Armada is updating itself on this host. Try again in a moment.
 Armada はこのホストでアップデート中です。少し待ってからもう一度お試しください。
 
-`{}` is starting. Try again when it has started.
-`{}` は起動中です。起動してからもう一度お試しください。
+“{}” is starting. Try again when it has started.
+「{}」は起動中です。起動してからもう一度お試しください。
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` はまだ最初のプロンプトを受け取っておらず、新しいビルドはその状態の実行を引き継げません。プロンプトを送るか停止してから、もう一度アップデートしてください。
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+「{}」はまだ最初のプロンプトを受け取っておらず、新しいビルドはその状態の実行を引き継げません。プロンプトを送るか停止してから、もう一度アップデートしてください。
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 ホストの Token Manager から応答がありませんでした。少し待ってからもう一度お試しください。それでも応答がない場合は、再起動してください。
@@ -39354,6 +39354,21 @@ Preview the change again.
 
 Mode unchanged
 モードは未変更
+
+Mode change stopped
+モード変更は停止中
+
+Account change stopped
+アカウント切り替えは停止中
+
+Claude Code accounts
+Claude Code のアカウント
+
+Codex accounts
+Codex のアカウント
+
+Antigravity accounts
+Antigravity のアカウント
 
 Active
 使用中

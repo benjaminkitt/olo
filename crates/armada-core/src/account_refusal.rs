@@ -54,10 +54,10 @@ impl fmt::Display for Why {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let words: String = match self {
             Self::Running(cli, Some((name, Some(project)))) => {
-                format!(/* words */ "Account Pool runs one {} agent at a time on a host. Stop `{name}` in project “{project}” before starting this one.", cli.display_name())
+                format!(/* words */ "Account Pool runs one {} agent at a time on a host. Stop “{name}” in project “{project}” before starting this one.", cli.display_name())
             }
             Self::Running(cli, Some((name, None))) => {
-                format!(/* words */ "Account Pool runs one {} agent at a time on a host. Stop `{name}` before starting this one.", cli.display_name())
+                format!(/* words */ "Account Pool runs one {} agent at a time on a host. Stop “{name}” before starting this one.", cli.display_name())
             }
             Self::Running(cli, None) => {
                 format!(/* words */ "Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.", cli.display_name())
@@ -65,18 +65,18 @@ impl fmt::Display for Why {
             Self::Ending => String::from(/* words */ "The last run with this account is still ending. Try again in a moment."),
             Self::Using(holder) if holder.sure => {
                 let (name, pid) = (holder.name(), holder.pid);
-                format!(/* words */ "`{name}` (process {pid}) still uses this account’s sign-in folder. End it, then try again.")
+                format!(/* words */ "“{name}” (process {pid}) still uses this account’s sign-in folder. End it, then try again.")
             }
             Self::Using(holder) => {
                 let (name, pid) = (holder.name(), holder.pid);
-                format!(/* words */ "Linux doesn’t let Armada check whether `{name}` (process {pid}) still uses this account’s sign-in folder. End it, then try again.")
+                format!(/* words */ "Linux doesn’t let Armada check whether “{name}” (process {pid}) still uses this account’s sign-in folder. End it, then try again.")
             }
             Self::Changing(cli) => {
                 format!(/* words */ "{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.", cli.display_name())
             }
             Self::Elsewhere => String::from(/* words */ "An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again."),
             Self::Unfinished => String::from(/* words */ "An account change didn’t finish. See what it needs in Providers, then start the agent again."),
-            Self::EndedTwice(name) => format!(/* words */ "`{name}` ended twice before its fresh session began. See its terminal, then choose Retry."),
+            Self::EndedTwice(name) => format!(/* words */ "“{name}” ended twice before its fresh session began. See its terminal, then choose Retry."),
             Self::SigningIn(cli) => {
                 format!(/* words */ "Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.", cli.display_name())
             }
@@ -84,9 +84,9 @@ impl fmt::Display for Why {
                 format!(/* words */ "Account Pool has no active {} account on this host. Add one in Providers, then try again.", cli.display_name())
             }
             Self::Updating => String::from(/* words */ "Armada is updating itself on this host. Try again in a moment."),
-            Self::Starting(name) => format!(/* words */ "`{name}` is starting. Try again when it has started."),
+            Self::Starting(name) => format!(/* words */ "“{name}” is starting. Try again when it has started."),
             Self::Unprompted(name) => {
-                format!(/* words */ "`{name}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.")
+                format!(/* words */ "“{name}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.")
             }
             Self::Pool => String::from(/* words */ "Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it."),
             Self::Busy => String::from(/* words */ "Token Manager is using this account for a sign-in or a quota check. Try again when it finishes."),

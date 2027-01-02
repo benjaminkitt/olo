@@ -34676,11 +34676,11 @@ Questa versione non supporta Account Pool. Installa la versione di Olo corrispon
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 Account Pool non ha alcun account {} attivo su questo host. Aggiungine uno in Fornitori e riprova.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool esegue un solo agente {} alla volta su un host. Interrompi `{}` prima di avviare questo.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool esegue un solo agente {} alla volta su un host. Interrompi “{}” prima di avviare questo.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool esegue un solo agente {} alla volta su un host. Interrompi `{}` nel progetto “{}” prima di avviare questo.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool esegue un solo agente {} alla volta su un host. Interrompi “{}” nel progetto “{}” prima di avviare questo.
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool esegue un solo agente {} alla volta su un host. Interrompi quello in esecuzione prima di avviare questo.
@@ -34688,11 +34688,11 @@ Account Pool esegue un solo agente {} alla volta su un host. Interrompi quello i
 The last run with this account is still ending. Try again in a moment.
 L’ultima esecuzione con questo account sta ancora terminando. Riprova tra un momento.
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}` (processo {}) usa ancora la cartella di accesso di questo account. Terminalo e riprova.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+“{}” (processo {}) usa ancora la cartella di accesso di questo account. Terminalo e riprova.
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-Linux non consente ad Armada di controllare se `{}` (processo {}) usa ancora la cartella di accesso di questo account. Terminalo e riprova.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux non consente ad Armada di controllare se “{}” (processo {}) usa ancora la cartella di accesso di questo account. Terminalo e riprova.
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {} sta cambiando la modalità di accesso o l’account in uso. Controlla l’avanzamento in Fornitori e riprova.
@@ -34706,8 +34706,8 @@ Un cambio di account non è stato completato. Vedi in Fornitori che cosa serve, 
 See the daemon’s log on the host, then choose Retry.
 Consulta il registro del daemon sull’host, poi scegli Riprova.
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` è terminato due volte prima che iniziasse la sua nuova sessione. Controlla il suo terminale, poi scegli Riprova.
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+“{}” è terminato due volte prima che iniziasse la sua nuova sessione. Controlla il suo terminale, poi scegli Riprova.
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Qualcuno sta accedendo a un account {} su questo host. Completa o annulla quell’accesso e riprova.
@@ -34715,11 +34715,11 @@ Qualcuno sta accedendo a un account {} su questo host. Completa o annulla quell�
 Armada is updating itself on this host. Try again in a moment.
 Armada si sta aggiornando su questo host. Riprova tra un momento.
 
-`{}` is starting. Try again when it has started.
-`{}` si sta avviando. Riprova quando sarà avviato.
+“{}” is starting. Try again when it has started.
+“{}” si sta avviando. Riprova quando sarà avviato.
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` non ha ancora ricevuto il primo prompt e la nuova build non può subentrare in un’esecuzione così. Inviagli un prompt o interrompilo, poi aggiorna di nuovo.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+“{}” non ha ancora ricevuto il primo prompt e la nuova build non può subentrare in un’esecuzione così. Inviagli un prompt o interrompilo, poi aggiorna di nuovo.
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 Token Manager sull’host non ha risposto. Riprova tra un momento. Se ancora non risponde, riavvialo.
@@ -39772,6 +39772,21 @@ Visualizza di nuovo l’anteprima della modifica.
 
 Mode unchanged
 Modalità invariata
+
+Mode change stopped
+Cambio di modalità interrotto
+
+Account change stopped
+Cambio di account interrotto
+
+Claude Code accounts
+Account di Claude Code
+
+Codex accounts
+Account di Codex
+
+Antigravity accounts
+Account di Antigravity
 
 Active
 Attivo

@@ -34285,11 +34285,11 @@ This version cannot run Account Pool. Install the matching Olo version.
 Account Pool has no active {} account on this host. Add one in Providers, then try again.
 이 호스트의 Account Pool에 활성 {} 계정이 없습니다. 제공자에서 계정을 추가한 다음 다시 시도하세요.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
-Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 `{}`을(를) 중지하세요.
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 ‘{}’을(를) 중지하세요.
 
-Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
-Account Pool은 호스트 하나에서 {0} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 프로젝트 ‘{2}’의 `{1}`을(를) 중지하세요.
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool은 호스트 하나에서 {0} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 프로젝트 ‘{2}’의 ‘{1}’을(를) 중지하세요.
 
 Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
 Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 실행 중인 에이전트를 중지하세요.
@@ -34297,11 +34297,11 @@ Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 �
 The last run with this account is still ending. Try again in a moment.
 이 계정의 마지막 실행이 아직 종료되는 중입니다. 잠시 후 다시 시도하세요.
 
-`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}`(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용합니다. 종료한 다음 다시 시도하세요.
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용합니다. 종료한 다음 다시 시도하세요.
 
-Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
-`{}`(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용하는지 확인하는 것을 Linux가 Armada에 허용하지 않습니다. 종료한 다음 다시 시도하세요.
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용하는지 확인하는 것을 Linux가 Armada에 허용하지 않습니다. 종료한 다음 다시 시도하세요.
 
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 {}의 로그인 방식이나 사용할 계정을 변경하는 중입니다. 제공자에서 진행 상황을 확인한 다음 다시 시도하세요.
@@ -34315,8 +34315,8 @@ An account change didn’t finish. See what it needs in Providers, then start th
 See the daemon’s log on the host, then choose Retry.
 호스트의 데몬 로그를 확인한 다음 ‘다시 시도’를 선택하세요.
 
-`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
-`{}` 에이전트가 새 세션이 시작되기 전에 두 번 종료되었습니다. 터미널을 확인한 다음 ‘다시 시도’를 선택하세요.
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+‘{}’ 에이전트가 새 세션이 시작되기 전에 두 번 종료되었습니다. 터미널을 확인한 다음 ‘다시 시도’를 선택하세요.
 
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 이 호스트에서 누군가 {} 계정에 로그인하고 있습니다. 해당 로그인을 마치거나 취소한 다음 다시 시도하세요.
@@ -34324,11 +34324,11 @@ Someone is signing in to a {} account on this host. Finish or cancel that sign-i
 Armada is updating itself on this host. Try again in a moment.
 Armada가 이 호스트에서 업데이트되는 중입니다. 잠시 후 다시 시도하세요.
 
-`{}` is starting. Try again when it has started.
-`{}` 에이전트가 시작 중입니다. 시작된 후 다시 시도하세요.
+“{}” is starting. Try again when it has started.
+‘{}’ 에이전트가 시작 중입니다. 시작된 후 다시 시도하세요.
 
-`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
-`{}` 에이전트는 아직 첫 프롬프트를 받지 않았으며, 새 빌드는 이런 실행을 이어받을 수 없습니다. 프롬프트를 보내거나 중지한 다음 다시 업데이트하세요.
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+‘{}’ 에이전트는 아직 첫 프롬프트를 받지 않았으며, 새 빌드는 이런 실행을 이어받을 수 없습니다. 프롬프트를 보내거나 중지한 다음 다시 업데이트하세요.
 
 Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
 호스트의 Token Manager가 응답하지 않았습니다. 잠시 후 다시 시도하세요. 그래도 응답하지 않으면 다시 시작하세요.
@@ -39354,6 +39354,21 @@ Preview the change again.
 
 Mode unchanged
 모드 변경 안 됨
+
+Mode change stopped
+모드 변경 중지됨
+
+Account change stopped
+계정 전환 중지됨
+
+Claude Code accounts
+Claude Code 계정
+
+Codex accounts
+Codex 계정
+
+Antigravity accounts
+Antigravity 계정
 
 Active
 사용 중

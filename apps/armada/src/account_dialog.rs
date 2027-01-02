@@ -78,7 +78,7 @@ pub(super) fn details(p: &Program, selected: Option<&Account>) -> olo_kit::Windo
     if let Some(at) = p.expected_reset {
         detail.push_str(&format!("\n{}", olo_kit::tr!("Expected reset at {}", time(at))));
     }
-    show(olo_kit::tr!("{} accounts", p.cli.display_name()), vec![detail], rows, None)
+    show(crate::provider_accounts::accounts_of(p.cli).into(), vec![detail], rows, None)
 }
 
 /// `lacks` is the kind of account (“Claude”) that Token Manager has none of for this program.
