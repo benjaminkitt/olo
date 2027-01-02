@@ -116,7 +116,7 @@ impl Mover {
         save(&self.journal).unwrap();
     }
 
-    fn is_done(mut self) {
+    fn finishes(mut self) {
         self.journal.finished = true;
         save(&self.journal).unwrap();
         forget_journal(&self.journal.id);
@@ -196,7 +196,7 @@ fn a_client_leaves_a_host_alone_that_another_one_moves_and_is_back_after_an_undo
         mover.does("undoing");
         until("this client to hear of the undo", || follow_held().borrow().iter().any(|h| h.undoing).then_some(()));
         assert_eq!(client.way.made(), made);
-        mover.is_done();
+        mover.finishes();
         client.is_connected();
         assert_eq!(client.said.load(Ordering::SeqCst), 0, "a move isn't a lost connection");
     });
@@ -210,7 +210,7 @@ fn an_account_that_moved_stays_let_go_of_and_an_abandoned_move_is_taken_up() {
     Client::run(|client| {
         let mover = Mover::stops_the_host();
         let made = client.waits();
-        mover.is_done();
+        mover.finishes();
         until("the move to be over", || (client.stands() == HostConnState::Disconnected).then_some(()));
         client.network_returns();
         assert_eq!(client.way.made(), made);

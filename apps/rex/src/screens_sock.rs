@@ -4456,9 +4456,9 @@ impl ScreensService {
     /// Verify private directories, take `socket` under its ownership flock
     /// (replacing only a verified stale socket, never a live listener or
     /// another kind of file), write the initial `state` file (`0600`)
-    /// propagating errors cleanly, and spawn accept + ordered publisher
-    /// + coalescing disk-writer tasks on `rt`. With `wait` this blocks for as
-    /// long as another process has the socket.
+    /// propagating errors cleanly, and spawn the accept, ordered publisher
+    /// and coalescing disk-writer tasks on `rt`. With `wait` this blocks for
+    /// as long as another process has the socket.
     fn open(self: &Arc<Self>, rt: &tokio::runtime::Handle, socket: &Path, state: Option<&Path>, wait: bool) -> io::Result<()> {
         if *self.shutdown_tx.borrow() {
             return Ok(());
