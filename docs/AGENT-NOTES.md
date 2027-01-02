@@ -10791,3 +10791,43 @@ three `-c` settings as Armada. A rule about how agents start has to be
 changed in both places: `StartSpec::build_command` in
 `crates/rex-link/src/agents/spec.rs` and `CODEX_AUTO_MODE` in
 `crates/armada-core/src/harness.rs`.
+
+## Claude Code's stops and questions, recorded offline (2027-01-01)
+
+The screens in `crates/agent-screen/tests/fixtures/claude-2.1.358-*.txt`
+were drawn by the real Claude Code with no account and no network. It
+ran under `bwrap --unshare-net --clearenv` in a private tmux server. Its
+home folder was made up, with a `.claude/.credentials.json`, a
+`.claude.json` and repositories of its own. `ANTHROPIC_BASE_URL` pointed
+at a small stand-in for the Messages API inside the sandbox. A recording
+made this way holds nothing of the person's.
+
+- **Usage limit.** The stand-in answers 429 with the
+  `anthropic-ratelimit-unified-*` headers. With the reset less than 24
+  hours away Claude Code waits and goes on by itself. Otherwise it opens
+  its menu. Only the rows under its field say that it still waits:
+  "Continuing automatically at 10:15pm", then "Continuing shortly" for
+  about 75 s after the reset. The "∷ Usage limit reached" notice stays
+  in the conversation after Esc, a restart or another sign-in.
+- **Failed turn.** It ends in "∷ API Error: …" with the hint "Send a
+  message to try again" in the field. That hint is no draft. A turn that
+  ended well has a row such as "✻ Churned for 0s · done 8:52 PM".
+- **Retry.** The row over the field says "retrying in 1s · attempt
+  2/10". It can wrap and has no "…". With words in the field the foot
+  loses "esc to interrupt", so that row alone shows that the turn goes
+  on.
+- **Diff panel.** It needs `"tui": "fullscreen"` in `settings.json`, 110
+  columns or more and an edit in a repository. `/diff` opens it. Its
+  text stands in the same rows as the conversation, right of a "│".
+- **Folder trust.** Claude Code asks where `.claude.json` has no
+  `hasTrustDialogAccepted` for the folder or one above it. It asks
+  "Trust this folder?", or "Trust this repository?" with the root alone
+  in a folder further down, with "Opened from FOLDER" under the root in
+  a worktree outside it. Where the root is the home folder it asks
+  "Trust this repository and your home folder?". Settings of a folder's
+  own can bring the question back ("An earlier Yes doesn't cover it").
+  `--add-dir` and `/add-dir` ask under "Adding a new directory:", `/cd`
+  under "Moving to a new directory:". A long path wraps behind "│", four
+  cells narrower than the rule above it. In a short pane its middle is
+  left out ("… [+65 chars] …") and a "Trusting:" row comes under the
+  keys. In nine rows or fewer the yes isn't drawn.

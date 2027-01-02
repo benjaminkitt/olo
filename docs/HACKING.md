@@ -34688,13 +34688,13 @@ stand there is given up as the person's). **A folder to trust is
 answered too**, with its yes (Ben, 2026-11-26: "i want folder trust
 auto approved. plans should not be though"; `trust_ask` over
 `parse_folder_trust`: "Yes, I trust this folder", Codex's "Yes,
-continue", "Yes, add it" for a folder added; the countdown says "Trust
-FOLDER?"). Claude Code 2.1.358 asks in other words (`claude_trust`).
-"Trust this folder?" counts down where the reader knows every word of
-it. The person answers "Trust this repository?", a repository with
-their home folder, a folder added or moved to, and a question with any
-other sentence.
-Claude Code draws it with the mark on "No, exit" and the
+continue"; the countdown says "Trust FOLDER?"). Claude Code 2.1.358 asks
+in other words (`claude_trust`). "Trust this folder?" counts down where
+the reader knows every word of it. The person answers "Trust this
+repository?", a repository with their home folder, a folder moved to, and
+a question with any other sentence. A folder added (`--add-dir`) is the
+person's in every version's words. It counted down until 2027-01-01 (Ben,
+asked whether it should again: "yeah thats fine as is"). Claude Code draws it with the mark on "No, exit" and the
 yes under it, Antigravity with the mark on the yes (both read from the
 programs that day, each started in a new folder), so for Claude Code
 the mark is moved down one first, as above. Not a
@@ -51443,8 +51443,9 @@ Rex server, as every Rex client offers its own
   its own for fish) puts the folder first on PATH where `REX_BLOCK` or
   `REX_SESSION` is set, and nothing else of those files is touched, on
   install or on removal. (Rex 1.0.1 sets only the first. The line looked
-  for the second alone, so the commands did nothing there.) A shell opened before it goes on without them (a new tab, or
-  `exec $SHELL`). Where the desktop can't be asked (no Olo desktop
+  for the second alone, so the commands did nothing there.) A shell
+  opened before it goes on without them (a new tab, or `exec $SHELL`).
+  Where the desktop can't be asked (no Olo desktop
   connected, or not what the host may do: `olo` exits 69 then), each is
   the host's own command of its name, given what it was given, its input
   too; where the desktop answered, its answer and status are the

@@ -2843,14 +2843,16 @@ fn box_rule(line: &str) -> bool {
 
 /// A folder an agent asks to trust before it begins, as Auto Approve
 /// answers it: with its yes ("Yes, I trust this folder"; Codex's "Yes,
-/// continue"; "Yes, add it" for a folder added), wherever it stands.
+/// continue"), wherever it stands.
 /// Claude Code puts the mark on "No, exit" above it, Antigravity on the
 /// yes (both read from the programs, 2026-11-26). As for any question:
 /// a mark must be seen, on the first answer or on the yes; anywhere
 /// else it was moved, and is theirs.
 fn trust_ask(agent: Agent, trust: &FolderTrustPrompt) -> Option<Ask> {
-    // (Never one read in part: what its yes trusts may be in the rows cut off.)
-    if !trust.marked || !trust.whole {
+    // (Never one read in part: what its yes trusts may be in the rows cut off.
+    // A folder added is outside the one the agent works in: a person's, in any
+    // version's words. Ben, 2027-01-01: "yeah thats fine as is".)
+    if !trust.marked || !trust.whole || trust.is_add_dir {
         return None;
     }
     // (A yes that trusts a repository besides the folder is the person's: its
@@ -7415,9 +7417,9 @@ mod tests {
         // Codex: "Yes, continue" under the mark.
         let codex = "> You are in /var/tmp/new\n\n  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.\n\n› 1. Yes, continue\n  2. No, quit\n\n  Press enter to continue\n";
         assert_eq!(approvable_for(Agent::Codex, codex).map(|a| (a.down, a.question)), Some((0, "Trust /var/tmp/new?".to_owned())));
-        // A folder added to a running Claude Code.
+        // A folder added to a running Claude Code is the person's.
         let added = format!("{rule}\n Adding a new directory:\n /var/tmp/other\n Is this a directory you created or one you trust?\n ❯ 1. Yes, add it\n   2. No\n Enter to confirm · Esc to cancel\n");
-        assert_eq!(approvable_for(Agent::Claude, &added).map(|a| (a.down, a.question)), Some((0, "Add and trust /var/tmp/other?".to_owned())));
+        assert!(parse_folder_trust(&added).is_some_and(|asked| asked.is_add_dir) && approvable_for(Agent::Claude, &added).is_none());
         // A plan waiting on a mode is never answered, whatever is on.
         let plan = " Would you like to proceed?\n ❯ 1. Yes, and auto-accept edits\n   2. Yes, and manually approve edits\n   3. No, keep planning\n";
         assert!(approvable_for(Agent::Claude, plan).is_none());
