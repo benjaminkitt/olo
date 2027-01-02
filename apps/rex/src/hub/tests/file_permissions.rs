@@ -5,7 +5,8 @@ use crate::forwards::Made;
 use olo_protocol::{RexForwardMaker, RexHost, RexKept, RexKeptForward, RexSettings, RexSyncDirection};
 use olo_rex_sync::wire::{FolderSource, Options, receive, send};
 use russh::server;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use tokio::net::{TcpListener, UnixStream};
 
 /// A hub in a program of its own, with a home that is the test's. None in
@@ -49,10 +50,14 @@ fn reach_studio(hub: &RexHub, at: SocketAddr) {
 /// Whether the helper of this Olo is on the host yet.
 static HELPER_THERE: AtomicBool = AtomicBool::new(true);
 
+/// The process that watches a folder on the host.
+static WATCHER: AtomicI32 = AtomicI32::new(0);
+
 /// The host's SSH server. Its helper takes in what it is sent, into `there`,
-/// and can do nothing else.
+/// and can do nothing else. With a `home` it is the helper Rex carries.
 struct Studio {
     there: PathBuf,
+    home: Option<PathBuf>,
     channels: HashMap<russh::ChannelId, russh::Channel<server::Msg>>,
 }
 
@@ -70,6 +75,28 @@ impl server::Handler for Studio {
     }
 
     async fn exec_request(&mut self, channel: russh::ChannelId, command: &[u8], session: &mut server::Session) -> Result<(), Self::Error> {
+        if let Some(home) = &self.home {
+            let mut program = tokio::process::Command::new("/bin/sh");
+            let command = String::from_utf8_lossy(command);
+            program.arg("-c").arg(format!("exec {command}")).env("HOME", home).env("PATH", "/usr/bin:/bin").kill_on_drop(true);
+            let mut program = program.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn()?;
+            if command.contains(" sync watch ") {
+                WATCHER.store(program.id().unwrap() as i32, Ordering::SeqCst);
+            }
+            let (mut input, mut output) = (program.stdin.take().unwrap(), program.stdout.take().unwrap());
+            session.channel_success(channel)?;
+            let (mut sent, mut answer) = tokio::io::split(self.channels.remove(&channel).unwrap().into_stream());
+            let client = session.handle();
+            tokio::spawn(async move { tokio::io::copy(&mut sent, &mut input).await });
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut output, &mut answer).await;
+                let _ = client.eof(channel).await;
+                let status = program.wait().await.unwrap().code().unwrap_or(1);
+                let _ = client.exit_status_request(channel, status as u32).await;
+                client.close(channel).await
+            });
+            return Ok(());
+        }
         assert!(String::from_utf8_lossy(command).contains(" sync receive "), "{}", String::from_utf8_lossy(command));
         session.channel_success(channel)?;
         if !HELPER_THERE.load(Ordering::SeqCst) {
@@ -88,6 +115,10 @@ impl server::Handler for Studio {
 
 /// Starts that server, and returns the folder it takes files into.
 fn start_studio(hub: &RexHub) -> PathBuf {
+    start_studio_in(hub, None)
+}
+
+fn start_studio_in(hub: &RexHub, on_host: Option<PathBuf>) -> PathBuf {
     let home = olo_xdg::home_dir().unwrap();
     let key = || russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&olo_rex_client::quic::new_token().unwrap()));
     let (host, person) = (key(), key());
@@ -102,11 +133,32 @@ fn start_studio(hub: &RexHub) -> PathBuf {
     let into = there.clone();
     hub.rt.spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            let session = server::run_stream(config.clone(), stream, Studio { there: into.clone(), channels: HashMap::new() }).await.unwrap();
+            let session = server::run_stream(config.clone(), stream, Studio { there: into.clone(), home: on_host.clone(), channels: HashMap::new() }).await.unwrap();
             tokio::spawn(session);
         }
     });
     reach_studio(hub, at);
+    there
+}
+
+/// That server with the helper Rex carries, and a folder of its kept both
+/// ways. Returns the folder there.
+fn start_studio_with_a_folder(hub: &RexHub, helper: HostHelper) -> PathBuf {
+    let home = olo_xdg::home_dir().unwrap().join("host");
+    let (helpers, there) = (home.join(".local/share/olo/rex-link"), home.join("seeds"));
+    std::fs::create_dir_all(&helpers).unwrap();
+    std::fs::create_dir(&there).unwrap();
+    let build = crate::link::BUILDS.iter().find(|build| build.machines.contains(&std::env::consts::ARCH)).unwrap();
+    let file = helpers.join(format!("olo-rex-link-{}-{}", crate::link::ID, std::env::consts::ARCH));
+    std::fs::write(&file, build.bytes).unwrap();
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    start_studio_in(hub, Some(home));
+    hub.state.lock().unwrap().hosts.get_mut("Studio").unwrap().helper = helper;
+    let mut rex = with_studio();
+    rex.hosts[0].grants.save_files = true;
+    rex.kept.push(RexKept { host: "Studio".into(), there: there.to_str().unwrap().into(), direction: RexSyncDirection::Both, ..Default::default() });
+    crate::shared::apply(&rex, &mut hub.state.lock().unwrap().settings);
+    hub.follow_shared(&rex);
     there
 }
 
@@ -308,6 +360,87 @@ fn a_kept_folder_starts_as_its_hosts_helper_comes() {
     HELPER_THERE.store(true, Ordering::SeqCst);
     hub.inner.helper_stands("Studio", instance, Ok(olo_rex_client::helper::Stands::Installed { bytes: 1, took: Duration::ZERO }), None, true);
     until(&hub, "the folder still waits after an upgrade", || there.join("list").exists());
+}
+
+/// What both sides changed in the same way while Rex was closed is settled.
+/// It was still taken for a change on one side: a file deleted on both and
+/// then written again on the host was deleted there.
+#[test]
+fn a_two_way_folder_keeps_what_comes_after_the_same_change_on_both_sides() {
+    let Some(hub) = private_hub() else { return };
+    if !crate::link::syncs() {
+        eprintln!("not tried: this build's helper can't keep folders in step. Install zig and rebuild olo-rex with OLO_REX_LINK_SKIP unset.");
+        return;
+    }
+    let there = start_studio_with_a_folder(&hub, HostHelper::None);
+    let name = there.to_str().unwrap();
+    let here = kept_here("Studio", name).unwrap();
+    let sync = || {
+        let spec = kept_spec(&hub.state.lock().unwrap().kept[0]);
+        soon(&hub, "the folder took too long", hub.inner.sync_kept("Studio", &spec, true, true, &tokio::sync::Mutex::new(()))).unwrap_or_else(|why| panic!("{why}"));
+        let files = |folder: &Path| -> BTreeMap<String, String> {
+            std::fs::read_dir(folder).unwrap().map(|file| file.unwrap()).map(|file| (file.file_name().into_string().unwrap(), std::fs::read_to_string(file.path()).unwrap())).collect()
+        };
+        assert_eq!(files(&here), files(&there), "here and on the host");
+        files(&here).into_iter().map(|(name, text)| format!("{name}: {text}")).collect::<Vec<_>>().join(", ")
+    };
+    let write = |folder: &Path, name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+
+    write(&there, "list", "one");
+    write(&there, "same", "x");
+    assert_eq!(sync(), "list: one, same: x");
+    for side in [&here, &there] {
+        std::fs::remove_file(side.join("same")).unwrap();
+    }
+    assert_eq!(sync(), "list: one");
+    write(&there, "same", "x");
+    assert_eq!(sync(), "list: one, same: x", "written again on the host");
+
+    for side in [&here, &there] {
+        write(side, "list", "two");
+    }
+    assert_eq!(sync(), "list: two, same: x");
+    write(&there, "list", "one");
+    assert_eq!(sync(), "list: one, same: x", "changed back on the host");
+
+    for side in [&here, &there] {
+        write(side, "new", "y");
+    }
+    assert_eq!(sync(), "list: one, new: y, same: x");
+    std::fs::remove_file(here.join("new")).unwrap();
+    assert_eq!(sync(), "list: one, same: x", "deleted here");
+}
+
+/// The host can end what watches a folder there while Rex stays connected.
+/// The folder then stood still, and Sync Now said it was in step.
+#[test]
+fn a_kept_folder_is_watched_again_after_its_watcher_ends() {
+    let Some(hub) = private_hub() else { return };
+    if !crate::link::syncs() {
+        eprintln!("not tried: this build's helper can't keep folders in step. Install zig and rebuild olo-rex with OLO_REX_LINK_SKIP unset.");
+        return;
+    }
+    let there = start_studio_with_a_folder(&hub, HostHelper::Ready);
+    let name = there.to_str().unwrap();
+    let here = kept_here("Studio", name).unwrap();
+    let state = |wanted: KeptState| hub.state.lock().unwrap().kept[0].state == wanted;
+    let comes = |file: &str, late: &str| {
+        std::fs::write(there.join(file), file).unwrap();
+        until(&hub, late, || here.join(file).exists() && state(KeptState::InStep));
+    };
+    until(&hub, "the folder wasn't kept", || state(KeptState::InStep));
+    comes("one", "the folder isn't watched");
+
+    assert_eq!(unsafe { libc::kill(WATCHER.load(Ordering::SeqCst), libc::SIGKILL) }, 0);
+    until(&hub, "the watcher's end wasn't seen", || !state(KeptState::InStep));
+    comes("two", "the folder isn't watched again");
+
+    let aside = there.with_extension("aside");
+    std::fs::rename(&there, &aside).unwrap();
+    until(&hub, "the folder isn't said to be gone", || state(KeptState::Gone));
+    std::fs::rename(&aside, &there).unwrap();
+    soon(&hub, "the folder took too long", hub.inner.sync_kept_immediate("Studio", name));
+    comes("three", "the folder says it is in step, and isn't watched");
 }
 
 #[test]

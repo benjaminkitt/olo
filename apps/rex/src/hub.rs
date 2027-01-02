@@ -3024,6 +3024,14 @@ fn kept_name(there: &str) -> Option<&str> {
     there.trim_end_matches('/').rsplit('/').next().filter(|l| !l.is_empty() && *l != "." && *l != "..")
 }
 
+/// How the watching of a kept folder came to an end.
+enum KeptEnd {
+    /// There is a reason the row says, or the host isn't there.
+    Ended,
+    /// What watched it stopped by itself.
+    Lost,
+}
+
 /// Local stat cache and 3-way baseline paths for a kept folder.
 fn kept_cache_paths(here: &std::path::Path, there: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let base = olo_rex_client::sessions::Copied::cache_for(&here.to_string_lossy(), there);
@@ -12774,6 +12782,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 self.set_kept_done(host_key, &spec.there, out.files, out.bytes, out.all_conflicts.clone(), true);
                 // (Its runner may be held by a link that was here: `keep`.)
                 self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.send_replace(());
+                self.keep_folders_of(host_key);
                 if json {
                     let body = json!({
                         "there": spec.there,
@@ -13284,7 +13293,13 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             keeping.entry((host_key.to_owned(), there.to_owned())).or_insert_with(|| (None, Arc::new(tokio::sync::Mutex::new(())))).1.clone()
         };
         match self.sync_kept(host_key, &spec, spec.direction != olo_protocol::RexSyncDirection::FromHost, true, &lock).await {
-            Ok(out) => self.set_kept_done(host_key, there, out.files, out.bytes, out.all_conflicts, true),
+            Ok(out) => {
+                self.set_kept_done(host_key, there, out.files, out.bytes, out.all_conflicts, true);
+                // (Its runner waits if what watched the folder stopped. It
+                // ended if the folder was gone or had failed.)
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.send_replace(());
+                self.keep_folders_of(host_key);
+            }
             Err(why) => self.set_kept(host_key, there, KeptState::Failed(why), None),
         }
     }
@@ -13294,9 +13309,28 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     /// until the person gives it again.
     async fn keep(self: Arc<Self>, host_key: String, spec: KeptSpec, lock: Arc<tokio::sync::Mutex<()>>) {
         let mut changed = self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.subscribe();
-        while let Err(why) = self.while_it_may(|| self.kept_folder(&host_key, &spec), self.clone().keep_in_step(host_key.clone(), spec.clone(), lock.clone())).await {
-            self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-            let _ = changed.changed().await;
+        let mut lost = 0;
+        loop {
+            let began = std::time::Instant::now();
+            match self.while_it_may(|| self.kept_folder(&host_key, &spec), self.clone().keep_in_step(host_key.clone(), spec.clone(), lock.clone())).await {
+                Ok(KeptEnd::Ended) => return,
+                // (The host can end the watcher alone, as it does when it
+                // runs out of memory. The connection stays, so nothing else
+                // would start it again.)
+                Ok(KeptEnd::Lost) => {
+                    lost = if began.elapsed() > Duration::from_secs(60) { 1 } else { lost + 1 };
+                    if lost > 5 {
+                        self.set_kept(&host_key, &spec.there, KeptState::Failed("Rex can't watch this folder for changes. What watches it keeps stopping.".into()), None);
+                        return;
+                    }
+                    // (Or at once, when the person syncs it.)
+                    let _ = tokio::time::timeout(Duration::from_secs(1 << (lost - 1)), changed.changed()).await;
+                }
+                Err(why) => {
+                    self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
+                    let _ = changed.changed().await;
+                }
+            }
         }
     }
 
@@ -13304,7 +13338,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     /// (`Both`) using zero-polling Linux inotify, syncing whenever either
     /// watched side changes. Connecting starts it again, so it opens no
     /// connection of its own to a host that isn't connected.
-    async fn keep_in_step(self: Arc<Self>, host_key: String, spec: KeptSpec, lock: Arc<tokio::sync::Mutex<()>>) {
+    async fn keep_in_step(self: Arc<Self>, host_key: String, spec: KeptSpec, lock: Arc<tokio::sync::Mutex<()>>) -> KeptEnd {
         use olo_protocol::RexSyncDirection as Dir;
         use olo_rex_sync::watch::{DEFAULT_SETTLE_MS, WatchEvent, spawn_watch};
         use tokio::io::AsyncBufReadExt as _;
@@ -13316,11 +13350,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         };
         let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
             self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-            return;
+            return KeptEnd::Ended;
         };
         if !(helper && crate::link::syncs()) {
             self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-            return;
+            return KeptEnd::Ended;
         }
         let folder = spec.folder();
         let watch_remote = matches!(spec.direction, Dir::FromHost | Dir::Both);
@@ -13333,7 +13367,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Ok(here) => here,
                 Err(why) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
             };
             let (tx, rx) = tokio::sync::mpsc::channel::<WatchEvent>(8);
@@ -13341,7 +13375,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Ok(handle) => (Some(handle), Some(rx)),
                 Err(e) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(format!("watch: {e}")), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
             }
         } else {
@@ -13353,7 +13387,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             let watch_cmd = folder.watch_command(crate::link::ID);
             let Ok(stream) = pool.exec_io(&target, askpass.clone(), &watch_cmd).await else {
                 self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                return;
+                return KeptEnd::Lost;
             };
             Some(tokio::io::BufReader::new(stream).lines())
         } else {
@@ -13367,15 +13401,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Ok(Some(said)) if said == "watching" => {}
                 Ok(Some(said)) if said == "gone" => {
                     self.set_kept(&host_key, &spec.there, KeptState::Gone, None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 Ok(Some(said)) if said.starts_with("error: ") => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(said.trim_start_matches("error: ").to_owned()), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 _ => {
                     self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                    return;
+                    return KeptEnd::Lost;
                 }
             }
         }
@@ -13384,13 +13418,13 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Some(WatchEvent::Watching) => {}
                 Some(WatchEvent::Gone) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed("The folder on this computer was removed.".into()), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 Some(WatchEvent::Error(why)) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
-                _ => return,
+                _ => return KeptEnd::Lost,
             }
         }
 
@@ -13419,30 +13453,33 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     Ok(Some(said)) if said == "changed" => true,
                     Ok(Some(said)) if said == "gone" => {
                         self.set_kept(&host_key, &spec.there, KeptState::Gone, None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Ok(Some(said)) if said.starts_with("error: ") => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed(said.trim_start_matches("error: ").to_owned()), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Ok(Some(_)) => false,
                     _ => {
                         self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                        return;
+                        return KeptEnd::Lost;
                     }
                 },
                 ev = next_local => match ev {
                     Some(WatchEvent::Changed) => true,
                     Some(WatchEvent::Gone) => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed("The folder on this computer was removed.".into()), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Some(WatchEvent::Error(why)) => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Some(WatchEvent::Watching) => false,
-                    None => return,
+                    None => {
+                        self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
+                        return KeptEnd::Lost;
+                    }
                 },
             };
             if !trigger {

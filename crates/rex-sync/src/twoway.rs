@@ -592,6 +592,33 @@ fn normalize_entry(index: &Index, entry: &Entry, new_path: Option<&str>) -> Entr
     }
 }
 
+/// The baseline that says what both sides already agree on, or None where
+/// `base` says it: a path that is gone from both leaves it, and one with the
+/// same contents on both has those. Save it before anything is moved. A path
+/// that stays in an old baseline is read as deleted on the side without it,
+/// so a file written there again was deleted on the other side, and an edit
+/// both sides had was undone (2027-01-01).
+pub fn settled_baseline(base: &Index, local: &Index, remote: &Index) -> Option<Index> {
+    let unread = |path: &str| covered_by_unread(&local.unread, path) || covered_by_unread(&remote.unread, path);
+    let gone: Vec<_> = base.entries.keys().filter(|p| !local.entries.contains_key(*p) && !remote.entries.contains_key(*p) && !unread(p)).collect();
+    let agreed: Vec<_> = local
+        .entries
+        .iter()
+        .filter(|(p, le)| remote.entries.get(*p).is_some_and(|re| same_entry(local, le, remote, re)) && base.entries.get(*p).is_none_or(|be| !same_entry(base, be, local, le)))
+        .collect();
+    if gone.is_empty() && agreed.is_empty() {
+        return None;
+    }
+    let mut next = base.clone();
+    for path in gone {
+        next.entries.remove(path);
+    }
+    for (path, entry) in agreed {
+        next.entries.insert(path.clone(), normalize_entry(local, entry, None));
+    }
+    Some(next)
+}
+
 /// Compute the exact post-sync baseline index after `plan` has succeeded with
 /// zero errors. Built deterministically from the pre-sync snapshots so any edit
 /// written to disk *during* the transfer is NOT falsely absorbed into the
