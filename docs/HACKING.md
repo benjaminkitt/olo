@@ -37777,11 +37777,12 @@ deferred so the Tracker can update the window back):
     the host is disconnected or no Rex client runs, the content pane
     shows a designed empty state (Rex icon with red `×` badge, bold
     title, explanation, Try Again and Open Olo Rex Client buttons) and
-    the status bar reads `Not connected` instead of `0 items`. Open Olo
-    Rex Client also follows that client for ten minutes at its manage
-    socket (`fs::follow_client`), and the folder windows read again as
-    the host's connection changes. A disconnected Armada host has
-    Armada's icon and Try Again alone.
+    the status bar reads `Not connected` instead of `0 items`. While the
+    host connects, the title says so, with no second line. After Open
+    Olo Rex Client, and while a host connects, a worker follows the
+    client at its manage socket (`fs::follow_client`, one worker a
+    host), and the folder windows read again as the connection changes.
+    A disconnected Armada host has Armada's icon and Try Again alone.
     Rex keeps each `..` after a directory name until the host follows
     links. Armada checks those steps under the account's home directory.
     `RexPath::local(path)` returns `Some` for an absolute desktop path

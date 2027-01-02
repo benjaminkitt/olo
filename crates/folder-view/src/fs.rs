@@ -1191,8 +1191,8 @@ pub fn rex_stopped() -> &'static str {
     olo_kit::tr!("Olo Rex Client isn’t running. Open it to browse files on remote hosts.")
 }
 
-/// How long the folder windows follow a client that was opened for one of
-/// them. The host can wait there for a password, or for the person to
+/// How long a worker follows the client before the folder windows look
+/// again. The host can wait there for a password, or for the person to
 /// press Connect.
 const FOLLOWED_FOR: Duration = Duration::from_secs(600);
 
@@ -1207,8 +1207,28 @@ fn client_state(dir: &Path) -> HostState {
 
 /// Has the folder windows read again each time the client says that the
 /// host of `dir` stands otherwise than it `was`, until it is connected.
-/// None: the client has gone, or the time is up.
-fn follow_client(dir: &Path, mut was: HostState) -> Option<()> {
+/// One worker follows a host, however many windows show it. When its time
+/// is up the windows read once more, and one that still finds the host
+/// connecting has it followed again.
+pub(crate) fn follow_client(dir: &Path, was: HostState) {
+    static FOLLOWED: olo_sync::Mutex<std::collections::BTreeSet<String>> = olo_sync::Mutex::new(std::collections::BTreeSet::new());
+    let followed = || FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    // (The list of hosts has no host's name.)
+    let host = rex_path(dir).map(|at| at.host).unwrap_or_default();
+    if !followed().insert(host.clone()) {
+        return;
+    }
+    let stale = hear_client(dir, was);
+    // (Before the windows read, as what they find can need another worker.)
+    followed().remove(&host);
+    if stale {
+        crate::ask(crate::FolderAsk::ReloadAll);
+    }
+}
+
+/// Follows the client for [`follow_client`]. Whether what the windows show
+/// can be out of date when it ends.
+fn hear_client(dir: &Path, mut was: HostState) -> bool {
     use olo_rex_manage::{Ask, Client, Page, Tell};
     let until = Instant::now() + FOLLOWED_FOR;
     let left = || until.saturating_duration_since(Instant::now());
@@ -1226,22 +1246,25 @@ fn follow_client(dir: &Path, mut was: HostState) -> Option<()> {
         };
         match Client::connect_at(&socket, heard, || {}) {
             Some(client) => break client,
-            None => comes.recv_timeout(left()).ok()?,
+            None if comes.recv_timeout(left()).is_err() => return true,
+            None => {}
         }
     };
     drop((tell, watch));
     client.say(&Ask::Show(vec![Page::Hosts]));
     loop {
-        told.recv_timeout(left()).ok()?;
+        let heard = told.recv_timeout(left());
         let now = client_state(dir);
-        if now == was {
-            continue;
+        match heard {
+            Ok(()) if now == was => {}
+            Ok(()) if !now.is_connected() => {
+                crate::ask(crate::FolderAsk::ReloadAll);
+                was = now;
+            }
+            // The client has gone, or it answers as many programs as it can.
+            Err(mpsc::RecvTimeoutError::Disconnected) => return now != was,
+            _ => return true,
         }
-        crate::ask(crate::FolderAsk::ReloadAll);
-        if now.is_connected() {
-            return Some(());
-        }
-        was = now;
     }
 }
 

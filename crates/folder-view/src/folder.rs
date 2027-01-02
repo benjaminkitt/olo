@@ -3176,8 +3176,13 @@ impl FolderWin {
             // (A host of Olo Agent Armada's is connected in its own window, by name.)
             let how = if is_armada { olo_kit::tr!("Connect to this host to see its files.") } else { olo_kit::tr!("Connect it in Olo Rex Client to browse its files.") };
             (olo_kit::tr!("{} isn’t connected", self.host_shown(rp)), how.to_owned())
+        } else if let Some(rp) = &rex
+            && self.remote_state.as_ref().is_some_and(crate::remote::HostState::is_connecting)
+        {
+            // (The listing was refused for that alone, so there is no reason to give.)
+            (olo_kit::tr!("Connecting to “{}”…", self.host_shown(rp)), String::new())
         } else if let Some(rp) = &rex {
-            (olo_kit::tr!("Couldn’t open folder on {}", self.host_shown(rp)), err.to_owned())
+            (olo_kit::tr!("Couldn’t open folder on {}", self.host_shown(rp)), olo_kit::words::of_said(err))
         } else {
             (olo_kit::tr!("Couldn’t open folder").to_owned(), err.to_owned())
         };
@@ -3220,7 +3225,7 @@ impl FolderWin {
             .h(px(m::LABEL_ROW))
         };
 
-        let body_el = {
+        let body_el = (!body.is_empty()).then(|| {
             let msg = body.clone();
             canvas(move |g, b| {
                 let p = theme::palette();
@@ -3232,7 +3237,8 @@ impl FolderWin {
             })
             .w_full()
             .h(px(m::LABEL_ROW))
-        };
+            .mt(px(4.0))
+        });
 
         let retry = cx.listener(|f: &mut FolderWin, _: &ClickEvent, cx| {
             f.run("reload", cx);
@@ -3263,7 +3269,7 @@ impl FolderWin {
             .items_center()
             .child(bg)
             .child(div().flex_1())
-            .child(div().w_full().flex().flex_col().items_center().child(icon).child(div().h(px(8.0))).child(title_el).child(div().h(px(4.0))).child(body_el).child(div().h(px(12.0))).child(buttons))
+            .child(div().w_full().flex().flex_col().items_center().child(icon).child(div().h(px(8.0))).child(title_el).children(body_el).child(div().h(px(12.0))).child(buttons))
             .child(div().flex_1())
             .child(div().h(px(32.0)).flex_shrink_0())
             .into_any_element()

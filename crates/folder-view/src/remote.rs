@@ -43,6 +43,11 @@ impl HostState {
     pub fn is_connected(&self) -> bool {
         *self == HostState::Connected
     }
+
+    /// Not connected yet, or not at the moment: nothing has failed.
+    pub fn is_connecting(&self) -> bool {
+        matches!(self, HostState::Connecting | HostState::Reconnecting)
+    }
 }
 
 #[derive(Debug, Clone)]

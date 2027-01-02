@@ -116,10 +116,11 @@ fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
 
 #[test]
 fn a_host_folder_is_read_again_when_the_client_it_opened_has_connected() {
+    use olo_folder_view::remote::HostState;
     use serde_json::json;
     use std::{
         io::{BufRead as _, BufReader, Write as _},
-        os::unix::net::UnixListener,
+        os::unix::net::{UnixListener, UnixStream},
     };
     let setup = |child: &mut std::process::Command, home: &Path| {
         child.env("PATH", home.join("bin"));
@@ -143,27 +144,56 @@ fn a_host_folder_is_read_again_when_the_client_it_opened_has_connected() {
         socket
     };
     let (files, manage) = (listen("files"), listen("olo-rex-manage.sock"));
-    assert!(pending(&manage, 10000), "nothing follows the client that was opened");
-    let (mut client, _) = manage.accept().unwrap();
-    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
-    let mut shows = String::new();
-    BufReader::new(&client).read_line(&mut shows).unwrap();
-    assert_eq!(shows.trim(), r#"{"show":["hosts"]}"#);
+    let follows = || {
+        assert!(pending(&manage, 10000), "nothing follows the client");
+        let (client, _) = manage.accept().unwrap();
+        client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        let mut shows = String::new();
+        BufReader::new(&client).read_line(&mut shows).unwrap();
+        assert_eq!(shows.trim(), r#"{"show":["hosts"]}"#);
+        client
+    };
     let answers = |op: &str, reply: serde_json::Value| {
         assert!(pending(&files, 10000), "waiting for {op}");
         assert_eq!(answer(&files, reply)["op"], op);
     };
     let hosts = json!({"hosts": {"rows": []}});
+    let stands = |state: &str| json!({"ok": true, "found": true, "state": state});
+    let refused = |why: &str| json!({"ok": false, "error": why});
+    let says = |state: HostState, title: &str| {
+        lint::until_drawn(&window, title, move |view, _| !view.loading && view.remote_state.as_ref() == Some(&state));
+        let nodes = lint::nodes(&window);
+        let words: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
+        assert!(words.contains(&title) && !words.contains(&"Couldn’t open folder on Build"), "{words:?}");
+    };
+    let connects = |mut client: UnixStream| {
+        writeln!(client, "{hosts}").unwrap();
+        answers("host_state", stands("connected"));
+        answers("list", json!({"ok": true, "host": "Build", "entries": [{"name": "Project", "is_dir": true}]}));
+        lint::until_drawn(&window, "the host's files", |view, _| view.entries.iter().any(|entry| entry.name == "Project"));
+    };
     // Its host takes a moment longer.
-    let connecting = json!({"ok": true, "found": true, "state": "connecting"});
+    let mut client = follows();
     writeln!(client, "{hosts}").unwrap();
-    answers("host_state", connecting.clone());
-    answers("list", json!({"ok": false, "error": "Connecting to “Build”…"}));
-    answers("host_state", connecting);
+    answers("host_state", stands("connecting"));
+    answers("list", refused("Connecting to “Build”…"));
+    answers("host_state", stands("connecting"));
+    says(HostState::Connecting, "Connecting to “Build”…");
+    connects(client);
+
+    // The connection drops and the client gives up. Nobody pressed a
+    // button in the window this time, and it says so by itself.
+    to_hub(FolderAsk::ReloadAll);
+    answers("list", refused("Reconnecting to “Build”…"));
+    answers("host_state", stands("reconnecting"));
+    says(HostState::Reconnecting, "Connecting to “Build”…");
+    let mut client = follows();
     writeln!(client, "{hosts}").unwrap();
-    answers("host_state", json!({"ok": true, "found": true, "state": "connected"}));
-    answers("list", json!({"ok": true, "host": "Build", "entries": [{"name": "Project", "is_dir": true}]}));
-    lint::until_drawn(&window, "the host's files", |view, _| view.entries.iter().any(|entry| entry.name == "Project"));
+    answers("host_state", stands("disconnected"));
+    answers("list", refused("“Build” isn’t connected in Olo Rex Client."));
+    answers("host_state", stands("disconnected"));
+    says(HostState::Disconnected, "Build isn’t connected");
+    connects(client);
     window.close();
     ended.recv_timeout(lint::DRAWN_GUARD).expect("Tracker closed");
 }
