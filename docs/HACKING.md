@@ -34847,6 +34847,10 @@ or input to the terminal also stops the timer, including input while
 the agent erases and redraws the prompt. A wheel step that
 sends an arrow counts as input. Scrolling through history, connecting
 another client or reading the screen leaves the timer alone.
+When a Rex pane gets narrower, Auto Approve waits up to a second for
+the agent to draw again. Until then its answers can be cut at the new
+edge. If they still are after that, the pane says that it can't see all
+of the question.
 Codex's edit question names the files and never shows the change, so
 Auto Approve leaves it to the person. The pane says so: "Auto Approve
 can't see this edit, so it's yours to answer." A question is also left
@@ -47552,9 +47556,11 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     fresh session with the saved transcript (`return_one`). If that start
     ends before the session has begun, Armada tries once more. Then
     Providers says what happened and offers Retry. If the program or the
-    daemon ends once the new conversation is on record, the agent counts
-    as back. It stays stopped, and its next start goes on in that
-    conversation, with the first message if that still waits.
+    daemon ends once the new conversation is on record or the first
+    message was given, the agent counts as back. It stays stopped, since
+    another start would run that message again. Its next start goes on in
+    that conversation, with the first message if that still waits. Where
+    no conversation is on record, a new one gets the message again.
   - A private quota check needs a reason. A reader has no measurement,
     fresh measurements disagree, a reading near a threshold is stale,
     a candidate has unknown quota or a reset has arrived. The worker

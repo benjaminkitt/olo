@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use olo_armada_proto::provider_accounts::{Action, Command as Ask, Conflict, Eligibility, Mode, ModeCause, Phase, Preview, Program, REVISION, Reason};
-use olo_armada_proto::{AgentManifest, AgentView, AuthLevel, CallerContext, CliKind, Request, ResponseData, RpcEnvelope, UserIdentity};
+use olo_armada_proto::{AgentManifest, AgentView, AuthLevel, CallerContext, CliKind, EventKind, Request, ResponseData, RpcEnvelope, UserIdentity};
 use serde_json::json;
 
 const PROGRAMS: [CliKind; 3] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity];
@@ -112,7 +112,10 @@ while read -r line; do :; done
 
 /// Antigravity's stand-in where `agy.talks` is. It has a screen, and a record of its turns
 /// where the daemon looks for it, and it takes what is typed. It does as Claude Code's does.
-/// Where `agy.opens` is, it opens its conversation and gets no further.
+/// Its conversation begins with its first prompt, as the real one's does. It starts with a
+/// prompt of its own, and where `agy.paints` is, it gets no further than that. Where
+/// `agy.opens` is, it starts without one. It then opens its conversation at the first that
+/// comes and gets no further. It ends there if the file becomes `agy.ends`.
 const ANTIGRAVITY: &str = r#"
 import json, os, sqlite3, subprocess, sys, time, tty, uuid
 from pathlib import Path
@@ -121,23 +124,29 @@ root, args = Path(sys.argv[1]), sys.argv[2:]
 base = Path.home() / '.gemini/antigravity-cli'
 talk = args[args.index('--resume') + 1] if '--resume' in args else str(uuid.uuid4())
 record = base / 'brain' / talk / '.system_generated/logs/transcript.jsonl'
-for folder in (base / 'presence', base / 'conversations', record.parent):
-    folder.mkdir(parents=True, exist_ok=True)
+opened = []
 
 def note(what):
     with (root / ('agy.' + what)).open('a') as out:
         out.write('\n')
 
-lock = (base / 'presence' / (talk + '.lock')).open('w')
-db = sqlite3.connect(base / 'conversations' / (talk + '.db'))
-db.execute('CREATE TABLE IF NOT EXISTS trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB)')
-if (root / 'agy.opens').exists():
-    note('opened')
-    while (root / 'agy.opens').exists():
-        time.sleep(0.05)
-here = Path.cwd().as_uri().encode()
-db.execute("INSERT OR REPLACE INTO trajectory_metadata_blob VALUES('main', ?)", (b'\x3a' + bytes([len(here)]) + here,))
-db.commit()
+def held(what):
+    if (root / ('agy.' + what)).exists():
+        while (root / ('agy.' + what)).exists():
+            time.sleep(0.05)
+        if (root / 'agy.ends').exists():
+            sys.exit()
+
+def begin():
+    for folder in (base / 'presence', base / 'conversations', record.parent):
+        folder.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(base / 'conversations' / (talk + '.db'))
+    opened.extend([(base / 'presence' / (talk + '.lock')).open('w'), db])
+    db.execute('CREATE TABLE IF NOT EXISTS trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB)')
+    held('opens')
+    here = Path.cwd().as_uri().encode()
+    db.execute("INSERT OR REPLACE INTO trajectory_metadata_blob VALUES('main', ?)", (b'\x3a' + bytes([len(here)]) + here,))
+    db.commit()
 
 def draw(doing, field, foot):
     rule = '─' * 60
@@ -150,7 +159,11 @@ def step(**said):
 
 def turn(asked):
     draw('⣷  Generating...', '', 'esc to cancel')
+    if not opened:
+        begin()
     step(type='USER_INPUT', content=asked)
+    if asked == OWN:
+        held('paints')
     if 'oa ack-drain' in asked:
         step(type='PLANNER_RESPONSE', tool_calls=[{'name': 'run_command'}])
         subprocess.run([root / 'bin/oa', 'ack-drain'], stdout=subprocess.DEVNULL)
@@ -165,9 +178,12 @@ def turn(asked):
     draw('● Done.', '', '? for shortcuts')
     note('turns')
 
+OWN, field = 'Paint the gate.', ''
 tty.setraw(0)
-turn('Paint the gate.')
-field = ''
+if (root / 'agy.opens').exists():
+    draw('', '', '? for shortcuts')
+else:
+    turn(OWN)
 while came := os.read(0, 4096):
     field += came.decode(errors='replace').replace('\033[200~', '').replace('\033[201~', '')
     while '\r' in field:
@@ -654,6 +670,16 @@ impl Host {
         self.until("the end of a turn", || self.noted(cli, "turns") >= turns);
     }
 
+    /// How many messages the daemon has given the agent.
+    fn given(&self, cli: CliKind) -> usize {
+        let kinds = vec![EventKind::MessageGiven];
+        let watch = Request::Watch { tree_id: project(cli), since: Some(0), role_cursor: None, kinds, timeout_secs: 0, limit: 1000, ack_seq: None, auto_ack: false, handles: Vec::new(), full: false };
+        match self.ask(watch).unwrap() {
+            ResponseData::Events { events, .. } => events.len(),
+            other => panic!("not a list of events: {other:?}"),
+        }
+    }
+
     /// Whether an agent has more to do once it has acknowledged a pause.
     fn busy(&self, busy: bool) {
         let file = self.root.join("busy");
@@ -1096,28 +1122,59 @@ fn a_change_goes_by_the_agents_there_are_and_says_what_stops_it() {
     host.until("the agent to run again", || host.noted(Claude, "ordinary") == 1);
 }
 
-/// The fault: where the daemon ended as Antigravity came back with the next account, its
-/// folder had a conversation that nobody was in. Every later start was refused for it.
+/// The faults: Antigravity's conversation begins with its first prompt. Where it or the daemon
+/// ended around then, as the agent came back with the next account, the change never ended.
+/// Every start of the program was refused, and Retry did not help.
 #[test]
 #[ignore = "live: the daemon, Token Manager and stand-in programs in a PID namespace"]
 fn antigravity_comes_back_after_a_start_that_was_cut_off() {
-    use CliKind::Antigravity;
+    use CliKind::{Antigravity, Codex};
     let Some(mut host) = sealed(antigravity_comes_back_after_a_start_that_was_cut_off) else { return };
+    let lead = |host: &Host| host.agents(Some(project(Antigravity))).unwrap().remove(0).lineage;
+    let ends = host.root.join("agy.ends");
     host.up();
     host.talks(Antigravity);
     host.pooled(Antigravity);
     host.add(Antigravity, "kim");
     host.launch(Antigravity);
-    host.turned(Antigravity, 1);
-    let opens = host.root.join("agy.opens");
-    fs::write(&opens, "").unwrap();
-    host.change_account(Antigravity);
-    host.until("the agent to open a conversation", || host.noted(Antigravity, "opened") == 1);
-    host.end_daemon(libc::SIGKILL);
-    fs::remove_file(opens).unwrap();
-    host.start_daemon();
-    host.until("the agent to come back", || host.starts(Antigravity).len() == 3);
-    host.until("the change to end", || matches!(host.accounts(Antigravity).phase, Phase::Ready));
+    // That prompt is the daemon's first message, or somebody else was quicker.
+    for (quicker, daemon_ends) in [(false, true), (false, false), (true, true), (true, false)] {
+        host.until("its conversation to be known", || lead(&host).conversation_id.is_some());
+        let (before, given, starts) = (lead(&host).conversation_id, host.given(Antigravity), host.starts(Antigravity).len());
+        let hold = host.root.join(if quicker { "agy.paints" } else { "agy.opens" });
+        fs::write(&hold, "").unwrap();
+        host.change_account(Antigravity);
+        if quicker {
+            host.until("the next conversation to be known", || lead(&host).conversation_id.is_some_and(|id| Some(id) != before));
+        } else {
+            // (The request to pause was the first of the two.)
+            host.until("the agent to have its message", || host.given(Antigravity) == given + 2);
+        }
+        let next = lead(&host).conversation_id;
+        if daemon_ends {
+            host.end_daemon(libc::SIGKILL);
+            fs::remove_file(&hold).unwrap();
+            host.start_daemon();
+        } else {
+            fs::rename(&hold, &ends).unwrap();
+        }
+        host.until("the change to end", || matches!(host.accounts(Antigravity).phase, Phase::Ready));
+        assert_eq!(host.starts(Antigravity).len(), starts + 1, "its message ran again without anybody asking");
+
+        // Another agent of the program can start. So can this one, and it has its message.
+        let (tree_id, handle) = (project(Codex), String::from("peer"));
+        let manifest = AgentManifest::minimal(tree_id.clone(), handle.clone(), Antigravity, host.work(Codex));
+        host.begin(Antigravity, Request::AgentUpsert { manifest, start_now: true }).unwrap();
+        host.ask(Request::AgentStop { tree_id: tree_id.clone(), handle: handle.clone(), tree_subtree: false }).unwrap();
+        host.ask(Request::AgentPrune { tree_id, handle, agent_id: None }).unwrap();
+        host.resume(Antigravity).unwrap();
+        let said = || lead(&host).transcript_path.and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+        host.until("the message in its conversation", || said().contains("You are taking over as lead."));
+        assert!(!quicker || lead(&host).conversation_id == next, "it left the conversation that it had begun");
+        // (The daemon notes that a moment later. The next round must not count it as its own.)
+        host.until("the daemon to note it as given", || host.given(Antigravity) == given + 3 - usize::from(quicker));
+        let _ = fs::remove_file(&ends);
+    }
 }
 
 /// The faults: a hidden process, or one that nobody had waited for, kept the change of the

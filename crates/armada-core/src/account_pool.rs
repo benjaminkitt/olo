@@ -2829,17 +2829,19 @@ impl ArmadaEngine {
             if self.endpoints.get(&run.tree, handle).is_some() || change.other_hold(db, &run)? { continue }
             if row.spawn.is_some() {
                 if !row.ended || !free() { return Ok(()) }
-                // Its program ended after its new conversation was on record.
-                // The agent's next start goes on there, with the first message
-                // if that still waits.
-                if !agent.lineage.fresh_unconfirmed && agent.lineage.conversation_id.as_ref().is_some_and(|id| !id.is_empty() && *id != run.session) {
+                // Its program ended after its new conversation was on record or
+                // its first message was given. Another start here would run that
+                // message twice, so the agent stays stopped. Its next start goes
+                // on in the conversation. Only a new one gets the message again.
+                let id = agent.lineage.conversation_id.as_deref().filter(|id| !id.is_empty() && *id != run.session);
+                let prompt = row.prompt.as_deref().or_no(Why::Records)?;
+                if id.is_some() && !agent.lineage.fresh_unconfirmed || !change.queued(db, &run.tree, handle, prompt)? {
+                    if id.is_none() || crate::engine::follow::never_began(&agent, &self.store_of(&agent.manifest)) {
+                        db.put_back(&[prompt.to_owned()])?;
+                    }
                     change.update_return(db, &run.agent, |r| r.done = true)?;
                     self.release_account_sources(&run.tree, handle);
                     continue;
-                }
-                let prompt = row.prompt.as_deref().or_no(Why::Records)?;
-                if !change.queued(db, &run.tree, handle, prompt)? {
-                    return Err(no(Why::Unfinished).because("the first message is no longer waiting, and its start ended"));
                 }
                 let roster = self.pool.roster(cli).or_no(Why::Pool)?;
                 if Source::from_roster(cli, &roster)? != *source { return Err(no(Why::Unfinished)) }
