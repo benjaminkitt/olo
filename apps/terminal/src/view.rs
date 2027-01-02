@@ -3819,6 +3819,7 @@ mod tests {
             sent.drain()
         };
         let agy = |field: &str| format!("\x1b[28;1H{rule}\r\n> {field}\r\n{rule}\r\n? for shortcuts        accept-edits · gemini-4-neon");
+        let waits = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-limit-wait-narrow.txt")).unwrap();
         let sent = [
             run(Agent::Antigravity, &agy("Plan mode")),
             run(Agent::Claude, &claude("\x1b[2mReview the change\x1b[22m")),
@@ -3826,8 +3827,9 @@ mod tests {
             run(Agent::Claude, &format!("\r\n{}", claude("Review the change"))),
             run(Agent::Claude, &format!("{keys}\r\n{}", claude(""))),
             run(Agent::Codex, &format!("\x1b[27;1H{rule}\r\n› Explain this line\r\n  • Working (12s • esc to interrupt)\r\n{rule}\r\n  GPT-5.5 default · /work")),
+            run(Agent::Claude, &waits.trim_end().replace('\n', "\r\n")),
         ];
-        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![], vec![]]);
+        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![], vec![], vec![]]);
     }
 
     fn terminal_for_undo(link: Link) -> Terminal {

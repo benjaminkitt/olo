@@ -211,6 +211,9 @@ mod tests {
             "─".repeat(111)
         );
         assert_eq!(doing_line(&hinted).as_deref(), Some("✢ Whatchamacalliting… (0s · ↓ 2 tokens)"));
+        // Claude Code 2.1.358 beside its diff panel, with a tip under its work.
+        let beside = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../agent-screen/tests/fixtures/claude-2.1.358-diff-panel-work-under-a-draft.txt")).unwrap();
+        assert_eq!(super::state::doing_line_of(olo_agent_screen::Agent::Claude, &beside).as_deref(), Some("✽ Mulling… (5s · ↓ 52 tokens)"));
         // No rules (Codex, drawn inline): the line that says it works.
         let codex = "• Ran cargo test\n\n• Working (12s • esc to interrupt)\n\n› Ask Codex to do anything\n  gpt-6.2-astra high · ~/src · Context 91% left\n";
         assert_eq!(doing_line(codex).as_deref(), Some("• Working (12s • esc to interrupt)"));

@@ -237,8 +237,9 @@ pub fn doing_line(screen_text: &str) -> Option<String> {
     // (Not a tip under its work, nor a rule, nor Claude Code's word of
     // its effort set at the right under its work, "◈ max · /effort",
     // which was every working Claude agent's summary: the ShiftUp
-    // lead's item 32, 2026-11-26.)
-    let said = |l: &str| !is_rule(l) && !l.starts_with("└ Tip:") && !(l.starts_with('◈') && l.ends_with("/effort"));
+    // lead's item 32, 2026-11-26. Since 2.1.358 the tip's mark is "⎿",
+    // and the effort's goes by its level: "● high".)
+    let said = |l: &str| !is_rule(l) && !l.trim_start_matches(['└', '⎿']).trim_start().starts_with("Tip:") && !l.ends_with(" · /effort");
     let last_said = || above.iter().rev().copied().find(|l| said(l));
     if rules.len() >= 2 {
         return last_said().map(str::to_owned);

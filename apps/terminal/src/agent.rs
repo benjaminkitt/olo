@@ -125,7 +125,9 @@ pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
 /// can check it again. Claude draws its suggestions in dim text.
 pub fn continuation_prompt(agent: Agent, term: &Term<Listener>) -> Option<String> {
     let screen = visible_text(term);
-    if classify(agent, &screen) != State::Idle {
+    // (Claude Code that waits for its usage limit goes on by itself once the limit resets. A
+    // message before that only meets the limit again.)
+    if classify(agent, &screen) != State::Idle || (agent == Agent::Claude && olo_agent_screen::claude_goes_on_by_itself(&screen)) {
         return None;
     }
     let empty =

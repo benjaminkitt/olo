@@ -790,7 +790,10 @@ impl Watch {
             // older client or by another desktop needs only the Return.)
             let before = self.unsent.take().and_then(|unsent| unsent.before);
             let left = !free && self.agent.is_some_and(|a| field_holds(a, before.as_deref(), screen, says));
-            if (free || left) && row < going.row && !says.is_empty() {
+            // (Claude Code that waits for its usage limit goes on by itself once the limit
+            // resets. A message before that only meets the limit again.)
+            let waits = self.agent == Some(Agent::Claude) && olo_agent_screen::claude_goes_on_by_itself(screen);
+            if (free || left) && !waits && row < going.row && !says.is_empty() {
                 (self.row, self.session) = (row + 1, self.session + 1);
                 // (What it does next is for this, not for what was typed before.)
                 self.person_typed = false;
@@ -1301,6 +1304,22 @@ mod tests {
         let mut w = Watch::new(t0);
         w.looked(None, &rest, &help, AUTO_APPROVE_AFTER, t0);
         assert_eq!(w.due(&help, &rest, &go, t0 + quiet), None);
+    }
+
+    /// Claude Code 2.1.358 waits for its usage limit and then goes on by itself. Keep It Going
+    /// typed into that wait three times, and each message met the limit again. Once another
+    /// account has signed in, Claude Code waits for a message.
+    #[test]
+    fn keep_it_going_lets_claude_code_wait_for_its_limit() {
+        let t0 = Instant::now();
+        let help = Help { keep_going: true, ..Help::default() };
+        let go = going("go on");
+        for (what, does) in [("wait", None), ("before-another-sign-in", Some(Do::Say("go on".into())))] {
+            let screen = std::fs::read_to_string(format!("{}/../../crates/agent-screen/tests/fixtures/claude-2.1.358-limit-{what}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let mut w = Watch::new(t0);
+            w.looked(Some(Agent::Claude), &screen, &help, AUTO_APPROVE_AFTER, t0);
+            assert_eq!(w.due(&help, &screen, &go, t0 + go.quiet), does, "{screen}");
+        }
     }
 
     /// The message is sent once all of it stands in the field, however
