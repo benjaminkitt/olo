@@ -41,6 +41,9 @@ You can also launch a menu item from a terminal on the same desktop
 with `olo-otalk bundled quiz`. To drive Deskbar, invoke
 `otalk-app:quiz` on its window. Substitute another bundled package ID
 for `quiz`. Both routes require the experimental setting.
+`olo-otalk bundled rex` also takes one of
+[Rex’s desktop links](rex/README.md#desktop-links) or the absolute path
+of a folder, and opens Rex there.
 
 To turn OTalk off, close its windows and clear the checkbox. You can
 turn it back on without reinstalling your apps. The desktop keeps
@@ -553,6 +556,13 @@ host before choosing **Hosts ▸ Set Up This Host’s Account…**.
 **View ▸ Host Tools** opens the tools in this OTalk profile. The
 separate Rex client can stay closed.
 
+The client in **O ▸ OTalk Apps** also works with the rest of the
+desktop. Tracker opens folders on your connected hosts, Preferences
+lists the hosts, Agent Screens shows their screens and Command Palette
+finds your sessions. If the separate client is open too, the one you
+opened first does this, and the other takes over when you quit it. A
+copy in another profile serves only its own windows.
+
 When a saved SSH host asks for your password, Rex checks the host key
 before offering **Choose from Passwords…**. You can still type your
 password. Enter key passphrases and answers to interactive prompts
@@ -653,10 +663,12 @@ problem and waits for you to retry or choose another agent.
 
 To let programs in a remote SSH account sign in elsewhere with keys
 from Passwords, choose **View ▸ Host Tools**. On the **Permissions**
-page, open **SSH Agent Forwarding…**. A personal app can offer this button
-too. Opening it gives the app no keys. Check the verified account
-before you request access. See [SSH agent forwarding](rex/README.md#ssh-agent-forwarding)
-for the approval steps and how to stop forwarding.
+page, open **SSH Agent Forwarding…**. OTalk Rex needs only the host
+permission it names there, and Passwords asks about each host. A personal
+app can offer this button too. Opening it gives the app no keys. Check
+the verified account before you request access for that app. See
+[SSH agent forwarding](rex/README.md#ssh-agent-forwarding) for the
+approval steps and how to stop forwarding.
 
 Each profile keeps its terminal preferences under `rex/terminal`.
 Search Preferences by label or exact setting ID. Use the scope menu to

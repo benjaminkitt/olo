@@ -883,12 +883,19 @@ How Olo keeps it (do the same):
   10 ms app_server leaves a client). What's kept also goes with
   anything else the looper lays out meanwhile and with each step of an
   animation, and every other frame when the stage has frames of its own
-  to draw (a glide), so it is never left behind; a window that isn't
-  shown is asked for no frame, and its kept views wait until it is (a
-  second at most, if anything else stirs it). `OLO_FRAME_PHASES=1`
-  prints `frame due: drawn N ms after the looper was asked`. Everything
-  else stays `invalidate()`: what changes at the person's pace gains
-  nothing from waiting.
+  to draw (a glide), so it is never left behind. A view that calls it
+  in its own `body` is made again when the next frame starts, so once a
+  frame for as long as it asks. A suspended window
+  (`WindowCx::is_window_shown` is false: minimized or on another
+  workspace) can't draw a frame, so its kept views wait until it is
+  back. If its looper has anything else to do once a second has passed
+  (`HELD_AT_MOST`; no timer runs for it), they are laid out and painted
+  then, so a flood there costs one drawing a second at most. Reading
+  the window lays them out at once (`flush_now`, `flush_then`: an
+  agent's tree, a layout review). `pace_tests` checks all of this.
+  `OLO_FRAME_PHASES=1` prints `frame due: drawn N ms after the looper
+  was asked`. Everything else stays `invalidate()`: what changes at the
+  person's pace gains nothing from waiting.
 * **A frame waits for the answer to input that's on its way**
   (olo-kit, `stage::INPUT_HOLD`). The compositor sends input and then
   calls for a frame, at once; what a looper makes of the input (a
@@ -978,7 +985,10 @@ How Olo keeps it (do the same):
   relative `TMPDIR`) and lets the test go on there only once it has
   found that folder to be the one it made, and finds the folder with
   `lint::own_state_dir()`, which refuses any folder it didn't make, the
-  account's own among them. Its hang guard is for each
+  account's own among them. A test that needs two programs at once
+  starts the second from the first with `tools/dev/test_invocation.rs`
+  and a marker of its own (`alternate::tests` in `apps/rex`), since
+  `own_program` starts nothing there. Its hang guard is for each
   thing heard from the program, never for the whole run: a line, its
   output and its errors closing, its end. The test writes a line as it
   goes. A test that starts another program follows it with
@@ -2032,6 +2042,18 @@ certificate covers one address, port, fingerprint and input mode in
 the app that requested it. Check the dates on every connection.
 Revoking the choice disconnects sessions that rely on it.
 
+Forward `View::window_shown` to the surface or display as well, as
+OTalk's platform controls do. A connection that starts out of sight
+sends no pictures until it hears that the window returned. While hidden,
+the surface keeps its newest frame and neither scales nor paints it.
+`RemoteDisplay` also tells its client (`Client::set_shown`). The RDP
+worker then decodes updates without building pictures. After 5 seconds
+it asks a server that supports Suppress Output to stop drawing, once
+that server has drawn the whole desktop. When the window returns, the
+worker sends the current screen if it changed. It then asks a paused
+server to draw the whole desktop again. `jato dev test -p
+olo-rdp-client` checks this against a scripted server in memory.
+
 Run `jato dev test -p olo-remote-desktop otalk_checks_the_certificate`
 to exchange real RDP input and bitmaps over loopback. Run
 `/usr/bin/python3 tools/dev/otalk-layouts rdp --small --tiles --matrix`
@@ -2210,17 +2232,24 @@ requests.
 
 ### Forward the SSH agent from an OTalk app
 
-In an installed app, `RexHostTool("ssh-forwarding")` opens **SSH Agent
-Forwarding…** in the app’s Rex profile. Permission to open the tool
-doesn’t authorize forwarding. Connect to a saved SSH host and check
-the verified account. In **Host Permissions…**, enable **Sign in to
+The Rex app that comes with Olo needs only the host permission **Sign
+in to other hosts with your SSH keys**, like the standalone client.
+Passwords asks about each host when a program there first wants the
+keys. Any other installed app also needs its own approval for each
+account, as follows.
+
+`RexHostTool("ssh-forwarding")` opens **SSH Agent Forwarding…** in the
+app’s Rex profile. Permission to open the tool doesn’t authorize
+forwarding. Connect to a saved SSH host and check the verified account.
+In **Host Permissions…**, enable **Sign in to
 other hosts with your SSH keys**. Choose **Request Access…**. Passwords
 names the app, its ID and the verified account (`user@host:port`).
 If you approve, every program in that account can list public keys and
 their names and request signatures. Private keys stay in Passwords.
 
-The panel reports permission and current availability separately.
-**Allow Once** ends on disconnect or **Stop**. **Always Allow** can
+The panel reports permission and current availability separately and
+names the keys that the host was offered. **Allow Once** ends on
+disconnect or **Stop**. **Always Allow** can
 cover later connections to that account. **Revoke** in this panel or
 in **Review Access…** removes the remembered permission and stops
 forwarding. The terminal stays open. Stop and Revoke still work when
@@ -2241,6 +2270,10 @@ permission. Passwords refuses forwarding on an Agent Screen, with
 another default manager or with SSH disabled. Local command approvals,
 Rex’s usual host approval and **Approve Without Asking** cannot grant
 this access.
+
+Earlier releases asked for this approval in the Rex app too. An
+**Always Allow** from then still answers for its account without a
+question until the person revokes it (`app_ssh::ask`).
 
 ### Private vault controls
 
@@ -3517,25 +3550,28 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   run at each scroll and flush); one that is gone is forgotten. A
   parked window gets no regular frames unless a share or the overview
   needs it. Its view can pause work such as a video preview when
-  `View::window_shown` reports that the window is hidden.
+  `View::window_shown` reports that the window is hidden. Only the
+  window's own view hears `window_shown`, so it forwards the call to a
+  child that pauses its own work. A child can ask
+  `cx.is_window_shown()` at any time.
   What moves with time is drawn at the moment the clock last ticked
   (`Painter::moment`; the kit's `style::turned(g, period)`), never at
   the time it's drawn: everything one tick draws is at one place in its
   turn (two agents' rings in step), and drawn again between ticks for
   another reason (its row's words) it's the picture already shown, so
-  no frame; in a window not shown, whose clock is still, it stays as it
-  was (but for what changed as it went, the tick already due among it:
-  the kit holds it a second for a callback that won't come and draws it
-  with the next change after that, once; then nothing). (Drawn by the time now, a working agent's ring made a frame at
-  each of its row's four drawings a second as well as its own ten, and
-  a minimized Armada drew once a second.) So a hundred working agents'
-  rings in a tree cost what the ones in sight cost, and nothing
-  scrolled away or hidden (`crates/interface`'s `clock_tests`). What
-  moves with time is checked live by
-  `tools/dev/armada-turn-check`, run at any change to the clock, the
-  stage's damage or a mark that turns (not in the push checks): frames
-  a second, and the app's and app_server's share of a core, with 0, 1,
-  8 and 40 agents at work, scrolled out, in a tab not chosen, on
+  no frame. A window not shown has a still clock, so what moves there
+  stays as it was. Only what changed as the window went, the tick
+  already due among it, is painted once more. The stage can't draw in a
+  suspended window and shows that when the window is back. (Drawn by the
+  time now, a working agent's ring made a frame at each of its row's
+  four drawings a second as well as its own ten, and a minimized Armada
+  drew once a second.) So a hundred working agents' rings in a tree cost
+  what the ones in sight cost, and nothing scrolled away or hidden
+  (`crates/interface`'s `clock_tests`). What moves with time is checked
+  live by `tools/dev/armada-turn-check`, run at any change to the clock,
+  the stage's damage or a mark that turns (not in the push checks):
+  frames a second, and the app's and app_server's share of a core, with
+  0, 1, 8 and 40 agents at work, scrolled out, in a tab not chosen, on
   another workspace, minimized and covered, at 2× and 1×. A test of a
   headless window checks it with no time let pass:
   `WindowCx::headless_paint_asked()` is how soon what was drawn since
@@ -8569,6 +8605,22 @@ it.
   needs a GPU). A texture nothing shows any more, and the whole atlas as
   the program ends, is given back once the GPU is done with the last
   frame drawn from it.
+
+  A picture's pixels are copied as it is painted to staging memory that
+  the GPU can read, and the next frame copies them from there to the
+  texture (`BufferBelt::stage_bytes` in `vendor/blade-util`; GLES keeps
+  them on the heap until then). Each upload keeps its place until the
+  GPU is done with the frame that copies it, or until the picture is let
+  go before any frame does. A window out of sight draws no frames, so
+  its pictures take turns in two chunks of that memory. (Places were
+  once given back only after a frame that left no upload waiting, and
+  Remote Desktop filled 42 GB of the GPU's memory while its window was
+  out of sight.) A chunk that 240 frames with uploads in a row had no
+  use for is destroyed if the atlas holds over 4 MB of them, and a
+  window that rests gives back every chunk that no frame needs
+  (`BladeAtlas::rest`). Only a chunk that is free
+  (`StagingChunk::is_free`) may be written over or destroyed. The tests
+  are `tests::staging` in `blade_atlas.rs`.
 - On Linux with GLES, the display thread owns the EGL context,
   pipelines and textures. App loopers share the tile allocator
   and queue pixels for upload. Once a frame takes that batch,
@@ -13735,17 +13787,20 @@ lint at a time).
   `settings.rex.local`, never removed or renamed), then the hosts in
   their order, each kept by an id of its own (a name and an address
   can both change); beside the list the chosen one's name, address,
-  "Connect when Rex starts" and the five things its sessions may do
-  here (`RexGrants`: open links, reach its local servers, Agent
-  Screens, Passwords, the clipboard: nothing until ticked, everything
-  for This computer), with a caution under them when Passwords or the
-  clipboard is given to another host. The window is one size whatever
-  is chosen (This computer shows the same rows, disabled where they
-  don't apply; the caution's and the address note's rooms are kept), so
-  nothing moves on a click in the list; on a narrow screen the list,
-  four rows, sits above the details. Add makes a host named "New host"
-  with the keyboard in its name, all selected; Remove selects its
-  neighbor; both undone by Edit ▸ Undo as every edit here is.
+  "Connect when Olo Rex Client starts" and the ten things its sessions
+  may do here (`RexGrants`: open links, send and sync files, read any
+  file, reach its local servers, use Agent Screens, get items from
+  Passwords, sign in to other hosts with the person's SSH keys, read and
+  set the clipboard, control Rex, ask to run commands). A host may do
+  none of them until its box is ticked, and a caution stands above the
+  boxes. This computer starts with all of them but control of Rex, and
+  has no box for the SSH keys. The window is one size whatever is chosen
+  (This computer shows the same rows, disabled where they don't apply;
+  the address note's room is kept), so nothing moves on a click in the
+  list; on a narrow screen the list, four rows, sits above the details.
+  Add makes a host named "New host" with the keyboard in its name, all
+  selected; Remove selects its neighbor; both undone by Edit ▸ Undo as
+  every edit here is.
 * **Default Apps** (`default_apps.rs`, BeOS's FileTypes), three tabs.
   *File Types* lists all twelve groups in `KINDS`. Find filters by
   name or extension. Arrow keys move the selection and Return moves
@@ -15489,6 +15544,19 @@ is cached per display). Each app has a cell on every display it has
 windows on, and ↑/↓ keep to the column of the display the chosen window
 is on.
 
+**App names and icons in app_server** (`twitcher.rs`). Twitcher, the
+Overview, tab tips, a group's tab and list and the keyboard capture
+question get an app's name and icon from its id (`app_label`, `icon`).
+One worker thread looks the ids up and reads the entries once for all of
+them. It sleeps until a new id is seen, an applications folder changes
+(`olo_kit_base::watch`), the icon set changes, OTalk is turned on or off
+or a display draws icons at another size. It wakes the displays only if a
+name or an icon changed. Each icon is kept at the sizes the displays draw
+(`sync_app_icons`). A drawing is rendered for the size, and a picture
+that comes only in other sizes is scaled once, so nothing is resampled
+when Twitcher draws it. Pictures for a scale no longer in use are
+dropped.
+
 While switching, the chosen app's windows are spotlit (spotlight.rs, as
 macOS doesn't and Windows' Alt+Tab peek does): once ⌘ has been held a
 moment (`WAIT`, so a quick ⌘Tab flips without it) everything else fades
@@ -16995,10 +17063,11 @@ images are 8 MiB and more each (`REST_FROM_BYTES`: a small window's are
 little to give back, and Deskbar would make its own again every minute
 for its clock), and that isn't the one the person is at (it hasn't the
 keyboard, and the pointer isn't in it) lets its swapchain go; what it
-last showed stays showing, the compositor keeping that one buffer. It
-is made again as the keyboard or the pointer comes to the window
-(`used`), ahead of the key or click that follows, or else as its next
-frame begins (a window that draws by itself: one frame late, after
+last showed stays showing, the compositor keeping that one buffer. The
+atlas gives back its free staging memory at the same time. The
+swapchain is made again as the keyboard or the pointer comes to the
+window (`used`), ahead of the key or click that follows, or else as its
+next frame begins (a window that draws by itself: one frame late, after
 half a minute of stillness); that frame draws all of it. One timer a
 window, set by a frame (or by the keyboard or pointer leaving) when
 none is set, which sleeps on if frames came meanwhile: one wake every
@@ -22011,7 +22080,12 @@ certificate would change the fingerprint every device saved.
   when the screen changed, at most 30 times a second, and only while
   fewer than two frames (or the device's own window, if smaller) are
   taken and not yet acknowledged: the one waiting, the one being coded
-  and those sent. A still screen sends another picture only on request.
+  and those sent. A device acknowledges no bitmap, so that limit is only
+  for H.264. While IronRDP writes one bitmap, the capture thread takes
+  the next, which waits in the slot until IronRDP asks for it. A newer
+  one can replace it at most ten times a second (`WAITING_FPS`). Olo
+  never holds more than the bitmap being written and the one that waits.
+  A still screen sends another picture only on request.
   After a Refresh Rect, resumed output or a decoder reset, the capture
   thread starts a fresh capture of the same display. It uses
   `Capture::begin_anew` so it can still hear Stop while it waits for
@@ -22051,6 +22125,22 @@ certificate would change the fingerprint every device saved.
   on the desktop has changed. A bitmap connection reactivates at the
   new size before sending a resized image. The pointer travels
   separately.
+
+  A device whose window is out of sight turns pictures off with RDP's
+  Suppress Output. IronRDP only sets
+  `DisplayContext::display_suppressed`, so `Updates::next_update` reads
+  that flag each time IronRDP asks for an update. While
+  `Session::resting` is true, Olo asks app_server for no frame, codes
+  and sends nothing, and both threads sleep. It doesn't follow the
+  pointer either (`Capture::unfollow_cursor`). Each new screen (the
+  sign-in, a new size, new graphics surfaces) still gets one whole
+  picture first, because mstsc can turn pictures off during the sign-in
+  and stays frozen if that one is held back. A bitmap already queued is
+  dropped and asked for again. When the device wants pictures again, it
+  gets the whole desktop and the pointer as they are then, from a new
+  capture and a new pointer session. Input, the clipboard, sound and the
+  lock state go on meanwhile. app_server still composes `REMOTE-1` for
+  the programs on it.
 - **Sound.** While a device is in the person's session and “Play sound
   on the other device” is ticked, the computer's speakers are silent:
   the service adds an output of its own (`olo.remote-desktop`), makes it
@@ -27961,9 +28051,10 @@ Where a window shows a service's words, the service marks them
 {}", e)`: English as before, but gathered into the catalogs, and the
 window gives them in the person's language with `words::of_said(text)`.
 
-The protocol, armada-core, armada-proto and pool crates send English
-to apps without depending on the kit. In these crates, put `/* words */`
-immediately before a string literal that the app translates. For example,
+The protocol, armada-core, armada-proto, pool, otalk-runtime, rex,
+rex-manage and rex-panels crates send English that the app receiving it
+translates. In these crates, put `/* words */` immediately before a
+string literal that the app translates. For example,
 `format!(/* words */ "{handle} is ready")` gives `tools/dev/words gather`
 the key `{} is ready`. Each occurrence of a field gets its own `{}` in
 display order. The command line and the wire keep the original English.
@@ -33790,17 +33881,20 @@ output (`ui::screens_changed`) says them again and nothing else of the
 window, not its menus nor its strip. The thread that takes the output
 in tells the window itself: each tab knows the window drawing it, set
 as its screens are drawn (`Session::drawn_in`), and Terminal's own
-thread hears only that titles are due a look (`TermEvent::Printed`, at
-most every 400 ms, `session::TITLES_DUE`), or the `Wakeup` of a tab no
-window draws (an agent's spinner: that thread woke 15 times a second,
-now 5, 24 → 8 ms of a 25 s run). And once a frame however much it
+thread hears only that names are due a look (`TermEvent::Printed`, at
+most every 400 ms for each shell, `session::TITLES_DUE`), or the first
+`Wakeup` of a tab no window draws (an agent's spinner: that thread woke
+15 times a second, now 5, 24 → 8 ms of a 25 s run). A tab behind another
+or in a window out of sight asks for that look too while it prints,
+since a tab whose program sets no title is named after the program in
+front. The screens are laid out once a frame however much the shell
 prints (`Cx::invalidate_at_frame`, "Fast and light": a flood's frames
 went from 15 ms of laying out each to 0.2, and a window out of sight
-lays out nothing); a key pressed draws nothing
-itself (what it types comes back as output). An agent's spinner in a
-tab's icon and the bell's flash ask to be drawn again themselves
-(`Painter::paint_again_within`), not the window. A screen is
-a canvas painted from its session's emulator (`view::paint`): each row
+lays out once a second at most); a key pressed draws nothing itself
+(what it types comes back as output). An agent's spinner in a tab's icon
+and the bell's flash ask to be drawn again themselves
+(`Painter::paint_again_within`), not the window. A screen is a canvas
+painted from its session's emulator (`view::paint`): each row
 kept as it was last drawn (`view::RowCache`: its cells, backgrounds,
 glyphs and box-drawing shapes, and its glyphs' `GlyphRun` where the
 atlas has them), laid out again only when its cells, selection or the
@@ -33859,10 +33953,10 @@ with it), not as it is when the looper gets to the key: read "now", a
 build's output, say) was Ctrl+C. `tools/dev/terminal-copy-check`
 presses all of it: a word double-clicked and ⌘C, ⌘V into a file, ⌘C
 pressed and let go in one burst, and ⌘C with nothing selected
-(interrupts, as a terminal's does). The window's titles are
-retitled 400 ms after typing or output settles (`retitle_soon`), and
-the windows remembered 2 s after a change (`remember_soon`), not by
-polling.
+(interrupts, as a terminal's does). The tabs' names are looked at 400 ms
+after typing or output (`retitle_soon`), which draws the window again
+only if one changed, and the windows are remembered 2 s after a change
+(`remember_soon`), not by polling.
 
 **Saved work on Agent Screens.** A Terminal launched on a screen
 uses that screen’s `terminal/` folder for both `windows.json` and
@@ -34450,8 +34544,11 @@ state), a change of the screen's `agent::fingerprint` is reported
 (`agent::Activity`), with the clocks that count by themselves taken out
 first (Codex's "Pursuing goal (17h 52m)", which goes on every minute).
 A timer of the tab's own sleeps until the quiet would be long enough,
-so nothing runs while it waits; the words go in as typed, the Return
-150 ms after (all at once, a TUI may take it as pasted text). The tab's
+so nothing runs while it waits. The words go in as typed. Their Return
+follows once the message stands whole and alone in the agent's field
+(`olo_agent_screen::field_holds`), since a TUI may take one sent with
+the words as pasted text. Terminal looks every 150 ms for 5 seconds
+(`KEEP_GOING_SEND`), then leaves the message for the person. The tab's
 icon carries a blue disc with a white "go on" triangle at its bottom
 corner while it's on; its name says so to screen readers and agents.
 Kept with the window (when it last spoke too, so a restart doesn't make
@@ -34611,11 +34708,12 @@ or input to the terminal also stops the timer, including input while
 the agent erases and redraws the prompt. A wheel step that
 sends an arrow counts as input. Scrolling through history, connecting
 another client or reading the screen leaves the timer alone.
-In Rex, wrapping a Codex edit destination at the edge of the pane
-keeps the deadline for that file. Rex uses the terminal's wrap marks
-to tell a wrapped filename from two lines. Before answering, it checks
-the destination and choices again. On older servers that send plain
-rows, the physical rows on both sides must also agree.
+Codex's edit question names the files and never shows the change, so
+Auto Approve leaves it to the person. The pane says so: "Auto Approve
+can't see this edit, so it's yours to answer." A question is also left
+to the person when its agent cut or folded a part of it, or says that
+it left a part out. Rex and Terminal read up to 400 rows, those in the
+scrollback among them, for a question taller than its pane.
 The Rex service also checks the answer list before an automatic
 reply. An explicit reply still has to match the current question.
 Terminal saves Stop with the window, even for a hidden tab. A redraw
@@ -34743,6 +34841,16 @@ built on the command key's chords arriving with Shift, ⌘⌫ as the
 shell's Ctrl+U, ⌘↑ and ⌘↓ as Shift+Home and Shift+End, and their menu
 bars are the kit's terminal-style ones (`MenuBar::raw`,
 `MenuBar::asked(…, true)` and `MenuBar::said(…, true)`).
+
+**A terminal inside another app.** Of Olo's own apps, app_server turns
+the Mac profile's ⌘←, ⌘→ and ⌘⌫ into a shell's keys only for those in
+`OLO_TERMINALS`. An OTalk app gets them as they are, with ⌘ as the right
+Ctrl. `olo_kit::term_keys::mac_line_key` gives its terminal Home, End or
+Ctrl+U for them. Call it as each press and repeat comes, after the app's
+own shortcuts. The OTalk Rex client calls it in `keymap::terminal_key`,
+and the agent terminal of an OTalk app in `agent/terminal/input.rs`. A
+repeat stays what its press was, because ⌘ can be up before the key is
+and Ctrl+⌫ would delete one more word.
 
 **Undo and Redo in Terminal.** A Terminal or Rex client that binds
 version 2 of `olo_key_cancel_v1` gets the physical Control and Shift
@@ -35946,6 +36054,14 @@ leaves the screen, is read and is no longer "shown" as any other does
 (each lifecycle step finds its entry whether it's open at its app or
 not, `newest_mut`: looked for among the open only, a recording's
 stayed "shown" for good and came back on the screen at every start).
+
+Rex's three forms hold for a note from either Rex client. `rex_client`
+knows the Rex app that ships with OTalk by its desktop entry
+(`olo_rex_manage::open::entry_client`), and `run_what`, called on a
+worker, opens the note's place ("Opening it from another program" says
+in which client). The desktop can't start a personal app, a preview or
+another profile's Rex again, so their notes name no place
+(`Attention::reopens`) and act only while the app runs.
 
 **Open at its app only while its sender is** (Ben, 2026-11-18: a
 click on a waiting tab's note "only took me to the last active
@@ -37627,10 +37743,11 @@ deferred so the Tracker can update the window back):
     loading state (`PreviewView::new_pending` / `begin_pending`) without
     probing local disk until Rex delivers the cached file or remote folder
     listing, and titles remote Quick Look panels `"name — host"`. When
-    disconnected or Rex isn't running, the content pane shows a designed
-    empty state (Rex icon with red `×` badge, bold title, explanation, Try
-    Again and Open Rex buttons) and the status bar reads `Not connected`
-    instead of `0 items`.
+    the host is disconnected or no Rex client runs, the content pane
+    shows a designed empty state (Rex icon with red `×` badge, bold
+    title, explanation, Try Again and Open Olo Rex Client buttons) and
+    the status bar reads `Not connected` instead of `0 items`. A
+    disconnected Armada host has Armada's icon and Try Again alone.
     Rex keeps each `..` after a directory name until the host follows
     links. Armada checks those steps under the account's home directory.
     `RexPath::local(path)` returns `Some` for an absolute desktop path
@@ -37646,6 +37763,13 @@ deferred so the Tracker can update the window back):
     backed by `olo-rex-link fs` (`list`, `stat`, `mkdir`, `rename`, `copy`,
     `remove`, `read`, `write` + `statvfs` free space) and `olo-rex-sync`
     streaming transfers (`upload`, `download` with live progress & Stop).
+    The client that serves the desktop answers there (“One client serves
+    the desktop”, under Olo Rex Client). It passes a request for a host
+    that only the other client is connected to on to that client's own
+    socket. A file link from a pane names the SSH account, address and
+    host key it was made on. Any client connected to that computer opens
+    it, and none opens it on another computer that has the host's name by
+    then.
     **A file is put in its place only where all of it came**: Rex says
     how long it is (`fs write PATH --len N`) and the helper, which
     writes beside the file and renames, removes the part and leaves the
@@ -38635,11 +38759,14 @@ refuses every action on that screen (`history::ACTIONS` but `start`,
 and `maximize`) with "the person is controlling screen NAME …: nothing
 was done. Wait until they hand it back (olo-screen wait NAME --free)",
 kept in the screen's history like any action; reading it still answers.
-Stop Controlling, a quit or another screen chosen removes it; a viewer
-that has gone (its pid not an `olo-screen`) controls nothing, and one
-re-executed by an upgrade forgets its own (`clear_controlled_by_me`).
-Two hands on one pointer made a mess before (Ben: "all kinds of weird
-stuff happens").
+Stop Controlling, a quit or another screen chosen removes it. One left
+behind controls nothing: `NAME.control.lock` has the start time of the
+process that took control, which identifies it whatever its program is
+called (the OTalk client runs as `olo-otalk`, as every OTalk app does).
+A marker without the time counts only for the programs in
+`is_controller_exe`. A client re-executed by an upgrade forgets its own
+(`clear_controlled_by_me`). Two hands on one pointer made a mess before
+(Ben: "all kinds of weird stuff happens").
 
 While the person controls a screen, its clipboard and theirs are one
 (`clip.rs`): what they copy on the screen is on their clipboard and what
@@ -40823,12 +40950,13 @@ appimage has an icon in it for the app show that icon in the tracker,
 when running in the deskbar apps, and anywhere else an icon is shown for
 the app"). For each AppImage known, a desktop entry is kept in
 `~/.cache/olo/appimages/applications`
-(`olo_xdg::desktop_entry::appimages_dir`, the last of `app_dirs()`, so
-an installed app of the same id wins): named by the AppImage's own
-entry's id (`dbdelve.desktop`), `NoDisplay` (the Applications menu, the
-palette and Open With leave it out: `~/AppImages` is listed on its own),
-with `Exec` the AppImage (quoted for `sh -c`, its own `%f`/`%U` kept),
-`Icon` the file taken out of it, its `StartupWMClass` and
+(`olo_xdg::desktop_entry::appimages_dir`, after every installed app's
+folder in `app_dirs()`, so an installed app of the same id wins): named
+by the AppImage's own entry's id (`dbdelve.desktop`), `NoDisplay` (the
+Applications menu, the palette and Open With leave it out: `~/AppImages`
+is listed on its own), with `Exec` the AppImage (quoted for `sh -c`, its
+own `%f`/`%U` kept), `Icon` the file taken out of it, its
+`StartupWMClass` and
 `X-Olo-AppImage`. So every lookup of an app id (`find`, `find_among`,
 `icon_for_app`) finds a running AppImage's name and icon as it finds an
 installed app's: Deskbar's running apps, the Twitcher, the window
@@ -40842,11 +40970,11 @@ every window event): if its process is an AppImage's
 `/proc/PID/environ`, and the program in that mount, so a program an
 AppImage started isn't taken for it), that AppImage is read, and an id
 its own entry doesn't give is kept for it (`learn`: another entry by that
-name). The Twitcher, which looks each app up once, looks those no entry
-gave up again as it's shown, on a worker, if an applications folder
-changed since (`twitcher::recheck`, `desktop_entry::stamps`): an
-AppImage's entry is made a moment after its first window. Tracker shows an AppImage's file (`.AppImage`, or an
-extension-less program with the AppImage mark) with its icon
+name). An AppImage's entry is made a moment after its first window.
+app_server watches the applications folders, so Twitcher, the Overview
+and a group's tab take the name and icon as soon as the entry is there.
+Tracker shows an AppImage's file (`.AppImage`, or an extension-less
+program with the AppImage mark) with its icon
 (`apps/tracker/src/appimages.rs`): asked for as an item is drawn,
 read on a thread of its own (`olo_appimage::info`), the windows drawn
 again only when an icon came; the kind's icon meanwhile. Third-party
@@ -40860,6 +40988,35 @@ in Downloads (with and without its extension) and in a folder nothing
 looked at: Tracker showed each with its icon, and run from any of them
 Deskbar listed it as DBDelve with its icon and the window menu said
 "Quit DBDelve", at 1×, 1.25×, 1.5×, 1.75× and 2×, light and dark.
+
+**OTalk windows.** An OTalk window's id is a hash (`launcher::instance`
+in apps/otalk), so its name can't be worked out from it. OTalk keeps a
+desktop entry for the windows of each app, preview and comparison it
+opens in `~/.cache/olo/otalk/applications`
+(`olo_xdg::desktop_entry::otalk_windows_dir`, the last of `app_dirs()`).
+The entry is found by `StartupWMClass`. Its name is the title the window
+opens with, such as "Before · Hours" in a comparison or "Aktivität
+(otalk)" for Activity in German. After a change of language it follows
+the next time the app opens. It has the app's icon, `NoDisplay` and no
+command, so no menu, Open With list or palette row offers it.
+`all_with_otalk` sorts these entries last, so a launcher made with
+`olo-otalk register`, or one the person saved under another file name, is
+found first. `launcher/window.rs` writes the entry before the window
+opens. It writes it again when an edit made in place changes the name or
+icon in the app's manifest, and when the person chooses another icon for
+Rex. A registered launcher whose digest still matches gets the
+manifest's name and the same icon. One that someone edited stays as it
+is. Removing an app or closing a comparison removes its entry. With
+OTalk off the entries stay on disk and lookups pass over them. OTalk's
+own windows (New App, otalk Packages, Inspector, OTalk Access, OTalk
+Apps) are named in `olo_xdg::apps::our_app`.
+
+An OTalk app's icon can be a PNG or SVG in its own package
+(`assets/icon.svg`), up to `olo_xdg::ICON_LIMIT`. OTalk copies it beside
+the entry under the window's id and the picture's digest, and removes it
+with the entry. A manifest never gives the desktop a path. The entry
+keeps the icon the person chose for Rex as `X-Olo-Otalk-Chosen-Icon`,
+and `olo-otalk register` gives it to a launcher made later.
 
 ### Applications with no windows (`roster`; Preferences ▸ Deskbar)
 
@@ -45005,10 +45162,11 @@ a signature once that terminal session is allowed ("Allow “ssh …” to
 sign in with your SSH keys?", one grant with `op`'s; one of Olo's own
 apps that signs in to hosts by itself, Rex or Token Manager keeping
 its pool on a host in step, is known by its program beside Passwords'
-own and asked about by its name, "Allow Token Manager to sign in to your
-hosts with your SSH keys?", with one leave for them all,
-`cli::Session::of_olo`: they have no terminal to be the leave's, and
-the pool's sign-in counts as Rex's own does), the keys read and
+own (the OTalk Rex app by its lock, `olo_keychain::carrier::shipped`)
+and asked about by its name, "Allow Token Manager to sign in to your
+hosts with your SSH keys?"; it has no terminal, so the answer is kept
+for that app alone, `cli::Session::Olo`, and both Rex clients count as
+one app), the keys read and
 used only on the store's thread (`agent::keys`, `agent::sign`): SSH Key
 fields of active items, OpenSSH text or PKCS#8 (Ed25519, RSA with
 SHA-256/512 as asked, ECDSA P-256), through RustCrypto's `ssh-key`.
@@ -45039,7 +45197,8 @@ the program that ran it and its folder. Deny returns the error
 Passwords groups local commands by session ID and controlling terminal
 from `/proc/PID/stat`. Commands without a controlling terminal can share
 approval only with other commands in the same session that also have
-no terminal.
+no terminal. Rex runs every host's `op` in its own session, so Passwords
+approves those by host (`cli::Session::of_op`).
 
 Local `op` reads and SSH signatures share one approval when both
 services are on. Changes require a separate approval. Using one
@@ -45047,8 +45206,9 @@ permission never grants or renews the other. Each expires when
 Passwords locks, after 10 minutes without use of that permission or
 12 hours after approval, whichever comes first.
 
-Changing either `op_cli` or `ssh_agent` ends both local approvals.
-Passwords declines pending local commands, closes their questions and
+Changing either `op_cli` or `ssh_agent` ends both local approvals and
+every host's approval for `op`. Passwords declines pending local
+commands, closes their questions and
 ignores late answers (`Passwords::retire_local_commands`). Olo apps,
 forwarded SSH hosts, app references and OTalk have separate approvals.
 
@@ -45222,7 +45382,9 @@ can contain passwords, so the alert omits them.
 Deny rejects all pending changes from that session. Allow Once covers
 only this change. Allow This Terminal lets commands in that terminal
 add, edit, move and restore items (`Grants::allow_writes`). Without a
-controlling terminal, the button reads Allow This Session.
+controlling terminal, the button reads Allow This Session. For a host's
+command it reads Allow This Host. A host that Passwords can't tell from
+another gets only Allow Once.
 
 A session approval never covers Archive or Delete. Each needs a
 separate answer. Both alerts show the stop icon. Return and Escape
@@ -45258,22 +45420,48 @@ output in place.
 A full `REX_BLOCK` identifies its session. A conflicting `REX_SESSION`
 stops the command. If a background shell inherited a closed pane,
 the bridge keeps that pane ID and the caller’s identity for the
-desktop’s permission checks. It needs one connected Olo desktop.
-If more than one is attached, choose the client ID in
-`rex client ls --json` and set `REX_CLIENT`.
+desktop’s permission checks. It asks one client of the connected Olo
+desktop (“Which client a host asks”, below). If clients of several
+desktops are attached, choose the client ID in `rex client ls --json`
+and set `REX_CLIENT`.
 
 *From a host, through Rex's bridge* (`olo op …`, `rex do olo.op`): the
-desktop's `olo-op` answers, asking Passwords, which names the host ("op
-on build", believed only of an `op` this Olo's Rex started). Nothing of
-the desktop's is the host's to name (`bridge::OpCarry`, 2026-11-24:
-before, a host's `op run` ran its command on the desktop, `-i` read the
-desktop's files and `-o` wrote them): `op run` isn't carried (refused
-by the bridge, and by `olo-op` itself when `OLO_REX_REMOTE_HOST` says a
-host asks); the files `-i`, `--template` and `--env-file` read are the
-host's, sent with the request (base64) and written for the run in a
-folder of the desktop's own (`$XDG_RUNTIME_DIR/olo-rex-op-*`, 0700,
-gone after), the only folder `olo-op` reads or writes for a host
-(`OLO_REX_OP_DIR`, `host_file`); what `-o` writes is carried back and
+desktop's `olo-op` answers, asking Passwords, which names the host and
+the app that carries the request. Rex sets two variables for each
+`olo-op` it starts. `OLO_REX_REMOTE_HOST` is the host's name here.
+`OLO_REX_OP_HOST` says which host that is
+(`olo_keychain::carrier::OpOrigin`): the saved host's ID, account,
+hostname and port, with a digest of the SSH key it proved. A host that
+proved no key (HTTP, HTTPS, Tailscale, another socket) is named by Rex's
+connection to it, with a random ID that Rex makes for each connection
+(`ControlClient::connection_id`). Rex takes these from its own record
+of the connection that the request came in on (`HubState::op_origin`),
+never from the host. Passwords believes them only of an `olo-op` that
+this installation's Rex started (`carrier::host_op`).
+
+One approval covers one host, for reads and changes apart
+(`cli::Session::of_op`). It lasts as long as a local one and is never
+stored. Another account, port or host key is another host. Both Rex
+clients share the approval for a host with a key. A personal OTalk app
+needs its own, which ends with that process.
+
+Another machine can answer later at the address of a host that proved no
+key. An approval for such a host also ends when Rex disconnects from it,
+and each Rex client asks for its own connection. Passwords asks about a
+command by itself if this installation's Rex didn't start it or can't
+say which connection it came in on. An older Rex never says, and a
+connection that a newer one has replaced no longer counts.
+
+Nothing of the desktop's is the host's to name (`bridge::OpCarry`,
+2026-11-24: before, a host's `op run` ran its command on the desktop,
+`-i` read the desktop's files and `-o` wrote them): `op run` isn't
+carried (refused by the bridge, and by `olo-op` itself when
+`OLO_REX_REMOTE_HOST` says a host asks); the files `-i`, `--template`
+and `--env-file` read are the host's, sent with the request (base64)
+and written for the run in a folder of the desktop's own
+(`$XDG_RUNTIME_DIR/olo-rex-op-*`, 0700, gone after), the only folder
+`olo-op` reads or writes for a host (`OLO_REX_OP_DIR`, `host_file`);
+what `-o` writes is carried back and
 written on the host where it said (made 0600 first, `--file-mode`
 after; not over a file with something in it unless `--force`), and
 output that isn't text (a document) comes back as bytes. The host's
@@ -45312,7 +45500,8 @@ as the connection.
 
 `Vault` and `AppSsh` require a direct connection from an OTalk host
 in the same folder as Passwords. The installed host is `olo-otalk`.
-The development binary `otalk` can make only these two requests.
+The development binary `otalk` can make only these two requests and
+`AppLogin`, unless it is the shipped Rex app (`Incoming::shipped_rex`).
 Passwords checks the live peer again and refuses both requests on
 Agent Screens. `AppSsh` also requires a newline with no extra bytes in
 the same read so the worker can detect cancellation.
@@ -45372,7 +45561,8 @@ lets it have it whenever it asks, until you take it back (File ▸ Apps
 Allowed…).": the item, field and vault by name, not the reference):
 Deny (Escape), Approve Once (this request, and any waiting with it) or
 Approve Always (the default, Return). Always is kept in the vault
-(`Data::allowed`: the program's file, the reference, since when), so
+(`Data::allowed`: the program's file, the OTalk app if it is one, the
+reference, since when), so
 it holds across restarts and upgrades (Ben, 2026-11-15: "once i allow
 the weather app to use the passwords item it should keep that approval
 forever, not until the next restart"; before, an Allow lasted until
@@ -45386,6 +45576,22 @@ key does); any app taking a key or a login from Passwords should, so
 it's asked the same way. Tested headless with a stand-in vault (debug builds only: the
 stand-in PAM, `OLO_PAM_CONFDIR`, is compiled out of release builds,
 which check the real account).
+
+Every OTalk app runs `olo-otalk`, so its file can't say which app asks
+for an item. The request names the app and its installation
+(`Request::Reference`, `app_login::Owner`), and the keychain service
+believes that only from OTalk beside Passwords (`Incoming::app`). The
+question and Apps Allowed show the app's name and ID. Approve Always
+covers that app through edits and renames. It covers no other app and no
+other installation of this one. If a request from OTalk names no app,
+Passwords offers only Deny and Approve Once, for that request alone. An
+answer from an agent's command counts as Deny.
+
+Earlier releases kept Approve Always for OTalk's program and so for
+every app that runs it. Nothing in the store says which app the person
+meant. `Data::upgrade` drops those approvals as the store opens, and
+Passwords asks about each app the next time it wants the item. Every
+other program keeps its approvals.
 
 ## Token Manager (apps/pool, crates/pool)
 
@@ -48820,9 +49026,11 @@ dark, each section.
 
 **Experimental OTalk client.** [Launch it in a fresh OTalk profile](otalk/PILOT.md#try-olo-rex-client-in-otalk)
 or [exercise it against an isolated server](otalk/rex/README.md).
-Keep `olo-rex` available. The OTalk client composes its menus, shortcuts,
-navigation, tab strip, pane actions, status line, settings, theme editor
-and host tools in `data/otalk/apps/rex`. Follow the controls from
+It works without `olo-rex`. Put what other programs use in the
+library both clients share (`apps/rex/src`), never in `olo-rex` alone.
+The OTalk client composes its menus, shortcuts, navigation, tab strip,
+pane actions, status line, settings, theme editor and host tools in
+`data/otalk/apps/rex`. Follow the controls from
 `app.otalk` into the [view modules](otalk/rex/README.md). The host binds their evaluated descriptions to
 the active window in `crates/otalk-kit/src/controls/workspace.rs`.
 Keep the live terminal, credentials, permission checks and command
@@ -48853,12 +49061,10 @@ straight to its inspector. A host switch can invalidate the first
 request while OTalk is rendering it. The server cannot use either
 command to grant itself access.
 
-Keep workspace files in the profile. Palette resolves its standalone
-session index with `olo-rex`. The OTalk client contributes its own menu
-commands and registered launcher. It must leave the standalone index
-alone. In an open file picker, carry the original tab, block, account
-and control connection through selection and insertion. A different
-connection can reuse a block ID.
+Keep workspace files in the profile. The OTalk client contributes its
+own menu commands and registered launcher. In an open file picker,
+carry the original tab, block, account and control connection through
+selection and insertion. A different connection can reuse a block ID.
 
 For the visibility check on a deferred update review, subscribe to
 `OwnWindows` and `Workspace` before reading `ListWindows`. Use that
@@ -48876,6 +49082,46 @@ For a pinned build, set `OLO_REX_TEST_BIN` to the absolute program path
 and keep its network plugins beside it. Set `OLO_REX_LINK_BIN` to the
 matching Olo helper built with QUIC and screens. Never point the
 fixture at a running desktop or an account.
+
+**One client serves the desktop.** Tracker, Preferences, Agent Screens
+and Command Palette look for Rex under one set of names: the files,
+manage and screens sockets and
+`~/.local/state/olo/rex/palette-index.json`. The standalone client or
+the Rex app that ships with OTalk has them, whichever locks
+`$XDG_RUNTIME_DIR/olo-rex-serving-DISPLAY.lock` first
+(`olo_rex_manage::serving`). `serving::current()` says which one it is,
+and `serving::last_used()` which one the person started last.
+
+The other client waits for the lock on a thread of its own
+(`alternate::serve`). It takes the names over when the first one quits,
+crashes or runs itself again after an upgrade. The role ends when the
+app quits, also if its process runs on for the clipboard
+(`HubRuntime::new`). Nobody deletes a socket that another process
+answers, and one left by a crash is replaced.
+
+A personal app, a client in another OTalk profile and the demo never
+serve. Every client also answers at names of its own, for the
+Preferences and Agent Screens windows it opens (`--otalk-rex=ID`).
+Each row of the palette's index names the client that opens it. Start
+what only the serving client does in `RexHub::serve_shared_names`, and
+ask `alternate::serving()` elsewhere.
+
+**Opening it from another program.** Use `olo_rex_manage::open`. Never
+start `olo-rex` or `olo-otalk` by name. A host, session or pane opens in
+a running client that is connected to its host. `open` asks each client
+for its `hosts` page once to find out. If both are connected, or neither
+is, the client that serves the desktop gets it. With none running,
+`open` starts the one used last, else OTalk's if OTalk is on and its app
+is installed, else the standalone one. Where there is no standalone
+client, OTalk's installs itself as it opens.
+
+A row or a note goes back to the client that listed it (`open_in`), or
+to `open` while that client can't start (`can_start`). A window that a
+client opened goes back to that client alone (`open_for`). Call them on
+a worker. They wait up to 1.5 seconds for the client to take the
+request, and `open` waits up to two seconds more if the running clients
+don't answer. Show `Error::message` through `words::tr`. In tests,
+`crates/rex-manage/src/open/stand_in.rs` stands in for both clients.
 
 **App icons in Deskbar.** A native app can publish
 `olo_deskbar_item::DeskbarItem` on the desktop bus. Its activation
@@ -48930,8 +49176,10 @@ remote Rex workspaces, alongside Terminal.
   native in-process Rust SSH (`russh` + `ssh2-config` + Olo Passwords
   `SSH_AUTH_SOCK` + native askpass sheets + `direct-streamlocal@openssh.com`
   / `rex __internal dial-stdio` + `-L` port forwarding). `olo-rex-glance`
-  is a separate kit-free Deskbar Glance provider binary linking only
-  `libc`/`libm`/`libgcc_s`.
+  is a separate kit-free binary linking only `libc`/`libm`/`libgcc_s`.
+  Deskbar starts it with `--glance` to provide the widget. A click runs
+  it again with the words of `Glance::open`, or with none, and it opens
+  the client at that place through `olo_rex_manage::open`.
 - **`apps/rex` (`olo-rex`)** isolates terminal screens in `PanesView`
   so streaming output redraws only the terminal canvas at vsync, while
   serializing keystrokes per host through a strict FIFO writer task.
@@ -48950,9 +49198,9 @@ remote Rex workspaces, alongside Terminal.
   out of what the desktop runs and given back with the picture, which
   the host's `olo` saves there (`bridge::screen_look_to`; given to the
   desktop it failed for want of the host's folder);
-  what a host may use is Preferences ▸ Rex), Tracker `"Open in Rex"`,
-  global Command Palette session search, and in-place upgrade state
-  restoration.
+  what a host may use is Preferences ▸ Rex), Tracker `"Open in Olo Rex
+  Client"`, global Command Palette session search, and in-place upgrade
+  state restoration.
 
 **Whose settings are whose** (2026-11-21; Ben: "making the ux more olo
 native"). Rex has no settings window. It came with one of eight
@@ -49088,10 +49336,10 @@ menu bar (the kit tells the palette a window's menus), the sessions of
 every host and the panes of those it shows through the index Rex
 keeps in its state folder (`hub::write_palette_index`: written when it
 differs from what was last written, never otherwise; apps/palette's
-Rex source reads it; a session chosen is shown with `olo-rex
---session`, a pane gone to with `--focus-block`). It came with a
-Command Palette and a Go to Anything of its own, drawn over the
-workspace, that listed the same two things.
+Rex source reads it and opens the session or pane chosen through
+`olo_rex_manage::open`). It came with a Command Palette and a Go to
+Anything of its own, drawn over the workspace, that listed the same two
+things.
 
 **A tab's name** is one it was given (`hub::tab_label`). The server
 names a tab it wasn't told a name for "Window" and the end of its id
@@ -49240,10 +49488,13 @@ goes the screen is read again (`due`):
 Return for the same question still asked with its yes for this once
 under the mark (any permission question, whatever its shape: Terminal's
 "Auto Approve", above; `Do::Down` first where that yes is further down,
-then Return once the mark is seen on it), or the
-message (the pane's Agents) then Return 150 ms later into the
-agent's own prompt once its turn ends. Keep It Going leaves a chooser
-alone.
+then Return once the mark is seen on it), or the message (the pane's
+Agents) typed into the agent's own prompt once its turn ends. Its Return
+goes 150 ms after the whole message shows in the field (`SEND_AFTER`). If
+the message is still there 2 seconds later, Rex presses Return again,
+three times in all (`SEND_AGAIN`, `SENDS`). When it hasn't been sent in
+5 seconds, the tab's tip says so (`Rested::Unsent`). Keep It Going leaves
+a chooser alone.
 
 Before sending an automatic answer, Rex checks the server's latest
 screen against the live pane and the original question. A changed
@@ -50471,8 +50722,19 @@ the world": quinn, rustls with aws-lc, rcgen).
   steps. An older preview with no completed steps still needs
   confirmation. Rex checks the space for the selected folders before
   the copy. It stops the source's programs before the second pass.
-  On startup, `held_hosts` keeps Rex from connecting to a source that
-  the move stopped.
+  The journal says `stopping` before anything on the source is
+  stopped. Both clients follow the journals (`moving::held`,
+  `hub/held.rs`). Each one lets go of the source, shows “It is being
+  moved to NAME.” as its state and connects again only after an undo,
+  since connecting starts a stopped server. A client at work on a move
+  shares the lock `moves/.lock`, so the other one doesn't take the
+  move up. If the first one quits or crashes, the other one shows the
+  move with **Try Again** and **Undo Move**. The person's own
+  **Connect** goes ahead when no client is at work on the move.
+  A journal names one saved host, so a second saved host for the same
+  account isn't held. If the person connects to the stopped host and then
+  chooses Try Again, its Rex server stays running, because Rex doesn't
+  repeat a step that the journal has.
 
   Undo Move (`MoveDo::GoBack`) records `undoing` before contacting
   either host. If restoration fails, Rex keeps the journal and
@@ -51226,14 +51488,21 @@ Rex server, as every Rex client offers its own
   op …`, `olo screen …`, `olo forward …`, answered as if run on the
   host. It does what
   took an agent a loop or a guess by hand (its report, 2026-11-23):
-  picks the Olo desktop among the server's clients (the connected one,
-  the one showing this session where several are; `rex do` by itself
-  refused to choose while the server still listed clients that were
-  lost), waits while an answer is `pending`, and fetches a picture an
+  picks a connected client of the Olo desktop showing this session (`rex
+  do` by itself refuses when several are attached or one is still listed
+  as lost), waits while an answer is `pending`, and fetches a picture an
   answer names whole, written on the host with its path there put in
   the output. (Rex's Lua has no `os.execute`: a piece of a picture is
   decoded by the host's `base64` through `rex.exec`; decoded in Lua
   itself, a piece of 600 kB overflowed its stack.)
+- *Which client a host asks.* A desktop's two clients each declare an
+  `olo.desktop` entry that names the desktop and says since when the
+  client serves it. If all attached clients name one desktop and have
+  one account, the host asks the one that serves, else the last to
+  connect. Otherwise the command refuses (`olo` with status 69). The
+  rule is in `crates/rex-link/src/desktop.rs`, which `olo agent` and
+  `olo-op` use. `bridge_olo.lua` has a copy for the other commands, and
+  `crates/rex-link/tests/desktop.rs` compares the two.
 - *What every agent on a host is told before it begins*
   (`crates/agent-context`, `olo-agent-context`; the helper's
   `olo-rex-link context install|remove|status [--json]`,
@@ -51380,13 +51649,16 @@ Rex server, as every Rex client offers its own
   answers; `olo open` and `olo screen` go through one the host already
   has to that address (`ensure_ephemeral_forward`, whoever made it,
   before a new one at a free port). Under the host's permission for
-  local servers (Preferences ▸ Rex, "Reach its local servers"). A
-  forward is a tunnel block in the asking session on the host's server
-  (`create_forward`, which the Ports list's Forward uses too), so it
-  lasts until closed or that session ends; for this computer's own
-  server the port is here already, and said so. *Kept forwards* (`--keep`,
-  or the pane's Ports ▸ Forward a Port with *"Keep when Olo Rex Client
-  restarts"* checked):
+  local servers (Preferences ▸ Rex, "Reach its local servers"). Turning
+  it off closes the forwards made for the host; the person's own stay. A
+  kept one is held, its Ports row says why whether or not the host is
+  connected (`panels::port_rows`), and it opens again when the switch is
+  back on (`HubState::forward_may_stand`). A forward is a tunnel block in
+  the asking session on the host's server (`create_forward`, which the
+  Ports list's Forward uses too), so it lasts until closed or that
+  session ends; for this computer's own server the port is here already,
+  and said so. *Kept forwards* (`--keep`, or the pane's Ports ▸ Forward a
+  Port with *"Keep when Olo Rex Client restarts"* checked):
   persisted in `RexSettings::kept_forwards` (`RexKeptForward`) and
   recreated automatically on Rex startup, host reconnect, and when the
   originating session ends (re-attached to the host's first live session,
@@ -51438,14 +51710,30 @@ Rex server, as every Rex client offers its own
   what changed goes (a rebuilt archive of 3 MB, seven bytes changed:
   22 KB, the first time 2.9 MB); `--mirror` takes away, within that
   folder here, what the host no longer has. A host never names a path
-  here: where it goes is this side's. Under a permission of its own,
-  off until given (Preferences ▸ Rex: "Send files to Downloads on this computer",
-  `RexGrants::send_files`; the Host window's line says "files"); the
+  here: where it goes is this side's, and a path that ends in `..` is
+  refused, since its last name would be the folder that holds every
+  host's. Under a permission of its own, off until given (Preferences ▸
+  Rex: "Send and sync files in Downloads on this computer",
+  `RexGrants::save_files`; the Host window's line says "Send Files").
+  Turning it off also stops a transfer under way (`while_it_may`). The
   answer says where each went and how much was sent; a notice says
   "build sent “dist”". Needs the helper there, built with it (as
   Agent Sessions' copy does); said where it isn't. Tried on the rig
   (`try.py bridge`): refused ungranted; a file and a folder saved; the
   rebuilt file sent again, its change alone; a path not there said.
+- *Files a host reads* (`olo get PATH [DEST]`, `olo ls PATH`,
+  `bridge::handle_get_local_file` and `handle_ls_local_dir`): any file
+  here that the person's account can read, up to 32 MiB each, and the
+  first 500 entries of any folder. Under a permission of its own, off
+  until given (Preferences ▸ Rex: "Read any file on this computer",
+  `RexGrants::read_files`; the Host window's line says "Read Any File").
+  Through 2027.01.01 the switch for sending allowed this too and its
+  label didn't say so. Settings from then load with both on where that
+  switch was on. The old key, `send_files`, is still written, true only
+  where both are on, so an older Olo never allows more than the person
+  chose. An older client's save leaves both choices as they are
+  (`RexSettings::keep_file_choices`), and turning its one switch off
+  turns both off.
 - *Folders kept in step* (`olo sync PATH [--from-host | --to-host |
   --two-way] [--mirror] [--shallow] [--exclude PATTERN]… [--json]`,
   `olo sync ls [--json]`, `olo sync conflicts [PATH] [--json]`,
@@ -51462,9 +51750,18 @@ Rex server, as every Rex client offers its own
   inotify (`olo_rex_sync::watch`, shared by `olo-rex-link sync watch` on
   the host and in-process `spawn_watch` on the desktop) watches the host
   (`FromHost`), this computer (`ToHost`), or both via `tokio::select!`
-  (`Both`), aborting cleanly via pipe drop. Two-way sync uses a 3-way
-  reconciler (`olo_rex_sync::twoway::plan` + `olo-rex-link sync index` &
-  `mutate` + scoped `--only`/`--only-file` transfers via
+  (`Both`), aborting cleanly via pipe drop. A runner works only while its
+  host may send files here (`while_it_may`). Turning that switch off ends
+  its watch and any sync under way, the folder's row says why, and
+  turning it on starts both again. Runners also start afresh when their
+  host connects and when its helper comes (`keep_folders_anew`). A host
+  can leave a link in place of its folder in Downloads ▸ Rex, or of a
+  kept folder in it. `RexHubInner::folder_for` has one rule for both:
+  nothing is saved through such a link, and `--to-host` reads through it
+  only while the host may also read any file here. A link further down is
+  sent as a link. Two-way sync uses a 3-way reconciler
+  (`olo_rex_sync::twoway::plan` + `olo-rex-link sync index` & `mutate` +
+  scoped `--only`/`--only-file` transfers via
   `olo_rex_client::sync::sync_both`) against a persisted deterministic
   baseline (`*.baseline.idx`): one-sided adds/edits/deletes propagate,
   edit-vs-delete keeps the edit, file-vs-dir keeps the dir and preserves
@@ -51502,6 +51799,24 @@ Rex server, as every Rex client offers its own
   tests`) and live on the rig (`try.py run`, 7/7 PASS: permission off,
   asked/denied, asked/allowed with `--cwd` & clean env & exit code, live
   streaming + `^C` kill, and Approve Without Asking).
+- *Host permissions: what each switch allows.* Some of the switches
+  (`grants` in Preferences' `rex.rs`) let a host do more than their
+  labels say. "Open links on this computer" also lets `olo open /PATH`
+  copy a file of the host's here and open it in its app, even with
+  sending files off. "Reach its local servers" covers any address the
+  host can reach (`olo forward HOST:PORT`). With Agent Screens,
+  `olo-screen` writes a video or a picture at any path it is given
+  (`record-video --to`, `video-frame`, `history NAME --export`), a
+  `.png` its output names is sent back (`pictures_named`), and `take`
+  moves the person's own windows to a screen. "Get items from Passwords"
+  also lets `olo op` add, change and delete items, each as Passwords'
+  approvals allow. "Control Rex windows and panes" also lists every
+  connected host with its sessions and agents, and sends messages to
+  agents on any of them (`hub::agent_bridge`). `olo notify` needs no
+  switch. Turning a switch off doesn't end an Agent Screen the host
+  started, a command `olo run` was allowed to run or a question of `olo
+  op` already open in Passwords, and a finished answer can be fetched
+  for five more minutes (`KEPT_FOR`).
 - *Olo's own tests name themselves "Olo Rex test"*, kind `test`
   (`ClientIdentity::a_test`): as the app, each left a client the
   server listed as lost on the host it ran against.
@@ -51517,8 +51832,9 @@ Rex server, as every Rex client offers its own
   two pieces; a command of twelve seconds `pending` after eight, then
   its answer; `rex actions` lists them; permissions given and taken
   back followed with no new connection, in the Host window too.
-- *Left* (TODO): where two Olo apps show one host, `rex do` asks
-  which (`-C`); what a command reads from its input isn't carried.
+- *Left* (TODO): plain `rex do` refuses when several clients show one
+  host (name one with `-C`). What a command reads from its input isn't
+  carried.
 
 **Files kept in step: the engine** (`crates/rex-sync`, olo-rex-sync,
 2026-11-24; Ben: "when syncing files/folders it would be very
@@ -51581,12 +51897,17 @@ reviewed and fixed here:
   refused and said in the report; a folder where a file goes is taken
   away only by a mirror (`Options::delete_extra`, the receiver's to
   choose, which it says to the sender and holds to itself), and a
-  file newer there is left with `keep_newer`. A folder's owner may
-  write in it there while a session works (`index::dir_mode`: a folder
-  read only where it comes from, as Go's module cache keeps its, would
-  take nothing), and at its end each folder it made or opened is set to
-  the sender's mode and time, deepest first (`final_dir_mode`: setgid
-  and sticky kept, setuid never).
+  file newer there is left with `keep_newer`. Each side opens its folder
+  once and reaches what is in it from there, one name at a time and
+  never through a link (`folder::Folder`, `Source::held`), so a folder
+  swapped for a link during a sync leads nowhere. Before, a scan went by
+  path. It listed and hashed what was behind such a link and told the
+  other side, and a mirror could take away a folder there. A folder's
+  owner may write in it there while a session works (`index::dir_mode`:
+  a folder read only where it comes from, as Go's module cache keeps its,
+  would take nothing), and at its end each folder it made or opened is
+  set to the sender's mode and time, deepest first (`final_dir_mode`:
+  setgid and sticky kept, setuid never).
 - *For a whole home* (2026-11-25, for moving an account; a subagent's,
   reviewed and finished): `Options::protect`, paths the receiver keeps
   as its own (a file, or a folder and what is under it; nor a hard link
@@ -51640,9 +51961,9 @@ forwarded to it, natively, over the SSH connection Rex keeps:
 - *On the wire* (`olo_rex_client::ssh`: `SshSessionPool::set_agent`,
   `forward_agent`, the handler's `server_channel_open_agent_forward`,
   `relay_agent`): a session channel asks the host's SSH server to
-  forward the agent and runs a line of `sh` that links the server's
-  socket at `~/.local/state/olo-rex/agent.sock` (the same path at
-  every connection; the folder the account's alone), says the path,
+  forward the agent and runs a script (`AGENT_KEPT`) that links the
+  server's socket at `~/.local/state/olo-rex/agent.sock` (the same path
+  at every connection; the folder the account's alone), says the path,
   and waits. Each agent connection a program there makes comes back
   as a channel, taken only where that host has a relay (one opened
   unasked, or after the leave was taken back, is refused), and each
@@ -51652,14 +51973,23 @@ forwarded to it, natively, over the SSH connection Rex keeps:
   `olo_keychain::agent`): Rex reads the agent protocol with the same
   code Passwords' own agent does and turns each message into a
   keychain request that says whose it is (`Request::SshKeysFor`,
-  `SshSignFor`, with `SshOrigin`: the host's name here and its
-  address). Passwords accepts these two requests only from `olo-rex`
-  or `olo-armada` beside its own executable (`host_carrier`). An OTalk app
+  `SshSignFor`, with `SshOrigin`: the host's name here, its address
+  and the SSH key it proved on this connection). Passwords accepts
+  these two requests only from `olo-rex`
+  or `olo-armada` beside its own executable and from the Rex app that
+  comes with Olo (`host_carrier`). Every OTalk app runs the program
+  `olo-otalk`, so the Rex app proves itself with a lock that the kernel
+  ties to its process (`olo_keychain::carrier::Shipped`). It claims the
+  lock after `apps/otalk/src/desktop/ssh.rs` has checked the
+  installation, and lets go of it when the app quits. Any other OTalk app
   uses [a separate permission](#forward-the-ssh-agent-from-an-otalk-app).
   The first request to list public keys or sign in names the host
-  and its address. Both requests use the same approval, keyed by
-  address (`cli::Session::of_host`). Until then, the host receives neither
-  public keys nor item titles. Approval expires ten minutes after
+  and its address. Until the person approves, the host receives neither
+  public keys nor item titles. Both requests use the same approval, for
+  that address and that key (`cli::Session::of_host`). Another machine
+  at the address has another key, so Passwords asks again. A request
+  with no key gets an approval for itself alone. Only an older Rex or
+  Armada that is still running sends one. Approval expires ten minutes after
   the last request, after twelve hours in total or when Passwords
   locks, whichever comes first. When the tray allows automatic
   approval, Passwords gives a quiet notice. Private keys stay in
@@ -51667,6 +51997,13 @@ forwarded to it, natively, over the SSH connection Rex keeps:
 - *Given at each connection and when the permission changes*
   (`follow_shared`): taken back, the relay goes, the kept channel
   with it, and nothing answers on the host.
+- *Several clients can give one account the keys*: both Rex apps on a
+  desktop, or two desktops. Each connection's script has a link of its
+  own, `active.PID`, and `agent.sock` leads to the newest one. When a
+  client leaves, its script points `agent.sock` at a client that is
+  left. An older Rex links `agent.sock` straight to its own socket and
+  can't hand it back. If it connects last and leaves first, the others'
+  keys are missing at that path until they forward again.
 - *What the host is offered is said.* What Passwords answers when the
   host asks for the keys is kept on the host for that connection
   (`HostRuntime::agent_keys`, `keys_offered`: which, by their items'
@@ -51701,8 +52038,9 @@ forwarded to it, natively, over the SSH connection Rex keeps:
   work"; seen on the real host, and the new rule tried there in a
   scratch config: the empty agent gives way). So `git`, `ssh`,
   `scp` and `rsync` sign in with the keys in every shell, the ones
-  that were open before the keys were given too; with the keys taken
-  back the socket goes, the file says nothing, and `ssh` is as it was.
+  that were open before the keys were given too. With the keys taken
+  back `agent.sock` leads nowhere, the file says nothing, and `ssh` is as
+  it was. (OpenSSH keeps its own socket until the connection ends.)
   (The first day it was `SSH_AUTH_SOCK` alone, set for the terminals
   Rex opens: in a shell from before, `git clone` was refused,
   "Permission denied (publickey)", with the agent working beside it:
@@ -53174,7 +53512,8 @@ agents through the night, could not move to it.
     verify its host. For older references, the label must identify
     exactly one saved host, including disconnected hosts.
     If several Olo desktops are attached, set `REX_CLIENT` to the
-    client ID from `rex client ls --json`.
+    client ID from `rex client ls --json`. The two clients of one
+    desktop count as one.
     A bare block ID must identify one pane across this server's
     sessions. The target list omits ambiguous addresses and keeps the
     sessions. Before each write, the receiving service checks the
@@ -53888,21 +54227,27 @@ agents through the night, could not move to it.
   but provide a way for the parent/launching agent to disable it if
   they prefer"). Started with no word about how leave is given, a
   child gets its agent's own automatic mode: Claude Code's
-  `--permission-mode auto`, Codex's `--approve-for-me`, and for
+  `--permission-mode auto`, Codex's automatic reviewer with its
+  sandbox off (three `-c` settings, as Armada starts it; Codex's own
+  `--approve-for-me` turns the sandbox on), and for
   Antigravity `--dangerously-skip-permissions` (Ben, 2026-12-01: "can
   we also have antigravity agents default to just using
   --dangerously-skip-permissions because by default they ask for
   permission to do pretty much everything and it's just not practical
   to work with": its `--mode auto` was the default until then, and an
   Antigravity child asked leave for nearly everything with nobody at
-  it). The parent turns it off with `--no-auto` (the
-  agent then asks as it does by itself) or by choosing a mode of its
-  own (`--permission-mode`, `--mode`, `--approval`, `--sandbox`,
-  `--full-auto`, skipping permissions), which is then all that is
-  passed; `--auto` asks for it beside another choice. A minder is
-  started with its own mode (`dontAsk`) and is not one of these. What
-  an auto child still asks goes where it went: its minder, its list,
-  its parent.
+  it). With its sandbox off, a Codex child runs its commands and edits
+  without asking. The reviewer sees only what Codex sends it, such as a
+  forced `rm` or an MCP tool call (seen with Codex 0.180.0,
+  2027-01-01). Armada's Codex agents work the same way ("Every agent
+  starts in its harness's auto mode", below). The parent turns auto
+  mode off with `--no-auto` (the agent then asks as it does by itself)
+  or by choosing a mode of its own (`--permission-mode`, `--mode`,
+  `--approval`, `--sandbox`, `--full-auto`, skipping permissions),
+  which is then all that is passed; `--auto` asks for it beside another
+  choice. A minder is started with its own mode (`dontAsk`) and is not
+  one of these. What an auto child still asks goes where it went: its
+  minder, its list, its parent.
 - *A child's own folders are trusted at its start* (`start --trust`;
   `ops.rs`; the ShiftUp lead's items 1 and 42). For Claude Code the
   folders (`--cwd`, each `--add-dir`) are written as trusted into its
@@ -54205,8 +54550,12 @@ so the app says how things stand and Preferences draws it:
   of it (`Feedback::for_manage`: a feedback of that connection's, as
   each window has its own). The socket is bound beside its place and
   renamed into it, so it listens from the moment it has its name (a
-  pane that waits for the name is never refused); an Olo Rex Client
-  that finds one answering there leaves it alone. (`manage::tests`: a
+  pane that waits for the name is never refused). The client that serves
+  the desktop answers there, and every client at a name of its own for
+  the Preferences it opens. One that finds another client answering (on
+  another display of this account, say) leaves it alone and takes the
+  name when that one ends. On an Agent Screen the name is
+  `olo-rex-manage-DISPLAY.sock`. (`manage::tests`: a
   pane's whole talk over a socket of the test's own, with a hub of one
   far host: its page said, an ask refused, an ask done and the page
   said again, nothing said twice.)
@@ -55123,10 +55472,11 @@ four-layer stack with zero polling at rest:
    `olo-screen archive NAME` still works.
 3. **Rex desktop screens socket (`apps/rex/src/screens_sock.rs`):**
    `ScreensService` listens on a `0700`-parented, `SO_PEERCRED`-verified
-   Unix socket (`rex-<display>.sock`), maintains a live multi-host
-   screen snapshot via `olo-rex-link screen follow`, relays binary
-   streams (`Live`, `History`, `Export`), and gates guarded lifecycle
-   RPCs.
+   Unix socket (`rex-<display>.sock` in the client that serves the
+   desktop, and a name of its own in every client), maintains a live
+   multi-host screen snapshot via `olo-rex-link screen follow`, relays
+   binary streams (`Live`, `History`, `Export`), and gates guarded
+   lifecycle RPCs.
 4. **Shared pane & Agent Screens UI (`crates/screen-pane`, `apps/screen`):**
    `RexSockClient` / `RexSockOpener` / `StreamScreenSource` drive the
    same `ScreenPane` (Live, History, Stats, Passwords) over Rex;
@@ -61774,7 +62124,11 @@ in it is a fixture, a demo or a painted stand-in):
   Olo (`olo_keychain::agent::answer`, which asks the person by the
   host's name and the terminal's, Passwords taking a host's request from
   Olo Agent Armada as from Rex: `host_carrier`), or from its own SSH
-  agent elsewhere (`SSH_AUTH_SOCK`'s, else 1Password's). Only listing
+  agent elsewhere (`SSH_AUTH_SOCK`'s, else 1Password's). Passwords keeps
+  the answer for the host's address and the key that this connection's
+  check of `known_hosts` passed (`ArmadaConn::host_identity`), so it
+  covers Rex's terminals there too if Rex has the same address. A daemon
+  on this computer has no key and is known by its socket. Only listing
   keys and signing are relayed. Each key a connection was offered is
   kept with where it came from, and a signature is asked there alone,
   of the same typist still (never of the next person, never of the
@@ -62797,9 +63151,10 @@ in it is a fixture, a demo or a painted stand-in):
   again, with no box for anyone: in its own screen alone, its footer's
   "⚠ 1 warning · f2 to view", whose list says "Automatic approval
   review denied (risk: high, authorization: unknown): " and the
-  reviewer's reason. Read in its source (0.174, not seen):
-  an MCP tool not marked read-only, and a command one of Codex's rules
-  files says to ask about, go to it too. Not `approval_policy=
+  reviewer's reason. By its source (0.174), Codex also sends the
+  reviewer a call to an MCP tool not marked read-only, and a command one
+  of its rules files says to ask about. The call was seen with 0.180.0
+  (2027-01-01), the command not yet. Not `approval_policy=
   "untrusted"`, which would send it every command no rule allows: 0.174
   refuses it as it loads its settings, and exits ("is no longer
   supported; remove this setting", seen; its `-a` offers `on-request`

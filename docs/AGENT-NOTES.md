@@ -1306,6 +1306,13 @@ Found while building Remote Desktop's service on `ironrdp-server`
   and give the display an updates stream that never yields. The
   server's `select!` is unbiased, so a stream that ends at once can end
   the session before the reason goes out (`display::Denied`).
+- Suppress Output is only a flag (`DisplayContext::display_suppressed`).
+  IronRDP wakes nobody, but it makes a new `next_update()` future after
+  every client message. On a bitmap connection a resume doesn't reach
+  `request_redraw` while IronRDP has its own copy of the last bitmap. It
+  sends that copy first, which can be old. During a reactivation its
+  acceptor keeps only input. A Suppress Output or Refresh Rect that
+  arrives then ends the connection.
 
 ### A listening Unix socket in /proc/net/unix (2026-12-22, #152)
 
@@ -1890,6 +1897,16 @@ binary shows `hub::tests::wha…`. In a test of async code, order steps
 with channels (`oneshot`), never with a lock held across an await or a
 sleep that stands for "it has got there by now"; and give every wait in
 a test a deadline that fails it.
+
+### A thread that waits in `Handle::block_on` panics when the runtime ends (2027-01-01)
+
+Rex's runtime ends when the person quits (`HubRuntime::new`), while the
+process can run on for the clipboard. A thread outside the runtime, or a
+`spawn_blocking` closure, that waits in `Handle::block_on` for a timer or
+a socket panics at that moment, and the person gets a crash report for an
+app they closed. End such a wait before the runtime ends (`shutdown_app`
+does it for Agent Screens), or give the thread a small runtime of its own
+(`server::local::built_from`).
 
 ### A pool is asked over its socket; a host's is its own, and this host's is other agents' (2026-12-01)
 
@@ -7729,11 +7746,11 @@ their host's"):
   is taken only then (a thread-local list).
 - **A live case that needs Codex to ask a person starts it with `-a
   on-request`** (`c.start(…, flags=["-a", "on-request"])`,
-  2026-12-08). As the daemon starts Codex by default
-  (`--approve-for-me`), an escalated command goes to Codex's own
-  reviewer (the mock's log: "Codex's own: auto review, answered
-  allow") and no box comes; a case waiting for one ends "could not be
-  tried: ran it without asking".
+  2026-12-08). As the daemon starts Codex by default (its own
+  reviewer, no sandbox: `harness::CODEX_AUTO_MODE`), a command runs
+  unasked or goes to that reviewer (the mock's log: "Codex's own: auto
+  review, answered allow"). No box comes either way, and a case waiting
+  for one ends "could not be tried: ran it without asking".
 - **`jato dev clippy -p … -- -D warnings` stops on other crates' old
   lints** (`olo-interface`'s build script, `olo-images`, `olo-rex-term`
   are not clean under this toolchain), before the packages you asked
@@ -10679,3 +10696,98 @@ When repeating an exported Viewer test away from its build folder,
 point `OLO_DATA` to the checkout's `data` directory. Otherwise an older
 installed catalog can leave the playback controls translated and the
 new trim controls in English.
+
+## OTalk's Rex client works without Olo Rex Client (2027-01-01)
+
+The owner, 2027-01-01: "nothing in the otalk rex client should require
+the non-otalk version: it should be able to operate 100% on its own with
+all features and functionality working." Until then seven things needed
+a running `olo-rex`: SSH key forwarding, `olo op`, Tracker's host
+folders, the live Preferences pages, Agent Screens, the palette index
+and notification clicks. A lead who read that code took the split for a
+design decision and told the owner so. The answer was: "that dependency
+is NOT deliberate, it is a misunderstanding of my intent by the coding
+agent that built it".
+
+If a feature of one Rex client needs the other program, treat that as a
+fault, and ask the owner before you call it deliberate.
+
+- Either client can serve the desktop (`olo_rex_manage::serving`). One
+  serves at a time, and the other takes over when it quits.
+- A desktop program that shows something in Rex calls
+  `olo_rex_manage::open`. It never starts `olo-rex` by name.
+- A host counts the two clients of one desktop as one and asks one of
+  them (`crates/rex-link/src/desktop.rs`). Before, `olo` commands on a
+  host exited with 69 while both were connected to it.
+- The desktops of `tools/dev/otalk-rex --client` and
+  `tools/dev/otalk-embedded` have no `olo-rex`, so a new dependence
+  fails there first. Only the work list's check adds it, because that
+  check runs in either client.
+
+## A permission's label says everything its switch allows (2027-01-01)
+
+Until 2027-01-01 the Rex switch "Send files to Downloads on this
+computer" also let a host read any file on the desktop. `olo get` and
+`olo ls` came a day after `olo send` and checked its permission, and
+nobody read the label again. "Use Agent Screens" also let a host start
+programs without asking.
+
+Before a request checks an existing switch, read its label in
+`apps/preferences/src/rex.rs` as a person who has never seen the code.
+If the label doesn't say what the request does, give the request a
+switch of its own or change the label, and have the upgrade keep what
+the person already allowed. Check too what keeps running after the
+switch goes off.
+
+Reading files has its own switch now, and a host that could send files
+before keeps both. "Host permissions: what each switch allows" in
+HACKING.md lists what still goes past a label. Those are the owner's to
+decide.
+
+## A dev host needs `cmake` for Sound Recorder's speech library (2027-01-01)
+
+`whisper-rs-sys`, which `crates/sound-recorder` pulls in, builds
+whisper.cpp with CMake. Without `cmake`, any check that reaches that
+crate stops with "failed to run custom build command for
+`whisper-rs-sys`" and, lower down, "is `cmake` not installed?".
+`tools/needs.txt` has listed it since 2026-12-31, and
+`tools/setup.sh --check` reports it when it is missing. Install the
+package (`sudo dnf install cmake`; Fedora 45 has 4.3.0).
+
+This host had none until 2027-01-01. A lead had unpacked Fedora's
+package in a scratch folder and put a wrapper on its own PATH, so the
+next shell failed again. The wrapper also set `LD_LIBRARY_PATH` for
+everything CMake started. That is why Jato reported "environment changed
+(LD_LIBRARY_PATH)" for the C++ objects in the first build with the
+installed package.
+
+## AirPlay's command tests asked the live session's notification service (2027-01-01)
+
+`crates/airplay/tests/cli.rs` gave each `olo-airplay` its own state and
+runtime folders but left `DBUS_SESSION_BUS_ADDRESS` as the shell had it.
+In a Rex pane inside an Olo session, the four tests that `show` a
+stand-in display called `BeforeSharing` on that session's notification
+service. The service read its sharing state again, found no share and
+refused ("could not confirm a quiet screen for sharing"), so the four
+tests failed. The session wasn't changed, because the request alone
+can't turn quiet on (`In::BeforeSharing` in
+`apps/notifications/src/main.rs`). The release suite's guest has no
+session bus, so the suite never showed the fault. `command()` now
+removes the variable. The bus address then falls back to a socket in the
+test's own `XDG_RUNTIME_DIR`, where there is none.
+
+A test that starts a program sets or removes every address that leads to
+a session: `WAYLAND_DISPLAY`, `OLO_SOCKET`, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS`. When a test fails only in a Rex pane, look at
+what the child inherited.
+
+## Codex children of `olo agent` kept a sandbox by mistake (2027-01-01)
+
+On 2026-12-08 the owner settled that Codex agents run with no sandbox.
+That change went into Armada alone. `olo agent start codex` still passed
+`--approve-for-me`, which turns Codex's sandbox on, so a child couldn't
+write outside its folder or reach the network. It now passes the same
+three `-c` settings as Armada. A rule about how agents start has to be
+changed in both places: `StartSpec::build_command` in
+`crates/rex-link/src/agents/spec.rs` and `CODEX_AUTO_MODE` in
+`crates/armada-core/src/harness.rs`.
