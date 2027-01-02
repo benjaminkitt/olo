@@ -21769,6 +21769,9 @@ A restart ends the jobs still running on this host.
 Restart Daemon
 デーモンを再起動
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad だけでは新しいビルドに切り替えられません。
+
 Switch to Battery Saver:
 バッテリー節約に切り替え:
 
@@ -34309,6 +34312,12 @@ An account change elsewhere in this project isn’t finished. See its progress i
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 アカウントの切り替えが完了していません。必要な操作を「プロバイダー」で確認してから、エージェントをもう一度起動してください。
 
+See the daemon’s log on the host, then choose Retry.
+ホストでデーモンのログを確認してから、「再試行」を選んでください。
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` は、新しいセッションが始まる前に 2回終了しました。ターミナルを確認してから、「再試行」を選んでください。
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 このホストで {} アカウントへのサインインが進行中です。そのサインインを完了またはキャンセルしてから、もう一度お試しください。
 
@@ -34342,14 +34351,11 @@ One of this agent’s options, or a setting in the account’s folder, would rep
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 このホストにある有効なアカウントのサインイン情報が不完全か、Token Manager が最後に保存したものと異なります。何も上書きしていません。「プロバイダー」でそのアカウントにもう一度サインインしてください。
 
-The managed start was canceled.
-Account Pool での起動がキャンセルされました。
+The start was canceled.
+起動がキャンセルされました。
 
 Remove the HOME override before starting this managed program.
 Account Pool が管理するこのプログラムを起動する前に、HOME の上書き設定を削除してください。
-
-Antigravity must start with an empty conversation store.
-Antigravity は、会話の保存場所が空の状態で起動する必要があります。
 
 Host Port
 ホストのポート
@@ -39340,6 +39346,9 @@ Token Manager isn’t ready on this host.
 Another change was in progress.
 別の変更が進行中でした。
 
+See Activity and the daemon’s log on the host, then choose Retry.
+「アクティビティ」とホストのデーモンのログを確認してから、「再試行」を選んでください。
+
 Preview the change again.
 変更をもう一度プレビューしてください。
 
@@ -39505,8 +39514,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 プログラムの設定と API キーを確認してください
 
-Verify the current session
-現在のセッションを確認してください
+Send it a message or stop it first
+先にメッセージを送るか、停止してください
 
 Job for {}
 {} のジョブ
@@ -39519,6 +39528,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 表示された競合を解消してからサインイン方法を変更してください。
+
+Resolve the listed conflicts before changing the account.
+表示された競合を解消してからアカウントを切り替えてください。
 
 Share these agents’ transcripts across accounts
 これらのエージェントの会話記録をアカウント間で共有する

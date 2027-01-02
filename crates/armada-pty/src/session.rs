@@ -724,7 +724,7 @@ impl PtySession {
                 if code.is_some() && reader_job.is_none() {
                     code = reader_pty.try_wait_signal().or(code);
                 }
-                reader_lifetime.reader_done(code.is_some());
+                reader_lifetime.reader_done(code);
                 let (final_code, by_signal) = code.unwrap_or((-1, None));
                 if let Some(sig) = by_signal {
                     reader_signal.store(sig, Ordering::Relaxed);
@@ -1727,7 +1727,11 @@ impl LaunchIdentity<'_> {
 /// What first ended observation of this terminal. Only Exited confirms an exit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalEnd {
-    Exited,
+    /// As [`PtySession::wait_end`] gives it.
+    Exited {
+        code: i32,
+        signal: Option<i32>,
+    },
     ReaderLost,
     Replaced,
 }
@@ -1742,8 +1746,8 @@ impl Lifetime {
         }
     }
 
-    fn reader_done(&self, confirmed: bool) {
-        self.finish(if confirmed { TerminalEnd::Exited } else { TerminalEnd::ReaderLost });
+    fn reader_done(&self, end: Option<(i32, Option<i32>)>) {
+        self.finish(end.map_or(TerminalEnd::ReaderLost, |(code, signal)| TerminalEnd::Exited { code, signal }));
     }
 }
 
@@ -2163,7 +2167,7 @@ impl PtyManager {
             lifetime.clone(),
             self.scrollback(),
         )
-        .inspect_err(|_| lifetime.reader_done(false))?;
+        .inspect_err(|_| lifetime.reader_done(None))?;
         let mut sessions = self.keeping_newest(&sess, || self.sessions.lock().unwrap());
         // (One started meanwhile: this one ended whole, its group with it, not kept.)
         if let Some(running) = sessions.get(&key).filter(|s| s.is_alive()) {

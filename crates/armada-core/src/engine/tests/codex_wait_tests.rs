@@ -1367,6 +1367,28 @@ fn a_codex_approval_sends_only_its_shortcut_and_never_a_reason_into_the_next_pro
     assert_eq!(rig.all_queued_bytes(), b"3");
 }
 
+/// Codex never shows the change in its question about an edit. Auto
+/// Approve leaves it to a person, and the person's answer reaches it.
+#[test]
+fn a_codex_edit_is_answered_by_a_person_and_never_by_auto_approve() {
+    let screen = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-screen/tests/fixtures/codex-0.180.0-edit-behind-a-link.txt");
+    let rig = CodexWaitPty::new(CliKind::Codex, true, &std::fs::read_to_string(screen).unwrap(), false);
+    let eng = &rig.eng;
+    eng.hold_clock();
+    rig.draw("approval");
+    let raised = || events_of(eng, EventKind::ApprovalNeeded).len();
+    until("the edit was answered or left to a person", HANG_GUARD_SECS, &|| {
+        eng.turn_clock(250);
+        raised() != 0 || !rig.keys().is_empty()
+    });
+    rig.wait_for_redraw_check();
+    assert!(rig.all_queued_bytes().is_empty());
+    let AgentState::WaitingApproval(b) = rig.state() else { panic!("{:?}", rig.state()) };
+    let answer = ask(eng, &person("dana"), Request::Approve { tree_id: "site".into(), handle: "builder".into(), approval_id: b.approval_id, choice_index: 1, reason: None, allow_mode_change: false });
+    assert!(answer.ok, "{answer:?}");
+    assert_eq!(rig.all_queued_bytes(), b"1");
+}
+
 #[test]
 fn codex_auto_approve_and_allow_rules_leave_an_unverified_choice_for_a_person_once() {
     for auto in [true, false] {

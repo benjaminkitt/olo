@@ -7254,6 +7254,7 @@ A restart stops the {n} agents and terminals running on this host, and any jobs.
 You can start the agents again afterward, and they continue their conversations.
 A restart ends the jobs still running on this host.
 Restart Daemon
+olo-armadad can’t switch to the new build by itself.
 Switch to Battery Saver:
 Switch to DEFAULT
 Switch to a woken program at once
@@ -11434,6 +11435,8 @@ Linux doesn’t let Armada check whether `{}` (process {}) still uses this accou
 {} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
 An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
+See the daemon’s log on the host, then choose Retry.
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Armada is updating itself on this host. Try again in a moment.
 `{}` is starting. Try again when it has started.
@@ -11445,9 +11448,8 @@ Armada couldn’t check whether a program still uses this account. See the daemo
 This agent or its account changed while it was starting. Start it again.
 One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
-The managed start was canceled.
+The start was canceled.
 Remove the HOME override before starting this managed program.
-Antigravity must start with an empty conversation store.
 Host Port
 Local Address
 Forward Port…
@@ -13111,6 +13113,7 @@ Armada couldn’t read the {0} version on this host.
 Armada couldn’t find {0} on this host.
 Token Manager isn’t ready on this host.
 Another change was in progress.
+See Activity and the daemon’s log on the host, then choose Retry.
 Preview the change again.
 Mode unchanged
 Active
@@ -13166,11 +13169,12 @@ Token Manager was off for this agent at launch. Codex may still use it through t
 Codex follows this account’s proxy settings.
 Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
 Check program settings and API keys
-Verify the current session
+Send it a message or stop it first
 Job for {}
 Clear the pin for {}/{}? Other pins will stay in place.
 Clear Pin
 Resolve the listed conflicts before changing the sign-in mode.
+Resolve the listed conflicts before changing the account.
 Share these agents’ transcripts across accounts
 Stop Now
 Change Account

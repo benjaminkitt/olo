@@ -117,7 +117,8 @@ impl Change {
 
     pub(crate) fn choose(&mut self, db: &Db, accounts: &[Version], buckets: &[String], clock: Clock) -> Result<Step> {
         let target = self.progress().and_then(|p| p.requested.as_ref()).map(|(v, _)| v);
-        if target.is_some_and(|v| !accounts.contains(v) || self.rejected(v) || v.id == self.account) {
+        // (A check renews the sign-in it reads, which gives the account a new revision.)
+        if target.is_some_and(|v| !accounts.iter().any(|a| a.same_sign_in(v)) || self.rejected(v) || v.id == self.account) {
             return Err(stale());
         }
         if !self.settled() || (buckets.is_empty() && target.is_none()) || self.progress().is_some_and(|p| p.switch.is_some()) {
@@ -130,7 +131,7 @@ impl Change {
         let mut wake = None;
         for version in accounts {
             let id = &version.id;
-            if target.is_some_and(|v| v != version) || self.rejected(version) {
+            if target.is_some_and(|v| !v.same_sign_in(version)) || self.rejected(version) {
                 continue;
             }
             let account = Account { id, sign_in: version.sign_in, ..self.owner() };
@@ -208,6 +209,55 @@ impl Change {
         Ok(saved)
     }
 
+    /// The account of this change was signed in to again, and no run of it is left. The change
+    /// goes on with that sign-in, which can be the one to come back with. It also takes the
+    /// place of one that the last run left and nobody could save.
+    pub(crate) fn signed_in_again(&mut self, db: &Db, sign_in: u64, now: i64) -> Result<()> {
+        if sign_in <= self.sign_in || !self.installed() && self.progress().is_some_and(|p| p.switch.is_some()) {
+            return Err(stale());
+        }
+        let mut next = self.clone();
+        next.sign_in = sign_in;
+        let progress = next.progress.get_or_insert_default();
+        progress.wake = None;
+        progress.waits.insert(self.account.clone(), Limit { sign_in, due: now, observed: now, backoff: 0, expected: false });
+        self.save(db, next)
+    }
+
+    /// An agent can leave its project while its change waits. Nothing is kept for it then.
+    pub(crate) fn forget_missing(&mut self, db: &Db) -> Result<()> {
+        let missing = |agent: &str| match db.get_agent_by_id(agent) {
+            Ok(_) => Ok(false),
+            Err(DbError::NotFound(_)) => Ok(true),
+            Err(e) => Err(e),
+        };
+        let mut next = self.clone();
+        let mut some = false;
+        for member in next.members.iter_mut().filter(|m| !m.manual) {
+            member.manual = missing(&member.run.agent)?;
+            some |= member.manual;
+        }
+        for child in next.progress.iter_mut().flat_map(|p| &mut p.children).filter(|c| !c.released) {
+            child.released = missing(&child.agent)?;
+            some |= child.released;
+        }
+        if some { self.save(db, next)?; }
+        Ok(())
+    }
+
+    /// Of the returning agents' starts only `running` can still run. Each other one ended with
+    /// the daemon that made it.
+    pub(crate) fn only_running(&mut self, db: &Db, running: Option<u64>) -> Result<()> {
+        let mut next = self.clone();
+        let mut some = false;
+        for row in next.progress.iter_mut().flat_map(|p| p.returns.values_mut()).filter(|r| !r.done && !r.ended && r.spawn.is_some() && r.spawn != running) {
+            row.ended = true;
+            some = true;
+        }
+        if some { self.save(db, next)?; }
+        Ok(())
+    }
+
     pub(crate) fn due_for(&self, account: &Version) -> Option<i64> {
         let wait = self.progress()?.waits.get(&account.id)?;
         (wait.sign_in == account.sign_in).then_some(wait.due)
@@ -265,7 +315,7 @@ impl Change {
         }
         let mut next = self.clone();
         let operation = match self.progress().and_then(|p| p.requested.as_ref()) {
-            Some((target, operation)) if target == &to => operation.clone(),
+            Some((target, operation)) if target.same_sign_in(&to) => operation.clone(),
             Some(_) => return Err(stale()),
             None => new_id().replace('-', "")[16..].to_owned(),
         };
@@ -293,6 +343,23 @@ impl Change {
     pub(crate) fn current(&self, db: &Db) -> Result<bool> {
         let c = db.conn.lock().unwrap();
         Ok(!unknown(&c)? && self.matches(&c, &serde_json::to_string(self)?)?)
+    }
+
+    /// Whether something else has been saved in its place since it was read.
+    pub(crate) fn replaced(&self, db: &Db) -> Result<bool> {
+        Ok(Self::snapshot(db, self.program)?.is_none_or(|saved| saved.id != self.id || saved.revision != self.revision))
+    }
+
+    /// A person asks for the agents that didn't come back. Each gets one more start.
+    pub(crate) fn start_again(&mut self, db: &Db) -> Result<()> {
+        let mut next = self.clone();
+        let mut some = false;
+        for row in next.progress.iter_mut().filter(|p| p.installed).flat_map(|p| p.returns.values_mut()).filter(|r| !r.done && r.attempts > 1) {
+            row.attempts = 1;
+            some = true;
+        }
+        if some { self.save(db, next)?; }
+        Ok(())
     }
 
     pub(super) fn carry(&mut self, db: &Db) -> Result<()> {
@@ -323,9 +390,9 @@ impl Change {
     }
 
     pub(crate) fn recovered(&mut self, db: &Db) -> Result<()> {
-        if !self.settled() || self.installed() || self.progress().is_none_or(|p| p.switch.is_some()) { return Err(stale()) }
+        if !self.settled() || self.installed() || self.progress().is_some_and(|p| p.switch.is_some()) { return Err(stale()) }
         let mut next = self.clone();
-        let progress = next.progress.as_mut().ok_or_else(stale)?;
+        let progress = next.progress.get_or_insert_default();
         progress.installed = true;
         progress.wake = None;
         for member in &next.members {
@@ -399,43 +466,17 @@ impl Change {
         caller::held(&db.conn.lock().unwrap(), &run.tree, &run.agent)
     }
 
-    // Only an independent project hold can outlive the program hold.
-    // Include descendants whose parent cannot yet be restarted.
-    fn awaiting_repair(&self, c: &Connection) -> Result<Option<std::collections::BTreeSet<&str>>> {
-        if !self.installed() { return Ok(None) }
-        let mut repairs = std::collections::BTreeSet::new();
-        for (run, _) in self.interrupted() {
-            if !self.returning(&run.agent).is_some_and(|r| r.done) {
-                repairs.insert(run.tree.as_str());
-            }
-        }
-        for child in self.children().iter().filter(|child| !child.released) {
-            repairs.insert(child.tree.as_str());
-        }
-        for tree in &repairs {
-            if !caller::held(c, tree, "")? { return Ok(None) }
-        }
-        Ok(Some(repairs))
-    }
-
-    pub(crate) fn ready_to_release(&self, db: &Db) -> Result<bool> {
-        Ok(self.awaiting_repair(&db.conn.lock().unwrap())?.is_some())
+    /// Each agent of the change is back or stays as it is, and so does each that works for one.
+    pub(crate) fn ready_to_release(&self) -> bool {
+        self.installed() && self.children().iter().all(|child| child.released)
+            && self.interrupted().all(|(run, _)| self.returning(&run.agent).is_some_and(|r| r.done))
     }
 
     pub(crate) fn finish_rollout(&self, db: &Db) -> Result<()> {
         let c = db.conn.lock().unwrap();
         let tx = write_tx(&c)?;
         let record = serde_json::to_string(self)?;
-        let repairs = self.awaiting_repair(&tx)?.ok_or_else(stale)?;
-        if !repairs.is_empty() {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS account_repair_v1(
-                tree TEXT NOT NULL, change_id TEXT NOT NULL, record TEXT NOT NULL,
-                PRIMARY KEY(tree,change_id)) WITHOUT ROWID")?;
-            for tree in repairs {
-                tx.execute("INSERT INTO account_repair_v1 VALUES(?1,?2,?3)", params![tree, self.id, record])?;
-            }
-        }
-        if unknown(&tx)? || tx.execute("DELETE FROM account_handoff_v1 WHERE program=?1 AND record=?2",
+        if !self.ready_to_release() || unknown(&tx)? || tx.execute("DELETE FROM account_handoff_v1 WHERE program=?1 AND record=?2",
             params![self.program.as_str(), record])? != 1 { return Err(stale()) }
         tx.commit()?;
         Ok(())
@@ -460,9 +501,11 @@ pub(super) fn parent_blocked(c: &Connection, agent: &super::super::StoredAgent, 
     let Some(mut parent) = agent.manifest.parent_handle.clone() else { return Ok(false) };
     if !exists(c, "account_handoff_v1")? { return Ok(false) }
     let mut seen = std::collections::HashSet::new();
-    let mut stmt = c.prepare("SELECT record FROM account_handoff_v1")?;
-    let changes: Vec<Change> = stmt.query_map([], |row| row.get::<_, String>(0))?
-        .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<_>>()?;
+    let mut stmt = c.prepare("SELECT program,record FROM account_handoff_v1")?;
+    // A record that can't be read holds its own program's agents and what
+    // works for them. The other programs' agents know nothing of it.
+    let changes: Vec<(String, Option<Change>)> = stmt.query_map([], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))?
+        .map(|r| r.map(|(program, record)| (program, serde_json::from_str(&record).ok()))).collect::<std::result::Result<_, _>>()?;
     if changes.is_empty() { return Ok(false) }
     let tree = &agent.manifest.tree_id;
     loop {
@@ -472,7 +515,11 @@ pub(super) fn parent_blocked(c: &Connection, agent: &super::super::StoredAgent, 
             Err(DbError::NotFound(_)) => return Ok(false),
             Err(e) => return Err(e),
         };
-        for change in &changes {
+        for (program, change) in &changes {
+            let Some(change) = change else {
+                if program == owner.manifest.cli.as_str() { return Err(stale()) }
+                continue;
+            };
             let waiting = change.interrupted().any(|(run, _)| &run.tree == tree && run.agent == owner.agent_id)
                 && !change.returning(&owner.agent_id).is_some_and(|r| r.done);
             if waiting && (starting || change.progress().is_some_and(|p| p.deadline.is_some())) {
@@ -580,7 +627,33 @@ impl Change {
     }
 }
 
+// Before the ID of an agent that starts again by itself after a change of its program's sign-in
+// mode. Until then the daemon can end, and the program can be without an account.
+const AFTER_MODE: &str = "account-return-";
+
 impl Db {
+    pub(crate) fn returns_after_mode(&self) -> Result<Vec<String>> {
+        let c = self.conn.lock().unwrap();
+        let mut find = c.prepare("SELECT agent_id FROM agents WHERE pruned = 0 AND EXISTS (SELECT 1 FROM daemon_meta WHERE key = ?1 || agent_id) ORDER BY agent_id")?;
+        let agents = find.query_map([AFTER_MODE], |row| row.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(agents)
+    }
+
+    pub(crate) fn return_after_mode(&self, agent: &str, returns: bool) -> Result<()> {
+        self.set_meta(&format!("{AFTER_MODE}{agent}"), returns.then_some(""))
+    }
+
+    /// Lets the projects go that a change of account held up to v2027.01.01, because it could not
+    /// save the transcript of an agent there. Nothing did, so no agent of such a project ever
+    /// started again. Now only the agent without a transcript waits.
+    pub(crate) fn end_project_holds(&self) -> Result<()> {
+        let c = self.conn.lock().unwrap();
+        if exists(&c, "account_hold_v1")? {
+            c.execute("UPDATE account_hold_v1 SET released=1 WHERE agent='' AND released=0", [])?;
+        }
+        Ok(())
+    }
+
     // The run lock serializes a person's Stop and a returning launch.
     // Retire this one invitation without editing the worker's pending write.
     pub(crate) fn decline_return(&self, tree:&str, handle:&str) -> Result<()> {
@@ -588,6 +661,7 @@ impl Db {
         let (source,agent) = {
             let c = self.conn.lock().unwrap();
             let agent = super::super::read_agent(&c,tree,handle)?;
+            c.execute("DELETE FROM daemon_meta WHERE key = ?1", [format!("{AFTER_MODE}{}", agent.agent_id)])?;
             let Some(change) = pending(&c, agent.manifest.cli)? else { return Ok(()) };
             let Some((run,_)) = change.interrupted().find(|(r,_)| r.agent == agent.agent_id) else { return Ok(()) };
             (change.invitation(run),agent.agent_id)

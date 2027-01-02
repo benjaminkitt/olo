@@ -21917,6 +21917,9 @@ Ein Neustart beendet die Jobs, die auf diesem Host noch laufen.
 Restart Daemon
 Daemon neu starten
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad kann sich nicht selbst auf den neuen Build umstellen.
+
 Switch to Battery Saver:
 Zum Akkusparmodus wechseln:
 
@@ -34700,6 +34703,12 @@ Ein Kontowechsel an anderer Stelle in diesem Projekt ist noch nicht abgeschlosse
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 Ein Kontowechsel wurde nicht abgeschlossen. Sehen Sie unter „Anbieter“ nach, was noch fehlt, und starten Sie den Agenten dann erneut.
 
+See the daemon’s log on the host, then choose Retry.
+Sehen Sie auf dem Host im Protokoll des Daemons nach und wählen Sie dann „Erneut versuchen“.
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` hat sich zweimal beendet, bevor die neue Sitzung begann. Sehen Sie in seinem Terminal nach und wählen Sie dann „Erneut versuchen“.
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Auf diesem Host meldet sich gerade jemand bei einem {}-Konto an. Schließen Sie diese Anmeldung ab oder brechen Sie sie ab und versuchen Sie es dann erneut.
 
@@ -34733,14 +34742,11 @@ Eine Option dieses Agenten oder eine Einstellung im Ordner des Kontos würde die
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 Die Anmeldung des aktiven Kontos auf diesem Host ist unvollständig oder nicht die, die Token Manager zuletzt gespeichert hat. Es wurde nichts überschrieben. Melden Sie sich unter „Anbieter“ erneut bei diesem Konto an.
 
-The managed start was canceled.
-Der Start mit Account Pool wurde abgebrochen.
+The start was canceled.
+Der Start wurde abgebrochen.
 
 Remove the HOME override before starting this managed program.
 Entfernen Sie die Überschreibung von HOME, bevor Sie dieses von Account Pool verwaltete Programm starten.
-
-Antigravity must start with an empty conversation store.
-Antigravity muss mit einem leeren Unterhaltungsspeicher starten.
 
 Host Port
 Host-Port
@@ -39758,6 +39764,9 @@ Token Manager ist auf diesem Host nicht bereit.
 Another change was in progress.
 Eine andere Änderung lief bereits.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Sehen Sie unter „Aktivität“ und auf dem Host im Protokoll des Daemons nach und wählen Sie dann „Erneut versuchen“.
+
 Preview the change again.
 Zeigen Sie die Vorschau der Änderung erneut an.
 
@@ -39923,8 +39932,8 @@ Für diesen Agenten war Token Manager beim Start ausgeschaltet. Claude Code kann
 Check program settings and API keys
 Programmeinstellungen und API-Schlüssel prüfen
 
-Verify the current session
-Aktuelle Sitzung prüfen
+Send it a message or stop it first
+Ihm zuerst eine Nachricht senden oder ihn stoppen
 
 Job for {}
 Job für {}
@@ -39937,6 +39946,9 @@ Bindung lösen
 
 Resolve the listed conflicts before changing the sign-in mode.
 Lösen Sie die aufgeführten Konflikte, bevor Sie den Anmeldemodus ändern.
+
+Resolve the listed conflicts before changing the account.
+Lösen Sie die aufgeführten Konflikte, bevor Sie das Konto wechseln.
 
 Share these agents’ transcripts across accounts
 Gesprächsverläufe dieser Agenten mit anderen Konten teilen

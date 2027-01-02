@@ -2864,9 +2864,13 @@ unstripped twin of the static daemon, built from the same commit.
   NEW_CRATE::{module, …}` at its root, which `crate::module::…` then
   finds. Tracker's view moved with no edit to `items.rs` that way.
 - **`tools/dev/words` reads the words of `apps/*` and of named crates
-  only** (`in_code`: `crates/kit`, `crates/folder-view`): a crate whose
-  windows say words is added there, or `words gather` never sees a new
-  one of its words.
+  only** (`in_code`: `crates/kit`, `crates/folder-view`, `crates/preview`,
+  `crates/rex-panels`, `crates/diskbackup-ui` and `crates/otalk-kit`). Add
+  a crate whose windows say words there, or `words gather` never sees a
+  new one of its words. `crates/otalk-kit` was missing until 2027-01-01,
+  and its new windows had no translations. Files that only tests use are
+  left out. A `mod tests;` near the top of a file no longer hides the
+  code below it.
 
 ### The compiler panics writing olo-kit's metadata in a tree moved between commits (2026-12-08)
 
@@ -8384,14 +8388,14 @@ a retained drawing without repainting it.
   failed: Post "https://oauth2.googleapis.com/token": …` (and a log line with
   "network error"); a refused code gives `oauth2: "invalid_grant"`. An
   account with more than one plan gets "Select a plan:" and "Enter plan number
-  (1-N, or q to cancel): " first; agy may already have saved a token by then.
-  `agy login --status` exits 0 when signed in.
+  (1-N, or q to cancel): " first. `agy login --status` exits 0 when signed in.
 - `agy login --help` prints to stderr. In a fresh home, `--help` and `login
   --status` write nothing, and `login --no-browser` writes nothing while it
-  waits for the code. It saves the token once the code is accepted, which
-  can come before the plan list, as above. The full-screen `agy` writes its
-  settings, logs, caches and conversations into `$HOME/.gemini` (folders
-  0755, most files 0644).
+  waits for the code. With an accepted code and a plan, 1.6.7 writes
+  `antigravity-oauth-token-unified` and an empty marker, and exits with 0. A
+  q at its plan list exits with 1 and saves nothing (2027-01-01). The
+  full-screen `agy` writes its settings, logs, caches and conversations into
+  `$HOME/.gemini` (folders 0755, most files 0644).
 - agy's file has no fixed place for its version (2026-12-20, issue #211). Go
   packs a program's strings by length: `1.5.30\n` sat after `\0LINUX\0`
   only because both are seven bytes, and 1.6.1 keeps `1.6.1\n` after
@@ -8428,19 +8432,28 @@ a retained drawing without repainting it.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy
   login --no-browser` makes no folder and changes no mode up to the code's
-  exchange. Its save after a real code has not been traced. agy never opens
-  or reads the marker, so the pool writes an empty one. A full-screen `agy`
-  with no arguments asks for a browser, which the pool's home has none of,
-  and comes to "No account added". agy may have saved a token by its plan
-  list, and what it exits with after a q there has not been seen, so the
-  daemon takes Add Account's sign-in only after agy exits with 0. Any other
-  end has the pool discard the sign-in's folder, and the dialog shows "No
-  account added" above what agy printed.
+  exchange. agy never reads the marker, so the pool writes an empty one. A
+  full-screen `agy` with no arguments asks for a browser, which the
+  pool's home has none of. The daemon takes Add Account's sign-in only after
+  agy exits with 0. Any other end has the pool discard the sign-in's folder,
+  and the dialog shows "Antigravity didn't finish signing in." above what agy
+  printed.
 - To probe `agy` safely, give it a home of its own under your temporary
   folder, `DBUS_SESSION_BUS_ADDRESS` at a socket that isn't there, made-up
   codes and tokens, and `https_proxy` at a closed port such as
   `http://127.0.0.1:9`, so nothing reaches Google. `strace -f -e
   trace=openat,newfstatat` shows which token file it reads.
+
+**Take a sign-in fixture from the real client** (2027-01-01):
+- Account Pool refused every sign-in from Claude Code 2.1.358 in the
+  releases v2026.12.13 to v2027.01.01, and the tests passed. Their fixture had
+  a form that Claude Code never writes.
+- Run the client's own login in `bwrap` with no network, an empty home and
+  `HTTPS_PROXY` at a stand-in server inside the sandbox. The files it leaves
+  are the fixture.
+- Claude Code also prints "Login successful." for a Console account and when
+  the server names nobody. Only its files tell whether Account Pool can save
+  the sign-in.
 
 **Antigravity (`agy` 1.5.18) keyring, sign-in isolation & `jato` target binaries** (2026-11-28):
 - `agy` 1.5.18 stores its OAuth sign-in in the login keyring (`service=gemini`,

@@ -1040,11 +1040,13 @@ pub enum StepAction {
         as_root: bool,
     },
     /// Have the running daemon take up the build just installed (`systemctl reload`: it
-    /// re-executes itself holding every agent's terminal), and see that it did.
+    /// re-executes itself holding every agent's terminal), and see that it did. `restart`: the
+    /// person agreed to a restart, because this daemon can't switch by itself ([`LOST_A_RUN`]).
     ReloadDaemon {
         target_user: String,
         as_dedicated: bool,
         sha256_hex: String,
+        restart: bool,
     },
     InstallQuicWrapper {
         target_user: String,
@@ -1142,6 +1144,13 @@ pub enum SetupProgress {
     StepStarted { index: usize },
     OutputLine { line: String },
     StepDone { index: usize },
+    /// The daemon takes the new build only by a restart, and `running` agents and terminals run
+    /// under it (0: something else does). The setup waits for the `answer`. Without one it
+    /// stops, and the daemon goes on as it is.
+    AskRestart {
+        running: usize,
+        answer: std::sync::mpsc::Sender<bool>,
+    },
 }
 
 /// Outcome of a completed host setup run.
@@ -1436,7 +1445,7 @@ pub(crate) fn plan_setup_for_release(
         && let Some(sha) = local_sha
     {
         let as_dedicated = req.mode == SetupMode::DedicatedUser;
-        let action = StepAction::ReloadDaemon { target_user: target_user.clone(), as_dedicated, sha256_hex: sha };
+        let action = StepAction::ReloadDaemon { target_user: target_user.clone(), as_dedicated, sha256_hex: sha, restart: false };
         steps.push(SetupStep {
             id: "reload-daemon",
             title: olo_kit::words::tr("Switch the running daemon to the new build").into(),
@@ -3525,18 +3534,19 @@ pub fn execute_setup(
     let mut deferred_notes: Vec<String> = Vec::new();
     let did = std::cell::RefCell::new(ContainersDid::default());
     let limits_did = std::cell::RefCell::new(LimitsDid::default());
+    let stopped = |idx: usize, step: &SetupStep, completed: Vec<String>| SetupFailure {
+        title: olo_kit::words::tr("Setup Stopped").into(),
+        detail: olo_kit::tr!("Stopped before step {} of {} ({}). No further changes were made.", idx + 1, total, step.title),
+        output: String::new(),
+        is_cant: false,
+        changed_host: !completed.is_empty(),
+        sudo_rejected: false,
+        completed_steps: completed,
+    };
 
     for (idx, step) in steps.iter().enumerate() {
         if stop_flag.load(Ordering::SeqCst) {
-            return Err(SetupFailure {
-                title: olo_kit::words::tr("Setup Stopped").into(),
-                detail: olo_kit::tr!("Stopped before step {} of {} ({}). No further changes were made.", idx + 1, total, step.title),
-                output: String::new(),
-                is_cant: false,
-                changed_host: !completed.is_empty(),
-                sudo_rejected: false,
-                completed_steps: completed,
-            });
+            return Err(stopped(idx, step, completed));
         }
         on_progress(SetupProgress::StepStarted { index: idx });
         let containers = matches!(step.action, StepAction::LetRunContainers { .. });
@@ -3558,7 +3568,16 @@ pub fn execute_setup(
             on_progress(SetupProgress::OutputLine { line: line.to_owned() });
         };
 
-        let ran = run_step(&runner, probe, &step.action, pw_ref, emit);
+        let mut ran = run_step(&runner, probe, &step.action, pw_ref, emit);
+        if let (Ok(Ended::AsksRestart(running)), StepAction::ReloadDaemon { target_user, as_dedicated, sha256_hex, .. }) = (&ran, &step.action) {
+            let (answer, answered) = std::sync::mpsc::channel();
+            on_progress(SetupProgress::AskRestart { running: *running, answer });
+            if !answered.recv().unwrap_or(false) {
+                return Err(stopped(idx, step, completed));
+            }
+            let again = StepAction::ReloadDaemon { target_user: target_user.clone(), as_dedicated: *as_dedicated, sha256_hex: sha256_hex.clone(), restart: true };
+            ran = run_step(&runner, probe, &again, pw_ref, emit);
+        }
         // (What the containers' step and the limits' step changed, recorded as each said it
         // did, also where it failed after: Deprovision is to know it.)
         if (containers && did.borrow().any()) || (limits && limits_did.borrow().any()) {
@@ -3865,6 +3884,14 @@ fn as_the_account(user: &str, body: &str) -> String {
 const LINK_IN_THE_WAY: &str = "olo-armada: a link in the way";
 const ROOT_OWNS: &str = "olo-armada: root owns";
 const UPGRADE_HELD: &str = "olo-armada: upgrade held";
+/// The line of the reload's step where only a restart switches the daemon and something runs
+/// under it: tab-separated, this and how many agents and terminals.
+const RESTART_NEEDED: &str = "olo-armada: restart needed";
+/// What the daemons of v2026.12.16 to v2027.01.01 write to their journal where Account Pool has
+/// lost track of a run. Such a daemon refuses every new build until it is restarted, and
+/// nothing else it says or leaves on the disk tells of it.
+const KEPT_ITS_BUILD: &str = "The daemon could not prepare the update. Keeping the running daemon.";
+const LOST_A_RUN: &str = "Account Pool cannot verify this program's current runs.";
 /// The line the account's part of the key step writes where its `~/.ssh/authorized_keys` is
 /// no file Set Up adds to ([`KEYS_MOST`]): tab-separated, this and the path. The step ends
 /// there, as at a link.
@@ -3961,6 +3988,7 @@ fn said_of_the_account(line: &str) -> Option<String> {
                 .unwrap_or_default();
             Some(format!("olo-armadad holds upgrades until {when}{reason}."))
         }
+        (RESTART_NEEDED, Some(_), None) => Some(olo_kit::words::tr("olo-armadad can\u{2019}t switch to the new build by itself.").to_owned()),
         (LINK_IN_THE_WAY, Some(path), Some(to)) => Some(olo_kit::tr!(
             "{} is a link to {}: Set Up makes nothing through a link in olo-agent-armada\u{2019}s home. Take the link away as olo-agent-armada, then click Try Again.",
             path,
@@ -3991,18 +4019,25 @@ fn account_oa(target_user: &str, as_dedicated: bool) -> String {
     format!("{switch}{OA_ENV} '{INSTALL_CLI_PATH}'")
 }
 
+/// How a script reaches the daemon's service: its environment, `systemctl`, and what
+/// `journalctl` shows the service's lines by.
+fn service_sh(as_dedicated: bool) -> (&'static str, &'static str, &'static str) {
+    if as_dedicated {
+        ("PATH=\"$PATH:/usr/sbin:/sbin\"", "systemctl", "_SYSTEMD_UNIT=olo-armadad.service")
+    } else {
+        ("export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"", "systemctl --user", "_SYSTEMD_USER_UNIT=olo-armadad.service \"_UID=$(id -u)\"")
+    }
+}
+
 /// Wait for the daemon to answer as its own account. The unit may be active before the socket
 /// listens. Follow the unit through startup and automatic restarts. On failure include its
 /// journal, indented so a line from an agent cannot be mistaken for an account diagnostic.
 fn await_daemon_script(target_user: &str, as_dedicated: bool) -> String {
     let status = daemon_status_cmd(target_user, as_dedicated);
-    let (path, systemctl, journal) = if as_dedicated {
-        ("PATH=\"$PATH:/usr/sbin:/sbin\"\n", "systemctl", "_SYSTEMD_UNIT=olo-armadad.service")
-    } else {
-        ("export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"\n", "systemctl --user", "_SYSTEMD_USER_UNIT=olo-armadad.service \"_UID=$(id -u)\"")
-    };
+    let (env, systemctl, journal) = service_sh(as_dedicated);
     format!(
-        r#"{path}read_uptime() {{ IFS=' .' read -r uptime _ < /proc/uptime; }}
+        r#"{env}
+read_uptime() {{ IFS=' .' read -r uptime _ < /proc/uptime; }}
 unit() {{ {systemctl} show olo-armadad.service -p "$1" --value 2>/dev/null || true; }}
 read_uptime || exit 1
 deadline=$((uptime + {DAEMON_READY_HANG_GUARD_SECS}))
@@ -4225,8 +4260,9 @@ pub fn render_step_script(action: &StepAction, is_local: bool, preview: bool) ->
                 )
             }
         }
-        StepAction::ReloadDaemon { target_user, as_dedicated, sha256_hex } => {
-            let reload = if *as_dedicated { "systemctl reload olo-armadad.service" } else { "systemctl --user reload olo-armadad.service" };
+        StepAction::ReloadDaemon { target_user, as_dedicated, sha256_hex, restart } => {
+            let (env, systemctl, journal) = service_sh(*as_dedicated);
+            let reload = format!("{systemctl} reload olo-armadad.service");
             if preview {
                 format!("{reload}\n{}", daemon_status_cmd(target_user, *as_dedicated))
             } else {
@@ -4239,24 +4275,51 @@ pub fn render_step_script(action: &StepAction, is_local: bool, preview: bool) ->
                 // its error. (It said the answer's JSON lines, `"error": null` among them, and
                 // a time in milliseconds, 2026-12-08.)
                 let status = daemon_status_cmd(target_user, *as_dedicated);
-                let env = if *as_dedicated { "PATH=\"$PATH:/usr/sbin:/sbin\"" } else { "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"" };
-                let restart = reload.replace(" reload ", " restart ");
-                format!(
-                    r#"set -eu
-{env}
-if {status} 2>/dev/null | grep -q build_sha256; then
+                let anew = format!("{systemctl} restart olo-armadad.service");
+                let begin = if *restart {
+                    anew.clone()
+                } else {
+                    format!(
+                        r#"if {status} 2>/dev/null | grep -q build_sha256; then
   {reload}
 else
   echo "This daemon is from before in-place updates: restarting it. Its agents can be resumed."
-  {restart}
-fi
-tries=0
-while [ "$tries" -lt 60 ]; do
-  said=$({status} 2>&1 || true)
-  case "$said" in *'{sha}'*) printf '%s\n' "$said"; exit 0;; esac
-  tries=$((tries + 1))
-  sleep 0.25
-done
+  {anew}
+fi"#
+                    )
+                };
+                // (Where Account Pool has lost track of a run, this daemon never switches: it
+                // is restarted, unasked only with nothing running under it. Its journal tells,
+                // by a line that the process running now has written since this reload.)
+                format!(
+                    r#"set -eu
+{env}
+switched() {{
+  tries=0
+  while [ "$tries" -lt 60 ]; do
+    said=$({status} 2>&1 || true)
+    case "$said" in *'{sha}'*) printf '%s\n' "$said"; exit 0;; esac
+    tries=$((tries + 1))
+    sleep 0.25
+  done
+}}
+since=$(date +%s)
+{begin}
+switched
+pid=$({systemctl} show olo-armadad.service -p MainPID --value 2>/dev/null || true)
+kept=$(journalctl {journal} "_PID=$pid" --since "@$since" -o cat --no-pager 2>/dev/null | grep -F 'Keeping the running daemon.' | tail -n 1)
+case "$kept" in *'{KEPT_ITS_BUILD}'*"{LOST_A_RUN}"*)
+  running=$(printf '%s\n' "$said" | sed -n 's/.*"live_agents": *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  under=$(cat "/proc/$pid/task/"*/children 2>/dev/null || echo unknown)
+  if [ "$running" != 0 ] || [ -n "$under" ]; then
+    printf '%s\t%s\n' '{RESTART_NEEDED}' "${{running:-0}}"
+    exit 1
+  fi
+  echo "This daemon can't switch to the new build by itself, and nothing runs under it: restarting it."
+  {anew}
+  kept=
+  switched
+;; esac
 held=$(printf '%s\n' "$said" | sed -n 's/.*"upgrade_hold_until": *\([0-9][0-9]*\).*/\1/p' | head -n 1)
 if [ -n "$held" ] && [ "$((held / 1000))" -gt "$(date +%s)" ]; then
   when=$(date -u -d "@$((held / 1000))" '+%H:%M UTC on %Y-%m-%d' 2>/dev/null || printf '%s ms after 1970 (UTC)' "$held")
@@ -4266,6 +4329,8 @@ if [ -n "$held" ] && [ "$((held / 1000))" -gt "$(date +%s)" ]; then
 else
   echo "olo-armadad is not running the new build. Its answer:"
   printf '%s\n' "$said" | grep -E '"(error|error_code|build_sha256)": "' || printf '%s\n' "$said" | tail -n 3
+  esc=$(printf '\033')
+  [ -z "$kept" ] || printf '%s\n' "$kept" | sed "s/$esc\[[0-9;]*m//g; s/^.*olo_armadad::server: //"
 fi
 exit 1"#,
                     sha = sh_escape(sha256_hex)
@@ -4664,6 +4729,9 @@ enum Ended {
     /// Token Manager had requests under way and couldn't hand over: the one running was left
     /// running ([`olo_pool_ui::remote::DEFERRED`]).
     Deferred,
+    /// Only a restart switches the daemon, and so many agents and terminals run under it
+    /// ([`RESTART_NEEDED`]): nothing was restarted.
+    AsksRestart(usize),
 }
 
 fn run_step(runner: &Runner, probe: &HostProbe, action: &StepAction, sudo_pw: Option<&str>, mut said: impl FnMut(&str)) -> Result<Ended, (String, String)> {
@@ -4751,6 +4819,11 @@ fn run_step(runner: &Runner, probe: &HostProbe, action: &StepAction, sudo_pw: Op
 fn step_ended(action: &StepAction, out: ExecOutput) -> Result<Ended, (String, String)> {
     if matches!(action, StepAction::UpdateTokenPool { .. }) && out.exit_code == olo_pool_ui::remote::DEFERRED {
         return Ok(Ended::Deferred);
+    }
+    if matches!(action, StepAction::ReloadDaemon { restart: false, .. })
+        && let Some(running) = out.stdout.lines().find_map(|line| line.strip_prefix(RESTART_NEEDED)?.trim().parse().ok())
+    {
+        return Ok(Ended::AsksRestart(running));
     }
     check_ok(out).map(|()| Ended::Done)
 }
@@ -8095,7 +8168,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             StepAction::InstallShell { user: u.into(), install: true },
             StepAction::InstallScreenLibraries { manager: "apt-get".into() },
             StepAction::LetRunContainers { user: u.into(), manager: "apt-get".into(), lacks: vec!["podman".into(), "userbus".into()], subids: true, as_root: true },
-            StepAction::ReloadDaemon { target_user: u.into(), as_dedicated: true, sha256_hex: "0".repeat(64) },
+            StepAction::ReloadDaemon { target_user: u.into(), as_dedicated: true, sha256_hex: "0".repeat(64), restart: false },
             StepAction::InstallQuicWrapper { target_user: u.into(), target_home: home.clone(), bind_ip: "203.0.113.7".into(), needs_root: true },
             StepAction::InstallDedicatedService { user: u.into(), files: 1_048_576, most: 2_000_000 },
             StepAction::EnableUserLinger { user: u.into() },
@@ -8188,7 +8261,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             StepAction::InstallScreenLibraries { manager: "dnf".into() },
             StepAction::LetRunContainers { user: u.into(), manager: "apt-get".into(), lacks: lacks(), subids: true, as_root: true },
             StepAction::LetRunContainers { user: "sam".into(), manager: "dnf".into(), lacks: lacks(), subids: true, as_root: false },
-            StepAction::ReloadDaemon { target_user: u.into(), as_dedicated: true, sha256_hex: "0".repeat(64) },
+            StepAction::ReloadDaemon { target_user: u.into(), as_dedicated: true, sha256_hex: "0".repeat(64), restart: false },
             StepAction::InstallQuicWrapper { target_user: u.into(), target_home: home.clone(), bind_ip: "203.0.113.7".into(), needs_root: true },
             StepAction::InstallQuicWrapper { target_user: "sam".into(), target_home: "/home/sam".into(), bind_ip: "203.0.113.7".into(), needs_root: false },
             StepAction::InstallDedicatedService { user: u.into(), files: 1_048_576, most: 2_000_000 },
@@ -12326,7 +12399,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     /// build it runs. (It said `"error": null` and the hold's milliseconds, 2026-12-08.)
     #[test]
     fn the_switch_says_a_daemons_hold_in_words() {
-        let fakes = Fakes::new("hold", &[("systemctl", "exit 0"), ("sleep", "exit 0"), ("id", "echo 1000")]);
+        let fakes = Fakes::new("hold", &[("systemctl", "exit 0"), ("journalctl", "exit 0"), ("sleep", "exit 0"), ("id", "echo 1000")]);
         let dir = fakes.0.clone();
         fakes.set("oa", &format!("cat '{}'", dir.join("status.json").display()));
         fakes.link(&["cat", "env", "grep", "sed", "head", "tail", "date"]);
@@ -12341,7 +12414,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             }))
             .unwrap()
         };
-        let script = render_step_script(&StepAction::ReloadDaemon { target_user: "sam".into(), as_dedicated: false, sha256_hex: "ab".repeat(32) }, true, false)
+        let script = render_step_script(&StepAction::ReloadDaemon { target_user: "sam".into(), as_dedicated: false, sha256_hex: "ab".repeat(32), restart: false }, true, false)
             .replace(&format!("'{INSTALL_CLI_PATH}'"), &format!("'{}'", dir.join("oa").display()));
         let switch = |until_ms: i64, reason: Option<&str>| {
             std::fs::write(dir.join("status.json"), answer(until_ms, reason)).unwrap();
@@ -12371,6 +12444,53 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
         assert!(said.starts_with("olo-armadad is not running the new build. Its answer:\n") && said.contains(&format!("\"build_sha256\": \"{running}\"")), "{said}");
         assert!(!said.contains("holds upgrades") && !said.contains("null"), "{said}");
         assert!(fakes.calls().iter().any(|c| c == "systemctl --user reload olo-armadad.service"), "{:?}", fakes.calls());
+    }
+
+    /// The daemons of v2026.12.16 to v2027.01.01 refuse every new build once Account Pool has
+    /// lost track of a run. Set Up restarts such a daemon where nothing runs under it, asks
+    /// where an agent or a job does, and never restarts one that refused for another reason.
+    /// (Set Up failed there, and only a restart by hand brought the new build in.)
+    #[test]
+    fn a_daemon_that_cannot_switch_is_restarted_unasked_only_where_nothing_runs() {
+        let (old, new) = ("7e7b".repeat(16), "ab".repeat(32));
+        let fakes = Fakes::new("restart", &[("sleep", "exit 0"), ("id", "echo 1000")]);
+        let dir = fakes.0.clone();
+        let at = |name: &str| dir.join(name).display().to_string();
+        fakes.set("oa", &format!("cat '{}'", at("status.json")));
+        // (Without the daemon's process and a time it shows what an earlier daemon wrote.)
+        fakes.set("journalctl", &format!("case \"$*\" in\n  *\"_PID=$(cat '{}') --since @\"*) cat '{}' ;;\n  *) cat '{}' ;;\nesac", at("pid"), at("journal"), at("earlier")));
+        fakes.set("systemctl", &format!("case \"$*\" in\n  *MainPID*) cat '{}' ;;\n  *' restart '*) echo '\"build_sha256\": \"{new}\"' > '{}' ;;\nesac", at("pid"), at("status.json")));
+        fakes.link(&["cat", "env", "grep", "sed", "head", "tail", "date"]);
+        let mut alone = Command::new("sleep").arg("600").spawn().unwrap();
+        // (This test's own process has a child while the script runs.)
+        let (idle, busy) = (alone.id(), std::process::id());
+        let lost = "The daemon could not prepare the update. Keeping the running daemon. \x1b[3mwhy\x1b[0m\x1b[2m=\x1b[0mAccount Pool cannot verify this program's current runs.";
+        let other = "Account Pool needs a compatible daemon. Keeping the running daemon.";
+        let line = |said: &str| format!("\x1b[33m WARN\x1b[0m \x1b[2molo_armadad::server\x1b[0m\x1b[2m:\x1b[0m {said}\n");
+        std::fs::write(dir.join("earlier"), line(lost)).unwrap();
+        let switch = |agents: usize, pid: u32, why: &str, restart: bool| {
+            std::fs::write(dir.join("status.json"), format!("{{\n  \"build_sha256\": \"{old}\",\n  \"live_agents\": {agents}\n}}\n")).unwrap();
+            std::fs::write(dir.join("pid"), pid.to_string()).unwrap();
+            std::fs::write(dir.join("journal"), line(why)).unwrap();
+            let _ = std::fs::remove_file(dir.join("calls"));
+            let step = StepAction::ReloadDaemon { target_user: "sam".into(), as_dedicated: false, sha256_hex: new.clone(), restart };
+            let out = fakes.run(&render_step_script(&step, true, false).replace(&format!("'{INSTALL_CLI_PATH}'"), &format!("'{}'", at("oa"))));
+            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            let ended = step_ended(&step, ExecOutput { exit_code: out.status.code().unwrap() as u32, stdout: text(&out.stdout), stderr: text(&out.stderr) });
+            let calls = fakes.calls();
+            let asked_to = |verb: &str| calls.iter().any(|c| *c == format!("systemctl --user {verb} olo-armadad.service"));
+            (ended.map_err(|(_, said)| said), asked_to("reload"), asked_to("restart"))
+        };
+        let (alone_there, agents, job) = (switch(0, idle, lost, false), switch(2, idle, lost, false), switch(0, busy, lost, false));
+        let (agreed, refused) = (switch(2, idle, lost, true), switch(0, idle, other, false));
+        alone.kill().unwrap();
+        alone.wait().unwrap();
+        assert_eq!(alone_there, (Ok(Ended::Done), true, true), "nothing runs under it");
+        assert_eq!(agents, (Ok(Ended::AsksRestart(2)), true, false), "two agents run under it");
+        assert_eq!(job, (Ok(Ended::AsksRestart(0)), true, false), "only a job runs under it");
+        assert_eq!(agreed, (Ok(Ended::Done), false, true), "the person agreed");
+        let (why, _, restarted) = refused;
+        assert!(!restarted && why.as_ref().is_err_and(|said| said.lines().last() == Some(other)), "it refused for another reason: {why:?}");
     }
 
     /// The commands a script under test may run: fakes alone, in a folder that is the

@@ -1,5 +1,5 @@
 use super::*;
-use crate::projects::test_host::{ask, comes_to_show, drawn_sized, serve, shows, status};
+use crate::projects::test_host::{ask, comes_to_show, drawn_sized, drawn_until, serve, shows, status};
 use olo_armada_proto::provider_accounts::{Command, REVISION};
 use serde_json::json;
 
@@ -94,7 +94,7 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
     let missing_target = serde_json::from_value(json!({
         "revision":REVISION,"cli":"codex","action":"mode","operation":"partial","generation":2,"missing":0,"affected":[]
     })).unwrap();
-    assert!(review(missing_target, None, visit, to).is_none());
+    assert!(review(missing_target, None, None, visit, to).is_none());
     let card = ask(&window, |app, cx| {
         let preview = serde_json::from_value(json!({
             "revision":REVISION,"cli":"codex","action":"mode","operation":"first","generation":2,"target":"account_pool","missing":0,
@@ -103,7 +103,7 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
                 {"tree":"tools","handle":"kim","running":true,"jobs":[],"conflicts":["pin"]}
             ]
         })).unwrap();
-        review(preview, None, app.connect_generation, cx.messenger()).unwrap()
+        review(preview, None, None, app.connect_generation, cx.messenger()).unwrap()
     });
     ask(&card, |dialog, cx| {
         dialog.message(Choice::Accept, cx);
@@ -118,6 +118,74 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
         cli: CliKind::Codex, target: Mode::AccountPool, ..
     })));
     window.close();
+}
+
+/// The way back to Token Manager needs no account there. The person reads what agents
+/// will use before choosing Change Mode, and only where no account waits.
+#[test]
+fn a_change_to_token_manager_without_an_account_says_what_agents_will_use() {
+    use crate::{
+        projects::test_host::WAIT,
+        provider_accounts::{Event, event},
+    };
+    use olo_armada_proto::provider_accounts::Mode;
+    // (The words are compared as English says them.)
+    if !crate::projects::test_host::alone_in("en", "account_tests::a_change_to_token_manager_without_an_account_says_what_agents_will_use") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let home = crate::test_dir::TestDir::new("return-preview");
+    let sock_path = home.join("peer");
+    let _requests = serve(&sock_path, |request| match request {
+        Request::ProviderAccounts(Command::Mode { cli, target, .. }) => Ok(ResponseData::ProviderPreview(
+            serde_json::from_value(json!({
+                "revision":REVISION,"cli":cli,"action":"mode","operation":"first","generation":2,"target":target,"missing":0,"affected":[]
+            }))
+            .unwrap(),
+        )),
+        _ => Err(("unexpected".into(), String::new())),
+    });
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 870., 600.), move |cx| {
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let mut app = ArmadaApp::with_config(None, config, cx);
+        let user = UserIdentity { handle: "ana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        app.status = Some(status(true));
+        app.status.as_mut().unwrap().account_pool_revision = Some(REVISION);
+        // Codex has an account there that is turned off. Claude Code has none.
+        app.pool.running = true;
+        app.pool.accounts = vec![serde_json::from_value(json!({"id":"a1","provider":"codex","label":"Work","enabled":false,"priority":0,"status":"paused"})).unwrap()];
+        app
+    });
+    let said = |cli: CliKind, target: Mode| {
+        ask(&window, move |app, cx| {
+            let visit = app.connect_generation;
+            app.message(event(Event::Request(visit, Command::Mode { revision: REVISION, cli, target })), cx);
+        });
+        let title = format!("Change how {} signs in?", cli.display_name());
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let title = title.clone();
+            let drawn = olo_kit::ask_windows(WAIT, move |cx| {
+                if cx.window_title().as_ref() != title.as_str() {
+                    return None;
+                }
+                let words: Vec<_> = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect();
+                words.iter().any(|w| w == "Change Mode").then(|| {
+                    cx.close_window();
+                    words
+                })
+            });
+            if let Some(words) = drawn.into_iter().next() {
+                return words.into_iter().filter(|w| w.starts_with("Token Manager has no")).collect::<Vec<_>>();
+            }
+            assert!(std::time::Instant::now() < deadline, "the confirmation never showed");
+        }
+    };
+    let back = [said(CliKind::Claude, Mode::TokenPool), said(CliKind::Codex, Mode::TokenPool), said(CliKind::Claude, Mode::AccountPool)];
+    window.close();
+    let none: Vec<String> = Vec::new();
+    assert_eq!(back, [vec!["Token Manager has no Claude account on this host. Until you add one, agents use Claude Code’s own sign-in.".to_owned()], none.clone(), none]);
 }
 
 const FAILED_AT: i64 = 1_797_000_000_000;
@@ -461,6 +529,16 @@ fn a_blocked_account_page_says_its_own_fault_with_the_failed_change_under_it() {
     check(shows(&details, SAVE_AGAIN), "blocked: Details doesn't say what mends the fault");
     check(!olo_kit::lint::nodes(&details).iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains(UNCHANGED))), "blocked: Details repeats the failed change");
     details.close();
+
+    // Retry can't save it any more. Only a new sign-in helps.
+    *row.lock().unwrap() = json!({
+        "phase":"blocked","reason":"save_failed","fault":true,"actions":["retry","add"],"mode_failure":failure,
+        "accounts":[{"id":"a1","label":"zoe@example.test","active":true,"disabled":false,"sign_in":1,"revision":1,
+            "eligibility":"rejected","reading":"current","windows":[]}]
+    });
+    ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
+    let asks = comes_to_show(&window, "Sign in to the active account again to let the change finish.");
+    check(asks && top(SAVE_AGAIN).is_empty(), "blocked for good: the page sends the person to a save that can't succeed");
 
     // Retry mended the fault. The page is a healthy one, and the failed change stays
     // under its heading until the host drops it.
@@ -883,4 +961,43 @@ fn a_window_with_a_title_bar_of_its_own_gives_its_page_the_height_under_it() {
     }
     window.close();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whatever stopped a change of the sign-in mode, Providers told the person to close other
+/// clients. A stopped change of the account had its Retry and no word. An agent without a
+/// message kept the account from being changed, and nothing said which agent it was.
+#[test]
+fn a_change_that_cannot_go_on_says_why() {
+    if !crate::projects::test_host::alone_in("en", "account_tests::a_change_that_cannot_go_on_says_why") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let row = Arc::new(std::sync::Mutex::new(json!({
+        "mode":null,"phase":"switching","reason":"mode_change","fault":true,"actions":["retry"],"accounts":[],"change_id":"first",
+        "mode_failure":{"at":FAILED_AT,"target":"direct","cause":{"reason":"token_manager"}}
+    })));
+    let (window, _home) = account_pool_window("stopped-change", row.clone(), 1060.);
+    let said = format!("{UNCHANGED} Token Manager isn’t ready on this host. {}", crate::provider_accounts::time(FAILED_AT));
+    let mode = comes_to_show(&window, &said) && shows(&window, "Retry") && !shows(&window, "Close other clients to let the change finish.");
+
+    let stuck = "`lead` ended twice before its fresh session began. See its terminal, then choose Retry.";
+    *row.lock().unwrap() = json!({"phase":"starting","fault":true,"actions":["retry"],"change_id":"second","stuck":stuck});
+    ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
+    let account = comes_to_show(&window, stuck) && shows(&window, "Retry");
+
+    let card = ask(&window, |app, cx| {
+        let preview = serde_json::from_value(json!({
+            "revision":REVISION,"cli":"antigravity","action":"change","operation":"third","generation":2,"missing":0,
+            "affected":[{"tree":"studio","handle":"pat","running":true,"jobs":[],"conflicts":["unconfirmed"]}]
+        }))
+        .unwrap();
+        crate::account_dialog::review(preview, None, None, app.connect_generation, cx.messenger()).unwrap()
+    });
+    let listed = drawn_until(&card, |nodes| {
+        let has = |words: &[&str]| nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| words.iter().all(|part| name.contains(part))));
+        (has(&["Resolve the listed conflicts before changing the account."]) && has(&["pat", "Send it a message or stop it first"])).then(|| !has(&["Change Account"]))
+    }) == Some(true);
+    card.close();
+    window.close();
+    assert_eq!([mode, account, listed], [true; 3], "what the page says of a sign-in mode, of an account, and the preview");
 }

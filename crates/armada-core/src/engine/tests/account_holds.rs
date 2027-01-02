@@ -240,7 +240,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     let agy = CliKind::Antigravity;
     let open = || {
         let selection = crate::pool::managed::Selection { cli: agy, generation: 3, id: "0000000000000001", operation: "abcdef0123456789" };
-        selection.open(&eng.pool, &home, &crate::pool::managed::Cancel::new().unwrap(), &|| Ok(vec![]), &|s| eng.writer_outcome(agy, s))
+        selection.open(&eng.pool, &home, &crate::pool::managed::Cancel::new().unwrap(), None, &|| Ok(vec![]), &|s| eng.writer_outcome(agy, s))
     };
     for _ in 0..2 {
         assert!(open().is_err());
@@ -332,7 +332,7 @@ fn stop_wakes_a_managed_start() {
 fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
     use super::super::account_mode::{Mode, Problem};
     use crate::pool::managed::Cancel;
-    let Some(root) = isolated_pool("account_holds::mode_changes_verify_each_project_and_reopen_the_committed_generation", &["private", "ack", "codex", "legacy", "operator"]) else { return };
+    let Some(root) = isolated_pool("account_holds::mode_changes_verify_each_project_and_reopen_the_committed_generation", &["private", "ack", "codex", "legacy", "operator", "stopped"]) else { return };
     let (state, home, run) = (root.join("state"), root.join("home"), root.join("run"));
     std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
     let socket = root.join("pool.sock");
@@ -481,7 +481,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
         std::fs::write(path.with_file_name(format!("{old}.jsonl")), format!("{line}\n")).unwrap();
         eng.db.update_agent("studio", "api", |a| a.manifest.conversation_id = Some(old)).unwrap();
     }
-    if case == "operator" {
+    if matches!(case.as_str(), "operator" | "stopped") {
         let preview = action(json!({"action":"mode","revision":1,"cli":cli,"target":"account_pool"}));
         let Some(ResponseData::ProviderPreview(plan)) = preview.data else { panic!("no mode preview") };
         let confirm = |operation:&str| action(json!({"action":"confirm","revision":1,"cli":cli,"operation":operation,"consent":true}));
@@ -490,19 +490,36 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
         let transitions = |tree| eng.db.list_events_since(tree,0,&[EventKind::DaemonNotice],1000).unwrap().into_iter()
             .filter(|e| e.payload["account_operation"] == plan.operation).count();
         until("delivery before the deadline", 15, &|| transitions("site") == 1);
-        let stop = || action(json!({"action":"stop_now","revision":1,"cli":cli}));
-        eng.turn_clock(119_999);
-        assert!(!stop().ok);
-        eng.turn_clock(1);
-        let Some(ResponseData::ProviderPreview(offer)) = stop().data else { panic!("no timed offer") };
-        assert_eq!(offer.missing,1);
-        assert!(pty.is_alive());
-        assert!(confirm(&offer.operation).ok);
-        assert!(!confirm(&offer.operation).ok);
-        until("first reply lost",15,&|| transitions("site") == 2);
-        assert!(!pty.is_alive());
         let retry = |id:&str| action(json!({"action":"retry","revision":1,"cli":cli,"operation":id}));
-        assert!(!retry(&offer.operation).ok);
+        if case == "stopped" {
+            // (Nobody writes the handoff that this change waits for any more. It kept waiting,
+            // every Retry was refused, and no agent of the program could start again.)
+            let stop = Request::AgentStop { tree_id: "site".into(), handle: "api".into(), tree_subtree: false };
+            assert!(ask(&eng, &CallerContext::operator(), stop).ok);
+            until("the change went on without the stopped agent",15,&|| transitions("site") == 2);
+        } else {
+            // (A person clears the conversation meanwhile, and goes on in the next one. The
+            // change wanted the one of its preview, and refused every Retry.)
+            let next = olo_armada_proto::new_id();
+            let record = path.with_file_name(format!("{next}.jsonl"));
+            let mut line = line.clone();
+            line["sessionId"] = json!(next);
+            std::fs::write(&record, format!("{line}\n")).unwrap();
+            let record = record.to_str().map(str::to_owned);
+            eng.db.update_agent("site", "api", |a| assert!(a.lineage.moved_to(&next, record, olo_armada_proto::ConversationChange::Clear, 1, cli))).unwrap();
+            let stop = || action(json!({"action":"stop_now","revision":1,"cli":cli}));
+            eng.turn_clock(119_999);
+            assert!(!stop().ok);
+            eng.turn_clock(1);
+            let Some(ResponseData::ProviderPreview(offer)) = stop().data else { panic!("no timed offer") };
+            assert_eq!(offer.missing,1);
+            assert!(pty.is_alive());
+            assert!(confirm(&offer.operation).ok);
+            assert!(!confirm(&offer.operation).ok);
+            until("first reply lost",15,&|| transitions("site") == 2);
+            assert!(!retry(&offer.operation).ok);
+        }
+        assert!(!pty.is_alive());
         assert!(retry(&plan.operation).ok);
         until("the reopened owner releases both projects",15,&|| transitions("site") == 3 && transitions("studio") == 3);
         assert!(!retry(&plan.operation).ok);
@@ -526,14 +543,29 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
             let principal = eng.endpoints.get("site","api").unwrap().principal();
             if notice.delivered_at.is_none() {
                 eng.db.take_kept("site","api", olo_armada_proto::DeliveryRoad::Typed, |_| true).unwrap();
-                eng.account_ack("site","api",&principal);
-                assert_eq!(apply(&plan,true), Err(crate::pool::managed::State::Waiting));
             }
-            eng.db.confirm_given(std::slice::from_ref(&notice.id)).unwrap();
+            // (An agent can answer before the daemon has noted that the request arrived.)
             eng.account_ack("site","api",&principal);
+            eng.db.confirm_given(std::slice::from_ref(&notice.id)).unwrap();
+            let waits = |why: &str| assert_eq!(apply(&plan,true), Err(crate::pool::managed::State::Waiting), "{why}");
+            waits("its turn goes on");
+            if cli == CliKind::Claude {
+                let report = |mut report: Value| {
+                    report["session_id"] = json!(id);
+                    report["transcript_path"] = json!(path);
+                    assert!(ask(&eng, &agent_caller(&eng, "site", "api"), Request::AgentHook { harness: cli, report }).ok);
+                };
+                report(json!({"hook_event_name":"Stop"}));
+                waits("an earlier Claude Code doesn't say whether a command still runs");
+                report(json!({"hook_event_name":"Stop","background_tasks":1}));
+                waits("a command that it left in the background still runs");
+                report(json!({"hook_event_name":"Stop","background_tasks":0}));
+                report(json!({"hook_event_name":"UserPromptSubmit","prompt":"Paint the fence too."}));
+                waits("a new prompt came");
+                report(json!({"hook_event_name":"Stop","background_tasks":0}));
+            }
             if cli == CliKind::Codex {
-                assert_eq!(apply(&plan,true), Err(crate::pool::managed::State::Waiting));
-                let request = format!("[Olo Agent Armada; id {}]\n{}", notice.id, notice.body);
+                let request = format!("{}\n{}", deliver::sender_line(&notice), notice.body);
                 let answer = "Handoff\nWork so far: I painted the gate.\nNext steps: Check the latch.";
                 let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
                 writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"message",

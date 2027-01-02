@@ -21917,6 +21917,9 @@ Een herstart beëindigt de jobs die nog actief zijn op deze host.
 Restart Daemon
 Daemon herstarten
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad kan niet zelf overstappen op de nieuwe build.
+
 Switch to Battery Saver:
 Overschakelen op Accubesparing:
 
@@ -34700,6 +34703,12 @@ Een accountwissel elders in dit project is nog niet klaar. Bekijk de voortgang b
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 Een accountwissel is niet voltooid. Kijk bij Aanbieders wat er nodig is en start de agent dan opnieuw.
 
+See the daemon’s log on the host, then choose Retry.
+Bekijk het logboek van de daemon op de host en kies dan Opnieuw proberen.
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` is twee keer gestopt voordat de nieuwe sessie begon. Bekijk de terminal en kies dan Opnieuw proberen.
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Iemand meldt zich op deze host aan bij een {}-account. Voltooi of annuleer die aanmelding en probeer het opnieuw.
 
@@ -34733,14 +34742,11 @@ Een optie van deze agent of een instelling in de map van het account zou de aanm
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 De aanmelding van het actieve account op deze host is onvolledig of is niet de laatste die Token Manager heeft opgeslagen. Er is niets overschreven. Meld u bij Aanbieders opnieuw aan bij dat account.
 
-The managed start was canceled.
-De start met Account Pool is geannuleerd.
+The start was canceled.
+Het starten is geannuleerd.
 
 Remove the HOME override before starting this managed program.
 Verwijder de aangepaste waarde van HOME voordat u dit door Account Pool beheerde programma start.
-
-Antigravity must start with an empty conversation store.
-Antigravity moet starten met een lege opslag voor gesprekken.
 
 Host Port
 Hostpoort
@@ -39758,6 +39764,9 @@ Token Manager is niet gereed op deze host.
 Another change was in progress.
 Er liep al een andere wijziging.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Bekijk Activiteit en het logboek van de daemon op de host en kies dan Opnieuw proberen.
+
 Preview the change again.
 Bekijk het voorbeeld van de wijziging opnieuw.
 
@@ -39923,8 +39932,8 @@ Bij het starten stond Token Manager voor deze agent uit. Claude Code kan de prox
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels
 
-Verify the current session
-Controleer de huidige sessie
+Send it a message or stop it first
+Stuur eerst een bericht of stop de agent
 
 Job for {}
 Taak van {}
@@ -39937,6 +39946,9 @@ Losmaken
 
 Resolve the listed conflicts before changing the sign-in mode.
 Los de vermelde conflicten op voordat je de aanmeldmethode wijzigt.
+
+Resolve the listed conflicts before changing the account.
+Los eerst de vermelde conflicten op en wijzig daarna het account.
 
 Share these agents’ transcripts across accounts
 Deel de transcripten van deze agenten tussen accounts

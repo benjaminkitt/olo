@@ -22213,6 +22213,9 @@ A restart ends the jobs still running on this host.
 Restart Daemon
 Перезапустить демон
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad не может сам перейти на новую сборку.
+
 Switch to Battery Saver:
 Переходить на экономию заряда:
 
@@ -35482,6 +35485,12 @@ An account change elsewhere in this project isn’t finished. See its progress i
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 Смена аккаунта не завершилась. Посмотрите в разделе «Провайдеры», что для неё нужно, и запустите агента снова.
 
+See the daemon’s log on the host, then choose Retry.
+Посмотрите журнал демона на хосте, затем нажмите «Повторить».
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` дважды завершил работу до начала нового сеанса. Посмотрите его терминал, затем нажмите «Повторить».
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Кто-то входит в аккаунт {} на этом хосте. Завершите или отмените этот вход и повторите попытку.
 
@@ -35515,14 +35524,11 @@ One of this agent’s options, or a setting in the account’s folder, would rep
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 Данные входа активного аккаунта на этом хосте неполны или отличаются от тех, что Token Manager сохранил последними. Ничего не перезаписано. Войдите в этот аккаунт ещё раз в разделе «Провайдеры».
 
-The managed start was canceled.
-Запуск через Account Pool отменён.
+The start was canceled.
+Запуск отменён.
 
 Remove the HOME override before starting this managed program.
 Уберите переопределение HOME, прежде чем запускать эту программу, которой управляет Account Pool.
-
-Antigravity must start with an empty conversation store.
-Antigravity нужно запускать с пустым хранилищем диалогов.
 
 Host Port
 Порт хоста
@@ -40594,6 +40600,9 @@ Token Manager не готов на этом компьютере.
 Another change was in progress.
 Уже шло другое изменение.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Посмотрите вкладку «Активность» и журнал демона на хосте, затем нажмите «Повторить».
+
 Preview the change again.
 Откройте предпросмотр изменения ещё раз.
 
@@ -40759,8 +40768,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 Проверьте настройки программы и ключи API
 
-Verify the current session
-Проверьте текущий сеанс
+Send it a message or stop it first
+Сначала напишите ему или остановите его
 
 Job for {}
 Задание для {}
@@ -40773,6 +40782,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 Перед сменой способа входа устраните перечисленные конфликты.
+
+Resolve the listed conflicts before changing the account.
+Перед сменой аккаунта устраните перечисленные конфликты.
 
 Share these agents’ transcripts across accounts
 Разрешить доступ к истории диалогов этих агентов из других аккаунтов

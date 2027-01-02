@@ -138,6 +138,8 @@ pub enum WizardMsg {
     StartSetup,
     Progress(u64, SetupProgress),
     SetupResult(u64, Result<Box<SetupSuccess>, SetupFailure>),
+    /// The daemon's restart agreed to, or not ([`SetupProgress::AskRestart`]).
+    AnswerRestart(bool),
     StopAfterStep,
     Back,
     TryAgain,
@@ -195,6 +197,9 @@ pub struct HostSetupWizard {
     form_error: Option<String>,
     last_request: Option<SetupRequest>,
     last_confirm: Option<(Box<HostProbe>, Vec<SetupStep>)>,
+    /// The restart the setup asks about and waits for ([`SetupProgress::AskRestart`]). The
+    /// window closed unanswered is a no.
+    restart: Option<(usize, std::sync::mpsc::Sender<bool>)>,
     confirm_scroll: ScrollHandle,
     stop_flag: Arc<AtomicBool>,
     phase: f32,
@@ -508,6 +513,7 @@ impl HostSetupWizard {
             last_request: None,
             programs: [false; 4],
             last_confirm: None,
+            restart: None,
             confirm_scroll: ScrollHandle::new(),
             stop_flag: Arc::new(AtomicBool::new(false)),
             phase: 0.0,
@@ -666,6 +672,36 @@ impl HostSetupWizard {
 
     fn target_display_host(&self) -> String {
         self.last_request.as_ref().map(|r| r.target.display_host()).unwrap_or_else(|| olo_kit::words::tr("host").into())
+    }
+
+    /// The question before a restart that switches the daemon to the new build.
+    fn render_restart(&self, cx: &mut Cx<Self>) -> Element {
+        let running = self.restart.as_ref().map_or(0, |(running, _)| *running);
+        let asked = match self.target_name().in_sentence() {
+            Some(host) => olo_kit::tr!("Restart the daemon on {}?", host),
+            None => olo_kit::words::tr("Restart the daemon on this computer?").to_owned(),
+        };
+        let why = olo_kit::words::tr("The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.");
+        let ends = if running == 0 {
+            olo_kit::words::tr("A restart ends the jobs still running on this host.").to_owned()
+        } else {
+            let stops = olo_kit::words::count(
+                running as u64,
+                "A restart stops the agent or terminal running on this host, and any jobs.",
+                "A restart stops the {n} agents and terminals running on this host, and any jobs.",
+            );
+            format!("{stops} {}", olo_kit::words::tr("You can start the agents again afterward, and they continue their conversations."))
+        };
+        let go = Button::new("Restart Daemon").on_click(cx.msg(WizardMsg::AnswerRestart(true)));
+        AlertFrame::new("warning")
+            .child(alert_title(asked).wrap(true))
+            .child(div().h(px(m::TIGHT)).flex_shrink_0())
+            .child(StringView::new(why).wrap(true))
+            .child(div().h(px(m::TIGHT)).flex_shrink_0())
+            .child(StringView::new(ends).wrap(true))
+            .child(div().h(px(m::SPACING)).flex_shrink_0())
+            .child(crate::keep_or_go(cx, go, "Cancel", WizardMsg::AnswerRestart(false)))
+            .into_element()
     }
 
     fn render_configure(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -1530,9 +1566,16 @@ impl View for HostSetupWizard {
                         SetupProgress::StepDone { index } => {
                             *done_count = (*done_count).max(index + 1);
                         }
+                        SetupProgress::AskRestart { running, answer } => self.restart = Some((running, answer)),
                     }
                     cx.invalidate();
                 }
+            }
+            WizardMsg::AnswerRestart(yes) => {
+                if let Some((_, answer)) = self.restart.take() {
+                    let _ = answer.send(yes);
+                }
+                cx.invalidate();
             }
             WizardMsg::SetupResult(turn, res) => {
                 if turn != self.turn {
@@ -1617,6 +1660,7 @@ impl View for HostSetupWizard {
             Stage::Configure => self.render_configure(cx),
             Stage::Looking => self.render_looking(cx),
             Stage::Confirm { probe, steps } => self.render_confirm(&probe, &steps, cx),
+            Stage::Working { .. } if self.restart.is_some() => self.render_restart(cx),
             Stage::Working { steps, at, done_count, said, stopping } => self.render_working(&steps, at, done_count, &said, stopping, cx),
             Stage::Done { success } => self.render_done(&success, cx),
             Stage::Failed { failure } => self.render_failed(&failure, cx),
@@ -2435,6 +2479,7 @@ impl View for HostDeprovisionWizard {
                         SetupProgress::StepDone { index } => {
                             *done_count = (*done_count).max(index + 1);
                         }
+                        SetupProgress::AskRestart { .. } => {}
                     }
                     cx.invalidate();
                 }
@@ -2644,6 +2689,43 @@ mod tests {
         assert!(words.contains("Browser review and 1 in another project"), "{words}");
         assert!(words.contains("Agent Screens updates by itself when the screens have stopped."), "{words}");
         assert!(!words.contains("@run") && !words.contains("Private drafts") && !words.contains("Update Now"), "{words}");
+    }
+
+    /// A daemon with agents under it is restarted only by Restart Daemon: Return, Escape and
+    /// a window closed unanswered leave it as it is.
+    #[test]
+    fn a_daemon_with_agents_is_restarted_only_once_the_person_agrees() {
+        use std::{sync::mpsc, time::Duration};
+        const WAIT: Duration = Duration::from_secs(10);
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open_window(WindowOptions::new("Set Up", WIZARD_WIDTH, 500.0), |cx| {
+            let mut wizard = HostSetupWizard::new(LocalUserConfig::default(), false, Arc::new(|_, _| {}), cx);
+            wizard.stage = Stage::Working { steps: Vec::new(), at: 0, done_count: 0, said: String::new(), stopping: false };
+            wizard
+        });
+        let asked = || {
+            let (answer, answered) = mpsc::channel();
+            ask(&window, move |w, cx| w.message(WizardMsg::Progress(w.turn, SetupProgress::AskRestart { running: 2, answer }), cx));
+            answered
+        };
+        for key in ["enter", "escape"] {
+            let answered = asked();
+            press_key(&window, key);
+            assert_eq!(answered.try_recv(), Ok(false), "{key} restarted the daemon");
+        }
+        let answered = asked();
+        ask(&window, |_, _| ());
+        let go = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Restart Daemon")).expect("the button");
+        let at = olo_kit::point(px(go.x + go.width / 2.0), px(go.y + go.height / 2.0));
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(WAIT).unwrap();
+        }
+        ask(&window, |_, _| ());
+        assert_eq!(answered.try_recv(), Ok(true), "Restart Daemon answered no");
+        let answered = asked();
+        window.close();
+        assert_eq!(answered.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected), "a closed window leaves the setup waiting");
     }
 
     /// The deprovision wizard's question, with nothing on the host to take away, asks

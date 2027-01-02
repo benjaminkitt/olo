@@ -62,6 +62,30 @@ fn held_open(path: &std::path::Path) -> std::fs::File {
     std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
 }
 
+// A daemon whose Account Pool is the test's own socket.
+fn private_engine(root: &std::path::Path) -> (Arc<ArmadaEngine>, UnixListener) {
+    let (state, home, run) = (root.join("state"), root.join("home"), root.join("run"));
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
+    let socket = root.join("pool.sock");
+    let temp = crate::temp::AccountTemp::find(&home, &state, None);
+    std::fs::write(root.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
+    let eng = ArmadaEngine::open_with(state, root.join("daemon.sock"), home, "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
+    project(&eng, "site");
+    (eng, UnixListener::bind(socket).unwrap())
+}
+
+// A person's app. Its ticket opens sign-ins while the app is connected.
+fn join_app(eng: &Arc<ArmadaEngine>, user: &UserIdentity, via: PresenceVia) -> (String, mpsc::Receiver<ServerPush>) {
+    let (tx, rx) = mpsc::sync_channel(1024);
+    let conn = eng.people.join(user.clone(), via, None, false, false, tx, None);
+    eng.ports_join(conn, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, via);
+    loop {
+        if let ServerPush::Ports { ticket, .. } = rx.recv_timeout(pool_wait()).unwrap() {
+            return (ticket, rx);
+        }
+    }
+}
+
 #[path = "../../../../../tools/dev/test_invocation.rs"]
 mod login_invocation;
 
@@ -99,15 +123,7 @@ fn only_the_person_can_return_to_the_terminal_and_replacement_waits() {
         return local_client();
     }
     let Some(root) = isolated_pool("login_tests::only_the_person_can_return_to_the_terminal_and_replacement_waits", &["private"]) else { return };
-    let (state, home, run) = (root.join("state"), root.join("home"), root.join("run"));
-    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
-    let socket = root.join("pool.sock");
-    let temp = crate::temp::AccountTemp::find(&home, &state, None);
-    std::fs::write(root.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
-    let eng =
-        ArmadaEngine::open_with(state.clone(), root.join("daemon.sock"), home.clone(), "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
-    project(&eng, "site");
-    let host = UnixListener::bind(socket).unwrap();
+    let (eng, host) = private_engine(&root);
     let (capture, captured) = mpsc::channel();
     let (reports, reported) = mpsc::channel();
     // (Roster reads the test holds back, every one, until it says.)
@@ -218,25 +234,11 @@ printf 'finished\n'
     // (The uid older apps on this computer send. The daemon reads the real one
     // from the socket.)
     user.auth_level = AuthLevel::LocalPeer { uid: 0 };
-    let (tx, rx) = mpsc::sync_channel(128);
-    let conn = eng.people.join(user.clone(), PresenceVia::Local, None, false, false, tx, None);
-    eng.ports_join(conn, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Local);
-    let ticket = loop {
-        if let ServerPush::Ports { ticket, .. } = rx.recv_timeout(pool_wait()).unwrap() {
-            break ticket;
-        }
-    };
+    let (ticket, rx) = join_app(&eng, &user, PresenceVia::Local);
     // The same person's app on another computer: its ticket never opens a local sign-in.
-    let (far_tx, far_rx) = mpsc::sync_channel(128);
     let mut remote = user.clone();
     remote.auth_level = AuthLevel::VerifiedKey { fingerprint: "fictional ana".into() };
-    let far = eng.people.join(remote.clone(), PresenceVia::Ssh, None, false, false, far_tx, None);
-    eng.ports_join(far, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Ssh);
-    let far_ticket = loop {
-        if let ServerPush::Ports { ticket, .. } = far_rx.recv_timeout(pool_wait()).unwrap() {
-            break ticket;
-        }
-    };
+    let (far_ticket, _far) = join_app(&eng, &remote, PresenceVia::Ssh);
     for (i, cli) in [CliKind::Codex, CliKind::Claude, CliKind::Antigravity, CliKind::Codex, CliKind::Claude, CliKind::Claude].into_iter().enumerate() {
         eng.agy_auth.override_cli(cli, fake.clone());
         let mut open = Open { program: cli, version: VERSION, user: user.clone(), ticket: ticket.clone() };
@@ -739,7 +741,7 @@ exit 0
         assert!(reply.ok);
         safe(&serde_json::to_vec(&reply).unwrap());
     }
-    let mut dirs = vec![state];
+    let mut dirs = vec![root.join("state")];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let ty = entry.file_type().unwrap();
@@ -749,25 +751,269 @@ exit 0
     }
 }
 
+// What the daemon logs, an event to a line.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<String>>>);
+
+struct Line(String);
+
+impl tracing::field::Visit for Line {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.0.push_str(&format!("{field}={value:?} "));
+    }
+}
+
+impl tracing::Subscriber for Log {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut line = Line(String::new());
+        event.record(&mut line);
+        self.0.lock().unwrap().push(line.0);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+// A person's sign-ins to Claude Code. The Account Pool is the test's: it gives each sign-in
+// one answer at once and one to its save. After a question it says what it heard, or nothing
+// once the daemon has left.
+struct SignIns {
+    eng: Arc<ArmadaEngine>,
+    user: UserIdentity,
+    ticket: String,
+    answer: mpsc::Sender<(&'static str, &'static str)>,
+    heard: mpsc::Receiver<Option<u8>>,
+    _pushes: mpsc::Receiver<ServerPush>,
+}
+
+impl SignIns {
+    fn new(root: &std::path::Path) -> Self {
+        let (eng, host) = private_engine(root);
+        let (answer, answers) = mpsc::channel::<(&str, &str)>();
+        let (hear, heard) = mpsc::channel();
+        let managed = root.join("managed/claude");
+        std::thread::spawn(move || {
+            let mut watches = Vec::new();
+            for mut stream in host.incoming().flatten() {
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let request: Value = serde_json::from_str(&line).unwrap();
+                match request["do"].as_str().unwrap() {
+                    "native_roster" => writeln!(stream, "{}", json!({"managed":"ok","generation":2,"active":null,"accounts":[]})).unwrap(),
+                    "login" => {
+                        let (open, save) = answers.recv().unwrap();
+                        std::fs::create_dir_all(managed.join(format!(".login-{}", request["operation"].as_str().unwrap())).join("tmp")).unwrap();
+                        let hear = hear.clone();
+                        std::thread::spawn(move || {
+                            let mut command = [0];
+                            stream.write_all(open.as_bytes()).unwrap();
+                            if open == "O" && stream.read_exact(&mut command).is_ok() && command == *b"C" {
+                                stream.write_all(save.as_bytes()).unwrap();
+                            }
+                            if save.ends_with('?') {
+                                let said = stream.read_exact(&mut command).is_ok().then_some(command[0]);
+                                let _ = stream.write_all(b"A").and_then(|()| stream.read_exact(&mut command));
+                                hear.send(said).unwrap();
+                            }
+                        });
+                    }
+                    what => {
+                        let _ = writeln!(stream, "{}", json!({"version":3,"account_pool_revision":1,"account_pool":{"revision":1,"held":{"claude":"managed"}}}));
+                        if what == "watch" {
+                            watches.push(stream);
+                        }
+                    }
+                }
+            }
+        });
+        let client = "#!/bin/sh\nprintf 'fictional sign-in page\\n'\nread -r end\ntest \"$end\" = well\n";
+        eng.agy_auth.override_cli(CliKind::Claude, write_fake_script(root, "stand-in", client));
+        let mut user = person("ana").user.unwrap();
+        user.auth_level = AuthLevel::LocalPeer { uid: 0 };
+        let (ticket, _pushes) = join_app(&eng, &user, PresenceVia::Local);
+        Self { eng, user, ticket, answer, heard, _pushes }
+    }
+
+    fn connect(&self, version: u8) -> UnixStream {
+        connect(&self.eng, &Open { program: CliKind::Claude, version, user: self.user.clone(), ticket: self.ticket.clone() }, Principal::Operator, true, None)
+    }
+
+    fn start(&self, version: u8, answers: (&'static str, &'static str)) -> UnixStream {
+        self.answer.send(answers).unwrap();
+        self.connect(version)
+    }
+}
+
+/// The app and a host's daemon and pool can be of different releases. Only when all of them
+/// know the question is an active account's sign-in replaced. Else the person reads that the
+/// account is active already, as before. A replaced sign-in reads as one in the app and in
+/// Activity. (Fault: both said “Account added.”)
 #[test]
-#[ignore = "live: a private worker reopens an active roster after sign-in"]
-fn a_changed_roster_after_login_blocks_an_active_worker() {
-    let Some(root) = isolated_pool("login_tests::a_changed_roster_after_login_blocks_an_active_worker", &["generation", "sign_in", "missing"]) else { return };
-    let cli = CliKind::Codex;
-    let (eng, _, _) = managed_engine(&root, cli);
-    let agent = eng.db.upsert_agent(&AgentManifest::minimal("t", "kim", cli, root.to_string_lossy())).unwrap();
-    let stop = crate::pool::managed::Cancel::new().unwrap();
-    drop(eng.reserve_account(&agent, &stop).unwrap());
-    eng.before_restart(&agent).unwrap();
-    let mut reopened = eng.pool.roster(cli).unwrap();
-    let owner = match std::env::var("OLO_TEST_POOL_HOST").unwrap().as_str() {
-        "generation" => { reopened.generation += 1; Some(reopened) }
-        "sign_in" => { reopened.accounts[0].sign_in += 1; Some(reopened) }
-        _ => None,
+#[ignore = "live: a second sign-in to an account, from a private pool socket to the app"]
+fn a_second_sign_in_to_an_account_replaces_the_first_where_the_app_can_ask() {
+    let Some(root) = isolated_pool("login_tests::a_second_sign_in_to_an_account_replaces_the_first_where_the_app_can_ask", &["private"]) else { return };
+    let host = SignIns::new(&root);
+    host.eng.db.upsert_agent(&AgentManifest::minimal("site", "lead", CliKind::Claude, root.to_string_lossy())).unwrap();
+    let news = || -> Vec<_> {
+        let events = host.eng.db.list_events_since("site", 0, &[EventKind::DaemonNotice], 100).unwrap();
+        events.into_iter().filter(|ev| ev.payload["account_operation"].is_string()).map(|ev| (ev.summary, ev.payload["account_step"].clone())).collect()
     };
-    eng.login_finished(cli, owner);
-    assert!(eng.before_restart(&agent).is_err(), "a stale generation allowed a restart");
-    assert!(eng.reserve_account(&agent, &stop).is_err());
+    for (n, (version, save, shown, end)) in [
+        (3, "=?", Kind::Renew, Some(Kind::Replaced)),
+        (3, "?", Kind::Standby, Some(Kind::Replaced)),
+        // (An app of v2027.01.01 knows one word for both outcomes.)
+        (2, "?", Kind::Standby, Some(Kind::Added)),
+        (2, "=?", Kind::AlreadyActive, None),
+        // (A pool of v2027.01.01 closes the socket after its answer.)
+        (3, "=", Kind::AlreadyActive, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut app = host.start(version, ("O", save));
+        expect(&mut app, Kind::Key);
+        Kind::Input.send(&mut app, b"well\n").unwrap();
+        Kind::Close.send(&mut app, &[]).unwrap();
+        let met = loop {
+            match Kind::read(&mut app).unwrap().0 {
+                Kind::Output | Kind::Exited => {}
+                kind => break kind,
+            }
+        };
+        assert_eq!(met, shown, "{save} for an app of version {version}");
+        if let Some(end) = end {
+            Kind::Confirm.send(&mut app, &[]).unwrap();
+            expect(&mut app, end);
+        }
+        if save.ends_with('?') {
+            assert_eq!(host.heard.recv_timeout(pool_wait()).unwrap(), end.map(|_| b'Y'), "{save} for an app of version {version}");
+        }
+        until("the project's Activity has the outcome", HANG_GUARD.as_secs(), &|| news().len() > n);
+        let told = match end {
+            Some(_) => ("claude · Saved sign-in replaced.".to_owned(), json!({"step":"added","replaced":true})),
+            None => ("claude · No account added.".to_owned(), json!({"step":"not_added"})),
+        };
+        assert_eq!(news()[n], told, "{save} for an app of version {version}");
+    }
+}
+
+#[test]
+#[ignore = "live: each reason for no account, from a private pool socket to the log and the app"]
+fn an_app_hears_why_its_sign_in_added_no_account() {
+    use olo_armada_proto::account_login::Failure::{self, *};
+    let Some(root) = isolated_pool("login_tests::an_app_hears_why_its_sign_in_added_no_account", &["private"]) else { return };
+    let log = Log::default();
+    tracing::subscriber::set_global_default(log.clone()).unwrap();
+    let host = SignIns::new(&root);
+    // What the pool answers at once and to the save, and how the program ends.
+    for (open, save, end, why) in [
+        ("O", "Nm", "well", Some(NoSignIn)),
+        ("O", "Nm", "badly", Some(Unfinished)),
+        ("O", "Nu", "well", Some(Unreadable)),
+        ("O", "Nn", "well", Some(Unnamed)),
+        ("O", "Nx", "well", Some(Mixed)),
+        ("O", "Nk", "well", Some(OtherKind)),
+        ("O", "Nt", "well", Some(InTokenManager)),
+        ("O", "Nc", "well", Some(Changed)),
+        // The pool stops before it answers.
+        ("O", "", "well", Some(NoAnswer)),
+        // An older pool gives no reason, and a later one could give another.
+        ("O", "N", "well", None),
+        ("O", "N~", "well", None),
+        ("Nb", "", "", Some(Busy)),
+        ("Nf", "", "", Some(NotReady)),
+        // The pool doesn't manage the program now.
+        (r#"{"managed":"incomplete"}"#, "", "", Some(NotReady)),
+    ] {
+        for version in 1..=3 {
+            let case = format!("{open} {save} {end} to an app of version {version}");
+            let mut app = host.start(version, (open, save));
+            expect(&mut app, Kind::Key);
+            if open == "O" {
+                Kind::Input.send(&mut app, format!("{end}\n").as_bytes()).unwrap();
+                Kind::Close.send(&mut app, &[]).unwrap();
+            }
+            let heard = loop {
+                match Kind::read(&mut app).unwrap() {
+                    (Kind::Output | Kind::Exited, _) => {}
+                    (Kind::NoAccount, why) => break why,
+                    (kind, _) => panic!("{kind:?} after {case}"),
+                }
+            };
+            // v2027.01.01 speaks version 2, knows three reasons and takes
+            // any other for a lost connection.
+            let told = match (version, why) {
+                (3, Some(why)) => vec![why as u8],
+                (2, Some(NotReady)) => vec![CouldNotStart as u8],
+                _ => vec![],
+            };
+            assert_eq!(*heard, told, "{case}");
+            let lines = std::mem::take(&mut *log.0.lock().unwrap());
+            assert!(!lines.iter().any(|line| line.contains("fictional")), "the sign-in's terminal reached the log");
+            let named = |why: Failure| lines.iter().any(|line| line.contains("claude") && line.contains(&format!("{why:?}")));
+            assert!(why.is_none_or(named), "the log gives no reason after {case}");
+        }
+    }
+    // A second sign-in to the same program. An older app shows its own words
+    // for a stream that ends before the first key.
+    let mut first = host.start(3, ("O", ""));
+    expect(&mut first, Kind::Key);
+    refused(host.connect(1));
+    refused(host.connect(2));
+    assert_eq!(expect(&mut host.connect(3), Kind::NoAccount).as_slice(), &[Busy as u8]);
+    Kind::Cancel.send(&mut first, &[]).unwrap();
+    while Kind::read(&mut first).unwrap().0 != Kind::NoAccount {}
+}
+
+/// A sign-in can renew the active account or make another generation active. The next start
+/// uses what is active then, and where the pool can't say so at once, asks it again. (Each of
+/// these left every start of the program refused until the daemon restarted.)
+#[test]
+#[ignore = "live: a private account host and a stand-in Claude terminal"]
+fn a_start_after_a_sign_in_uses_the_account_active_then() {
+    let Some(root) = isolated_pool("login_tests::a_start_after_a_sign_in_uses_the_account_active_then", &["generation", "sign_in", "missing"]) else { return };
+    let mode = std::env::var("OLO_TEST_POOL_HOST").unwrap();
+    let cli = CliKind::Claude;
+    let (eng, managed, saved) = managed_engine(&root, cli);
+    let program = "#!/bin/sh\nprintf %s \"$CLAUDE_CONFIG_DIR\" > started.part\nmv started.part started\nexec cat\n";
+    eng.agy_auth.override_cli(cli, write_fake_script(&root, "claude", program));
+    let manifest = AgentManifest::minimal("t", "kim", cli, root.to_string_lossy());
+    assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: false }).ok);
+    let runs_in = |folder: &std::path::Path| {
+        let (tree_id, handle) = ("t".to_owned(), "kim".to_owned());
+        let reply = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: tree_id.clone(), handle: handle.clone() });
+        assert!(reply.ok, "{mode}: {:?}", reply.error);
+        let started = root.join("started");
+        until("the stand-in's account folder", 10, &|| started.exists());
+        assert_eq!(std::fs::read_to_string(&started).unwrap(), folder.to_str().unwrap());
+        std::fs::remove_file(&started).unwrap();
+        assert!(ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id, handle, tree_subtree: false }).ok);
+        saved.recv_timeout(pool_wait()).unwrap();
+    };
+    runs_in(&managed);
+    let mut active = json!({"managed":"ok","generation":4,"active":"000000000000000a","accounts":[{"id":"000000000000000a","revision":3,"sign_in":2}]});
+    let mut folder = managed.clone();
+    match mode.as_str() {
+        "generation" => {
+            active["generation"] = json!(5);
+            folder.set_file_name("5-000000000000000a");
+            std::fs::create_dir(&folder).unwrap();
+        }
+        "sign_in" => active["accounts"][0]["sign_in"] = json!(3),
+        _ => {}
+    }
+    std::fs::write(root.join("roster.json"), active.to_string()).unwrap();
+    eng.login_finished(cli, (mode != "missing").then(|| eng.pool.roster(cli).unwrap()));
+    runs_in(&folder);
 }
 
 #[test]
@@ -834,7 +1080,8 @@ fn signing_in_defers_recovery_but_keeps_the_original_child_deadline() {
         // Start a new worker from the saved journal with one millisecond left.
         eng.turn_clock(599_999);
         // SAFETY: this cold start passes no descriptors or update plan.
-        unsafe { eng.take_account_runs(None, &[]) }.unwrap();
+        unsafe { eng.take_account_runs(None, &[]) };
+        eng.take_up_accounts();
         reading(80.);
         eng.account_roster_changed();
         assert!(eng.before_restart(&lead).is_err());

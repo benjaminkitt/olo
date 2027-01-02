@@ -4399,7 +4399,7 @@ impl ArmadaApp {
                         messenger.send(Msg::ChooseStartConversation(project, target));
                         return Ok(text);
                     }
-                    if reply.error_code.as_deref() == Some("integration")
+                    if matches!(reply.error_code.as_deref(), Some("integration" | "account_hold"))
                         && let Some(reason) = reply.error.as_deref()
                     {
                         return Err(olo_kit::words::of_said(reason));

@@ -68,6 +68,11 @@ pub(super) enum Refused {
     Mode(CliKind, ModeCause),
 }
 
+/// Whether the line that a tall page has for a failed mode change says why the program waits.
+fn mode_told(p: &Program) -> bool {
+    p.mode_failure.is_some() && matches!(p.reason, Some(Reason::ModeChange))
+}
+
 /// A mode change that changed nothing, and why.
 pub(super) fn mode_unchanged(cli: CliKind, cause: &ModeCause) -> String {
     format!("{} {}", tr("The sign-in mode didn’t change."), mode_cause(cli, cause))
@@ -83,6 +88,7 @@ fn mode_cause(cli: CliKind, cause: &ModeCause) -> String {
         ModeCause::Missing => olo_kit::tr!("Armada couldn’t find {0} on this host.", name),
         ModeCause::TokenManager => tr("Token Manager isn’t ready on this host.").into(),
         ModeCause::Busy => tr("Another change was in progress.").into(),
+        ModeCause::Unfinished => tr("See Activity and the daemon’s log on the host, then choose Retry.").into(),
         ModeCause::Other => tr("Preview the change again.").into(),
     }
 }
@@ -368,7 +374,8 @@ impl ArmadaApp {
                 match result {
                     Ok(Some(preview)) => {
                         let label = self.account_program(preview.cli).and_then(|p| p.accounts.iter().find(|a| Some(&a.id) == preview.next_account.as_ref())).map(|a| label(a).to_owned());
-                        crate::account_dialog::review(preview, label, visit, cx.messenger());
+                        let lacks = crate::badges::pool_provider(preview.cli).filter(|_| self.pool.running && self.pool_accounts_for(preview.cli) == 0).map(|(_, kind)| kind);
+                        crate::account_dialog::review(preview, label, lacks, visit, cx.messenger());
                     }
                     Ok(None) => self.list_accounts(cx),
                     Err(why) => {
@@ -431,6 +438,9 @@ pub(super) fn reading(a: &Account) -> &'static str {
 }
 
 pub(super) fn why(p: &Program) -> Option<String> {
+    if let Some(said) = &p.stuck {
+        return Some(olo_kit::words::of_said(said).to_string());
+    }
     if !p.fault && !p.waiting.is_empty() {
         if p.waiting.len() > 2 {
             return Some(olo_kit::words::count(p.waiting.len() as u64, "1 handoff is missing", "{n} handoffs are missing"));
@@ -446,8 +456,13 @@ pub(super) fn why(p: &Program) -> Option<String> {
     }
     Some(match p.reason? {
         Reason::NoAccount => tr("Add an account to sign in on this host.").into(),
-        Reason::ModeChange => tr("Close other clients to let the change finish.").into(),
+        Reason::ModeChange => match &p.mode_failure {
+            Some(failure) => mode_cause(p.cli, &failure.cause),
+            None => tr("Close other clients to let the change finish.").into(),
+        },
         Reason::WaitingForQuota => tr("Armada will resume work when quota returns.").into(),
+        // (Nobody can save what the last run left. A new sign-in takes its place.)
+        Reason::SaveFailed if p.accounts.iter().any(|a| a.active && matches!(a.eligibility, Eligibility::Rejected)) => tr("Sign in to the active account again to let the change finish.").into(),
         Reason::SaveFailed => tr("The original files are still on this host. Retry the save.").into(),
         Reason::Unverified => tr("Refresh Providers to check the active account.").into(),
         Reason::Repair => tr("Check Activity for the transcript to restore.").into(),
@@ -579,7 +594,7 @@ impl ArmadaApp {
     pub(super) fn account_page_tall_from(&self, cli: CliKind, width: f32, section: f32) -> f32 {
         let row = self.account_program(cli);
         let under = |part: f32| m::SPACING + part;
-        let reason = row.and_then(why).is_some();
+        let reason = row.filter(|p| !mode_told(p)).and_then(why).is_some();
         // (The heading's row is as tall as what is beside its words: the count is a plain
         // `StringView`, a control's height, and a reason is set to a label's.)
         let counted = !reason && row.is_some_and(|p| !p.accounts.is_empty());
@@ -650,7 +665,7 @@ impl ArmadaApp {
             progress = progress.color(warning_ink_on(p.panel_background, &p));
         }
         let mut heading = div().w_full().flex_shrink_0().flex().flex_row().gap(px(m::SPACING)).items_center().child(progress);
-        let info = if empty { None } else { unchanged.or_else(|| why(row)) };
+        let info = if empty || failure.is_some() && mode_told(row) { None } else { unchanged.or_else(|| why(row)) };
         if let Some(text) = info.as_ref().filter(|_| width >= 430. || short) {
             heading = heading.child(div().flex_1().min_w_0().child(StringView::new(text.clone()).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW).dim(true).cut_words(true)));
         } else if info.is_none() && !row.accounts.is_empty() {
@@ -791,6 +806,7 @@ mod tests {
             reason: None,
             fault: false,
             mode_failure: None,
+            stuck: None,
             actions: Vec::new(),
             accounts: Vec::new(),
         }

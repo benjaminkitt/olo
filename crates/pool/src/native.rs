@@ -15,6 +15,14 @@ pub(crate) enum Failure {
     /// doesn't know, so it shows a plain conflict, never the older file.
     Repair(&'static str),
     Invalid,
+    /// No sign-in where its program keeps it.
+    Missing,
+    /// The files don't say whose sign-in they hold.
+    Unnamed,
+    /// The files name different accounts or organizations.
+    Mixed,
+    /// An API key, or an account of a kind the pool doesn't take.
+    OtherKind,
     Stale,
     Duplicate,
     SharedRefresh,
@@ -23,7 +31,20 @@ pub(crate) enum Failure {
     Store,
 }
 
-use Failure::{Duplicate, Invalid, SharedRefresh, Stale};
+use Failure::{Duplicate, Invalid, Missing, Mixed, OtherKind, SharedRefresh, Stale, Unnamed};
+
+impl Failure {
+    /// Whether the files hold no sign-in that the pool can save. Add Account
+    /// tells the person which of these it is. To a run they are all the same.
+    pub(super) fn unusable(&self) -> bool {
+        matches!(self, Invalid | Missing | Unnamed | Mixed | OtherKind)
+    }
+
+    /// Whether the same request can go through later with the same files.
+    pub(super) fn passing(&self) -> bool {
+        matches!(self, Self::Busy | Self::Temporary | Self::Store)
+    }
+}
 
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -82,9 +103,11 @@ impl Drop for Record {
 }
 
 // Derive identity from the saved files so a second copy cannot disagree.
+// (Codex itself makes a new `login_owner_id` at each sign-in and keeps it
+// when it renews. It tells two sign-ins apart, never two accounts.)
 #[derive(PartialEq)]
 enum Identity<'a> {
-    Codex { workspace: &'a str, owner: &'a str, user: String },
+    Codex { workspace: &'a str, user: String },
     Claude { account: &'a str, org: &'a str },
     Agy { method: &'a str, email: &'a str },
 }
@@ -97,26 +120,42 @@ fn require(ok: bool) -> Result<()> {
     if ok { Ok(()) } else { Err(Invalid) }
 }
 
+// What a sign-in calls its account: an ID or an address.
+fn named<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    text(&v[key]).map_err(|_| Unnamed)
+}
+
+fn same(a: &str, b: &str) -> Result<()> {
+    if a == b { Ok(()) } else { Err(Mixed) }
+}
+
 fn timestamp(v: &Value) -> Result<()> {
     require(chrono::DateTime::parse_from_rfc3339(text(v)?).is_ok())
 }
 
-// Both files live under CLAUDE_CONFIG_DIR. Only the signed-in account
-// and its organization travel with the credentials. The rest of the
-// profile belongs to the folder where the person signed in.
+// Both files live under CLAUDE_CONFIG_DIR. A sign-in writes its account and
+// organization in each, and nothing else ties the tokens to the profile, so
+// both must name the same two. Only that account and organization travel
+// with the credentials. The rest of the profile belongs to the folder where
+// the person signed in.
 fn claude_profile(oauth: &Value, profile: &Value) -> Result<Value> {
-    let account = text(&oauth["accountUuid"])?;
-    let org = text(&oauth["organizationUuid"])?;
+    let (account, org) = (named(oauth, "accountUuid")?, named(oauth, "organizationUuid")?);
     let user = &profile["oauthAccount"];
-    require(text(&user["accountUuid"])? == account && text(&user["organizationUuid"])? == org)?;
+    same(named(user, "accountUuid")?, account)?;
+    same(named(user, "organizationUuid")?, org)?;
+    let email = named(user, "emailAddress")?;
+    let mut kept = json!({"oauthAccount": user});
+    // Claude Code can also list accounts it has met. A sign-in writes no such
+    // list. An organization in it is a name or, in records that older builds
+    // saved, an object. The list proves nothing about the tokens, so an entry
+    // that is missing or disagrees stays out and refuses nothing.
     let known = &profile["knownAccounts"][account];
-    require(text(&known["emailAddress"])? == text(&user["emailAddress"])?)?;
     let organization = &known["organizations"][org];
-    require(organization.is_object() && organization.get("organizationUuid").is_none_or(|id| id == org))?;
-    Ok(json!({
-        "oauthAccount": user,
-        "knownAccounts": {(account): {"emailAddress": known["emailAddress"], "organizations": {(org): organization}}}
-    }))
+    let ours = organization.is_string() || organization.is_object() && organization.get("organizationUuid").is_none_or(|id| id == org);
+    if ours && known["emailAddress"] == email {
+        kept["knownAccounts"] = json!({(account): {"emailAddress": email, "organizations": {(org): organization}}});
+    }
+    Ok(kept)
 }
 
 impl Record {
@@ -124,8 +163,14 @@ impl Record {
         require(!unified || p == Provider::Antigravity)?;
         let mut record = Record { revision: 0, sign_in: 0, operation: String::new(), auth, metadata, unified };
         if p == Provider::Claude {
-            let profile = record.metadata.as_mut().ok_or(Invalid)?;
-            let filtered = claude_profile(&record.auth["claudeAiOauth"], profile)?;
+            let profile = record.metadata.as_mut().ok_or(Unnamed)?;
+            let oauth = &record.auth["claudeAiOauth"];
+            if oauth.is_null() {
+                // (A Console sign-in leaves this file empty and an API key in
+                // the profile.)
+                return Err(if profile["primaryApiKey"].is_string() { OtherKind } else { Missing });
+            }
+            let filtered = claude_profile(oauth, profile)?;
             wipe(profile);
             *profile = filtered;
             let fields = record.auth.as_object_mut().ok_or(Invalid)?;
@@ -146,41 +191,51 @@ impl Record {
         self.auth == other.auth && self.metadata == other.metadata && self.unified == other.unified
     }
 
+    /// Claude Code empties both tokens in its file when its provider refuses to renew
+    /// them. (Codex and Antigravity leave theirs as they were.)
+    pub(super) fn signed_out(&self) -> bool {
+        let tokens = &self.auth["claudeAiOauth"];
+        tokens["accessToken"] == "" && tokens["refreshToken"] == ""
+    }
+
+    pub(super) fn signed_in_after(&self, revision: u64) -> bool {
+        self.sign_in > revision
+    }
+
     fn identity(&self, p: Provider) -> Result<Identity<'_>> {
         require(!self.unified || p == Provider::Antigravity)?;
         let a = &self.auth;
         match p {
             Provider::Codex => {
+                if a["auth_mode"].as_str().is_some_and(|mode| mode != "chatgpt") || a["tokens"].is_null() && a["OPENAI_API_KEY"].is_string() {
+                    return Err(OtherKind);
+                }
                 require(self.metadata.is_none() && a["auth_mode"] == "chatgpt" && a.get("OPENAI_API_KEY") == Some(&Value::Null))?;
                 require(a.as_object().ok_or(Invalid)?.keys().all(|k| matches!(k.as_str(), "auth_mode" | "OPENAI_API_KEY" | "last_refresh" | "tokens")))?;
                 timestamp(&a["last_refresh"])?;
                 let tokens = &a["tokens"];
-                let workspace = text(&tokens["account_id"])?;
-                let owner = text(&tokens["login_owner_id"])?;
+                let workspace = named(tokens, "account_id")?;
+                text(&tokens["login_owner_id"])?;
                 let provenance = &tokens["oauth_provenance"];
                 let issuer = text(&provenance["issuer"])?;
                 let client = text(&provenance["client_id"])?;
                 let claims = jwt_claims(text(&tokens["id_token"])?).ok_or(Invalid)?;
                 let key = "https://api.openai.com/auth";
-                let user = text(&claims[key]["chatgpt_user_id"])?;
-                let email = text(&claims["email"])?;
-                require(text(&claims[key]["chatgpt_account_id"])? == workspace)?;
+                let user = named(&claims[key], "chatgpt_user_id")?;
+                let email = named(&claims, "email")?;
+                same(named(&claims[key], "chatgpt_account_id")?, workspace)?;
                 // Local claims can reveal a mixed pair. They are not proof
                 // that the provider accepts either token.
                 let access = jwt_claims(text(&tokens["access_token"])?);
                 for c in std::iter::once(&claims).chain(access.as_ref()) {
-                    for (v, expected) in [
-                        (c.get("iss"), issuer),
-                        (c.get("client_id"), client),
-                        (c.get("email"), email),
-                        (c[key].get("chatgpt_user_id"), user),
-                        (c[key].get("chatgpt_account_id"), workspace),
-                        (c[key].get("login_owner_id"), owner),
-                    ] {
-                        require(v.is_none_or(|v| v == expected))?;
+                    let whose = &c[key];
+                    let sign_in = [(c.get("iss"), issuer), (c.get("client_id"), client), (c.get("email"), email)];
+                    let account = [(whose.get("chatgpt_user_id"), user), (whose.get("chatgpt_account_id"), workspace)];
+                    if sign_in.into_iter().chain(account).any(|(claim, expected)| claim.is_some_and(|claim| claim != expected)) {
+                        return Err(Mixed);
                     }
                 }
-                Ok(Identity::Codex { workspace, owner, user: user.to_owned() })
+                Ok(Identity::Codex { workspace, user: user.to_owned() })
             }
             Provider::Claude => {
                 let o = &a["claudeAiOauth"];
@@ -192,13 +247,16 @@ impl Record {
             }
             Provider::Antigravity => {
                 let method = text(&a["auth_method"])?;
-                let email = text(&a["id_token_email"])?;
+                if method != "consumer" {
+                    return Err(OtherKind);
+                }
+                let email = named(a, "id_token_email")?;
                 let token = &a["token"];
-                require(self.metadata.is_none() && method == "consumer" && token["token_type"] == "Bearer")?;
+                require(self.metadata.is_none() && token["token_type"] == "Bearer")?;
                 text(&token["access_token"])?;
                 timestamp(&token["expiry"])?;
                 for id in [a.get("id_token"), token.get("id_token")].into_iter().flatten() {
-                    require(jwt_claims(text(id)?).is_some_and(|c| c["email"] == email))?;
+                    same(named(&jwt_claims(text(id)?).ok_or(Invalid)?, "email")?, email)?;
                 }
                 Ok(Identity::Agy { method, email })
             }
@@ -252,7 +310,8 @@ impl Accounts {
         }
         for (id, r) in &saved.records {
             require(valid_id(id) && (1..=r.revision).contains(&r.sign_in) && !r.operation.is_empty())?;
-            r.identity(p)?;
+            // (A fault in a saved record says nothing of a new sign-in.)
+            r.identity(p).map_err(|_| Invalid)?;
             r.refresh(p)?;
         }
         Ok(saved)
@@ -425,7 +484,9 @@ impl Account<'_> {
                     if provider == self.provider && id == self.id {
                         continue;
                     }
-                    if other.operation == operation || other.identity(provider)? == identity {
+                    // (Builds up to v2027.01.01 could save one Codex account
+                    // twice. Each of the two still renews.)
+                    if other.operation == operation || previous.is_none() && other.identity(provider)? == identity {
                         return Err(Duplicate);
                     }
                     if other.refresh(provider)? == refresh {
@@ -469,9 +530,13 @@ impl Account<'_> {
 /// The program's own files carry the identity. The daemon supplies no name.
 pub(super) enum Match {
     New,
-    Active,
-    Standby(String, Box<Record>),
     Saved,
+    /// The account is here already, with this record.
+    Known {
+        id: String,
+        record: Box<Record>,
+        active: bool,
+    },
 }
 
 impl Account<'_> {
@@ -487,9 +552,13 @@ impl Account<'_> {
 
     pub(super) fn matches(&self, pool: &Shared, candidate: &Record) -> Result<Match> {
         self.with_store(pool, |_, _, native| {
-            let Some(saved) = native else { return Ok(Match::New) };
+            let Some(Accounts { active, order, mut records, .. }) = native else { return Ok(Match::New) };
             let identity = candidate.identity(self.provider)?;
-            for (id, record) in saved.records {
+            // (An earlier build could have saved this account twice. The
+            // active copy answers, or else the one listed first.)
+            let mut found = Match::New;
+            for id in order {
+                let record = records.remove(&id).ok_or(Invalid)?;
                 if record.saved_by(self.id) {
                     if !candidate.same_files(&record) {
                         return Err(Stale);
@@ -498,10 +567,16 @@ impl Account<'_> {
                     return Ok(Match::Saved);
                 }
                 if record.identity(self.provider)? == identity {
-                    return Ok(if id == saved.active { Match::Active } else { Match::Standby(id, Box::new(record)) });
+                    let active = id == active;
+                    if active || matches!(found, Match::New) {
+                        found = Match::Known { id, record: Box::new(record), active };
+                    }
+                    if active {
+                        break;
+                    }
                 }
             }
-            Ok(Match::New)
+            Ok(found)
         })
     }
 }

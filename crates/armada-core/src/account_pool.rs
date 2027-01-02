@@ -3,14 +3,15 @@
 use super::*;
 use crate::{
     ArmadaEngine,
-    pool::managed::{Parked, Roster, Selection, Session, WriterFile},
+    pool::managed::{Cancel, Left, PATIENCE, Parked, Roster, Selection, Session, Woken, WriterFile},
 };
 use crate::{
     db::quota::{self, Sample, reader},
     engine::{check, status},
 };
 use olo_armada_proto::{CliKind, activity::AccountStep};
-use olo_armada_pty::{PtyEvent, PtySession, PtySpawnConfig, session::TerminalEnd};
+use olo_armada_pty::{PtyEvent, PtySession, PtySpawnConfig, init::left_nothing, session::TerminalEnd};
+use std::os::fd::OwnedFd;
 use std::sync::{
     Weak,
     mpsc::{self, Receiver, Sender},
@@ -18,13 +19,22 @@ use std::sync::{
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-type Result<T> = std::result::Result<T, String>;
-fn closed() -> String {
-    "Account Pool cannot verify this program's current runs.".into()
-}
+#[path = "account_refusal.rs"]
+mod refusal;
+use refusal::{No, OrNo, Why, no};
+
+type Result<T, E = No> = std::result::Result<T, E>;
+
+// The pool takes a run's number with each request. This one stands for a
+// run that nobody knows any more, or for none.
+const NO_RUN: &str = "0000000000000000";
+
+// How long a step that failed for a passing reason waits before it is tried
+// again, where no event tells that the reason has passed.
+const LATER: i64 = 5 * 60_000;
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +53,7 @@ impl From<Account<'_>> for Source {
 
 impl Source {
     fn from_roster(program: CliKind, roster: &Roster) -> Result<Self> {
-        let account = roster.active().map_err(|_| closed())?;
+        let account = roster.active().or_no(Why::NoAccount(program))?;
         Ok(Self { program, generation: roster.generation, id: account.id.clone(), sign_in: account.sign_in })
     }
 
@@ -54,6 +64,11 @@ impl Source {
     fn selection<'a>(&'a self, operation: &'a str) -> Selection<'a> {
         Selection { cli: self.program, generation: self.generation, id: &self.id, operation }
     }
+
+    // Whether `active` is this account after somebody signed in to it again.
+    fn renewed_by(&self, active: &Self) -> bool {
+        self.program == active.program && self.generation == active.generation && self.id == active.id && self.sign_in < active.sign_in
+    }
 }
 
 impl Numbers for Weak<ArmadaEngine> {
@@ -62,10 +77,21 @@ impl Numbers for Weak<ArmadaEngine> {
     }
 }
 
+// How a run's terminal ended, and what that says of the run's other programs.
 enum Exit {
-    Reader(u64),
-    Session(u64, String),
+    Reader(u64, Left),
+    Session(u64, String, Left),
     Forwarded(String, i32),
+}
+
+fn left(code: i32, signal: Option<i32>) -> Left {
+    if left_nothing(code, signal) { Left::Nothing } else { Left::Recorded }
+}
+
+// A terminal's own code is 128 and the signal where one ended it, and -1
+// where nobody could tell how it ended.
+fn left_by(code: i32) -> Left {
+    left(code, (code > 128).then(|| code - 128))
 }
 
 #[path = "account_stop.rs"]
@@ -74,26 +100,46 @@ use stop::{RosterState, Drain};
 
 use crate::engine::provider_accounts::Manual;
 
+// What the end of a last save is waited for with, and that save's own wait
+// where it waits for a process.
+type Waiting = (Arc<OwnedFd>, Option<Cancel>);
+
 enum Request {
-    Change(Box<Manual>, Sender<bool>),
-    Retry(String, Sender<bool>),
+    Change(Box<Manual>, Sender<Result<()>>),
+    Retry(String, Sender<Result<()>>),
     Drain(stop::Event),
     Select(SelectionEvent),
-    LoginFinished(Option<(Source, u64)>),
-    LoginReplied,
+    LoginFinished(Option<Source>),
     Rollout,
     Rechoose(Box<Change>),
     Rolled(Result<()>),
     Reserve { tree: String, agent: String, cwd: String, reply: Sender<Result<Producer>> },
     Writer(u64, Session, Sender<()>),
-    Collect(u64),
+    // `launched` once the start went to the launcher, which then says what became of it.
+    Collect { spawn: u64, launched: bool },
     Read(u64, Input),
     Ending(u64, String),
     End(Exit),
-    BeforeRestart(Option<(String, String, u64, String)>, Sender<bool>),
-    Saving(Sender<Option<Arc<std::os::fd::OwnedFd>>>),
-    Freeze(Sender<Result<Vec<ParkedRun>>>),
+    // Without a run, none may be left. `confirmed`: the run's conversation is known, and no
+    // last save is still to be done.
+    BeforeRestart { run: Option<(String, String, u64, String)>, confirmed: bool, reply: Sender<Result<()>> },
+    // A last save that failed is begun again before it is waited for. `permitted` where the
+    // asker holds the program's permit.
+    Saving { permitted: bool, reply: Sender<Result<Option<Waiting>>> },
+    // What was in the way may be gone. `true` where a person asks.
+    LookAgain(bool),
+    // Something of this worker's own ended.
+    Nudge,
+    Idle(Sender<Result<()>>),
+    // `true` for a daemon that takes each run as it is.
+    Freeze(bool, Sender<Result<Vec<ParkedRun>>>),
     Thaw,
+}
+
+fn tell(worker: &Weak<Sender<Request>>, request: Request) {
+    if let Some(tx) = worker.upgrade() {
+        let _ = tx.send(request);
+    }
 }
 
 // The screen monitor can report the same model and transcript many
@@ -114,14 +160,83 @@ struct TrackedSpawns {
     seen: HashMap<u64, Seen>,
 }
 
+impl TrackedSpawns {
+    fn forget(&mut self, spawn: u64) {
+        self.managed.remove(&spawn);
+        self.seen.remove(&spawn);
+    }
+}
+
 pub(in crate::engine) struct Worker {
     tracked: Arc<Mutex<TrackedSpawns>>,
     rejected_pty: Mutex<Option<String>>,
-    failed_save: AtomicBool,
+    failed_save: Mutex<Option<State>>,
+    // Why the change of account waits for somebody to ask for it again, once they have heard
+    // of it.
+    stuck: Arc<Mutex<Option<String>>>,
     source: Source,
     gate: Arc<Mutex<Gate>>,
     returning: AtomicBool,
     tx: Arc<Sender<Request>>,
+}
+
+// What is saved of a change of this program's account.
+#[derive(Default)]
+struct Found {
+    change: Option<Change>,
+    // The last run of an earlier daemon, whose last save is still to be done.
+    unsaved: Option<Run>,
+    // The account is changed already, and its agents still come back.
+    returning: bool,
+}
+
+impl Found {
+    fn take<'a>(starts: &mut Launches<'a>, db: &'a Db, owner: &'a Source, engine: &Weak<ArmadaEngine>, carried: Option<(&Run, Option<Change>)>) -> Result<Self> {
+        let account = owner.account();
+        let (run, with) = carried.unzip();
+        if let (Some(run), Some(Some(change))) = (run, with) {
+            let (admission, change) = Admission::recover(db, account, change, vec![], std::slice::from_ref(run))?;
+            starts.admission = admission;
+            starts.worker.lock().unwrap().open = false;
+            return Ok(Self { change: Some(change), ..Self::default() });
+        }
+        let Some(mut saved) = Change::snapshot(db, owner.program)? else {
+            starts.admission = Admission::recover_idle(db, account)?;
+            return Ok(Self::default());
+        };
+        let engine = engine.upgrade().or_no(Why::Updating)?;
+        // A run goes on only within the change it is part of. Without one, every
+        // program of the daemon before ended with it, or this waits until it has.
+        if !saved.installed() && (run.is_some() || !saved.settled() && engine.runs_program(owner.program)) {
+            return Err(no(Why::Running(owner.program, None)));
+        }
+        if Source::from(saved.owner()).renewed_by(owner) {
+            saved.signed_in_again(db, owner.sign_in, engine.clock_ms())?;
+        }
+        if Source::from(saved.owner()) != *owner {
+            return Err(no(Why::Unfinished));
+        }
+        if saved.installed() {
+            saved.only_running(db, run.map(|r| r.spawn))?;
+            return Ok(Self { returning: true, ..Self::default() });
+        }
+        let (change, unsaved) = if saved.settled() {
+            let (admission, change) = Admission::recover(db, account, saved, vec![], &[])?;
+            starts.admission = admission;
+            (change, None)
+        } else {
+            let change = saved.cut_off(db, account)?;
+            let run = change.unsaved().cloned();
+            (change, run)
+        };
+        starts.worker.lock().unwrap().open = false;
+        for (run, _) in change.interrupted() {
+            if let Ok(agent) = db.get_agent_by_id(&run.agent) {
+                engine.hold_account_sources(&run.tree, &agent.manifest.handle);
+            }
+        }
+        Ok(Self { change: Some(change), unsaved, returning: false })
+    }
 }
 
 impl Worker {
@@ -139,48 +254,34 @@ impl Worker {
         let notify = Arc::downgrade(&tx);
         let tracked = Arc::new(Mutex::new(TrackedSpawns::default()));
         let tracked_srv = tracked.clone();
+        let stuck: Arc<Mutex<Option<String>>> = Arc::default();
+        let told = stuck.clone();
         std::thread::Builder::new().name("account-admission".into()).spawn(move || {
             let mut starts = Launches::new(&db, owner.account(), &weak);
-            let mut change = None;
-            let carried = if let Some((run, terminal, writer, saved)) = carried {
-                if let Some(saved) = saved {
-                    let Ok((admission, held)) = Admission::recover(&db, owner.account(), saved, vec![], std::slice::from_ref(&run)) else { return };
-                    starts.admission = admission;
-                    starts.worker.lock().unwrap().open = false;
-                    change = Some(held);
+            let mut carried = carried;
+            let found = match Found::take(&mut starts, &db, &owner, &weak, carried.as_mut().map(|(run, _, _, change)| (&*run, change.take()))) {
+                Ok(found) => found,
+                Err(why) => {
+                    let _ = ready.send(Err(why));
+                    return;
                 }
+            };
+            let carried = carried.map(|(run, terminal, writer, _)| (run, terminal, writer));
+            if let Some((run, ..)) = &carried {
                 tracked_srv.lock().unwrap().managed.insert(run.spawn);
-                Some((run, terminal, writer))
-            } else { None };
-            if change.is_none() {
-                match Change::resume_saved(&db, owner.program) {
-                    Ok(Some(saved)) if Source::from(saved.owner()) == owner => {
-                        if !saved.installed() {
-                            let Ok((admission, taken)) = Admission::recover(&db, owner.account(), saved, vec![], &[]) else { return };
-                            starts.admission = admission;
-                            starts.worker.lock().unwrap().open = false;
-                            change = Some(taken);
-                        }
-                    }
-                    Ok(None) => {
-                        let Ok(admission) = Admission::recover_idle(&db, owner.account()) else { return };
-                        starts.admission = admission;
-                    }
-                    _ => return,
-                }
             }
-            if ready.send(starts.worker.clone()).is_ok() {
-                serve(starts, &owner, &weak, rx, notify, carried, change, tracked_srv);
+            if ready.send(Ok((starts.worker.clone(), found.returning))).is_ok() {
+                serve(starts, &owner, &weak, rx, notify, carried, found, tracked_srv, &told);
             }
-        }).map_err(|e| e.to_string())?;
-        let gate = wait.recv().map_err(|_| closed())?;
-        Ok(Arc::new(Self { source, gate, tx, failed_save: AtomicBool::new(false), returning: AtomicBool::new(false), tracked, rejected_pty: Mutex::new(None) }))
+        }).map_err(|e| no(Why::Said(e.to_string())))?;
+        let (gate, returning) = wait.recv().or_no(Why::Records)??;
+        Ok(Arc::new(Self { source, gate, tx, failed_save: Mutex::default(), stuck, returning: AtomicBool::new(returning), tracked, rejected_pty: Mutex::new(None) }))
     }
 
     fn ask<T>(&self, request: impl FnOnce(Sender<T>) -> Request) -> Result<T> {
         let (send, recv) = mpsc::channel();
-        self.tx.send(request(send)).map_err(|_| closed())?;
-        recv.recv().map_err(|_| closed())
+        self.tx.send(request(send)).map_err(|_| no(Why::Moved))?;
+        recv.recv().or_no(Why::Moved)
     }
 
     pub(super) fn reserve(self: &Arc<Self>, tree: &str, agent: &str, cwd: &str) -> Result<Reservation> {
@@ -190,11 +291,11 @@ impl Worker {
         Ok(Reservation { worker: self.clone(), start: producer.start().clone(), producer: Some(producer) })
     }
 
-    // The reader reports -1 when it has no exit status. A lost
-    // reader cannot attest that the last writer is gone.
+    // The reader reports -1 when it has no exit status. The terminal is gone
+    // then as well, but not every program of the run need be.
     pub(super) fn reported_exit(&self, spawn: u64, terminal: &str, code: i32) {
-        if code >= 0 && spawn != 0 && !terminal.is_empty() {
-            let _ = self.tx.send(Request::End(Exit::Session(spawn, terminal.into())));
+        if spawn != 0 && !terminal.is_empty() {
+            let _ = self.tx.send(Request::End(Exit::Session(spawn, terminal.into(), left_by(code))));
         }
     }
 
@@ -206,12 +307,35 @@ impl Worker {
         let _ = self.tx.send(Request::End(Exit::Forwarded(id.into(), code)));
     }
 
-    pub(super) fn saving(&self) -> Result<Option<Arc<std::os::fd::OwnedFd>>> {
-        self.ask(Request::Saving)
+    #[cfg(test)]
+    pub(super) fn saving(&self) -> Result<Option<Arc<OwnedFd>>> {
+        Ok(self.ask(|reply| Request::Saving { permitted: false, reply })??.map(|(done, _)| done))
     }
 
-    pub(super) fn freeze(&self) -> Result<Vec<ParkedRun>> {
-        self.ask(Request::Freeze)?
+    // Waits for the last run's save until `until`, and says whether there was
+    // one to wait for. One that failed is begun again first.
+    fn settled(&self, stop: &Cancel, until: Instant) -> Result<bool> {
+        let Some((done, save)) = self.ask(|reply| Request::Saving { permitted: false, reply })?? else { return Ok(false) };
+        if let Some(save) = &save {
+            save.look_again();
+        }
+        loop {
+            match stop.wait_until(Some(&done), Some(until))? {
+                Woken::Ended => return Ok(true),
+                Woken::Asked => {}
+                Woken::Late => return Err(no(save.and_then(|save| save.holder()).map_or(Why::Ending, Why::Using))),
+            }
+        }
+    }
+
+    // Whether nothing of its program is left to finish. One whose thread
+    // has ended has nothing left.
+    fn idle(&self) -> Result<()> {
+        self.ask(Request::Idle).unwrap_or(Ok(()))
+    }
+
+    pub(super) fn freeze(&self, newer: bool) -> Result<Vec<ParkedRun>> {
+        self.ask(|reply| Request::Freeze(newer, reply))?
     }
 
     pub(super) fn thaw(&self) {
@@ -227,6 +351,8 @@ impl Worker {
         let mut tracked = self.tracked.lock().unwrap();
         tracked.managed.clear();
         tracked.seen.clear();
+        drop(tracked);
+        let _ = self.tx.send(Request::Nudge);
     }
 }
 
@@ -251,8 +377,9 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         // Dropping an unused producer publishes cancellation. An unwinding
         // launcher can leave an unknown result instead.
+        let launched = self.producer.is_none();
         drop(self.producer.take());
-        let _ = self.worker.tx.send(Request::Collect(self.start.spawn));
+        let _ = self.worker.tx.send(Request::Collect { spawn: self.start.spawn, launched });
     }
 }
 
@@ -267,22 +394,22 @@ impl Reservation {
 
     // The caller opened the folder before it took the account's lock, which
     // it holds here.
-    pub(in crate::engine) fn launch(mut self, engine: &ArmadaEngine, handle: &str, cfg: &PtySpawnConfig, place: olo_armada_pty::session::Place, events: Sender<PtyEvent>) -> Result<Arc<PtySession>> {
+    pub(in crate::engine) fn launch(mut self, engine: &ArmadaEngine, handle: &str, cfg: &PtySpawnConfig, place: olo_armada_pty::session::Place, events: Sender<PtyEvent>) -> Result<Arc<PtySession>, String> {
         let start = &self.start;
-        let Some(endpoint) = engine.endpoints.get(&start.tree, handle) else { return Err(closed()) };
-        if endpoint.is_closed() || endpoint.agent_id != start.agent || endpoint.spawn != start.spawn {
-            return Err(closed());
+        let served = engine.endpoints.get(&start.tree, handle).is_some_and(|ep| !ep.is_closed() && ep.agent_id == start.agent && ep.spawn == start.spawn);
+        if !served {
+            return Err(no(Why::Moved).said());
         }
         let spawn = start.spawn;
         let tx = self.worker.tx.clone();
         manager::launch(self.producer.take().unwrap(), &engine.ptys, handle, cfg, place, events, move |end| {
-            if end == TerminalEnd::Exited {
+            if let TerminalEnd::Exited { code, signal } = end {
                 // The manager installed this observer on the exact terminal.
-                let _ = tx.send(Request::End(Exit::Reader(spawn)));
+                let _ = tx.send(Request::End(Exit::Reader(spawn, left(code, signal))));
             }
         }).map_err(|e| match e {
             WaitFailure::Launcher(LaunchFailure::NoFork(error) | LaunchFailure::Unknown(error)) => error.to_string(),
-            WaitFailure::Uncertain => closed(),
+            WaitFailure::Uncertain => no(Why::Moved).said(),
         })
     }
 }
@@ -290,12 +417,14 @@ impl Reservation {
 // A personal process can keep the directory busy. Let the program
 // worker keep answering requests while the writer waits for its exit.
 struct Saving {
-    complete: Receiver<bool>,
-    wait: Option<Arc<std::os::fd::OwnedFd>>,
+    spawn: u64,
+    complete: Receiver<Result<(), State>>,
+    wait: Option<Arc<OwnedFd>>,
+    stop: Option<Cancel>,
 }
 
 struct Completion {
-    wait: Arc<std::os::fd::OwnedFd>,
+    wait: Arc<OwnedFd>,
     wake: std::os::unix::net::UnixStream,
 }
 
@@ -306,18 +435,80 @@ impl Completion {
     }
 }
 
-fn save(spawn: u64, finish: impl FnOnce() -> bool + Send + 'static, ending: Option<Completion>, notify: Weak<Sender<Request>>) -> Saving {
-    let (wait, wake) = ending.or_else(Completion::new).map(|c| (c.wait, c.wake)).unzip();
-    let (tx, rx) = mpsc::channel();
-    let _ = std::thread::Builder::new().name("account-final-save".into()).spawn(move || {
-        let ok = finish();
-        let _ = tx.send(ok);
-        if let Some(tx) = notify.upgrade() {
-            let _ = tx.send(Request::Drain(stop::Event::Saved(spawn, ok)));
+// The last save of the program's last run. Until it has reached the pool
+// no other run gets the account, and no failure of it lasts: the next start,
+// a person's Retry and Token Manager's return each have it done again.
+#[derive(Default)]
+struct Saves {
+    under_way: Option<Saving>,
+    // The run that is still owed one, and why the last try failed.
+    owed: Option<(u64, State)>,
+    // Whether that try was for a run that had already ended.
+    again: bool,
+}
+
+impl Saves {
+    fn begin(&mut self, spawn: u64, ending: Option<Completion>, stop: Option<Cancel>, notify: &Weak<Sender<Request>>, finish: impl FnOnce() -> Result<(), State> + Send + 'static) {
+        let (wait, wake) = ending.or_else(Completion::new).map(|c| (c.wait, c.wake)).unzip();
+        let (tx, complete) = mpsc::channel();
+        let worker = notify.clone();
+        let begun = std::thread::Builder::new().name("account-final-save".into()).spawn(move || {
+            let _ = tx.send(finish());
+            tell(&worker, Request::Nudge);
+            // (Last, so that the worker knows the result before anyone who waited asks.)
+            drop(wake);
+        });
+        self.under_way = Some(Saving { spawn, complete, wait, stop });
+        self.again = false;
+        if begun.is_err() {
+            tell(notify, Request::Nudge);
         }
-        drop(wake);
-    });
-    Saving { complete: rx, wait }
+    }
+
+    // The save that has ended since, with why where it failed.
+    fn ended(&mut self) -> Option<(u64, Option<State>)> {
+        let failed = match self.under_way.as_ref()?.complete.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(State::Uncertain),
+            Ok(result) => result.err(),
+        };
+        let spawn = self.under_way.take()?.spawn;
+        self.owed = failed.map(|why| (spawn, why));
+        Some((spawn, failed))
+    }
+
+    fn waiting(&self) -> Option<Waiting> {
+        let save = self.under_way.as_ref()?;
+        Some((save.wait.clone()?, save.stop.clone()))
+    }
+
+    // The save that is owed, by asking the pool for the run's folder again. It
+    // gives the folder only to the run it has on record, and compares it with
+    // the sign-in it saved last before it takes anything from it.
+    fn finish_owed(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, notify: &Weak<Sender<Request>>, permitted: bool) -> Result<()> {
+        let Some((spawn, _)) = self.owed else { return Ok(()) };
+        let stop = Cancel::new().map_err(|e| no(Why::Said(e.to_string())))?;
+        let (engine, owner, held) = (engine.clone(), source.clone(), stop.clone());
+        self.begin(spawn, None, Some(stop), notify, move || {
+            let operation = format!("{spawn:016x}");
+            let run = owner.selection(&operation);
+            loop {
+                // Wait with nothing held. A program can keep the folder for hours, and a
+                // sign-in, a change or an update of the daemon goes on meanwhile.
+                run.unused(&engine.pool, &engine.home_dir, &held)?;
+                let _permit = if permitted { None } else { Some(engine.choose_account(owner.program).ok_or(State::Busy)?) };
+                match run.finish_pending(&engine.pool, &engine.home_dir, &held, Some(Instant::now() + PATIENCE)) {
+                    Err(State::Using(_)) => {}
+                    done => {
+                        if done.is_ok() { engine.writer_outcome(owner.program, State::Released); }
+                        return done;
+                    }
+                }
+            }
+        });
+        self.again = true;
+        Ok(())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -328,28 +519,37 @@ fn serve(
     rx: Receiver<Request>,
     notify: Weak<Sender<Request>>,
     carried: Option<(Run, String, Session)>,
-    change: Option<Change>,
+    found: Found,
     tracked: Arc<Mutex<TrackedSpawns>>,
+    stuck: &Mutex<Option<String>>,
 ) {
+    let cli = source.program;
     let mut frozen = false;
-    let mut ending: Option<Completion> = None;
-    let mut saving: Option<Saving> = None;
+    // The run that was asked to end and whose exit the terminal still owes.
+    let mut ending: Option<(u64, Completion)> = None;
+    let mut saves = Saves::default();
     let mut writers = BTreeMap::new();
     let mut terminals = BTreeMap::new();
-    let mut reader_exit = None;
+    let mut reader_exit: Option<(u64, Left)> = None;
     let mut meter = Meter::new(notify.clone());
     let mut drain = Drain::default();
     if let Some((run, terminal, writer)) = carried {
-        if change.is_some() {
+        if found.change.is_some() {
             drain.terminal = Some((run.clone(), terminal.clone()));
         }
         writers.insert(run.spawn, writer);
-        terminals.insert(run.spawn, terminal);
         meter.agent.clone_from(&run.agent);
-        starts.live.insert(run.agent.clone(), run);
+        if run.session.is_empty() { starts.inherit(&run, &terminal); }
+        terminals.insert(run.spawn, terminal);
+        if !run.session.is_empty() { starts.live.insert(run.agent.clone(), run); }
+    } else if let Some(run) = found.unsaved {
+        saves.owed = Some((run.spawn, State::Retry));
+        drain = Drain::cut_off(run);
+    } else if engine.upgrade().is_some_and(|engine| engine.unfinished_run(cli)) {
+        saves.owed = Some((0, State::Retry));
     }
-    let mut roster = if let Some(change) = change {
-        drain.limit = Some(quota::Action::Pause);
+    let mut roster = if let Some(change) = found.change {
+        drain.limit.get_or_insert(quota::Action::Pause);
         RosterState::Held(Box::new(Paused::new(starts, change)))
     } else {
         RosterState::Active(Box::new(starts))
@@ -357,89 +557,123 @@ fn serve(
     let mut selecting = Selecting::default();
     let mut rolling = false;
     let mut again = false;
+    // Whether the agents' return waits for something that can pass by itself.
+    let mut stalled = found.returning;
     while let Some(request) = meter.next(&rx, engine, frozen, selecting.due) {
-        // A lost or negative reply stays closed. Only a positive final
-        // save allows this worker to start or transfer again.
-        if saving.as_ref().is_some_and(|reply| reply.complete.try_recv() == Ok(true)) {
-            saving = None;
+        if !frozen && let Some((spawn, failed)) = saves.ended() {
+            let daemon = engine.upgrade();
+            // What the pool refused as the run ended is compared once more, now that nothing of
+            // the run is left. The pool gives up what it still can't save. (A change of the
+            // sign-in mode asks for that itself.)
+            let once_more = !saves.again && matches!(failed, Some(State::Conflict | State::Incomplete))
+                && daemon.as_ref().is_some_and(|engine| !engine.changing_mode(cli) && saves.finish_owed(engine, source, &notify, false).is_ok());
+            if !once_more && let Some(engine) = daemon {
+                let given_up = failed == Some(State::GivenUp);
+                // Nothing of that run is left to finish then. Only a change still needs its
+                // save, and goes on once somebody has signed in to the account again.
+                if given_up && matches!(roster, RosterState::Active(_)) { saves.owed = None; }
+                if let Some(worker) = engine.meter_for(cli).filter(|w| Arc::ptr_eq(&w.gate, &roster.launches().worker)) {
+                    *worker.failed_save.lock().unwrap() = saves.owed.map(|(_, why)| why);
+                }
+                match failed {
+                    None => engine.forget_unsaved(cli),
+                    Some(State::GivenUp) => engine.note_unsaved(source),
+                    Some(why) => {
+                        tracing::warn!(program = cli.as_str(), ?why, "The last save of a run's sign-in failed. The next start asks for it again.");
+                        if matches!(roster, RosterState::Held(_)) && matches!(why, State::Retry | State::Busy) {
+                            selecting.due = Some(engine.clock_ms().saturating_add(LATER));
+                        }
+                    }
+                }
+                if failed.is_none() || given_up { engine.return_ended(source, spawn); }
+                drain.event(&engine, source, &mut roster, stop::Event::Saved(spawn, failed));
+                if saves.owed.is_none() { tell(&notify, Request::LookAgain(false)); }
+            }
         }
+        let held = matches!(roster, RosterState::Held(_));
         let starts = roster.launches();
+        // The account isn't the program's any more. What runs is finished, and nothing begins.
+        let retired = starts.worker.lock().unwrap().generation != source.generation;
         match request {
             Request::Change(plan, reply) => {
-                if frozen || rolling || selecting.busy() || saving.is_some() || ending.is_some()
-                    || starts.intent.is_some() || !starts.deferred.issued.is_empty() || !starts.admission.reservations().is_empty()
-                    || terminals.len() > 1 { continue }
-                let Some(engine) = engine.upgrade() else { continue };
-                let Some(_permit) = engine.choose_account(source.program) else { continue };
-                if plan.generation != source.generation || plan.from.id != source.id || plan.from.sign_in != source.sign_in
-                    || !engine.meter_for(source.program).is_some_and(|w| Arc::ptr_eq(&w.gate, &starts.worker))
-                    || starts.worker.lock().unwrap().generation != source.generation
-                    || !plan.current(&engine) { continue }
-                // A settled pause retains its old runs for the handover.
-                // None of those terminals may still own the writer.
-                if plan.prior.is_some() {
-                    if !terminals.is_empty() || !writers.is_empty() || plan.running() { continue }
-                } else if !plan.matches_runs(&starts.live, &terminals) { continue }
-                let (spawn, terminal) = terminals.iter().next().map(|(&n,id)| (n,id.as_str())).unwrap_or_default();
-                match &mut roster {
-                    RosterState::Active(starts) if plan.prior.is_none() => {
-                        let Ok(intent) = Change::manual(source.account(), starts.live.values().cloned().collect(),
-                            engine.clock_ms(), plan.to.clone(), plan.operation.clone()) else { continue };
-                        starts.intent = Some(intent);
-                        roster = drain.advance(&engine, source, roster, quota::Action::Pause, spawn, terminal);
+                let result = 'change: {
+                    let Some(engine) = engine.upgrade().filter(|_| !frozen) else { break 'change Err(no(Why::Updating)) };
+                    if saves.under_way.is_some() || ending.is_some() { break 'change Err(no(Why::Ending)) }
+                    if rolling || selecting.busy() || starts.intent.is_some() { break 'change Err(no(Why::Changing(cli))) }
+                    let _permit = match engine.permit(cli) {
+                        Ok(permit) => permit,
+                        Err(why) => break 'change Err(why),
+                    };
+                    if retired || plan.generation != source.generation || plan.from.id != source.id || plan.from.sign_in != source.sign_in
+                        || !starts.deferred.issued.is_empty() || !starts.admission.reservations().is_empty() || terminals.len() > 1
+                        || !engine.meter_for(cli).is_some_and(|w| Arc::ptr_eq(&w.gate, &starts.worker))
+                        || !plan.current(&engine) { break 'change Err(no(Why::Moved)) }
+                    // A settled pause retains its old runs for the handover.
+                    // None of those terminals may still own the writer.
+                    let stands = if plan.prior.is_some() {
+                        terminals.is_empty() && writers.is_empty() && !plan.running()
+                    } else { plan.matches_runs(&starts.live, &terminals) };
+                    if !stands { break 'change Err(no(Why::Moved)) }
+                    let (spawn, terminal) = terminals.iter().next().map(|(&n,id)| (n,id.as_str())).unwrap_or_default();
+                    match &mut roster {
+                        RosterState::Active(starts) if plan.prior.is_none() => {
+                            match Change::manual(source.account(), starts.live.values().cloned().collect(),
+                                engine.clock_ms(), plan.to.clone(), plan.operation.clone()) {
+                                Ok(intent) => starts.intent = Some(intent),
+                                Err(e) => break 'change Err(e.into()),
+                            }
+                            roster = drain.advance(&engine, source, roster, quota::Action::Pause, spawn, terminal);
+                        }
+                        RosterState::Held(pause) if plan.prior.as_deref() == Some(pause.change.id()) => {
+                            if let Err(e) = pause.change.request_target(&engine.db, plan.to.clone(), plan.operation.clone()) { break 'change Err(e.into()) }
+                        }
+                        _ => break 'change Err(no(Why::Moved)),
                     }
-                    RosterState::Held(pause) if plan.prior.as_deref() == Some(pause.change.id()) => {
-                        if pause.change.request_target(&engine.db, plan.to.clone(), plan.operation.clone()).is_err() { continue }
-                    }
-                    _ => continue,
-                }
-                if let RosterState::Held(pause) = &roster {
+                    let RosterState::Held(pause) = &roster else { break 'change Err(no(Why::Records)) };
                     plan.announce(&engine);
-                    if pause.change.settled() && let Some(tx) = notify.upgrade() {
-                        let _ = tx.send(Request::Select(SelectionEvent::Resume));
-                    }
-                    let _ = reply.send(true);
-                }
+                    if pause.change.settled() { tell(&notify, Request::LookAgain(true)); }
+                    Ok(())
+                };
+                let _ = reply.send(result);
             }
             Request::Retry(id, reply) => {
-                if frozen || rolling || selecting.busy() || (drain.busy && drain.unsaved().is_none()) { continue }
-                let (Some(engine), Some(tx)) = (engine.upgrade(), notify.upgrade()) else { continue };
-                if engine.changing_mode(source.program) || starts.worker.lock().unwrap().generation != source.generation { continue }
-                let Ok(Some(change)) = Change::snapshot(&engine.db, source.program) else { continue };
-                if change.id() != id || Source::from(change.owner()) != *source { continue }
-                let ok = match &mut roster {
-                    RosterState::Active(_) if change.installed() => tx.send(Request::Rollout).is_ok(),
-                    RosterState::Held(pause) if pause.change.current(&engine.db).unwrap_or(false) => {
-                        if change.settled() { tx.send(Request::Select(SelectionEvent::Resume)).is_ok() }
-                        else if let Some(spawn) = drain.unsaved() {
-                            if !writers.is_empty() || !terminals.is_empty() || saving.is_none() { continue }
-                            let Some(permit) = engine.choose_account(source.program) else { continue };
-                            let owner = source.clone();
-                            let engine = engine.clone();
-                            let tx = tx.clone();
-                            drain.retrying_save();
-                            saving = Some(save(spawn, move || {
-                                let _permit = permit;
-                                if !change.current(&engine.db).unwrap_or(false)
-                                    || !engine.meter_for(owner.program).is_some_and(|w| Arc::ptr_eq(&w.tx, &tx))
-                                    || Source::read(&engine, owner.program).as_ref() != Ok(&owner) { return false }
-                                owner.selection(&format!("{spawn:016x}")).finish_pending(&engine.pool, &engine.home_dir).is_ok()
-                            }, None, notify.clone()));
-                            true
+                let result = 'retry: {
+                    let Some(engine) = engine.upgrade().filter(|_| !frozen) else { break 'retry Err(no(Why::Updating)) };
+                    if engine.changing_mode(cli) || rolling || selecting.busy() { break 'retry Err(no(Why::Changing(cli))) }
+                    if saves.under_way.is_some() || ending.is_some() || drain.busy && saves.owed.is_none() { break 'retry Err(no(Why::Ending)) }
+                    let mut change = match Change::snapshot(&engine.db, cli) {
+                        Ok(Some(change)) if !retired && change.id() == id && Source::from(change.owner()) == *source => change,
+                        Ok(_) => break 'retry Err(no(Why::Moved)),
+                        Err(e) => break 'retry Err(e.into()),
+                    };
+                    match &mut roster {
+                        RosterState::Active(_) if change.installed() => {
+                            *stuck.lock().unwrap() = None;
+                            tell(&notify, Request::Rollout);
+                            change.start_again(&engine.db).or_no(Why::Records)
                         }
-                        else { drain.resume(&engine, source, pause) }
+                        RosterState::Held(pause) if pause.change.current(&engine.db).unwrap_or(false) => {
+                            if saves.owed.is_some() && writers.is_empty() && terminals.is_empty() {
+                                drain.retrying_save();
+                                saves.finish_owed(&engine, source, &notify, false)
+                            } else if change.settled() {
+                                selecting.told = None;
+                                tell(&notify, Request::LookAgain(true));
+                                Ok(())
+                            } else if drain.resume(&engine, source, pause) { Ok(()) } else { Err(no(Why::Unfinished)) }
+                        }
+                        _ => Err(no(Why::Moved)),
                     }
-                    _ => false,
                 };
-                let _ = reply.send(ok);
+                let _ = reply.send(result);
             }
             Request::Rechoose(mut change) => {
-                if frozen || saving.is_some() || !writers.is_empty() || !terminals.is_empty()
+                if frozen || retired || saves.under_way.is_some() || !writers.is_empty() || !terminals.is_empty()
                     || !starts.live.is_empty() || !starts.deferred.issued.is_empty() { continue }
                 let Some(engine) = engine.upgrade() else { continue };
-                if engine.changing_mode(source.program) || Source::from(change.owner()) != *source
+                if engine.changing_mode(cli) || Source::from(change.owner()) != *source
                     || !change.current(&engine.db).unwrap_or(false) { continue }
-                let Some(worker) = engine.meter_for(source.program).filter(|w|Arc::ptr_eq(&w.gate,&starts.worker)) else { continue };
+                let Some(worker) = engine.meter_for(cli).filter(|w|Arc::ptr_eq(&w.gate,&starts.worker)) else { continue };
                 {
                     let mut gate=worker.gate.lock().unwrap();
                     if !gate.open || gate.generation!=source.generation { continue }
@@ -456,71 +690,111 @@ fn serve(
                 let RosterState::Active(starts) = roster else { return };
                 roster = RosterState::Held(Box::new(Paused::new(*starts, *change)));
                 worker.returning.store(false,SeqCst);
-                let _=worker.tx.send(Request::Select(SelectionEvent::Resume));
+                tell(&notify, Request::LookAgain(true));
             }
-            Request::LoginFinished(owner) => {
-                if frozen { continue }
-                let valid = {
-                    let mut gate = starts.worker.lock().unwrap();
-                    let valid = owner.is_some_and(|(active, generation)| {
-                        &active == source && gate.generation == generation && gate.sign_in == active.sign_in
-                    });
-                    if !valid {
-                        gate.open = false;
-                        gate.generation = 0;
-                    }
-                    valid
-                };
-                if !valid {
-                    frozen = true;
-                    selecting.due = None;
-                    meter.leave();
-                    if let Some(engine) = engine.upgrade() {
-                        let words = "Armada could not verify the active account after sign-in. Check the pool before restarting.";
-                        engine.account_news(source.program, &olo_armada_proto::new_id(), AccountStep::LoginBlocked, words);
-                        engine.account_view_changed();
-                    }
-                }
-            }
-            Request::LoginReplied => {
-                if !frozen
-                    && matches!(&roster, RosterState::Held(p) if p.change.settled())
-                    && let Some(tx) = notify.upgrade()
+            Request::LoginFinished(active) => {
+                // An unreadable roster changes nothing. Each start and each save asks the pool
+                // about the account again.
+                if retired || active.is_none_or(|active| active == *source) { continue }
                 {
-                    let _ = tx.send(Request::Select(SelectionEvent::Resume));
+                    let mut gate = starts.worker.lock().unwrap();
+                    gate.open = false;
+                    gate.generation = 0;
                 }
+                meter.leave();
+                if let Some(engine) = engine.upgrade() { engine.account_view_changed(); }
+                tell(&notify, Request::Nudge);
             }
             Request::Select(event) => {
-                if frozen { continue }
-                if let Some(engine) = engine.upgrade() && let RosterState::Held(pause) = &mut roster
-                    && let Err(reason) = selecting.advance(&engine, source, pause, event)
+                if retired {
+                    // (A publication that is refused now ends here, and its permit with it.)
+                    selecting = Selecting::default();
+                    tell(&notify, Request::Nudge);
+                } else if !frozen && let Some(engine) = engine.upgrade() && let RosterState::Held(pause) = &mut roster {
+                    selecting.step(&engine, source, pause, &drain, event);
+                }
+            }
+            Request::LookAgain(person) => {
+                let Some(engine) = engine.upgrade().filter(|_| !frozen) else { continue };
+                // (A time that has passed would wake this worker again at once.)
+                selecting.due = selecting.due.filter(|at| *at > engine.clock_ms());
+                writers.values().for_each(Session::look_again);
+                if let Some(wait) = saves.under_way.as_ref().and_then(|save| save.stop.as_ref()) { wait.look_again(); }
+                if retired { continue }
+                if starts.intent.is_some() {
+                    // The pause is still to be saved, with or without a run to ask.
+                    let (spawn, id) = terminals.iter().next().map(|(&n, id)| (n, id.as_str())).unwrap_or_default();
+                    roster = drain.advance(&engine, source, roster, quota::Action::None, spawn, id);
+                    if matches!(roster, RosterState::Held(_)) { tell(&notify, Request::LookAgain(person)); }
+                    continue;
+                }
+                if !writers.is_empty() || saves.under_way.is_some() { continue }
+                if let Some((_, why)) = saves.owed {
+                    let passing = matches!(why, State::Retry | State::Busy);
+                    if (person || passing) && terminals.is_empty() && starts.deferred.issued.is_empty()
+                        && let Err(why) = saves.finish_owed(&engine, source, &notify, false) { why.said(); }
+                    continue;
+                }
+                match &mut roster {
+                    RosterState::Held(pause) => {
+                        let _ = pause.retry();
+                        if pause.change.settled() {
+                            selecting.step(&engine, source, pause, &drain, SelectionEvent::Resume(person));
+                        }
+                    }
+                    RosterState::Active(_) if (person || stalled) && engine.meter_for(cli).is_some_and(|w| w.returning.load(SeqCst)) => {
+                        // (A return that is under way saves its own steps.)
+                        if person && !rolling && let Ok(Some(mut change)) = Change::snapshot(&engine.db, cli) {
+                            *stuck.lock().unwrap() = None;
+                            let _ = change.start_again(&engine.db);
+                        }
+                        tell(&notify, Request::Rollout);
+                    }
+                    RosterState::Active(_) => {}
+                }
+            }
+            Request::Nudge => {
+                // A worker whose account is no longer the program's leaves once it has nothing
+                // to finish. The next start makes one for the account of that moment.
+                if retired && !frozen && saves.under_way.is_none() && ending.is_none() && writers.is_empty() && terminals.is_empty()
+                    && starts.idle() && selecting.publishing.is_none()
                 {
-                    selecting.due = None;
-                    drain.fault(&engine, AccountStep::SwitchBlocked, &reason);
+                    if let Some(engine) = engine.upgrade() && let Some(programs) = engine.ownership.programs.get() {
+                        programs.forget(cli, &starts.worker);
+                        // (A change that is still saved goes on without waiting for that start.)
+                        engine.take_up_unfinished();
+                    }
+                    return;
                 }
             }
             Request::Rollout | Request::Rolled(_) => {
-                if frozen { continue }
                 if let Request::Rolled(result) = request {
-                    if let Err(reason) = result && let Some(engine) = engine.upgrade() {
-                        // The replacement has no outgoing terminal. Attribute
-                        // an unsuccessful return to its saved assignment.
-                        if let Ok(Some(change)) = Change::resume_saved(&engine.db, source.program)
-                            && Source::from(change.owner()) == *source && change.installed()
-                            && let Some((run, _)) = change.interrupted().find(|(r, _)| change.returning(&r.agent).is_some_and(|row| !row.done))
-                            && let Ok(agent) = engine.db.get_agent_by_id(&run.agent)
-                        {
-                            let handle = &agent.manifest.handle;
-                            let _ = engine.emit(&run.tree, Some(&run.agent), Some(handle), olo_armada_proto::EventKind::StateChanged,
-                                format!("{handle} could not resume. {reason}"), serde_json::json!({"account_return_blocked":true,"program":source.program,"account_step":AccountStep::RestartBlocked}), None);
-                        }
-                    }
                     rolling = false;
+                    stalled = result.as_ref().is_err_and(No::passing);
+                    if let Err(why) = result {
+                        // (What is said first stays until somebody asks again. A later look at
+                        // the same agent knows less.)
+                        let first = stuck.lock().unwrap().is_none();
+                        let waits = why.in_providers();
+                        let said = why.said();
+                        if let Some(engine) = engine.upgrade() {
+                            if stalled {
+                                selecting.due = Some(engine.clock_ms().saturating_add(LATER));
+                            } else if first {
+                                *stuck.lock().unwrap() = Some(waits);
+                                engine.return_failed(source, &said);
+                                engine.account_view_changed();
+                            }
+                        }
+                    } else {
+                        *stuck.lock().unwrap() = None;
+                    }
                     if !std::mem::take(&mut again) { continue }
                 }
+                if frozen || retired { continue }
                 if rolling { again = true; continue }
                 let (Some(engine), Some(tx)) = (engine.upgrade(), notify.upgrade()) else { continue };
-                if engine.changing_mode(source.program) { continue }
+                if engine.changing_mode(cli) { continue }
                 let owner = source.clone();
                 rolling = std::thread::Builder::new().name("account-return".into()).spawn(move || {
                     let result = engine.return_one(&owner);
@@ -529,12 +803,6 @@ fn serve(
             }
             Request::Drain(event) => {
                 if !frozen && let Some(engine) = engine.upgrade() {
-                    if let stop::Event::Saved(spawn,ok) = &event {
-                        if let Some(worker) = engine.meter_for(source.program).filter(|w|Arc::ptr_eq(&w.gate,&starts.worker)) {
-                            worker.failed_save.store(!ok,SeqCst);
-                        }
-                        if *ok { engine.return_ended(source,*spawn); }
-                    }
                     drain.event(&engine, source, &mut roster, event);
                 }
             }
@@ -545,12 +813,15 @@ fn serve(
                     if *n != meter.serial { continue }
                     meter.demand = None;
                 }
-                if starts.worker.lock().unwrap().generation != source.generation {
+                if retired {
                     meter.leave();
                     continue;
                 }
                 if frozen { continue }
                 if let Some(engine) = engine.upgrade() && let Some(id) = terminals.get(&spawn) {
+                    if starts.intent.is_none() && !held && let Some(run) = starts.live.values_mut().find(|run| run.spawn == spawn) {
+                        follow(&engine.db, run);
+                    }
                     meter.read(&engine, source, spawn, id, input);
                     let action = meter.decision.as_ref().map_or(quota::Action::None, |d| d.action);
                     if action != quota::Action::None || drain.limit.is_some() {
@@ -559,28 +830,72 @@ fn serve(
                 }
             }
             Request::Ending(spawn, id) => {
-                if terminals.get(&spawn) == Some(&id) && ending.is_none() {
-                    ending = Completion::new();
+                if terminals.get(&spawn) == Some(&id) && ending.as_ref().is_none_or(|(run, _)| *run != spawn) {
+                    ending = Completion::new().map(|done| (spawn, done));
                 }
             }
-            Request::BeforeRestart(expected, reply) => {
-                let fits = match expected {
-                    Some((agent, tree, spawn, id)) => terminals.get(&spawn) == Some(&id)
-                        && starts.live.get(&agent).is_some_and(|run| run.tree == tree && run.spawn == spawn),
-                    None => starts.live.is_empty() && writers.is_empty(),
+            Request::BeforeRestart { run, confirmed, reply } => {
+                let result = if frozen {
+                    Err(no(Why::Updating))
+                } else if held || starts.intent.is_some() {
+                    Err(no(Why::Changing(cli)))
+                } else if saves.under_way.is_some() || ending.is_some() {
+                    Err(no(Why::Ending))
+                } else if retired {
+                    Err(no(Why::Moved))
+                } else if let Some((agent, tree, spawn, id)) = run {
+                    let live = starts.live.get(&agent).is_some_and(|run| run.tree == tree && run.spawn == spawn) && starts.deferred.issued.is_empty();
+                    // (One that is at its first screen can be started again like any other.)
+                    let fresh = !confirmed && starts.deferred.issued.get(&spawn).and_then(|slot| slot.registered())
+                        .is_some_and(|(_, terminal)| terminal.endpoint.agent == agent && terminal.endpoint.tree == tree);
+                    if terminals.get(&spawn) == Some(&id) && (live || fresh) { Ok(()) } else { Err(no(Why::Moved)) }
+                } else if !starts.live.is_empty() || !writers.is_empty() || !starts.deferred.issued.is_empty() {
+                    Err(no(Why::Running(cli, None)))
+                } else {
+                    saves.owed.filter(|_| confirmed).map_or(Ok(()), |(_, why)| Err(why.into()))
                 };
-                let _ = reply.send(fits && !frozen && saving.is_none() && starts.deferred.issued.is_empty()
-                    && starts.worker.lock().unwrap().open);
+                let _ = reply.send(result);
             }
-            Request::Saving(reply) => {
-                let _ = reply.send(ending.as_ref().map(|e| e.wait.clone()).or_else(|| saving.as_ref().and_then(|save| save.wait.clone())));
+            Request::Saving { permitted, reply } => {
+                let result = if let Some((_, done)) = &ending {
+                    Ok(Some((done.wait.clone(), None)))
+                } else if saves.under_way.is_none() && saves.owed.is_some() && writers.is_empty() && terminals.is_empty() && starts.deferred.issued.is_empty() {
+                    match engine.upgrade().filter(|_| !frozen) {
+                        Some(engine) => saves.finish_owed(&engine, source, &notify, permitted).map(|()| saves.waiting()),
+                        None => Err(no(Why::Updating)),
+                    }
+                } else {
+                    Ok(saves.waiting())
+                };
+                let _ = reply.send(result);
             }
             Request::Reserve { tree, agent, cwd, reply } => {
-                let result = if frozen || engine.upgrade().is_none_or(|e| e.sign_ins.active(source.program))
-                    || saving.is_some() || cwd.is_empty() || !starts.deferred.issued.is_empty() || !starts.live.is_empty() || !writers.is_empty() {
-                    Err(closed())
-                } else {
-                    starts.issue(&tree, &agent, &cwd).map_err(|e| e.to_string()).and_then(|p| p.ok_or_else(closed))
+                let result = 'reserve: {
+                    let Some(engine) = engine.upgrade().filter(|_| !frozen) else { break 'reserve Err(no(Why::Updating)) };
+                    if engine.sign_ins.active(cli) { break 'reserve Err(no(Why::SigningIn(cli))) }
+                    if ending.is_some() || saves.under_way.is_some() { break 'reserve Err(no(Why::Ending)) }
+                    let other = starts.live.values().map(|run| (&run.tree, &run.agent))
+                        .chain(starts.deferred.issued.values().map(|slot| (&slot.ticket.start.tree, &slot.ticket.start.agent))).next();
+                    if let Some((project, other)) = other {
+                        let name = engine.db.get_agent_by_id(other).ok().map(|agent| {
+                            let elsewhere = (*project != tree).then(|| engine.db.get_tree(project).map_or_else(|_| project.clone(), |tree| tree.name));
+                            (agent.manifest.handle, elsewhere)
+                        });
+                        break 'reserve Err(no(Why::Running(cli, name)));
+                    }
+                    if !writers.is_empty() { break 'reserve Err(no(Why::Running(cli, None))) }
+                    if let Some((_, why)) = saves.owed { break 'reserve Err(why.into()) }
+                    if retired || cwd.is_empty() { break 'reserve Err(no(Why::Moved)) }
+                    if starts.intent.is_some() { tell(&notify, Request::LookAgain(true)); }
+                    match starts.issue(&tree, &agent, &cwd) {
+                        Ok(Some(producer)) => Ok(producer),
+                        Ok(None) => {
+                            // What keeps it waiting is looked at again with each start.
+                            tell(&notify, Request::LookAgain(true));
+                            Err(no(engine.paused(cli)))
+                        }
+                        Err(e) => Err(e.into()),
+                    }
                 };
                 if let Err(mpsc::SendError(Ok(producer))) = reply.send(result) {
                     let spawn = producer.start().spawn;
@@ -593,148 +908,193 @@ fn serve(
                     && let std::collections::btree_map::Entry::Vacant(entry) = writers.entry(spawn)
                 {
                     entry.insert(session);
+                    saves.owed = None;
                     let _ = ack.send(());
+                } else if saves.owed.is_none() {
+                    // The pool has this run on record, and nobody takes it any more.
+                    saves.owed = Some((spawn, State::Retry));
+                    tell(&notify, Request::LookAgain(false));
                 }
             }
-            Request::Collect(spawn) => {
+            Request::Collect { spawn, launched } => {
+                // (After an update that didn't happen each start is collected again.)
+                if frozen { continue }
                 let Some(slot) = starts.deferred.issued.get(&spawn).cloned() else { continue };
                 // Stop detaches the terminal before the reader reports its
                 // exit. Keep its identity even if the first prompt has not
                 // produced a transcript yet. An exit can finish the writer
                 // without settling the pending start.
+                let registered = slot.registered().is_some();
                 if let Some((_, terminal)) = slot.registered() && writers.contains_key(&spawn) {
                     meter.agent.clone_from(&terminal.endpoint.agent);
                     terminals.entry(spawn).or_insert_with(|| terminal.pty_id.clone());
                     tracked.lock().unwrap().managed.insert(spawn);
-                    if reader_exit == Some(spawn) {
-                        reader_exit = None;
-                        if let Some(tx) = notify.upgrade() {
-                            let _ = tx.send(Request::End(Exit::Reader(spawn)));
-                        }
+                    if let Some((_, left)) = reader_exit.take_if(|(run, _)| *run == spawn) {
+                        tell(&notify, Request::End(Exit::Reader(spawn, left)));
                     }
                 }
-                if let Some(engine) = engine.upgrade() {
-                    source.inspect(&engine, &slot);
+                let daemon = engine.upgrade();
+                if let Some(engine) = &daemon {
+                    source.inspect(engine, &slot);
                 }
                 let collected = roster.collect(spawn);
                 drain.refresh(&roster);
-                if collected && let Some(engine) = engine.upgrade() {
-                    engine.account_returned(source.program);
+                if collected && let Some(engine) = &daemon {
+                    engine.account_returned(cli);
                 }
-                if collected && slot.registered().is_none() {
-                    let mut guard = tracked.lock().unwrap();
-                    guard.managed.remove(&spawn);
-                    guard.seen.remove(&spawn);
-                    drop(guard);
+                // The launcher never had it or didn't begin it, or it went out and nobody can
+                // tell what became of it. Then the pool's record of the run is all that's left.
+                let withdrawn = matches!(slot.result.get(), Some(Outcome::Reply(_, Reply::Cancelled | Reply::Rejected)));
+                if !registered && (collected || withdrawn || launched) {
+                    if !collected { roster.never_began(&slot.ticket.start); }
+                    tracked.lock().unwrap().forget(spawn);
+                    let done = ending.take_if(|(run, _)| *run == spawn).map(|(_, done)| done);
                     if let Some(writer) = writers.remove(&spawn) {
-                        saving = Some(save(spawn, move || writer.finish().is_ok(), ending.take(), notify.clone()));
-                    } else if let Some(engine) = engine.upgrade() {
-                        engine.return_ended(source,spawn);
+                        let left = if collected || withdrawn { Left::Nothing } else { Left::Recorded };
+                        saves.begin(spawn, done, Some(writer.stop.clone()), &notify, move || writer.finish(left));
+                    } else {
+                        if let Some(engine) = &daemon {
+                            if engine.unfinished_run(cli) { saves.owed = Some((spawn, State::Retry)); } else { engine.return_ended(source, spawn); }
+                        }
+                        tell(&notify, Request::LookAgain(false));
+                        tell(&notify, Request::Nudge);
                     }
                 } else if terminals.contains_key(&spawn) {
                     meter.send(spawn, Input::Refresh);
                 }
             }
             Request::End(exit) => {
-                let spawn = match exit {
+                let (spawn, left) = match exit {
                     // A fast child can exit inside the launcher. Keep the
                     // exact reader's exit until the producer posts its receipt.
-                    Exit::Reader(spawn) if !terminals.contains_key(&spawn) => {
+                    Exit::Reader(spawn, left) if !terminals.contains_key(&spawn) => {
                         if writers.contains_key(&spawn) && starts.deferred.issued.contains_key(&spawn) {
-                            reader_exit = Some(spawn);
+                            reader_exit = Some((spawn, left));
                         }
                         continue
                     }
-                    Exit::Reader(spawn) => spawn,
-                    Exit::Session(spawn, id) if terminals.get(&spawn) == Some(&id) => spawn,
+                    Exit::Reader(spawn, left) => (spawn, left),
+                    Exit::Session(spawn, id, left) if terminals.get(&spawn) == Some(&id) => (spawn, left),
                     Exit::Session(..) => continue,
                     Exit::Forwarded(id, code) => {
                         let Some(&spawn) = terminals.iter().find_map(|(spawn, terminal)| (terminal == &id).then_some(spawn)) else { continue };
-                        if code < 0 {
-                            ending = None;
-                            continue;
-                        }
-                        spawn
+                        (spawn, left_by(code))
                     }
                 };
-                if let Some(terminal) = terminals.remove(&spawn) {
-                    let mut guard = tracked.lock().unwrap();
-                    guard.managed.remove(&spawn);
-                    guard.seen.remove(&spawn);
-                    drop(guard);
-                    // A registered child may have exited before its first
-                    // transcript. Only the exact reader can retire it.
-                    let open = starts.worker.lock().unwrap().open;
-                    if let Some(slot) = starts.deferred.issued.get(&spawn).cloned()
-                        && let Some((_,registration))=slot.registered()
-                        && registration.pty_id == terminal
-                        && open
-                        && engine.upgrade().and_then(|e|e.meter_for(source.program)).is_some_and(|w|
-                            Arc::ptr_eq(&w.gate,&starts.worker) && w.returning.load(SeqCst))
-                        && starts.admission.finish(&registration.endpoint)
-                    {
-                        starts.worker.lock().unwrap().bindings.remove(&spawn);
-                        starts.finished(spawn);
-                    }
-                    // A native check waiting on this writer still belongs
-                    // to this sign-in. Let release wake it. The next
-                    // selection cancels it if the owner or model changes.
-                    meter.feed = None;
-                    meter.decision = None;
+                let Some(terminal) = terminals.remove(&spawn) else { continue };
+                tracked.lock().unwrap().forget(spawn);
+                // A native check waiting on this writer still belongs
+                // to this sign-in. Let release wake it. The next
+                // selection cancels it if the owner or model changes.
+                meter.feed = None;
+                meter.decision = None;
+                let slot = starts.deferred.issued.get(&spawn).filter(|slot| slot.registered().is_some_and(|(_, known)| known.pty_id == terminal)).cloned();
+                if let Some(slot) = slot {
+                    // It ended before its conversation was known. Nobody waits for that now.
+                    roster.never_began(&slot.ticket.start);
+                    if let Some(engine) = engine.upgrade() { drain.never_began(&engine, spawn); }
                 } else {
-                    continue;
+                    drain.ended(&mut roster, spawn, engine);
                 }
-                drain.ended(&mut roster, spawn, engine);
+                let done = ending.take_if(|(run, _)| *run == spawn).map(|(_, done)| done);
                 if let Some(writer) = writers.remove(&spawn) {
-                    saving = Some(save(spawn, move || writer.finish().is_ok(), ending.take(), notify.clone()));
+                    saves.begin(spawn, done, Some(writer.stop.clone()), &notify, move || writer.finish(left));
                 }
             }
-            Request::Freeze(reply) => {
-                if selecting.busy() || rolling {
-                    let _ = reply.send(Err(closed()));
-                    continue;
-                }
-                // Take only a stable pause at a known revision. A change
-                // after freeze makes adoption fail its conditional write.
-                let generation = starts.worker.lock().unwrap().generation;
-                let change = match &roster {
-                    RosterState::Active(starts) if starts.worker.lock().unwrap().open => None,
-                    RosterState::Held(pause) if !drain.busy && pause.change.settled() && writers.is_empty()
-                        && generation == source.generation && pause.launches.admission.check_source(&pause.change).is_ok() => None,
-                    RosterState::Held(pause) if !drain.busy && pause.launches.live.len() == 1
-                        && generation == source.generation
-                        && pause.transfer().is_some() && pause.launches.admission.check_source(&pause.change).is_ok()
-                        && !pause.launches.live.values().any(|run| pause.change.stopping(run)) => Some(pause.change.clone()),
-                    _ => {
-                        let _ = reply.send(Err(closed()));
-                        continue;
+            Request::Freeze(newer, reply) => {
+                let result = 'freeze: {
+                    if frozen { break 'freeze Err(no(Why::Updating)) }
+                    if ending.is_some() || !newer && saves.under_way.is_some() { break 'freeze Err(no(Why::Ending)) }
+                    if selecting.busy() || rolling || drain.busy || starts.intent.is_some() { break 'freeze Err(no(Why::Changing(cli))) }
+                    // A conversation may be known by now.
+                    let daemon = engine.upgrade();
+                    for (spawn, slot) in starts.deferred.issued.clone() {
+                        if let Some(engine) = &daemon { source.inspect(engine, &slot); }
+                        roster.collect(spawn);
                     }
+                    drain.refresh(&roster);
+                    let starts = roster.launches();
+                    let mut runs: Vec<Run> = starts.live.values().cloned().collect();
+                    if !held && let Some(engine) = &daemon { runs.iter_mut().for_each(|run| follow(&engine.db, run)); }
+                    for slot in starts.deferred.issued.values() {
+                        let start = &slot.ticket.start;
+                        match slot.registered() {
+                            Some((_, terminal)) if terminals.get(&start.spawn) == Some(&terminal.pty_id) => {
+                                let Start { tree, agent, spawn } = start.clone();
+                                runs.push(Run { tree, agent, spawn, session: String::new(), cwd: terminal.cwd.clone() });
+                            }
+                            _ => break 'freeze Err(no(Why::Starting(daemon.as_ref().map_or_else(String::new, |engine| engine.agent_name(&start.agent))))),
+                        }
+                    }
+                    if let Some(run) = runs.iter().find(|run| run.session.is_empty()) {
+                        if held { break 'freeze Err(no(Why::Changing(cli))) }
+                        if !newer { break 'freeze Err(no(Why::Unprompted(daemon.as_ref().map_or_else(String::new, |engine| engine.agent_name(&run.agent))))) }
+                    }
+                    // Take only a pause at a known revision. A change
+                    // after freeze makes adoption fail its conditional write.
+                    let change = match &roster {
+                        RosterState::Active(_) => None,
+                        RosterState::Held(pause) => {
+                            if let Err(e) = pause.launches.admission.check_source(&pause.change) { break 'freeze Err(e.into()) }
+                            match runs.as_slice() {
+                                // The run has ended. A newer daemon takes over what is left to do for it.
+                                [] if newer || pause.change.settled() => None,
+                                [] => break 'freeze Err(no(Why::Ending)),
+                                [run] if pause.transfer().is_some() && !pause.change.stopping(run) => Some(pause.change.clone()),
+                                _ => break 'freeze Err(no(Why::Changing(cli))),
+                            }
+                        }
+                    };
+                    let mut parked = Vec::new();
+                    for run in runs {
+                        let (Some(id), Some(writer)) = (terminals.get(&run.spawn), writers.get(&run.spawn)) else { break 'freeze Err(no(Why::Moved)) };
+                        match writer.park() {
+                            Ok(writer) => parked.push(ParkedRun { change: change.clone(), run, pty_id: id.clone(), writer }),
+                            Err(why) => break 'freeze Err(why.into()),
+                        }
+                    }
+                    Ok(parked)
                 };
-                let starts = roster.launches();
-                if frozen || ending.is_some() || saving.is_some() || !starts.deferred.issued.is_empty()
-                    || starts.intent.is_some() || writers.len() != starts.live.len()
-                {
-                    let _ = reply.send(Err(closed()));
-                } else {
-                    let settled = starts.live.values().map(|run| {
-                        let id = terminals.get(&run.spawn).ok_or_else(closed)?;
-                        let writer = writers.get(&run.spawn).ok_or_else(closed)?.park().map_err(|_| closed())?;
-                        Ok(ParkedRun { change: change.clone(), run: run.clone(), pty_id: id.clone(), writer })
-                    }).collect::<Result<Vec<_>>>();
-                    frozen = settled.is_ok();
-                    if reply.send(settled).is_err() {
-                        frozen = false;
-                    }
+                frozen |= result.is_ok();
+                if reply.send(result).is_err_and(|unsent| unsent.0.is_ok()) {
+                    frozen = false;
                 }
             }
             Request::Thaw => {
-                if starts.worker.lock().unwrap().generation != source.generation { continue }
                 frozen = false;
                 for &spawn in terminals.keys() {
                     meter.send(spawn, Input::Refresh);
                 }
+                for &spawn in starts.deferred.issued.keys() {
+                    tell(&notify, Request::Collect { spawn, launched: false });
+                }
+                tell(&notify, Request::LookAgain(false));
+                tell(&notify, Request::Nudge);
+            }
+            Request::Idle(reply) => {
+                let result = if frozen {
+                    Err(no(Why::Updating))
+                } else if !retired && (held || starts.intent.is_some()) {
+                    Err(no(Why::Changing(cli)))
+                } else if !terminals.is_empty() {
+                    Err(no(Why::Running(cli, None)))
+                } else if !starts.idle() || !writers.is_empty() || saves.under_way.is_some() || ending.is_some() {
+                    Err(no(Why::Ending))
+                } else {
+                    Ok(())
+                };
+                let _ = reply.send(result);
             }
         }
+    }
+}
+
+// A program can begin another conversation within its run, as with Claude
+// Code's `/clear`. A pause and an update go by the one it is in.
+fn follow(db: &Db, run: &mut Run) {
+    if let Ok(agent) = db.get_agent_by_id(&run.agent) {
+        let known = agent.lineage.conversation_id.filter(|_| !agent.lineage.fresh_unconfirmed);
+        run.session = known.unwrap_or_default();
     }
 }
 
@@ -744,7 +1104,10 @@ const ENABLED: bool = true;
 #[derive(Default)]
 pub(in crate::engine) struct Programs {
     updating: AtomicBool,
-    by_program: Mutex<std::collections::HashMap<CliKind, Arc<Worker>>>,
+    by_program: Mutex<HashMap<CliKind, Arc<Worker>>>,
+    // Held while a worker is made. Each takes over the change that is saved,
+    // so of two made at once the first would lose it again.
+    making: Mutex<()>,
 }
 
 impl Programs {
@@ -754,22 +1117,47 @@ impl Programs {
         }
     }
 
-    fn lookup(&self, source: &Source) -> Result<Option<Arc<Worker>>> {
-        let found = self.by_program.lock().unwrap().get(&source.program).cloned();
-        if let Some(worker) = &found && (worker.source != *source || !worker.gate.lock().unwrap().open) {
-            return Err(closed());
+    fn forget(&self, cli: CliKind, gate: &Arc<Mutex<Gate>>) {
+        let mut map = self.by_program.lock().unwrap();
+        if map.get(&cli).is_some_and(|worker| Arc::ptr_eq(&worker.gate, gate)) {
+            map.remove(&cli);
         }
-        Ok(found)
+    }
+
+    fn keep(&self, made: Result<Arc<Worker>>) {
+        match made {
+            Ok(worker) => {
+                self.by_program.lock().unwrap().insert(worker.source.program, worker);
+            }
+            Err(why) => {
+                why.said();
+            }
+        }
+    }
+
+    // The worker for this account. One for another account, or for one the
+    // program had before, leaves first. It can't while it has a run to finish.
+    fn lookup(&self, source: &Source) -> Result<Option<Arc<Worker>>> {
+        loop {
+            let Some(worker) = self.by_program.lock().unwrap().get(&source.program).cloned() else { return Ok(None) };
+            if worker.source == *source && worker.gate.lock().unwrap().generation == source.generation {
+                return Ok(Some(worker));
+            }
+            worker.idle()?;
+            worker.retire();
+            self.forget(source.program, &worker.gate);
+        }
     }
 }
 
 impl Source {
+    // Asks the pool which account is the program's.
     fn read(engine: &ArmadaEngine, cli: CliKind) -> Result<Self> {
-        let Some(hold) = engine.account_hold(cli) else { return Err(closed()) };
+        let hold = engine.account_hold(cli).or_no(Why::Moved)?;
         if hold.reason != olo_armada_proto::AccountReason::Managed {
-            return Err(hold.line());
+            return Err(no(Why::Said(hold.line())));
         }
-        Self::from_roster(cli, &engine.pool.roster(cli).map_err(|_| closed())?)
+        Self::from_roster(cli, &engine.pool.roster(cli).or_no(Why::Pool)?)
     }
 }
 
@@ -782,27 +1170,75 @@ impl ArmadaEngine {
         self.takes_account_runs() && self.account_hold(cli).is_some_and(|h| h.reason == olo_armada_proto::AccountReason::Managed)
     }
 
+    // Whether the pool has a run of this program on record that isn't
+    // finished. It writes the file before the run's program starts.
+    pub(in crate::engine) fn unfinished_run(&self, cli: CliKind) -> bool {
+        self.account_folder().is_some_and(|folder| folder.join("managed").join(cli.as_str()).join(".writer").symlink_metadata().is_ok())
+    }
+
+    fn runs_program(&self, cli: CliKind) -> bool {
+        self.ptys.all().into_iter().any(|pty| {
+            !pty.personal && pty.is_alive() && self.db.get_agent(&pty.tree_id, &pty.handle).is_ok_and(|agent| agent.manifest.cli == cli)
+        })
+    }
+
+    fn agent_name(&self, agent: &str) -> String {
+        self.db.get_agent_by_id(agent).map_or_else(|_| agent.to_owned(), |agent| agent.manifest.handle)
+    }
+
+    // A sign-in, a change and an update of the daemon each keep the others out.
+    fn permit(self: &Arc<Self>, cli: CliKind) -> Result<crate::engine::account_login::Choice> {
+        self.choose_account(cli).ok_or_else(|| {
+            no(if self.changing_mode(cli) {
+                Why::Changing(cli)
+            } else if self.sign_ins.active(cli) {
+                Why::SigningIn(cli)
+            } else {
+                Why::Busy
+            })
+        })
+    }
+
+    /// Why no start of `cli` is taken: its own account changes, or this agent waits for
+    /// another program's change or for a repair of its project.
+    pub(in crate::engine) fn account_paused(&self, cli: CliKind) -> String {
+        no(self.paused(cli)).said()
+    }
+
+    fn paused(&self, cli: CliKind) -> Why {
+        if self.changing_mode(cli) { return Why::Changing(cli) }
+        match Change::snapshot(&self.db, cli) {
+            Ok(None) => Why::Elsewhere,
+            Ok(Some(_)) => Why::Changing(cli),
+            Err(_) => Why::Records,
+        }
+    }
+
     // Check before stopping the old terminal. A new launch must still
     // reserve its own run and verify the generation after the last save.
-    pub(in crate::engine) fn before_restart(&self, agent: &crate::db::StoredAgent) -> Result<()> {
+    pub(in crate::engine) fn before_restart(&self, agent: &crate::db::StoredAgent) -> Result<(), String> {
+        Ok(self.can_restart(agent)?)
+    }
+
+    fn can_restart(&self, agent: &crate::db::StoredAgent) -> Result<()> {
         let target = agent.manifest.cli;
-        let _lock = self.account_lock().map_err(|_| closed())?;
+        let _lock = self.account_lock().or_no(Why::Records)?;
         self.account_holds();
-        if self.changing_mode(target) { return Err(closed()) }
+        if self.changing_mode(target) { return Err(no(Why::Changing(target))) }
         let source = Source::read(self, target)?;
         let m = &agent.manifest;
-        let expected = self.ptys.get(&m.tree_id, &m.handle)
+        let run = self.ptys.get(&m.tree_id, &m.handle)
             .filter(|pty| pty.is_alive())
             .map(|pty| (agent.agent_id.clone(), m.tree_id.clone(), pty.run, pty.pty_id.clone()));
         let programs = self.ownership.programs.get_or_init(Programs::default);
         if programs.updating.load(SeqCst) {
-            return Err(closed());
+            return Err(no(Why::Updating));
         }
-        let ready = match programs.lookup(&source)? {
-            Some(worker) => worker.ask(|reply| Request::BeforeRestart(expected, reply))?,
-            None => expected.is_none(),
-        };
-        ready.then_some(()).ok_or_else(closed)
+        match programs.lookup(&source)? {
+            Some(worker) => worker.ask(|reply| Request::BeforeRestart { run, confirmed: false, reply })?,
+            None if run.is_some() => Err(no(Why::Moved)),
+            None => Ok(()),
+        }
     }
 
     pub(in crate::engine) fn scope_store(&self, store: &mut crate::conversations::Store, cli: CliKind) {
@@ -810,7 +1246,7 @@ impl ArmadaEngine {
         if let Some(programs) = self.ownership.programs.get()
             && let Some(worker) = programs.by_program.lock().unwrap().get(&cli)
         {
-            let root = worker.source.selection("0000000000000000").root(&self.pool, &self.home_dir);
+            let root = worker.source.selection(NO_RUN).root(&self.pool, &self.home_dir);
             store.managed(cli, &root.unwrap_or_else(|_| "/dev/null".into()));
         } else if self.managed_launch(cli) {
             // Until a worker has verified the generation, no personal
@@ -819,74 +1255,100 @@ impl ArmadaEngine {
         }
     }
 
+    // The account of the program's next run. While a change is saved that the
+    // pool has carried out and Armada hasn't recorded, it is the one before.
+    fn source_now(&self, cli: CliKind) -> Result<Source> {
+        let active = Source::read(self, cli)?;
+        let Some(change) = Change::snapshot(&self.db, cli)? else { return Ok(active) };
+        let owner = Source::from(change.owner());
+        let switched = change.progress().and_then(|p| p.switch.as_ref()).is_some_and(|s| {
+            active.id == s.to.id && active.sign_in == s.to.sign_in && owner.generation.checked_add(1) == Some(active.generation)
+        });
+        Ok(if switched { owner } else { active })
+    }
+
     // Reserve outside RunHeld. An ordinary start still uses admit_program
     // at dispatch, including when ownership changes during a wait.
     fn worker_for(self: &Arc<Self>, source: Source) -> Result<Arc<Worker>> {
         let programs = self.ownership.programs.get_or_init(Programs::default);
-        let worker = match programs.lookup(&source)? {
-            Some(worker) => worker,
-            None => {
-                // Validation and recovery may touch SQLite. Do both outside
-                // the ownership lock and publish only to the original owner.
-                let worker = Worker::start(self, source.clone())?;
-                let _stable = self.stable_ownership();
-                if !self.account_hold(source.program).is_some_and(|h| h.reason == olo_armada_proto::AccountReason::Managed) {
-                    return Err(closed());
-                }
-                let mut map = programs.by_program.lock().unwrap();
-                if programs.updating.load(SeqCst) {
-                    return Err(closed());
-                }
-                map.entry(source.program).or_insert(worker).clone()
-            }
-        };
-        if worker.source != source {
-            return Err(closed());
+        let _making = programs.making.lock().unwrap();
+        if let Some(worker) = programs.lookup(&source)? {
+            return Ok(worker);
         }
+        // Validation and recovery may touch SQLite. Do both outside
+        // the ownership lock and publish only to the original owner.
+        let worker = Worker::start(self, source)?;
+        let _stable = self.stable_ownership();
+        if !self.managed_launch(worker.source.program) {
+            return Err(no(Why::Moved));
+        }
+        let mut map = programs.by_program.lock().unwrap();
+        if programs.updating.load(SeqCst) {
+            return Err(no(Why::Updating));
+        }
+        map.insert(worker.source.program, worker.clone());
+        // It may have taken something over that it can finish now.
+        let _ = worker.tx.send(Request::LookAgain(false));
         Ok(worker)
     }
 
     fn operator_worker(self: &Arc<Self>, cli: CliKind) -> Result<Arc<Worker>> {
-        let _lock = self.account_lock().map_err(|_|closed())?;
+        let _lock = self.account_lock().or_no(Why::Records)?;
         self.account_holds();
-        if self.changing_mode(cli) { return Err(closed()) }
-        if let Some(worker) = self.meter_for(cli) {
+        if self.changing_mode(cli) { return Err(no(Why::Changing(cli))) }
+        if let Some(worker) = self.meter_for(cli).filter(|w| w.gate.lock().unwrap().generation == w.source.generation) {
             return Ok(worker)
         }
-        self.worker_for(Source::read(self, cli)?)
+        self.worker_for(self.source_now(cli)?)
     }
 
     pub(in crate::engine) fn change_account(self: &Arc<Self>, plan: Manual) -> bool {
-        self.operator_worker(plan.cli).and_then(|worker| worker.ask(|reply| Request::Change(Box::new(plan), reply))).unwrap_or(false)
+        let ask = || self.operator_worker(plan.cli)?.ask(|reply| Request::Change(Box::new(plan), reply))?;
+        ask().map_err(No::said).is_ok()
     }
 
     pub(in crate::engine) fn retry_account(self: &Arc<Self>, cli: CliKind, operation: String) -> bool {
-        self.operator_worker(cli).and_then(|worker| worker.ask(|reply| Request::Retry(operation, reply))).unwrap_or(false)
+        let ask = || self.operator_worker(cli)?.ask(|reply| Request::Retry(operation, reply))?;
+        ask().map_err(No::said).is_ok()
     }
 
-    pub(in crate::engine) fn reserve_account(self: &Arc<Self>, agent: &crate::db::StoredAgent, stop: &crate::pool::managed::Cancel) -> Result<Reservation> {
+    pub(in crate::engine) fn reserve_account(self: &Arc<Self>, agent: &crate::db::StoredAgent, stop: &Cancel) -> Result<Reservation, String> {
+        Ok(self.reserve_run(agent, stop)?)
+    }
+
+    fn reserve_run(self: &Arc<Self>, agent: &crate::db::StoredAgent, stop: &Cancel) -> Result<Reservation> {
         let m = &agent.manifest;
-        if !self.managed_launch(m.cli) || self.changing_mode(m.cli) { return Err(closed()) }
-        let _lock = self.account_lock().map_err(|_| closed())?;
-        self.account_holds();
-        let source = Source::read(self, m.cli)?;
-        let worker = self.worker_for(source)?;
-        drop(_lock);
+        let cli = m.cli;
+        if self.changing_mode(cli) { return Err(no(Why::Changing(cli))) }
         // A restart may arrive while its previous writer is still saving.
         // Wait on that save or Stop, outside the worker and ownership lock.
-        if let Some(done) = worker.saving()? {
-            stop.wait(Some(&done)).map_err(|_| closed())?;
+        let until = Instant::now() + PATIENCE;
+        if let Some(worker) = self.meter_for(cli) {
+            worker.settled(stop, until)?;
         }
-        stop.wait(None).map_err(|_| closed())?;
-        let reservation = worker.reserve(&m.tree_id, &agent.agent_id, &m.cwd)?;
-        reservation.recheck(self, agent)?;
+        let worker = {
+            let _lock = self.account_lock().or_no(Why::Records)?;
+            self.account_holds();
+            self.worker_for(self.source_now(cli)?)?
+        };
+        let mut looked = false;
+        let reservation = loop {
+            let waited = worker.settled(stop, until)?;
+            stop.wait(None)?;
+            match worker.reserve(&m.tree_id, &agent.agent_id, &m.cwd) {
+                // (The terminal's exit can come between the two, and its save with it.)
+                Err(why) if why.ending() && Instant::now() < until && (waited || !looked) => looked = !waited,
+                reserved => break reserved?,
+            }
+        };
+        reservation.checked(self, agent)?;
         // Record the reserved spawn before the launcher can create it.
         // Recovery never has to infer a launch from a reused handle.
         if worker.returning.load(SeqCst) {
-            let mut change = Change::resume_saved(&self.db,m.cli).map_err(|_|closed())?.ok_or_else(closed)?;
-            if Source::from(change.owner())!=worker.source || !change.permits(&agent.agent_id)
-                || change.returning(&agent.agent_id).is_none_or(|r|r.spawn.is_some()) { return Err(closed()) }
-            change.update_return(&self.db,&agent.agent_id,|r|r.spawn=Some(reservation.number())).map_err(|_|closed())?;
+            let mut change = Change::resume_saved(&self.db, cli)?.or_no(Why::Moved)?;
+            if Source::from(change.owner()) != worker.source || !change.permits(&agent.agent_id)
+                || change.returning(&agent.agent_id).is_none_or(|r| r.spawn.is_some()) { return Err(no(Why::Changing(cli))) }
+            change.update_return(&self.db, &agent.agent_id, |r| r.spawn = Some(reservation.number()))?;
         }
         Ok(reservation)
     }
@@ -895,17 +1357,27 @@ impl ArmadaEngine {
 impl Reservation {
     /// Asks the pool whether this start's account is still its own, which can wait. The answer
     /// holds for as long as the record it gives is the pool's.
-    pub(in crate::engine) fn recheck(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent) -> Result<Record> {
+    pub(in crate::engine) fn recheck(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent) -> Result<Record, String> {
+        Ok(self.checked(engine, agent)?)
+    }
+
+    fn checked(&self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent) -> Result<Record> {
         let cli = agent.manifest.cli;
-        let _lock = engine.account_lock().map_err(|_| closed())?;
+        let _lock = engine.account_lock().or_no(Why::Records)?;
         let record = Record::now(engine);
         engine.account_holds();
-        if engine.changing_mode(cli) || self.start.tree != agent.manifest.tree_id || self.start.agent != agent.agent_id
-            || self.worker.source != Source::read(engine, cli)? || !self.worker.gate.lock().unwrap().open
-        {
-            return Err(closed());
+        if engine.changing_mode(cli) { return Err(no(Why::Changing(cli))) }
+        if self.start.tree != agent.manifest.tree_id || self.start.agent != agent.agent_id || self.worker.source != Source::read(engine, cli)? {
+            return Err(no(Why::Moved));
         }
-        Ok(record)
+        let gate = self.worker.gate.lock().unwrap();
+        if gate.open {
+            Ok(record)
+        } else if gate.generation == self.worker.source.generation {
+            Err(no(Why::Changing(cli)))
+        } else {
+            Err(no(Why::Moved))
+        }
     }
 
     /// The account's lock to make the run under, asking no one: an error where it isn't free,
@@ -997,6 +1469,8 @@ impl ArmadaEngine {
     }
 
     pub(in crate::engine) fn account_terminal_ended(&self, id: &str, code: i32) {
+        // (A mode change may wait for the handoff of this run.)
+        crate::pool::PROGRAMS.into_iter().for_each(|cli| self.ownership.controls.wake(cli));
         let Some(programs) = self.ownership.programs.get() else { return };
         for worker in programs.by_program.lock().unwrap().values() {
             worker.forwarded(id, code);
@@ -1021,7 +1495,7 @@ impl ArmadaEngine {
         let Some(ep) = self.endpoints.get(&m.tree_id, &m.handle) else { return };
         if ep.agent_id == agent.agent_id {
             let request = if worker.gate.lock().unwrap().pending.contains_key(&ep.spawn) {
-                Some(Request::Collect(ep.spawn))
+                Some(Request::Collect { spawn: ep.spawn, launched: false })
             } else {
                 // Validate managed membership and mutate seen under the same lock as retirement
                 // so a concurrent exit cannot leave a recreated seen[spawn] behind.
@@ -1117,159 +1591,136 @@ impl ArmadaEngine {
     // running program. A downgrade to an earlier preview must wait.
     pub const TAKES_ACCOUNT_RUNS: bool = ENABLED;
 
-    pub fn hold_account_runs(&self, required: bool, terminals: &[olo_armada_pty::HandoffEntry]) -> Result<Option<Update<'_>>> {
+    /// Hands the managed runs over to the next build, or says why it can't take them yet.
+    /// A `newer` one takes each as it is and sees to what is left to do. An earlier one ends,
+    /// and every agent of the host with it, where a run or a change isn't settled.
+    pub fn hold_account_runs(&self, required: bool, terminals: &[olo_armada_pty::HandoffEntry], newer: bool) -> Result<Option<Update<'_>>, String> {
         if !required || !self.takes_account_runs() {
             return Ok(None);
         }
+        Ok(Some(self.hold_runs(terminals, newer)?))
+    }
+
+    fn hold_runs(&self, terminals: &[olo_armada_pty::HandoffEntry], newer: bool) -> Result<Update<'_>> {
         let programs = self.ownership.programs.get_or_init(Programs::default);
         if programs.updating.swap(true, SeqCst) {
-            return Err(closed());
+            return Err(no(Why::Updating));
         }
         let mut update = Update { programs, frozen: Vec::new(), parked: Vec::new(), value: serde_json::Value::Null };
         let workers: Vec<_> = programs.by_program.lock().unwrap().values().cloned().collect();
-        let mut entries = Vec::new();
+        let mut carried = Vec::new();
         for worker in workers {
-            let mut runs = worker.freeze()?;
-            update.frozen.push(worker.clone());
-            if runs.len() > 1 || worker.source != Source::read(self, worker.source.program)? {
-                return Err(closed());
-            }
-            let carried = if let Some(run) = runs.pop() {
-                let ep = self.endpoints.of_principal(&run.run.agent, run.run.spawn).ok_or_else(closed)?;
-                self.match_run(&worker.source, &run.run, &ep.handle, &run.pty_id, false)?;
-                let mut matching = terminals.iter().filter(|e| e.pty_id == run.pty_id || (!e.personal && e.run == run.run.spawn));
-                let entry = matching.next().ok_or_else(closed)?;
-                if matching.next().is_some() || entry.personal || entry.ended.is_some() || entry.tree_id != run.run.tree
-                    || entry.handle != ep.handle || entry.pty_id != run.pty_id || entry.run != run.run.spawn
-                {
-                    return Err(closed());
-                }
-                let carry = Carry { change: run.change.clone(), run: run.run.clone(), pty_id: run.pty_id.clone(), writer: run.writer.lend().map_err(|_| closed())? };
-                update.parked.push(run);
-                Some(carry)
-            } else {
-                None
+            let source = &worker.source;
+            let mut runs = match worker.freeze(newer) {
+                Ok(runs) => runs,
+                // (It left meanwhile, with nothing more to do.)
+                Err(_) if self.meter_for(source.program).is_none_or(|w| !Arc::ptr_eq(&w, &worker)) => continue,
+                Err(why) => return Err(why),
             };
-            entries.push((worker.source.clone(), carried));
+            update.frozen.push(worker.clone());
+            let Some(run) = runs.pop() else { continue };
+            let spawn = run.run.spawn;
+            let ep = self.endpoints.of_principal(&run.run.agent, spawn).or_no(Why::Moved)?;
+            self.match_run(source, &run.run, &ep.handle, &run.pty_id, false)?;
+            let mut matching = terminals.iter().filter(|e| e.pty_id == run.pty_id || (!e.personal && e.run == spawn));
+            let entry = matching.next().or_no(Why::Ending)?;
+            if entry.ended.is_some() {
+                return Err(no(Why::Ending));
+            }
+            if !runs.is_empty() || matching.next().is_some() || entry.personal || entry.tree_id != run.run.tree
+                || entry.handle != ep.handle || entry.pty_id != run.pty_id || entry.run != spawn
+            {
+                return Err(no(Why::Moved));
+            }
+            if !newer {
+                run.writer.whole()?;
+            }
+            let carry = Carry { change: run.change.clone(), run: run.run.clone(), pty_id: run.pty_id.clone(), writer: run.writer.lend().or_no(Why::Pool)? };
+            update.parked.push(run);
+            carried.push((source.clone(), Some(carry)));
         }
-        let transfer = Transfer { version: 1, last: self.endpoints.last_spawn(), programs: entries };
-        self.check_roster(&transfer)?;
-        update.value = serde_json::to_value(transfer).map_err(|_| closed())?;
-        Ok(Some(update))
+        let transfer = Transfer { version: 1, last: self.endpoints.last_spawn(), programs: carried };
+        if !newer {
+            self.check_roster(&transfer)?;
+        }
+        update.value = serde_json::to_value(transfer).or_no(Why::Records)?;
+        Ok(update)
     }
 
     fn match_run(&self, source: &Source, run: &Run, handle: &str, id: &str, adopting: bool) -> Result<()> {
-        let agent = self.db.get_agent(&run.tree, handle).map_err(|_| closed())?;
-        let pty = self.ptys.get(&run.tree, handle).ok_or_else(closed)?;
+        let agent = self.db.get_agent(&run.tree, handle)?;
+        let pty = self.ptys.get(&run.tree, handle).or_no(Why::Moved)?;
+        // (Nobody knows the conversation yet of a run that had no first prompt.)
+        let its_own = run.session.is_empty() || agent.lineage.conversation_id.as_ref() == Some(&run.session) && !agent.lineage.fresh_unconfirmed;
         if run.spawn == 0 || pty.run != run.spawn || pty.pty_id != id || id.is_empty() || pty.personal
-            || !(pty.is_alive() || adopting && pty.exit_code().is_some_and(|c| c >= 0))
-            || agent.agent_id != run.agent || agent.manifest.cli != source.program || agent.manifest.cwd != run.cwd
-            || agent.lineage.conversation_id.as_ref() != Some(&run.session) || agent.lineage.fresh_unconfirmed
+            || !(pty.is_alive() || adopting && pty.exit_code().is_some())
+            || agent.agent_id != run.agent || agent.manifest.cli != source.program || agent.manifest.cwd != run.cwd || !its_own
         {
-            return Err(closed());
+            return Err(no(Why::Moved));
         }
         Ok(())
     }
 
+    // What an earlier build checks as it starts, and ends over.
     fn check_roster(&self, transfer: &Transfer) -> Result<()> {
-        let mut seen = std::collections::HashSet::new();
-        for (source, entry) in &transfer.programs {
-            if !seen.insert(source.program) || Source::read(self, source.program)? != *source {
-                return Err(closed());
+        for (source, _) in &transfer.programs {
+            if Source::read(self, source.program)? != *source {
+                return Err(no(Why::Moved));
             }
-            if let Some(entry) = entry && entry.run.spawn > transfer.last {
-                return Err(closed());
+        }
+        let carries = |fits: &dyn Fn(&Source, &Carry) -> bool| transfer.programs.iter().any(|(source, run)| run.as_ref().is_some_and(|run| fits(source, run)));
+        for cli in crate::pool::PROGRAMS {
+            if !carries(&|source, run| source.program == cli && run.change.is_some())
+                && let Some(change) = Change::snapshot(&self.db, cli)?
+                && (!change.settled() || self.source_now(cli)? != Source::from(change.owner()))
+            {
+                return Err(no(Why::Unfinished));
             }
         }
         for pty in self.ptys.all().into_iter().filter(|p| !p.personal && p.is_alive()) {
-            let stored = self.db.get_agent(&pty.tree_id, &pty.handle).map_err(|_| closed())?;
-            if let Some(hold) = self.account_hold(stored.manifest.cli)
-                && (hold.reason != olo_armada_proto::AccountReason::Managed || !transfer.programs.iter().any(|(owner, entry)| {
-                    owner.program == stored.manifest.cli && entry.as_ref().is_some_and(|item| {
-                        item.run.agent == stored.agent_id && item.run.tree == pty.tree_id && item.run.spawn == pty.run && item.pty_id == pty.pty_id
-                    })
-                }))
-            {
-                return Err(closed());
+            let Some(hold) = self.account_hold(self.db.get_agent(&pty.tree_id, &pty.handle)?.manifest.cli) else { continue };
+            if hold.reason != olo_armada_proto::AccountReason::Managed {
+                return Err(no(Why::Said(hold.line())));
+            }
+            if !carries(&|_, run| run.pty_id == pty.pty_id) {
+                return Err(no(Why::Moved));
             }
         }
         Ok(())
     }
 
-    /// Restore writers before the first inherited endpoint starts serving.
+    /// Takes up the runs that the daemon before this one handed over, and the changes it
+    /// saved, before the first inherited endpoint starts serving. Nothing in them keeps this
+    /// daemon from starting. What doesn't fit goes to the log, and that program's next start
+    /// says what is in its way. The pool answers a daemon only once it listens, so what needs
+    /// the pool waits for [`Self::take_up_accounts`].
     ///
     /// # Safety
     /// Only this process's authenticated update may supply the plan and
     /// descriptors. The writer descriptors are taken once, on this thread.
-    pub unsafe fn take_account_runs(self: &Arc<Self>, value: Option<serde_json::Value>, endpoints: &[crate::endpoints::EndpointHandoff]) -> Result<()> {
-        if !self.takes_account_runs() {
-            return if value.is_none() { Ok(()) } else { Err(closed()) };
+    pub unsafe fn take_account_runs(self: &Arc<Self>, value: Option<serde_json::Value>, endpoints: &[crate::endpoints::EndpointHandoff]) {
+        self.ownership.accounts_wait.store(true, SeqCst);
+        if let Err(why) = self.db.end_project_holds() {
+            tracing::warn!(%why, "The projects that an earlier change of account held can't be let go.");
         }
         if value.is_none() && self.pool.required(&self.home_dir) == Ok(false) {
-            return Ok(());
+            return;
         }
-        let _lock = self.account_lock().map_err(|_| closed())?;
-        self.account_holds();
-        let transfer = match value {
-            Some(value) => serde_json::from_value::<Transfer>(value).map_err(|_| closed())?,
-            None => Transfer { version: 1, last: 0, programs: Vec::new() },
-        };
-        if transfer.version != 1 || transfer.last > i64::MAX as u64 {
-            return Err(closed());
+        let programs = self.ownership.programs.get_or_init(Programs::default);
+        // SAFETY: the caller's plan, read once.
+        for (source, run) in unsafe { self.last_plan(value) } {
+            let Some(run) = run else { continue };
+            // SAFETY: as above, and each run is taken up once.
+            let run = unsafe { self.take_run(&source, run, endpoints) };
+            programs.keep(run.and_then(|run| Worker::resume(self, source, Some(run))));
         }
-        self.check_roster(&transfer)?;
-        self.endpoints.include_spawn(transfer.last);
-        let programs = Programs::default();
-        for (source, item) in transfer.programs {
-            let cli = source.program;
-            let restored = if let Some(item) = item {
-                let run = item.run;
-                let mut matching = endpoints.iter().filter(|ep| ep.spawn == run.spawn || ep.agent_id == run.agent);
-                let ep = matching.next().ok_or_else(closed)?;
-                if matching.next().is_some() || ep.tree_id != run.tree || ep.agent_id != run.agent || ep.spawn != run.spawn {
-                    return Err(closed());
-                }
-                self.match_run(&source, &run, &ep.handle, &item.pty_id, true)?;
-                let operation = format!("{:016x}", run.spawn);
-                // SAFETY: this is the sole consumer of each inherited writer.
-                let writer = unsafe { Session::adopt(self, &self.pool, &self.home_dir, source.selection(&operation), item.writer) }.map_err(|_| closed())?;
-                let root = source.selection(&operation).root(&self.pool, &self.home_dir).map_err(|_| closed())?;
-                let program = self.agent_init.lock().unwrap().clone().ok_or_else(closed)?;
-                self.install_status(cli, &root, &program).map_err(|_| closed())?;
-                let agent = self.db.get_agent_by_id(&run.agent).map_err(|_| closed())?;
-                source.bind_status(self, &agent, run.spawn, &root);
-                if item.change.is_some() {
-                    self.hold_account_sources(&run.tree, &ep.handle);
-                }
-                Some((run, item.pty_id, writer, item.change))
-            } else {
-                None
-            };
-            let worker = Worker::resume(self, source, restored)?;
-            programs.by_program.lock().unwrap().insert(cli, worker);
-        }
-        // A stopped worker has no inherited terminal. Its saved intent
-        // still needs a successor on a cold start and after exec.
+        // A change outlives the run it stopped, and the daemon.
         for cli in crate::pool::PROGRAMS {
-            if programs.by_program.lock().unwrap().contains_key(&cli) { continue }
-            let Some(change) = Change::resume_saved(&self.db, cli).map_err(|_| closed())? else { continue };
-            let source = Source::from(change.owner());
-            let active = Source::read(self, cli)?;
-            if active != source && !change.progress().and_then(|p| p.switch.as_ref()).is_some_and(|s|
-                active.id == s.to.id && active.sign_in == s.to.sign_in && source.generation.checked_add(1) == Some(active.generation)
-            ) { return Err(closed()) }
-            let worker = Worker::start(self, source)?;
-            programs.by_program.lock().unwrap().insert(cli, worker);
-        }
-        self.ownership.programs.set(programs).map_err(|_| closed())?;
-        for cli in crate::pool::PROGRAMS {
-            if let Some(worker) = self.meter_for(cli) && let Ok(Some(saved)) = Change::resume_saved(&self.db, cli) {
-                if saved.installed() {
-                    worker.returning.store(true, SeqCst);
-                    let _ = worker.tx.send(Request::Rollout);
-                } else {
-                    let _ = worker.tx.send(Request::Select(SelectionEvent::Resume));
-                }
+            if self.meter_for(cli).is_some() { continue }
+            match Change::snapshot(&self.db, cli) {
+                Ok(None) => {}
+                Ok(Some(change)) => programs.keep(Worker::start(self, Source::from(change.owner()))),
+                Err(why) => programs.keep(Err(why.into())),
             }
         }
         // Adoption starts the reader before the workers exist. Catch
@@ -1280,28 +1731,153 @@ impl ArmadaEngine {
                 && let Ok(agent) = self.db.get_agent(&pty.tree_id, &pty.handle)
                 && let Some(worker) = self.meter_for(agent.manifest.cli)
             {
+                let _ = worker.tx.send(Request::Collect { spawn: pty.run, launched: false });
                 let _ = worker.tx.send(Request::Read(pty.run, Input::Refresh));
             }
         }
-        Ok(())
+    }
+
+    // SAFETY: as for `take_account_runs`.
+    unsafe fn last_plan(&self, value: Option<serde_json::Value>) -> Vec<(Source, Option<Carry>)> {
+        let Some(value) = value else { return Vec::new() };
+        match serde_json::from_value::<Transfer>(value.clone()) {
+            Ok(plan) if plan.version == 1 && plan.last <= i64::MAX as u64 => {
+                self.endpoints.include_spawn(plan.last);
+                return plan.programs;
+            }
+            read => tracing::error!(error = ?read.err(), "The daemon before this one left a plan for Account Pool that can't be read. Its runs go on without it."),
+        }
+        // Left open, its connections to the pool keep the folders from everyone.
+        for program in value["programs"].as_array().into_iter().flatten() {
+            if let Ok(writer) = serde_json::from_value::<WriterFile>(program[1]["writer"].clone()) {
+                // SAFETY: nobody else takes this plan's descriptors.
+                let _ = unsafe { writer.take() };
+            }
+        }
+        Vec::new()
+    }
+
+    // SAFETY: as for `take_account_runs`, which gives each run to this once.
+    unsafe fn take_run(self: &Arc<Self>, source: &Source, item: Carry, endpoints: &[crate::endpoints::EndpointHandoff]) -> Result<(Run, String, Session, Option<Change>)> {
+        let Carry { change, run, pty_id, writer } = item;
+        let operation = format!("{:016x}", run.spawn);
+        // (First, so that its connection to the pool closes where the rest doesn't fit.)
+        // SAFETY: this is the sole consumer of each inherited writer.
+        let writer = unsafe { Session::adopt(self, &self.pool, &self.home_dir, source.selection(&operation), writer) }?;
+        let mut matching = endpoints.iter().filter(|ep| ep.spawn == run.spawn || ep.agent_id == run.agent);
+        let ep = matching.next().or_no(Why::Moved)?;
+        if matching.next().is_some() || ep.tree_id != run.tree || ep.agent_id != run.agent || ep.spawn != run.spawn {
+            return Err(no(Why::Moved));
+        }
+        self.match_run(source, &run, &ep.handle, &pty_id, true)?;
+        // (The status line only tells how much quota is left. The run goes on without it.)
+        let root = source.selection(&operation).root(&self.pool, &self.home_dir)?;
+        let program = self.agent_init.lock().unwrap().clone();
+        if let Some(Err(why)) = program.map(|program| self.install_status(source.program, &root, &program)) {
+            tracing::warn!(program = source.program.as_str(), ?why, "The status line of a run that was handed over can't be set up again.");
+        }
+        source.bind_status(self, &self.db.get_agent_by_id(&run.agent)?, run.spawn, &root);
+        if change.is_some() {
+            self.hold_account_sources(&run.tree, &ep.handle);
+        }
+        Ok((run, pty_id, writer, change))
+    }
+
+    /// The daemon listens now, so the pool answers it.
+    pub fn take_up_accounts(self: &Arc<Self>) {
+        self.ownership.accounts_wait.store(false, SeqCst);
+        if self.pool.required(&self.home_dir) != Ok(false) {
+            let programs = self.ownership.programs.get_or_init(Programs::default);
+            self.account_holds();
+            // (A change can be saved for a program that the pool has let go of since.)
+            crate::pool::PROGRAMS.into_iter().filter(|cli| self.account_lost(*cli)).for_each(|cli| programs.retire(cli));
+            self.account_roster_changed();
+        }
+        // A change of how a program signs in goes on where the last daemon left it. One that
+        // can't waits for a person's Retry.
+        for cli in crate::pool::PROGRAMS {
+            if self.changing_mode(cli) && let Err(why) = self.pending_mode(cli).and_then(|plan| self.run_mode(plan)) {
+                tracing::warn!(program = cli.as_str(), ?why, "the saved change of sign-in mode can't go on");
+            }
+        }
+        self.start_after_mode();
+    }
+
+    /// Starts the agents again that a change of their program's sign-in mode stopped. They wait
+    /// while the program has no account, or can't start for another reason that passes.
+    pub(in crate::engine) fn start_after_mode(self: &Arc<Self>) {
+        use olo_armada_proto::{AgentState, CallerContext};
+        let waiting = || self.db.returns_after_mode().unwrap_or_default();
+        // (Account Pool runs one agent of a program. A lead goes before the agents below it.)
+        let mut agents: Vec<_> = waiting().iter().filter_map(|id| self.db.get_agent_by_id(id).ok()).collect();
+        agents.sort_by_key(|agent| agent.manifest.parent_handle.is_some());
+        for agent in agents {
+            let (id, m) = (&agent.agent_id, &agent.manifest);
+            if !self.takes_starts(m.cli) { continue }
+            let held = self.hold_run_queued(&m.tree_id, &m.handle, crate::engine::RunWork::Start);
+            if !waiting().contains(id) { continue }
+            // (One that somebody has started since is left as it is.)
+            let stopped = self.db.get_agent_by_id(id).is_ok_and(|now| matches!(now.state, AgentState::Stopped));
+            let another_runs = self.managed_launch(m.cli) && self.runs_program(m.cli);
+            let started = if stopped {
+                self.start_held(&m.tree_id, &m.handle, &CallerContext::operator(), &held, &crate::engine::activity::Actor::default()).map(drop)
+            } else {
+                Ok(())
+            };
+            if matches!(&started, Err((code, _)) if code == "daemon_updating") { return }
+            let _ = self.db.return_after_mode(id, false);
+            if let Err((_, why)) = started {
+                self.could_not_resume(&agent, &why, another_runs);
+            }
+        }
+    }
+
+    // Whether nothing keeps every start of the program back that ends by itself or that a person
+    // ends in Providers.
+    fn takes_starts(&self, cli: CliKind) -> bool {
+        !self.changing_mode(cli) && self.account_hold(cli).is_none_or(|hold| {
+            hold.reason == olo_armada_proto::AccountReason::Managed && !self.sign_ins.active(cli) && self.source_now(cli).is_ok()
+        })
+    }
+
+    // What is saved or on record for a program is finished without waiting
+    // for its next start, whose worker would otherwise be the first.
+    fn take_up_unfinished(self: &Arc<Self>) {
+        let waits = |cli: &CliKind| self.meter_for(*cli).is_none() && self.managed_launch(*cli) && !self.changing_mode(*cli)
+            && (self.unfinished_run(*cli) || matches!(Change::snapshot(&self.db, *cli), Ok(Some(_))));
+        let left: Vec<CliKind> = crate::pool::PROGRAMS.into_iter().filter(waits).collect();
+        if left.is_empty() && self.db.returns_after_mode().is_ok_and(|agents| agents.is_empty()) { return }
+        let engine = self.clone();
+        let _ = std::thread::Builder::new().name("account-take-up".into()).spawn(move || {
+            for cli in left {
+                if let Err(why) = engine.operator_worker(cli) {
+                    why.said();
+                }
+            }
+            engine.start_after_mode();
+        });
     }
 }
 
 impl Reservation {
     fn root(&self, engine: &ArmadaEngine) -> Result<std::path::PathBuf> {
-        self.worker.source.selection(&format!("{:016x}", self.number())).root(&engine.pool, &engine.home_dir).map_err(|_| closed())
+        Ok(self.worker.source.selection(&format!("{:016x}", self.number())).root(&engine.pool, &engine.home_dir)?)
     }
 
     // Take the writer before reading settings or deciding whether the
     // agent can resume. Only the daemon can add a verified resume later.
     pub(in crate::engine) fn prepare(
-        &self, engine: &Arc<ArmadaEngine>, agent: &crate::db::StoredAgent, stop: crate::pool::managed::Cancel,
-    ) -> Result<crate::conversations::Store> {
+        &self, engine: &Arc<ArmadaEngine>, agent: &crate::db::StoredAgent, stop: Cancel,
+    ) -> Result<crate::conversations::Store, String> {
+        Ok(self.prepared(engine, agent, stop)?)
+    }
+
+    fn prepared(&self, engine: &Arc<ArmadaEngine>, agent: &crate::db::StoredAgent, stop: Cancel) -> Result<crate::conversations::Store> {
         use crate::pool::managed::Launch;
         let m = &agent.manifest;
         let source = &self.worker.source;
         if m.cli != source.program || agent.agent_id != self.start.agent || m.tree_id != self.start.tree {
-            return Err(closed());
+            return Err(no(Why::Moved));
         }
         let operation = format!("{:016x}", self.number());
         let launch = Launch {
@@ -1313,7 +1889,7 @@ impl Reservation {
             bucket: m.model.as_deref(),
         };
         if m.env.contains_key("HOME") {
-            return Err("Remove the HOME override before starting this managed program.".into());
+            return Err(no(Why::Said(/* words */ "Remove the HOME override before starting this managed program.".into())));
         }
         let mut env = m.env.clone();
         env.insert("HOME".into(), engine.home_dir.to_string_lossy().into_owned());
@@ -1327,42 +1903,47 @@ impl Reservation {
             inherit: Default::default(), job: None, gate: None,
         };
         let store = crate::conversations::Store::of(&engine.home_dir, &m.cwd, &m.env, &engine.reads_dir());
-        let prepared = launch.prepare(engine.clone(), cfg, store, vec![], stop.clone(), |_| {}).map_err(|e| e.to_string())?;
-        let (_, store, writer) = prepared.join().map_err(|_| closed())?.map_err(|_| {
-            engine.account_hold(m.cli).filter(|h| h.reason != olo_armada_proto::AccountReason::Managed)
-                .map_or_else(closed, |h| h.line())
+        let prepared = launch.prepare(engine.clone(), cfg, store, vec![], stop.clone(), |_| {}).map_err(|e| no(Why::Said(e.to_string())))?;
+        let (_, store, writer) = prepared.join().map_err(|_| no(Why::Records))?.map_err(|why| {
+            if why == State::GivenUp { engine.note_unsaved(source); }
+            let hold = engine.account_hold(m.cli).filter(|h| h.reason != olo_armada_proto::AccountReason::Managed);
+            hold.map_or_else(|| why.into(), |hold| no(Why::Said(hold.line())).because(why))
         })?;
         self.attach(writer)?;
-        if m.cli == CliKind::Antigravity && self.worker.returning.load(SeqCst) {
-            managed::empty_conversations(&self.root(engine)?).map_err(|_| "Antigravity must start with an empty conversation store.".to_owned())?;
-        }
-        stop.wait(None).map_err(|_| closed())?;
-        let current = engine.db.get_agent(&m.tree_id, &m.handle).map_err(|_| closed())?;
+        engine.forget_unsaved(m.cli);
+        stop.wait(None)?;
+        let current = engine.db.get_agent(&m.tree_id, &m.handle)?;
         if current.manifest != *m || current.agent_id != agent.agent_id {
-            return Err(closed());
+            return Err(no(Why::Moved));
         }
-        self.recheck(engine, &current)?;
+        self.checked(engine, &current)?;
         Ok(store)
     }
 
     pub(in crate::engine) fn configure(
         &self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent, cfg: &mut PtySpawnConfig,
         resume: Option<&str>, workspace: &std::path::Path,
+    ) -> Result<(), String> {
+        Ok(self.configured(engine, agent, cfg, resume, workspace)?)
+    }
+
+    fn configured(
+        &self, engine: &ArmadaEngine, agent: &crate::db::StoredAgent, cfg: &mut PtySpawnConfig,
+        resume: Option<&str>, workspace: &std::path::Path,
     ) -> Result<()> {
-        use crate::pool::managed;
         let m = &agent.manifest;
         let root = self.root(engine)?;
         if let Some(id) = resume {
             let mut store = crate::conversations::Store::of(&engine.home_dir, &m.cwd, &m.env, &engine.reads_dir());
             store.managed(m.cli, &root);
             if !crate::conversations::managed_record(m.cli, &store, &m.cwd, id) {
-                return Err(crate::conversations::MANAGED_UNVERIFIED.into());
+                return Err(no(Why::Said(crate::conversations::MANAGED_UNVERIFIED.into())));
             }
         }
-        managed::check_settings(m.cli, &cfg.argv, Some(workspace)).map_err(|_| closed())?;
-        managed::bind(m.cli, &root, cfg, &engine.home_dir, m.model.as_deref(), resume).map_err(|_| closed())?;
-        let program = cfg.init.as_deref().ok_or_else(closed)?;
-        managed::settings::verify(m.cli, &root, program).map_err(|_| closed())?;
+        managed::check_settings(m.cli, &cfg.argv, Some(workspace)).or_no(Why::Settings)?;
+        managed::bind(m.cli, &root, cfg, &engine.home_dir, m.model.as_deref(), resume).or_no(Why::Settings)?;
+        let program = cfg.init.as_deref().or_no(Why::Settings)?;
+        managed::settings::verify(m.cli, &root, program).or_no(Why::Settings)?;
         self.worker.source.bind_status(engine, agent, self.number(), &root);
         Ok(())
     }
@@ -1420,17 +2001,24 @@ impl ArmadaEngine {
         }
     }
 
-    pub(in crate::engine) fn account_roster_changed(&self) {
+    /// The pool answers again, or answers otherwise than before. What failed for that reason
+    /// is tried again.
+    pub(in crate::engine) fn account_roster_changed(self: &Arc<Self>) {
+        if self.ownership.accounts_wait.load(SeqCst) { return }
         let Some(programs) = self.ownership.programs.get() else { return };
         for worker in programs.by_program.lock().unwrap().values() {
-            if !worker.gate.lock().unwrap().open {
-                let _ = worker.tx.send(Request::Select(SelectionEvent::Resume));
-            }
+            let _ = worker.tx.send(Request::LookAgain(false));
         }
+        self.take_up_unfinished();
     }
 
-    pub(in crate::engine) fn account_save_failed(&self, cli: CliKind) -> bool {
-        self.meter_for(cli).is_some_and(|w|w.failed_save.load(SeqCst))
+    pub(in crate::engine) fn account_save_failed(&self, cli: CliKind) -> Option<State> {
+        *self.meter_for(cli)?.failed_save.lock().unwrap()
+    }
+
+    /// Why the change of account waits for somebody to ask for it again, where it does.
+    pub(in crate::engine) fn account_change_stuck(&self, cli: CliKind) -> Option<String> {
+        self.meter_for(cli)?.stuck.lock().unwrap().clone()
     }
 
     pub(in crate::engine) fn account_worker_matches(&self, cli: CliKind, owner: Option<Account<'_>>, held: bool) -> bool {
@@ -1453,15 +2041,35 @@ impl ArmadaEngine {
 
     pub(in crate::engine) fn login_finished(&self, cli: CliKind, roster: Option<Roster>) {
         if let Some(worker) = self.meter_for(cli) {
-            let owner = roster.and_then(|r| Some((Source::from_roster(cli, &r).ok()?, r.generation)));
-            let _ = worker.tx.send(Request::LoginFinished(owner));
+            let active = roster.and_then(|roster| Source::from_roster(cli, &roster).ok());
+            let _ = worker.tx.send(Request::LoginFinished(active));
         }
     }
 
-    pub(in crate::engine) fn login_replied(&self, cli: CliKind) {
+    // The sign-in kept every choice of this program's account waiting.
+    pub(in crate::engine) fn login_replied(self: &Arc<Self>, cli: CliKind) {
         if let Some(worker) = self.meter_for(cli) {
-            let _ = worker.tx.send(Request::LoginReplied);
+            let _ = worker.tx.send(Request::LookAgain(false));
         }
+        self.take_up_unfinished();
+    }
+
+    fn return_failed(&self, source: &Source, why: &str) {
+        // The replacement has no outgoing terminal. Attribute
+        // an unsuccessful return to its saved assignment.
+        if let Ok(Some(change)) = Change::resume_saved(&self.db, source.program)
+            && Source::from(change.owner()) == *source && change.installed()
+            && let Some((run, _)) = change.interrupted().find(|(r, _)| change.returning(&r.agent).is_some_and(|row| !row.done))
+            && let Ok(agent) = self.db.get_agent_by_id(&run.agent)
+        {
+            self.could_not_resume(&agent, why, false);
+        }
+    }
+
+    fn could_not_resume(&self, agent: &crate::db::StoredAgent, why: &str, another_runs: bool) {
+        let m = &agent.manifest;
+        let _ = self.emit(&m.tree_id, Some(&agent.agent_id), Some(&m.handle), olo_armada_proto::EventKind::StateChanged,
+            format!("{} could not resume. {why}", m.handle), serde_json::json!({"account_return_blocked":true,"program":m.cli,"account_step":AccountStep::RestartBlocked { another_runs }}), None);
     }
 
     fn meter_for(&self, cli: CliKind) -> Option<Arc<Worker>> {
@@ -1616,9 +2224,10 @@ impl Meter {
         }
     }
 
-    fn next(&self, rx: &Receiver<Request>, engine: &Weak<ArmadaEngine>, frozen: bool, selection: Option<i64>) -> Option<Request> {
+    // `due` is when the worker is to look again at what it couldn't finish.
+    fn next(&self, rx: &Receiver<Request>, engine: &Weak<ArmadaEngine>, frozen: bool, due: Option<i64>) -> Option<Request> {
         let deadline = self.decision.as_ref().and_then(|d| d.expires.into_iter().chain(d.resets).min());
-        let Some(at) = selection.or(deadline).filter(|_| !frozen) else { return rx.recv().ok() };
+        let Some(at) = due.into_iter().chain(deadline).min().filter(|_| !frozen) else { return rx.recv().ok() };
         let left = at.saturating_sub(engine.upgrade()?.clock_ms());
         if left <= 0 {
             match rx.try_recv() {
@@ -1633,8 +2242,7 @@ impl Meter {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
-        if selection.is_some() { return Some(Request::Select(SelectionEvent::Resume)) }
-        Some(Request::Read(self.spawn, Input::Deadline))
+        Some(if due == Some(at) { Request::LookAgain(false) } else { Request::Read(self.spawn, Input::Deadline) })
     }
 
     fn read(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, spawn: u64, id: &str, input: Input) {
@@ -1784,7 +2392,8 @@ use crate::db::handoff::change::{Child, Reason, Step, Switch};
 use crate::pool::managed::{self, State, Version};
 
 enum SelectionEvent {
-    Resume,
+    // `true` where a person asks. They don't wait for the time of the next try.
+    Resume(bool),
     Checked(String, Version, std::result::Result<quota::Decision, check::Failure>),
     Published(String, std::result::Result<(), State>),
     Family(String, Result<Vec<Child>>),
@@ -1796,6 +2405,8 @@ struct Selecting {
     publishing: Option<crate::engine::account_login::Choice>,
     family: bool,
     due: Option<i64>,
+    // What was last said of why the change doesn't go on.
+    told: Option<String>,
 }
 
 impl Selecting {
@@ -1803,27 +2414,72 @@ impl Selecting {
         self.family || self.publishing.is_some() || self.demand.is_some()
     }
 
+    // One step of a change whose runs have all ended. What fails for a passing
+    // reason is tried again by itself. Anything else is said once, and tried
+    // again when somebody asks or the pool has news.
+    fn step(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, pause: &mut Paused<'_>, drain: &Drain, event: SelectionEvent) {
+        let outcome = self.advance(engine, source, pause, event);
+        let passing = outcome.as_ref().is_err_and(No::passing);
+        let stuck = outcome.as_ref().err().filter(|_| !passing).map(No::in_providers);
+        if engine.meter_for(source.program).is_some_and(|worker| std::mem::replace(&mut *worker.stuck.lock().unwrap(), stuck.clone()) != stuck) {
+            engine.account_view_changed();
+        }
+        let Err(why) = outcome else { return };
+        let now = engine.clock_ms();
+        let said = why.said();
+        let stop = pause.change.stop_due().filter(|at| *at > now);
+        self.due = stop.into_iter().chain(passing.then(|| now.saturating_add(LATER))).min();
+        if passing || self.told.as_ref() == Some(&said) { return }
+        if !drain.fault(engine, AccountStep::SwitchBlocked, &said) {
+            engine.account_news(source.program, pause.change.id(), AccountStep::SwitchBlocked, &said);
+        }
+        self.told = Some(said);
+    }
+
     fn advance(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, pause: &mut Paused<'_>, event: SelectionEvent) -> Result<()> {
-        if engine.changing_mode(source.program) {
+        let cli = source.program;
+        let change = &mut pause.change;
+        // A reply ends what it answers, whatever comes of it. One left open would keep the
+        // change, a sign-in and an update of the daemon waiting for good.
+        let (id, _permit) = match &event {
+            SelectionEvent::Resume(_) if self.busy() => return Ok(()),
+            SelectionEvent::Resume(_) => (None, None),
+            SelectionEvent::Family(id, _) => {
+                self.family = false;
+                (Some(id), None)
+            }
+            SelectionEvent::Checked(id, ..) => {
+                if self.demand.take().is_none() { return Ok(()) }
+                (Some(id), None)
+            }
+            SelectionEvent::Published(id, _) => {
+                let Some(permit) = self.publishing.take() else { return Ok(()) };
+                (Some(id), Some(permit))
+            }
+        };
+        if id.is_some_and(|id| id != change.id()) || engine.changing_mode(cli) {
             self.due = None;
             return Ok(());
         }
-        let change = &mut pause.change;
-        let worker = engine.meter_for(source.program).ok_or_else(closed)?;
-        if worker.source != *source || !Arc::ptr_eq(&worker.gate, &pause.launches.worker)
-            || worker.gate.lock().unwrap().generation != source.generation || !change.settled() {
-            return Err(closed());
-        }
+        // (Where another worker has the change now, that one goes on with it.)
+        let Some(worker) = engine.meter_for(cli).filter(|w| Arc::ptr_eq(&w.gate, &pause.launches.worker)) else { return Ok(()) };
+        if worker.gate.lock().unwrap().generation != source.generation || !change.settled() { return Ok(()) }
         let db = &engine.db;
-        let mut buckets = Vec::new();
-        for (run, _) in change.interrupted() {
-            let agent = db.get_agent_by_id(&run.agent).map_err(|_| closed())?;
-            if agent.manifest.cli != source.program || agent.manifest.cwd != run.cwd || agent.manifest.tree_id != run.tree { return Err(closed()) }
-            let name = bucket(&agent).ok_or_else(closed)?.to_owned();
-            if !buckets.contains(&name) { buckets.push(name); }
+        if change.installed() {
+            // The account is changed. Only the worker that brings the agents back is missing.
+            return engine.resume_change(&worker, change);
         }
-        if buckets.is_empty() && change.progress().is_some_and(|p| p.requested.is_some()) {
-            match source.program {
+        let asked = matches!(event, SelectionEvent::Resume(true));
+        if matches!(event, SelectionEvent::Resume(_)) { change.forget_missing(db)?; }
+        let mut buckets: Vec<String> = Vec::new();
+        for (run, _) in change.interrupted() {
+            let agent = db.get_agent_by_id(&run.agent)?;
+            if agent.manifest.cli != cli || agent.manifest.cwd != run.cwd || agent.manifest.tree_id != run.tree { return Err(no(Why::Unfinished)) }
+            if let Some(name) = bucket(&agent) && !buckets.iter().any(|b| b == name) { buckets.push(name.to_owned()); }
+        }
+        let requested = change.progress().is_some_and(|p| p.requested.is_some());
+        if buckets.is_empty() && requested {
+            match cli {
                 CliKind::Codex => buckets.push("codex".into()),
                 CliKind::Claude => buckets.push("account".into()),
                 _ => {}
@@ -1833,34 +2489,27 @@ impl Selecting {
         let clock = quota::Clock { now, since: now.saturating_sub(FRESH) };
         let mut checked = None;
         match event {
-            SelectionEvent::Resume if self.busy() => return Ok(()),
-            SelectionEvent::Resume => {}
-            SelectionEvent::Family(id, result) => {
-                if !self.family || id != change.id() { return Err(closed()) }
-                self.family = false;
-                change.save_children(db, result?).map_err(|_| closed())?;
+            SelectionEvent::Resume(_) => {}
+            SelectionEvent::Family(_, result) => change.save_children(db, result?)?,
+            SelectionEvent::Published(_, Err(State::Retry | State::Busy)) => {
+                self.due = Some(change.retry_publication(db, now)?);
+                return Ok(());
             }
-            SelectionEvent::Published(id, outcome) => {
-                if id != change.id() { return Err(closed()) }
-                let _permit = self.publishing.take().ok_or_else(closed)?;
-                if matches!(outcome, Err(State::Retry | State::Busy)) {
-                    self.due = Some(change.retry_publication(db, now).map_err(|_|closed())?);
-                    return Ok(());
-                }
-                outcome.map_err(|_| closed())?;
+            // (The pool doesn't say which of the two accounts isn't as it should be.)
+            SelectionEvent::Published(_, Err(found @ (State::Conflict | State::Incomplete | State::Repair(..)))) => {
+                return Err(no(Why::Unfinished).because(found));
+            }
+            SelectionEvent::Published(_, outcome) => {
+                outcome?;
                 return engine.resume_change(&worker, change);
             }
-            SelectionEvent::Checked(id, version, answer) => {
-                if id != change.id() || self.demand.take().is_none() { return Err(closed()) }
-                match answer {
-                    Ok(_) => checked = Some(version),
-                    Err(check::Failure::Off | check::Failure::Unknown | check::Failure::Older(_) |
-                        check::Failure::Version | check::Failure::Output(_)) => checked = Some(version),
-                    Err(check::Failure::Timeout | check::Failure::Writer(State::Retry)) => {
-                        change.mark(db, &version, Reason::Outage, &buckets, clock).map_err(|_| closed())?;
-                    }
-                    Err(_) => return Err(closed()),
-                }
+            SelectionEvent::Checked(_, version, answer) => match answer {
+                Ok(_) => checked = Some(version),
+                Err(check::Failure::Off | check::Failure::Unknown | check::Failure::Older(_) |
+                    check::Failure::Version | check::Failure::Output(_)) => checked = Some(version),
+                Err(found @ check::Failure::Writer(State::Cancelled)) => return Err(no(Why::Pool).because(found)),
+                // Another account can do meanwhile.
+                Err(_) => change.mark(db, &version, Reason::Outage, &buckets, clock)?,
             }
         }
         self.due = None;
@@ -1869,33 +2518,44 @@ impl Selecting {
             let engine = engine.clone();
             std::thread::Builder::new().name("account-subtree".into()).spawn(move || {
                 let result = engine.stop_descendants(&prior);
-                let _ = worker.tx.send(Request::Select(SelectionEvent::Family(prior.id().into(),result)));
-            }).map_err(|_| closed())?;
+                let _ = worker.tx.send(Request::Select(SelectionEvent::Family(prior.id().into(), result)));
+            }).map_err(|e| no(Why::Said(e.to_string())))?;
             self.family = true;
             return Ok(())
         }
         // A sign-in defers the choice, never the subtree deadline. Its
         // final outcome wakes this worker separately from the quota queue.
-        let Some(permit) = engine.choose_account(source.program) else {
+        let Some(permit) = engine.choose_account(cli) else {
             self.due = change.stop_due();
             return Ok(());
         };
         if let Some(switch) = change.progress().and_then(|p| p.switch.clone()) {
-            if let Some(at) = change.progress().and_then(|p|p.wake).filter(|t|*t > now) {
+            if let Some(at) = change.progress().and_then(|p| p.wake).filter(|at| *at > now && !asked) {
                 self.due = Some(at);
                 return Ok(())
             }
             return self.publish(engine, worker, change, permit, switch);
         }
-        let roster = engine.pool.directory(source.program).map_err(|_| closed())?.eligible();
-        if Source::from_roster(source.program, &roster)? != *source { return Err(closed()) }
-        let previous = change.progress().and_then(|p| p.deadline.map(|_|p.wake));
-        let choice = change.choose(db, &roster.accounts, &buckets, clock).map_err(|_| closed())?;
-        match choice {
+        let roster = engine.pool.directory(cli).or_no(Why::Pool)?.eligible();
+        let active = Source::from_roster(cli, &roster)?;
+        if source.renewed_by(&active) {
+            // Somebody signed in to this account again. The worker for that sign-in goes on.
+            let _ = worker.tx.send(Request::LoginFinished(Some(active)));
+            return Ok(());
+        }
+        if active != *source { return Err(no(Why::Unfinished)) }
+        if buckets.is_empty() && !requested {
+            // Everyone it paused was stopped by hand since, or used a model that nobody knows.
+            // There is no quota to wait for, so the account stays.
+            change.recovered(db)?;
+            return engine.resume_change(&worker, change);
+        }
+        let previous = change.progress().and_then(|p| p.deadline.map(|_| p.wake));
+        match change.choose(db, &roster.accounts, &buckets, clock)? {
             Step::Wait(at) => {
                 let messages = change.drain_children(db, now, |tree, handle| {
-                    engine.ptys.get(tree,handle).filter(|p| p.is_alive() && !p.personal).map(|p| (p.run,p.pty_id.clone()))
-                }).map_err(|_| closed())?;
+                    engine.ptys.get(tree, handle).filter(|p| p.is_alive() && !p.personal).map(|p| (p.run, p.pty_id.clone()))
+                })?;
                 self.due = at.into_iter().chain(change.stop_due()).min();
                 if previous != Some(at) {
                     engine.lead_news(change, stop::News::Waiting { wake: at, expected: change.expected_reset() }, None);
@@ -1914,23 +2574,23 @@ impl Selecting {
                             drop(held);
                             if let Ok(begun) = delivery { engine.deliver_finish(vec![begun]); }
                         }
-                    }).map_err(|_| closed())?;
+                    }).map_err(|e| no(Why::Said(e.to_string())))?;
                 }
                 Ok(())
             }
             Step::Try(id) => {
-                let version = roster.accounts.iter().find(|a| a.id == id).ok_or_else(closed)?;
+                let version = roster.accounts.iter().find(|a| a.id == id).or_no(Why::Records)?;
                 let confirmed = checked.as_ref().is_some_and(|v| v.id == id && v.sign_in == version.sign_in);
-                if !confirmed && !buckets.is_empty() && source.program == CliKind::Antigravity {
-                    change.mark(db, version, Reason::Checking, &buckets, clock).map_err(|_| closed())?;
-                    let selection = check::Target { program: source.program, account: id, paused: false,
+                if !confirmed && !buckets.is_empty() && cli == CliKind::Antigravity {
+                    change.mark(db, version, Reason::Checking, &buckets, clock)?;
+                    let selection = check::Target { program: cli, account: id, paused: false,
                         generation: source.generation, sign_in: version.sign_in, buckets };
                     let tx = Arc::downgrade(&worker.tx);
                     let key = change.id().to_owned();
                     let version = version.clone();
                     let demand = Arc::new(check::Demand {
                         current: std::sync::Mutex::new(Some(selection)),
-                        stop: managed::Cancel::new().map_err(|_| closed())?, freshness: Duration::from_millis(FRESH as u64),
+                        stop: Cancel::new().map_err(|e| no(Why::Said(e.to_string())))?, freshness: Duration::from_millis(FRESH as u64),
                         decisions: Box::new(move |answer| {
                             if !matches!(answer, Err(check::Failure::Writer(State::Busy))) && let Some(tx) = tx.upgrade() {
                                 let _ = tx.send(Request::Select(SelectionEvent::Checked(key.clone(), version.clone(), answer)));
@@ -1941,15 +2601,16 @@ impl Selecting {
                     engine.request_quota(demand, check::Trigger::UnknownCandidate);
                     return Ok(());
                 }
-                change.mark(db, version, Reason::Selected, &buckets, clock).map_err(|_| closed())?;
+                change.mark(db, version, Reason::Selected, &buckets, clock)?;
                 if id == source.id {
-                    change.recovered(db).map_err(|_| closed())?;
+                    change.recovered(db)?;
                     return engine.resume_change(&worker, change);
                 }
-                let stopped = engine.stopped_copies(source,change)?;
-                change.stage_with(db, roster.active().map_err(|_| closed())?.clone(), version.clone(), stopped).map_err(|_| closed())?;
+                let stopped = engine.stopped_copies(source, change)?;
+                change.stage_with(db, roster.active()?.clone(), version.clone(), stopped)?;
                 engine.account_view_changed();
-                self.publish(engine, worker, change, permit, change.progress().and_then(|p| p.switch.clone()).ok_or_else(closed)?)
+                let switch = change.progress().and_then(|p| p.switch.clone()).or_no(Why::Records)?;
+                self.publish(engine, worker, change, permit, switch)
             }
         }
     }
@@ -1984,7 +2645,7 @@ impl Selecting {
                 socket.write_all(b"P").map_err(|_| State::Retry)
             });
             let _ = worker.tx.send(Request::Select(SelectionEvent::Published(key, result)));
-        }).map_err(|_| closed())?;
+        }).map_err(|e| no(Why::Said(e.to_string())))?;
         self.publishing = Some(permit);
         Ok(())
     }
@@ -1993,144 +2654,152 @@ impl Selecting {
 impl ArmadaEngine {
     // Save the other conversations before retiring the old directory.
     // Their first messages can wait in the inbox until a person starts them.
-    fn stopped_copies(&self,source:&Source,change:&Change) -> Result<BTreeMap<String,(String,String)>> {
-        let mut copies=BTreeMap::new();
-        for agent in self.db.list_stored_agents(None).map_err(|_|closed())? {
-            let m=&agent.manifest;
-            if m.cli!=source.program || !matches!(agent.state,olo_armada_proto::AgentState::Stopped)
-                || change.interrupted().any(|(r,_)| r.agent==agent.agent_id) { continue }
-            let Some(id)=agent.lineage.conversation_id.as_deref().filter(|id| !id.is_empty()) else { continue };
-            let Some(path)=agent.lineage.transcript_path.as_deref() else { continue };
-            let root=source.selection("0000000000000000").root(&self.pool,&self.home_dir).map_err(|_|closed())?;
+    fn stopped_copies(&self, source: &Source, change: &Change) -> Result<BTreeMap<String, (String, String)>> {
+        let mut copies = BTreeMap::new();
+        let root = source.selection(NO_RUN).root(&self.pool, &self.home_dir)?;
+        for agent in self.db.list_stored_agents(None)? {
+            let m = &agent.manifest;
+            // (One that was stopped before its first prompt has nothing to hand over.)
+            if m.cli != source.program || !matches!(agent.state, olo_armada_proto::AgentState::Stopped) || agent.lineage.fresh_unconfirmed
+                || change.interrupted().any(|(r, _)| r.agent == agent.agent_id) { continue }
+            let Some(id) = agent.lineage.conversation_id.as_deref().filter(|id| !id.is_empty()) else { continue };
+            let Some(path) = agent.lineage.transcript_path.as_deref() else { continue };
             if !Path::new(path).starts_with(&root) { continue }
-            let run=Run{tree:m.tree_id.clone(),agent:agent.agent_id.clone(),spawn:0,session:id.into(),cwd:m.cwd.clone()};
-            if let Some(copy)=source.keep(self,&agent,&run,change.id()) {
-                copies.insert(agent.agent_id.clone(),(id.into(),copy));
+            let run = Run { tree: m.tree_id.clone(), agent: agent.agent_id.clone(), spawn: 0, session: id.into(), cwd: m.cwd.clone() };
+            if let Some(copy) = source.keep(self, &agent, &run, change.id()) {
+                copies.insert(agent.agent_id.clone(), (id.into(), copy));
             } else {
-                use crate::db::handoff::caller::{hold,Cause};
-                hold(&self.db,&m.tree_id,Cause::Project,change.id()).map_err(|_|closed())?;
+                // (A program deletes its old transcripts, as Claude Code does after a month. That
+                // keeps nobody else waiting. The agent's own next start says it.)
+                tracing::warn!(program = m.cli.as_str(), agent = %agent.agent_id, "The transcript of an agent at rest can't be saved for its next session.");
             }
         }
         Ok(copies)
     }
 
+    // (The caller is the old worker's own thread, so this may not wait for
+    // whoever makes a worker. That one can be waiting for the old worker.)
     fn resume_change(self: &Arc<Self>, old: &Arc<Worker>, change: &mut Change) -> Result<()> {
         let cli = old.source.program;
         let current = Source::read(self, cli)?;
-        let programs = self.ownership.programs.get().ok_or_else(closed)?;
-        if programs.updating.load(SeqCst) || !self.meter_for(cli).is_some_and(|w| Arc::ptr_eq(&w, old)) {
-            return Err(closed());
-        }
+        let programs = self.ownership.programs.get().or_no(Why::Moved)?;
+        if programs.updating.load(SeqCst) { return Err(no(Why::Updating)) }
         let changed = !change.installed();
-        if !changed {
-            if Source::from(change.owner()) != current { return Err(closed()) }
-        } else {
-            change.accept_switch(&self.db, current.account()).map_err(|_| closed())?;
+        if changed {
+            change.accept_switch(&self.db, current.account()).or_no(Why::Unfinished)?;
+        } else if Source::from(change.owner()) != current {
+            return Err(no(Why::Unfinished));
         }
         let new = Worker::start(self, current)?;
         {
             let mut map = programs.by_program.lock().unwrap();
-            if programs.updating.load(SeqCst) || !map.get(&cli).is_some_and(|w| Arc::ptr_eq(w, old)) {
-                return Err(closed());
-            }
+            if programs.updating.load(SeqCst) { return Err(no(Why::Updating)) }
+            if !map.get(&cli).is_some_and(|w| Arc::ptr_eq(w, old)) { return Err(no(Why::Moved)) }
             old.retire();
             map.insert(cli, new.clone());
         }
-        new.returning.store(true, SeqCst);
         if changed {
             self.account_news(cli, change.id(), AccountStep::Changed, "Armada changed the active account.");
         }
         self.account_view_changed();
-        new.tx.send(Request::Rollout).map_err(|_| closed())
+        new.tx.send(Request::Rollout).or_no(Why::Moved)
     }
 
-    fn return_ended(&self, source:&Source, spawn:u64) {
-        if self.meter_for(source.program).is_some_and(|w|w.source==*source && w.returning.load(SeqCst))
-            && let Ok(Some(mut change))=Change::resume_saved(&self.db,source.program)
-            && Source::from(change.owner())==*source && change.ended(&self.db,spawn).is_ok()
-        {
-            self.account_returned(source.program);
+    fn return_ended(&self, source: &Source, spawn: u64) {
+        if !self.meter_for(source.program).is_some_and(|w| w.source == *source && w.returning.load(SeqCst)) { return }
+        // (The return can save its own step at the same moment. Then the record is read anew.)
+        for _ in 0..3 {
+            let Ok(Some(mut change)) = Change::resume_saved(&self.db, source.program) else { return };
+            if Source::from(change.owner()) != *source { return }
+            if change.ended(&self.db, spawn).is_ok() {
+                self.account_returned(source.program);
+                return;
+            }
         }
     }
 
     pub(in crate::engine) fn return_one(self: &Arc<Self>, source: &Source) -> Result<()> {
-        if self.changing_mode(source.program) { return Ok(()) }
+        let cli = source.program;
+        if self.changing_mode(cli) { return Ok(()) }
         let db = &self.db;
-        let Some(mut change) = Change::resume_saved(db, source.program).map_err(|_| closed())? else { return Ok(()) };
-        if !change.installed() || *source != Source::from(change.owner()) || Source::read(self, source.program)? != *source {
-            return Err(closed());
-        }
-        for (id,(session,copy)) in &change.progress().ok_or_else(closed)?.stopped {
+        // (A pause that came in between has taken the agents over that aren't back.)
+        let Some(mut change) = Change::snapshot(db, cli)?.filter(|c| c.settled() && c.installed()) else { return Ok(()) };
+        if *source != Source::from(change.owner()) || Source::read(self, cli)? != *source { return Err(no(Why::Unfinished)) }
+        // Another worker for this program brings its agents back itself.
+        let Some(worker) = self.meter_for(cli).filter(|w| w.source == *source) else { return Ok(()) };
+        // No run is left, and its last save is done.
+        let free = || matches!(worker.ask(|reply| Request::BeforeRestart { run: None, confirmed: true, reply }), Ok(Ok(())));
+        change.forget_missing(db)?;
+        for (id, (session, copy)) in &change.progress().or_no(Why::Records)?.stopped {
             let lookup = || match db.get_agent_by_id(id) {
-                Ok(agent) if agent.manifest.cli == source.program => Ok(Some(agent)),
+                Ok(agent) if agent.manifest.cli == cli => Ok(Some(agent)),
                 Ok(_) | Err(crate::db::DbError::NotFound(_)) => Ok(None),
-                Err(_) => Err(closed()),
+                Err(e) => Err(No::from(e)),
             };
             let Some(old) = lookup()? else { continue };
             let m = &old.manifest;
             let _held = self.hold_run_queued(&m.tree_id, &m.handle, crate::engine::RunWork::Start);
             let Some(agent) = lookup()? else { continue };
-            if agent.manifest.tree_id != m.tree_id || agent.manifest.handle != m.handle
-                || self.ptys.get(&m.tree_id, &m.handle).is_some() || !change.current(db).unwrap_or(false)
-            {
-                return Err(closed());
+            if agent.manifest.tree_id != m.tree_id || agent.manifest.handle != m.handle || self.ptys.get(&m.tree_id, &m.handle).is_some() {
+                return Err(no(Why::Moved));
             }
-            self.account_handover(&agent, session, copy).map_err(|_| closed())?;
+            if !change.current(db)? { return self.return_anew(&change) }
+            self.account_handover(&agent, session, copy).map_err(|(_, found)| no(Why::Unfinished).because(found))?;
         }
         let runs: Vec<_> = change.interrupted().map(|(r, path)| (r.clone(), path.map(str::to_owned))).collect();
         for (run, path) in runs {
-            let row = change.returning(&run.agent).ok_or_else(closed)?.clone();
+            let row = change.returning(&run.agent).or_no(Why::Records)?.clone();
             if row.done { continue }
-            let agent = db.get_agent_by_id(&run.agent).map_err(|_| closed())?;
-            let m = &agent.manifest;
-            if m.tree_id != run.tree || m.cwd != run.cwd || m.cli != source.program { return Err(closed()) }
-            let handle = &m.handle;
+            let fits = |agent: &crate::db::StoredAgent| {
+                let m = &agent.manifest;
+                agent.agent_id == run.agent && m.tree_id == run.tree && m.cwd == run.cwd && m.cli == cli
+            };
+            let agent = db.get_agent_by_id(&run.agent)?;
+            if !fits(&agent) { return Err(no(Why::Unfinished)) }
+            let handle = &agent.manifest.handle;
             let held = self.hold_run_queued(&run.tree, handle, crate::engine::RunWork::Start);
-            let agent = db.get_agent(&run.tree, handle).map_err(|_| closed())?;
-            if agent.agent_id != run.agent || agent.manifest.cwd != run.cwd || agent.manifest.cli != source.program
-                || !change.current(db).unwrap_or(false) { return Err(closed()) }
-            if change.declined(db,&run).map_err(|_| "Armada could not check for a manual stop.".to_owned())? {
+            let agent = db.get_agent(&run.tree, handle)?;
+            if !fits(&agent) { return Err(no(Why::Unfinished)) }
+            if !change.current(db)? { return self.return_anew(&change) }
+            // (One whose transcript could not be saved stays as it is too. Activity said so.)
+            if path.is_none() || change.declined(db, &run)? {
                 if row.prompt.is_none() && let Some(copy) = path.as_deref() {
-                    self.account_handover(&agent,&run.session,copy).map_err(|_|closed())?;
+                    self.account_handover(&agent, &run.session, copy).map_err(|(_, found)| no(Why::Unfinished).because(found))?;
                 }
-                change.update_return(db,&run.agent,|r| r.done = true).map_err(|_|closed())?;
+                change.update_return(db, &run.agent, |r| r.done = true)?;
+                self.release_account_sources(&run.tree, handle);
                 continue;
             }
             let live = if let Some(pty) = self.ptys.get(&run.tree, handle) {
                 if pty.personal || pty.run == run.spawn || row.spawn != Some(pty.run) {
-                    return Err("The running terminal does not match the reserved start.".into());
+                    return Err(no(Why::Unfinished).because("the running terminal is not the reserved start's"));
                 }
                 let alive = pty.is_alive();
-                if !alive && (!row.ended || pty.exit_code().is_none_or(|code| code < 0)) {
-                    return Ok(());
-                }
+                if !alive && !row.ended { return Ok(()) }
                 if matches!(agent.state, olo_armada_proto::AgentState::AuthExpired { .. })
-                    || self.meter_for(source.program).is_some_and(|w| w.source == *source && w.rejected_pty.lock().unwrap().as_ref() == Some(&pty.pty_id))
+                    || worker.rejected_pty.lock().unwrap().as_ref() == Some(&pty.pty_id)
                 {
-                    let roster = self.pool.roster(source.program).map_err(|_| closed())?;
-                    if Source::from_roster(source.program, &roster)? != *source {
-                        return Err(closed());
-                    }
-                    let version = roster.active().map_err(|_| closed())?;
+                    let roster = self.pool.roster(cli).or_no(Why::Pool)?;
+                    if Source::from_roster(cli, &roster)? != *source { return Err(no(Why::Unfinished)) }
+                    let version = roster.active()?;
                     let now = self.clock_ms();
-                    let buckets = [bucket(&agent).ok_or_else(closed)?.to_owned()];
+                    let buckets: Vec<String> = bucket(&agent).map(str::to_owned).into_iter().collect();
                     if !change.rejected(version) {
-                        change.mark(db,version,Reason::Rejected,&buckets,quota::Clock {now,since:now.saturating_sub(FRESH)}).map_err(|_| closed())?;
-                        let _ = self.emit(&run.tree,Some(&run.agent),Some(handle),olo_armada_proto::EventKind::StateChanged,
-                            format!("{handle} could not start. Sign in again."),serde_json::json!({"account_sign_in_required":true}),None);
+                        change.mark(db, version, Reason::Rejected, &buckets, quota::Clock { now, since: now.saturating_sub(FRESH) })?;
+                        let _ = self.emit(&run.tree, Some(&run.agent), Some(handle), olo_armada_proto::EventKind::StateChanged,
+                            format!("{handle} could not start. Sign in again."), serde_json::json!({"account_sign_in_required":true}), None);
                     }
                     if !row.prompt.as_deref().is_some_and(|id| change.queued(db, &run.tree, handle, id).unwrap_or(false)) {
-                        return Err("Check the first message before changing accounts again.".into());
+                        return Err(no(Why::Unfinished).because("the first message is no longer waiting, and its sign-in was rejected"));
                     }
-                    self.stop_run_held(&run.tree,handle,m.cli,&agent.state);
-                    db.update_agent_if(&run.tree,handle,|a|{
-                        if a.agent_id!=run.agent {return false}
-                        a.state=olo_armada_proto::AgentState::Stopped;
+                    self.stop_run_held(&run.tree, handle, cli, &agent.state);
+                    db.update_agent_if(&run.tree, handle, |a| {
+                        if a.agent_id != run.agent { return false }
+                        a.state = olo_armada_proto::AgentState::Stopped;
                         true
-                    }).map_err(|_|closed())?;
-                    if pty.wait_exit()<0 { return Err(closed()) }
-                    self.account_returned(source.program);
-                    return Ok(())
+                    })?;
+                    pty.wait_exit();
+                    return self.return_again(cli);
                 }
                 // Natural exits stay in the table. Only use the retry path
                 // after the monitor saved the exit and the writer finished.
@@ -2141,41 +2810,44 @@ impl ArmadaEngine {
             } else { None };
             if let Some(pty) = live {
                 let Some(id) = agent.lineage.conversation_id.as_deref().filter(|s| !s.is_empty()) else { return Ok(()) };
-                if id == run.session { return Err("The new terminal reopened the previous conversation.".into()) }
+                if id == run.session { return Err(no(Why::Unfinished).because("the new terminal reopened the previous conversation")) }
                 if agent.lineage.fresh_unconfirmed { return Ok(()) }
-                let worker=self.meter_for(source.program).filter(|w| w.source==*source).ok_or_else(closed)?;
-                let expected=Some((run.agent.clone(),run.tree.clone(),pty.run,pty.pty_id.clone()));
-                if !worker.ask(|reply|Request::BeforeRestart(expected,reply))? { return Ok(()) }
-                if self.match_run(source, &Run { spawn: pty.run, session: id.into(), ..run.clone() }, handle, &pty.pty_id, false).is_err() {
-                    return Err(closed());
-                }
-                let prompt = row.prompt.as_deref().ok_or_else(closed)?;
-                if !change.delivered(db, &run.tree, handle, prompt).map_err(|_| closed())? { return Ok(()) }
-                change.update_return(db, &run.agent, |r| r.done = true).map_err(|_| closed())?;
+                let expected = Some((run.agent.clone(), run.tree.clone(), pty.run, pty.pty_id.clone()));
+                if !matches!(worker.ask(|reply| Request::BeforeRestart { run: expected, confirmed: true, reply }), Ok(Ok(()))) { return Ok(()) }
+                self.match_run(source, &Run { spawn: pty.run, session: id.into(), ..run.clone() }, handle, &pty.pty_id, false)?;
+                let prompt = row.prompt.as_deref().or_no(Why::Records)?;
+                if !change.delivered(db, &run.tree, handle, prompt)? { return Ok(()) }
+                change.update_return(db, &run.agent, |r| r.done = true)?;
                 self.release_account_sources(&run.tree, handle);
                 let _ = self.emit(&run.tree, Some(&run.agent), Some(handle), olo_armada_proto::EventKind::StateChanged,
                     format!("{handle} resumed in a fresh session with the saved transcript."),
-                    serde_json::json!({"account_change":change.id(),"program":source.program,"account_step":AccountStep::Resumed}), None);
+                    serde_json::json!({"account_change":change.id(),"program":cli,"account_step":AccountStep::Resumed}), None);
                 self.lead_news(&change, stop::News::Back, Some(&run.agent));
                 self.waiting_children(&change, &agent);
                 continue;
             }
-            if self.endpoints.get(&run.tree,handle).is_some() || change.other_hold(db,&run).map_err(|_|closed())? { continue }
+            if self.endpoints.get(&run.tree, handle).is_some() || change.other_hold(db, &run)? { continue }
             if row.spawn.is_some() {
-                if !row.ended { return Ok(()) }
-                let worker=self.meter_for(source.program).filter(|w|w.source==*source).ok_or_else(closed)?;
-                if !worker.ask(|reply|Request::BeforeRestart(None,reply))? { return Ok(()) }
-                let prompt=row.prompt.as_deref().ok_or_else(closed)?;
-                if !change.queued(db, &run.tree, handle, prompt).map_err(|_| closed())? {
-                    return Err("Check the first message before retrying this start.".into());
+                if !row.ended || !free() { return Ok(()) }
+                // Its program ended after its new conversation was on record.
+                // The agent's next start goes on there, with the first message
+                // if that still waits.
+                if !agent.lineage.fresh_unconfirmed && agent.lineage.conversation_id.as_ref().is_some_and(|id| !id.is_empty() && *id != run.session) {
+                    change.update_return(db, &run.agent, |r| r.done = true)?;
+                    self.release_account_sources(&run.tree, handle);
+                    continue;
                 }
-                let roster=self.pool.roster(source.program).map_err(|_|closed())?;
-                if Source::from_roster(source.program,&roster)?!=*source {return Err(closed())}
-                if change.rejected(roster.active().map_err(|_|closed())?) {
-                    return worker.tx.send(Request::Rechoose(Box::new(change))).map_err(|_|closed());
+                let prompt = row.prompt.as_deref().or_no(Why::Records)?;
+                if !change.queued(db, &run.tree, handle, prompt)? {
+                    return Err(no(Why::Unfinished).because("the first message is no longer waiting, and its start ended"));
+                }
+                let roster = self.pool.roster(cli).or_no(Why::Pool)?;
+                if Source::from_roster(cli, &roster)? != *source { return Err(no(Why::Unfinished)) }
+                if change.rejected(roster.active()?) {
+                    return worker.tx.send(Request::Rechoose(Box::new(change))).or_no(Why::Moved);
                 }
             }
-            if row.attempts>=2 { return Err(format!("Retry the start of {handle} after checking the failed launch.")) }
+            if row.attempts >= 2 { return Err(no(Why::EndedTwice(handle.clone()))) }
             let Some(copy) = path else { continue };
             let prompt = if let Some(prompt) = row.prompt {
                 // After a failed first launch the generated ID may still
@@ -2183,11 +2855,11 @@ impl ArmadaEngine {
                 let previous = agent.lineage.left.last().is_some_and(|left| {
                     left.id == run.session && left.plain_copy.as_deref() == Some(copy.as_str())
                 });
-                if !previous || !change.queued(db, &run.tree, handle, &prompt).map_err(|_| closed())?
+                if !previous || !change.queued(db, &run.tree, handle, &prompt)?
                     || agent.lineage.conversation_id.is_some() && !agent.lineage.fresh_unconfirmed
                     || agent.lineage.transcript_path.is_some() || agent.manifest.conversation_id.is_some()
                 {
-                    return Err("Check the interrupted conversation before retrying its first message.".into());
+                    return Err(no(Why::Unfinished).because("the interrupted start has a conversation of its own"));
                 }
                 if agent.lineage.fresh_unconfirmed {
                     let (_, changed) = db.update_agent_if(&run.tree, handle, |a| {
@@ -2196,39 +2868,45 @@ impl ArmadaEngine {
                         a.lineage.cli_session_id = None;
                         a.lineage.fresh_unconfirmed = false;
                         true
-                    }).map_err(|_| closed())?;
-                    if !changed { return Err(closed()) }
+                    })?;
+                    if !changed { return self.return_again(cli) }
                 }
                 prompt
             } else {
-                self.account_handover(&agent, &run.session, &copy).map_err(|_| closed())?
+                self.account_handover(&agent, &run.session, &copy).map_err(|(_, found)| no(Why::Unfinished).because(found))?
             };
             change.update_return(db, &run.agent, |r| {
                 r.prompt = Some(prompt);
-                r.spawn=None;
-                r.ended=false;
+                r.spawn = None;
+                r.ended = false;
                 r.attempts += 1;
-            }).map_err(|_| closed())?;
+            })?;
             let start = self.start_held(&run.tree, handle, &olo_armada_proto::CallerContext::operator(), &held,
                 &crate::engine::activity::Actor::default());
-            if start.is_err() && self.ptys.get(&run.tree,handle).is_none() && row.attempts == 0 && self.endpoints.get(&run.tree, handle).is_none()
-                && let Some(worker) = self.meter_for(source.program)
-                && worker.ask(|reply| Request::BeforeRestart(None, reply))?
-            {
-                let _ = worker.tx.send(Request::Rollout);
+            if let Err((_, reason)) = start && self.ptys.get(&run.tree, handle).is_none() && self.endpoints.get(&run.tree, handle).is_none() {
+                if row.attempts > 0 { return Err(no(Why::Said(reason))) }
+                if free() { return self.return_again(cli) }
             }
             return Ok(());
         }
         self.release_descendants(&mut change)?;
-        if change.ready_to_release(db).map_err(|_|closed())? {
-            change.finish_rollout(db).map_err(|_| closed())?;
-            self.account_news(source.program, change.id(), AccountStep::Finished, "Armada finished the account handoff.");
+        if change.ready_to_release() {
+            change.finish_rollout(db)?;
+            self.account_news(cli, change.id(), AccountStep::Finished, "Armada finished the account handoff.");
             self.account_view_changed();
-            if let Some(worker) = self.meter_for(source.program).filter(|w| w.source == *source) {
-                worker.returning.store(false, SeqCst);
-            }
+            worker.returning.store(false, SeqCst);
         }
         Ok(())
+    }
+
+    fn return_again(&self, cli: CliKind) -> Result<()> {
+        self.account_returned(cli);
+        Ok(())
+    }
+
+    // Somebody saved the change anew while this waited. The next look starts from that.
+    fn return_anew(&self, change: &Change) -> Result<()> {
+        if change.replaced(&self.db)? { self.return_again(change.owner().program) } else { Err(no(Why::Records)) }
     }
 }
 
@@ -2244,42 +2922,42 @@ impl ArmadaEngine {
         let mut children = prior.children().to_vec();
         for child in &mut children {
             if child.released || child.stopped.is_some() { continue }
-            let (tree,handle) = (&child.tree,&child.handle);
+            let (tree, handle) = (&child.tree, &child.handle);
             let held = self.hold_run_queued(tree, handle, crate::engine::RunWork::Drain);
-            let agent = self.db.get_agent(tree,handle).map_err(|_| closed())?;
+            let agent = self.db.get_agent(tree, handle)?;
             if agent.agent_id != child.agent || agent.manifest.cli != child.cli || !self.db.account_blocked(&agent)
-                || !prior.current(&self.db).unwrap_or(false) { return Err(closed()) }
-            self.hold_account_sources(tree,handle);
-            if let Some(pty) = self.ptys.get(tree,handle) {
-                if !self.child_matches(child) { return Err(closed()) }
+                || !prior.current(&self.db)? { return Err(no(Why::Unfinished)) }
+            self.hold_account_sources(tree, handle);
+            if let Some(pty) = self.ptys.get(tree, handle) {
+                if !self.child_matches(child) { return Err(no(Why::Unfinished)) }
                 self.stop_run_held(tree, handle, child.cli, &agent.state);
-                if pty.wait_exit() < 0 { return Err(closed()) }
-                let (stopped, saved) = self.db.update_agent_if(tree,handle,|agent| {
+                pty.wait_exit();
+                let (stopped, saved) = self.db.update_agent_if(tree, handle, |agent| {
                     if agent.agent_id != child.agent { return false }
                     agent.state = olo_armada_proto::AgentState::Stopped;
                     true
-                }).map_err(|_| closed())?;
-                if !saved { return Err(closed()) }
+                })?;
+                if !saved { return Err(no(Why::Unfinished)) }
                 child.stopped = Some(stopped.updated_at);
                 self.told(&stopped);
-            } else if agent.state.is_live() || self.endpoints.get(tree,handle).is_some() {
-                return Err(closed());
+            } else if agent.state.is_live() || self.endpoints.get(tree, handle).is_some() {
+                return Err(no(Why::Ending));
             } else {
                 // A manual stop, or a child already down at the snapshot.
                 child.run = None;
                 child.stopped = Some(agent.updated_at);
             }
-            self.db.retire_drain_notice(tree,handle).map_err(|_| closed())?;
+            self.db.retire_drain_notice(tree, handle)?;
             drop(held);
             let verified = || prior.current(&self.db).unwrap_or(false)
-                && self.jobs.stop_account_work(tree,handle,&child.agent) && self.stop_account_sources(tree,handle);
-            if !verified() && !verified() { return Err(closed()) }
+                && self.jobs.stop_account_work(tree, handle, &child.agent) && self.stop_account_sources(tree, handle);
+            if !verified() && !verified() {
+                return Err(no(Why::Unfinished).because(format!("the jobs, pins or locks of {handle} in {tree} did not end")));
+            }
         }
         Ok(children)
     }
-}
 
-impl ArmadaEngine {
     // One group at a time. A child can only join a later group than
     // its parent, even if that parent's terminal appeared immediately.
     fn release_descendants(&self, change: &mut Change) -> Result<()> {
@@ -2292,26 +2970,30 @@ impl ArmadaEngine {
             let tree = &child.tree;
             let handle = &child.handle;
             let held = self.hold_run_queued(tree, handle, crate::engine::RunWork::Start);
-            if !change.current(&self.db).unwrap_or(false) { return Err(closed()) }
-            let agent = self.db.get_agent(tree,handle).map_err(|_| closed())?;
-            if agent.agent_id != child.agent || agent.manifest.cli != child.cli { return Err(closed()) }
+            if !change.current(&self.db)? { return self.return_anew(change) }
+            let agent = self.db.get_agent(tree, handle)?;
+            if agent.agent_id != child.agent || agent.manifest.cli != child.cli { return Err(no(Why::Unfinished)) }
             if self.db.start_blocked(&agent) { continue }
-            if child.run.is_some() && child.stopped == Some(agent.updated_at) {
-                let parent = self.db.get_agent_by_id(&child.parent).map_err(|_| closed())?;
-                if parent.manifest.tree_id != *tree || agent.manifest.parent_handle.as_ref() != Some(&parent.manifest.handle)
-                    || !self.ptys.get(tree,&parent.manifest.handle).is_some_and(|p| !p.personal && p.is_alive())
-                    || self.ptys.get(tree,handle).is_some() || self.endpoints.get(tree,handle).is_some()
-                    || !matches!(agent.state,olo_armada_proto::AgentState::Stopped) { continue }
-                self.start_held(tree,handle,&olo_armada_proto::CallerContext::operator(),&held,
-                    &crate::engine::activity::Actor::default()).map_err(|(_,reason)| reason)?;
-                if !self.ptys.get(tree,handle).is_some_and(|p| p.is_alive() && !p.personal) { return Err(closed()) }
+            // A child comes back only where it ran, nobody touched it since, and the agent it works
+            // for runs again. Otherwise it stays as it is, and is free to be started.
+            let led = || self.db.get_agent_by_id(&child.parent).is_ok_and(|parent| {
+                let lead = &parent.manifest;
+                lead.tree_id == *tree && agent.manifest.parent_handle.as_ref() == Some(&lead.handle)
+                    && self.ptys.get(tree, &lead.handle).is_some_and(|p| !p.personal && p.is_alive())
+            });
+            if child.run.is_some() && child.stopped == Some(agent.updated_at) && matches!(agent.state, olo_armada_proto::AgentState::Stopped)
+                && self.ptys.get(tree, handle).is_none() && self.endpoints.get(tree, handle).is_none() && led()
+                && let Err((_, reason)) = self.start_held(tree, handle, &olo_armada_proto::CallerContext::operator(), &held, &crate::engine::activity::Actor::default())
+            {
+                // Its own program can be what is wrong, so this one's agents don't wait for it.
+                self.could_not_resume(&agent, &reason, false);
             }
-            self.release_account_sources(tree,handle);
+            self.release_account_sources(tree, handle);
             child.released = true;
             released += 1;
         }
         if released > 0 {
-            change.save_children(&self.db, children).map_err(|_| closed())?;
+            change.save_children(&self.db, children)?;
             if !change.all_back() { self.account_returned(change.owner().program); }
         }
         Ok(())
@@ -2319,16 +3001,52 @@ impl ArmadaEngine {
 }
 
 impl ArmadaEngine {
-    pub(in crate::engine) fn wait_mode_writer(&self, cli: CliKind, stop: &crate::pool::managed::Cancel)
-        -> std::result::Result<(), crate::pool::managed::State>
-    {
-        use crate::pool::managed::State;
-        let Some(worker) = self.meter_for(cli) else { return Ok(()) };
-        if let Some(done) = worker.saving().map_err(|_| State::Uncertain)? {
-            stop.wait(Some(&done))?;
+    /// Waits until the program's last run has saved its sign-in, for as long as a process of that
+    /// run may use the folder. The mode change that asks holds the program's permit.
+    pub(in crate::engine) fn wait_mode_writer(self: &Arc<Self>, cli: CliKind, stop: &Cancel) -> std::result::Result<(), State> {
+        self.mode_writer(cli, stop).map_err(No::state)
+    }
+
+    fn mode_writer(self: &Arc<Self>, cli: CliKind, stop: &Cancel) -> Result<()> {
+        let worker = match self.meter_for(cli) {
+            Some(worker) => worker,
+            // Only the pool still knows of that run.
+            None if self.unfinished_run(cli) => self.worker_for(self.source_now(cli)?)?,
+            None => return Ok(()),
+        };
+        let mut told = false;
+        for again in [true, false] {
+            if let Some((done, save)) = worker.ask(|reply| Request::Saving { permitted: true, reply })?? {
+                if let Some(save) = &save { save.look_again(); }
+                let mut until = Some(Instant::now() + PATIENCE);
+                loop {
+                    match stop.wait_until(Some(&done), until)? {
+                        Woken::Ended => break,
+                        Woken::Asked => {}
+                        Woken::Late => {
+                            until = None;
+                            if let Some(holder) = save.as_ref().and_then(Cancel::holder) && !std::mem::replace(&mut told, true) {
+                                self.mode_waits_for(cli, holder);
+                            }
+                        }
+                    }
+                }
+            }
+            match worker.ask(|reply| Request::BeforeRestart { run: None, confirmed: true, reply })? {
+                // (The save that was under way can have failed for a reason that has passed. What
+                // the pool refused to save is asked for once more, and given up after that.)
+                Err(why) if again && (why.passing() || why.files()) => {}
+                result => return result,
+            }
         }
-        worker.ask(|reply| Request::BeforeRestart(None, reply)).map_err(|_| State::Uncertain)?
-            .then_some(()).ok_or(State::Busy)
+        Err(no(Why::Busy))
+    }
+
+    /// Only a program's worker knows which folder has its agents' conversations. A daemon that
+    /// starts with a change of the sign-in mode under way has none yet.
+    pub(in crate::engine) fn know_account_folder(self: &Arc<Self>, cli: CliKind) -> std::result::Result<(), State> {
+        if self.meter_for(cli).is_some() { return Ok(()) }
+        self.source_now(cli).and_then(|source| self.worker_for(source)).map(drop).map_err(No::state)
     }
 
     pub(in crate::engine) fn clear_mode_worker(&self, cli: CliKind) {
@@ -2336,6 +3054,42 @@ impl ArmadaEngine {
             && let Some(worker) = programs.by_program.lock().unwrap().remove(&cli)
         {
             worker.retire();
+        }
+        self.forget_unsaved(cli);
+    }
+}
+
+// The account whose last run left a sign-in that nobody can save. A new sign-in to it gives
+// it another number, and the note says nothing of that one.
+fn unsaved(owner: Account<'_>) -> (String, String) {
+    (format!("account-unsaved-{}", owner.program.as_str()), format!("{} {} {}", owner.generation, owner.id, owner.sign_in))
+}
+
+impl ArmadaEngine {
+    /// Whether no run gets this account until somebody has signed in to it again.
+    pub(in crate::engine) fn account_unsaved(&self, owner: Account<'_>) -> bool {
+        let (key, note) = unsaved(owner);
+        self.db.get_meta(&key).is_ok_and(|kept| kept == Some(note))
+    }
+
+    // The pool has given up what the last run of this account left. Providers shows it until
+    // somebody has signed in again, and the program's projects hear it once.
+    fn note_unsaved(&self, source: &Source) {
+        let owner = source.account();
+        if self.account_unsaved(owner) { return }
+        let (key, note) = unsaved(owner);
+        if let Err(why) = self.db.set_meta(&key, Some(&note)) {
+            tracing::warn!(program = source.program.as_str(), error = %why, "Armada could not note that an account needs a new sign-in.");
+        }
+        self.account_news(source.program, &olo_armada_proto::new_id(), AccountStep::SaveBlocked { given_up: true }, &Why::Files.to_string());
+        self.account_view_changed();
+    }
+
+    // A run has the account's folder, or its sign-in is saved.
+    fn forget_unsaved(&self, cli: CliKind) {
+        let key = format!("account-unsaved-{}", cli.as_str());
+        if matches!(self.db.get_meta(&key), Ok(Some(_))) && self.db.set_meta(&key, None).is_ok() {
+            self.account_view_changed();
         }
     }
 }
@@ -2378,7 +3132,7 @@ mod worker_seen_tests {
         let run = Run { tree: tid.clone(), agent: stored.agent_id.clone(), spawn: CARRIED_SPAWN, session: "sess-1".into(), cwd: "/".into() };
         let session = Session::for_update_test(stream, &sockets);
         let worker = Worker::resume(&engine, Source::from(OWNER), Some((run, "kim-pty".into(), session, None))).unwrap();
-        let _ = engine.ownership.programs.set(Programs { updating: AtomicBool::new(false), by_program: Mutex::new(HashMap::from([(CliKind::Codex, worker.clone())])) });
+        let _ = engine.ownership.programs.set(Programs { by_program: Mutex::new(HashMap::from([(CliKind::Codex, worker.clone())])), ..Default::default() });
 
         assert!(worker.gate.lock().unwrap().bindings.is_empty());
         assert!(worker.gate.lock().unwrap().pending.is_empty());
@@ -2472,7 +3226,7 @@ mod worker_seen_tests {
         assert!(worker.tracked.lock().unwrap().seen.contains_key(&admitted_spawn), "post-admission run must still accept screen quota samples");
 
         // Exit::Reader retires BOTH managed and seen.
-        let _ = worker.tx.send(Request::End(Exit::Reader(admitted_spawn)));
+        let _ = worker.tx.send(Request::End(Exit::Reader(admitted_spawn, Left::Nothing)));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while worker.tracked.lock().unwrap().managed.contains(&admitted_spawn) || worker.tracked.lock().unwrap().seen.contains_key(&admitted_spawn) {
             assert!(std::time::Instant::now() < deadline, "Exit::Reader never retired managed/seen");

@@ -6,7 +6,7 @@ use olo_armada_proto::{
     account_login::{self as login, Kind},
     ports,
     presence::{PRESENT_HEADER, PresenceVia, Presenting},
-    provider_accounts::{Action, Command, Mode, ModeCause, Preview, REVISION, Reading, Snapshot},
+    provider_accounts::{Action, Command, Conflict, Mode, ModeCause, Preview, REVISION, Reading, Snapshot},
 };
 use std::{
     fs::File,
@@ -326,8 +326,16 @@ fn show_preview(p: &Preview) {
     if !matches!(p.action, Action::StopNow) {
         println!("Armada saves affected transcripts for fresh sessions. The new account can read them.");
     }
-    if matches!(p.action, Action::Mode) && p.affected.iter().any(|row| !row.conflicts.is_empty()) {
-        println!("Resolve the conflicts and request a new preview. To clear one pin, run oa provider mode {program} --clear-pin {} TREE/HANDLE", p.operation);
+    let conflicts: Vec<_> = p.affected.iter().flat_map(|row| &row.conflicts).collect();
+    if !matches!(p.action, Action::StopNow) && !conflicts.is_empty() {
+        if conflicts.iter().any(|problem| matches!(problem, Conflict::Unconfirmed)) {
+            println!("An agent marked unconfirmed has had no message yet. Send it one or stop it.");
+        }
+        print!("Resolve the conflicts and request a new preview.");
+        if matches!(p.action, Action::Mode) {
+            print!(" To clear one pin, run oa provider mode {program} --clear-pin {} TREE/HANDLE", p.operation);
+        }
+        println!();
     } else {
         println!("To approve, run oa provider confirm {program} {}", p.operation);
     }
@@ -366,6 +374,9 @@ fn show_accounts(row: &olo_armada_proto::provider_accounts::Program) {
         println!("  {}", word(&reason));
     }
     show_mode_failure(row);
+    if let Some(why) = &row.stuck {
+        println!("  {why}");
+    }
     if let Some(id) = &row.change_id {
         println!("  Change {id}   {} paused, {} missing", row.counts.paused, row.counts.missing);
     }
@@ -481,22 +492,27 @@ fn add(sock: &Path, cli: CliKind, json: bool) -> Result<()> {
     if !view.programs.iter().any(|p| p.cli == cli && p.actions.iter().any(|a| matches!(a, Action::Add))) {
         return Err(("unavailable", "Check this program’s sign-in mode and available actions in oa provider list."));
     }
+    let version = login::spoken(view.login_version);
     let mut tty = Terminal::open().map_err(|_| TERMINAL)?;
-    let result = loop {
-        let outcome = sign_in(sock, cli, &user, &mut tty).map_err(|_| ("disconnected", "The private terminal closed without confirming a save. Check oa provider list."))?;
-        if outcome != Kind::NoAccount || !tty.agree("No account added. Try again?").map_err(|_| TERMINAL)? {
-            break outcome;
+    let (result, why) = loop {
+        let (outcome, why) = sign_in(sock, cli, version, &user, &mut tty).map_err(|_| ("disconnected", "The private terminal closed without confirming a save. Check oa provider list."))?;
+        // (A save that may have happened is for the person to check first.)
+        let again = outcome == Kind::NoAccount && why != Some(login::Failure::NoAnswer);
+        if !again || !tty.agree(&format!("{} Try again?", no_account(why))).map_err(|_| TERMINAL)? {
+            break (outcome, why);
         }
     };
     drop(tty);
     let (code, words) = match result {
         Kind::Added => ("added", "Account added."),
+        Kind::Replaced => ("replaced", "Saved sign-in replaced."),
         Kind::AlreadyActive => ("active", "This account is already active."),
         Kind::InUse => ("in_use", "This sign-in is in use. Stop its writers before replacing it."),
         Kind::Cancel => ("cancelled", "Canceled. No account added."),
-        _ => ("no_account", "No account added."),
+        _ if why == Some(login::Failure::NoAnswer) => ("unverified", no_account(why)),
+        _ => ("no_account", no_account(why)),
     };
-    if result != Kind::Added {
+    if !matches!(result, Kind::Added | Kind::Replaced) {
         return Err((code, words));
     }
     if json {
@@ -507,7 +523,30 @@ fn add(sock: &Path, cli: CliKind, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn open_login(sock: &Path, cli: CliKind, user: &UserIdentity) -> io::Result<(UnixStream, UnixStream)> {
+// Why no account was added, in English. (None: the daemon gave no reason,
+// or one from a later release.)
+fn no_account(why: Option<login::Failure>) -> &'static str {
+    use login::Failure::*;
+    match why {
+        None => "No account added.",
+        Some(TimedOut) => "No account added. Sign-in timed out after 10 minutes.",
+        Some(Stopped) => "No account added. The scheduler stopped sign-in.",
+        Some(CouldNotStart) => "No account added. The sign-in program couldn’t start. Check that it is installed on this host.",
+        Some(NotReady) => "No account added. Account Pool isn’t ready. Check that Token Manager is running and the disk has free space.",
+        Some(Busy) => "No account added. Another change to this program’s accounts is in progress.",
+        Some(Unfinished) => "No account added. The program didn’t finish signing in.",
+        Some(NoSignIn) => "No account added. Account Pool found no sign-in to save. If the program said it signed in, update Olo on this host.",
+        Some(Unreadable) => "No account added. Account Pool can’t read this sign-in. Update Olo and the program on this host.",
+        Some(Unnamed) => "No account added. The program didn’t say which account signed in.",
+        Some(Mixed) => "No account added. This sign-in names two different accounts or organizations.",
+        Some(OtherKind) => "No account added. Account Pool takes subscription accounts and personal Google accounts, not API keys.",
+        Some(InTokenManager) => "No account added. Token Manager already has this sign-in. Remove it there first.",
+        Some(Changed) => "No account added. The accounts changed during sign-in. Check oa provider list.",
+        Some(NoAnswer) => "Account Pool stopped answering and may have saved the account. Check oa provider list before trying again.",
+    }
+}
+
+fn open_login(sock: &Path, cli: CliKind, version: u8, user: &UserIdentity) -> io::Result<(UnixStream, UnixStream)> {
     let within = Some(Duration::from_secs(10));
     let mut presence = UnixStream::connect(sock)?;
     presence.set_read_timeout(within)?;
@@ -530,7 +569,7 @@ fn open_login(sock: &Path, cli: CliKind, user: &UserIdentity) -> io::Result<(Uni
             break ticket;
         }
     };
-    let open = login::Open { version: login::VERSION, user: user.clone(), ticket, program: cli };
+    let open = login::Open { version, user: user.clone(), ticket, program: cli };
     let mut connection = UnixStream::connect(sock)?;
     connection.set_read_timeout(within)?;
     connection.set_write_timeout(within)?;
@@ -538,10 +577,17 @@ fn open_login(sock: &Path, cli: CliKind, user: &UserIdentity) -> io::Result<(Uni
     Ok((reader.into_inner(), connection))
 }
 
-fn sign_in(sock: &Path, cli: CliKind, user: &UserIdentity, tty: &mut Terminal) -> io::Result<Kind> {
-    let (mut presence, mut stream) = open_login(sock, cli, user)?;
+// How a sign-in ended, and why it added no account where the daemon said.
+type Ended = (Kind, Option<login::Failure>);
+
+fn sign_in(sock: &Path, cli: CliKind, version: u8, user: &UserIdentity, tty: &mut Terminal) -> io::Result<Ended> {
+    let (mut presence, mut stream) = open_login(sock, cli, version, user)?;
     Kind::Start.send(&stream, &[])?;
     let (tag, key) = Kind::read(&stream)?;
+    // (Refused before the daemon opened a terminal.)
+    if tag == Kind::NoAccount {
+        return Ok((tag, login::Failure::read(&key)));
+    }
     if tag != Kind::Key {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -555,7 +601,7 @@ fn sign_in(sock: &Path, cli: CliKind, user: &UserIdentity, tty: &mut Terminal) -
         if !tty.agree("Connection lost. Reattach?")? {
             return Err(io::ErrorKind::NotConnected.into());
         }
-        (presence, stream) = open_login(sock, cli, user)?;
+        (presence, stream) = open_login(sock, cli, version, user)?;
         Kind::Attach.send(&stream, &key)?;
         let (tag, returned) = Kind::read(&stream)?;
         if tag != Kind::Key || returned != key {
@@ -564,7 +610,7 @@ fn sign_in(sock: &Path, cli: CliKind, user: &UserIdentity, tty: &mut Terminal) -
     }
 }
 
-fn relay(tty: &mut Terminal, mut presence: &UnixStream, stream: &UnixStream) -> io::Result<Kind> {
+fn relay(tty: &mut Terminal, mut presence: &UnixStream, stream: &UnixStream) -> io::Result<Ended> {
     use Kind::*;
     let mut size = tty.size()?;
     Size.send(stream, &size)?;
@@ -587,13 +633,14 @@ fn relay(tty: &mut Terminal, mut presence: &UnixStream, stream: &UnixStream) -> 
                     tty.output.write_all(&bytes)?;
                     continue;
                 }
-                Added | InUse | AlreadyActive => return Ok(tag),
-                NoAccount => return Ok(if cancelled { Cancel } else { NoAccount }),
+                Added | Replaced | InUse | AlreadyActive => return Ok((tag, None)),
+                NoAccount => return Ok(if cancelled { (Cancel, None) } else { (NoAccount, login::Failure::read(&bytes)) }),
                 _ if cancelled => continue,
                 Exited if tty.agree("The program exited. Close and save?")? => Close,
                 SaveFailed if tty.agree("The sign-in was not saved. Retry save?")? => Retry,
                 Standby if tty.agree("Replace the saved standby sign-in?")? => Confirm,
-                Standby => Decline,
+                Renew if tty.agree("Replace the active account’s saved sign-in?")? => Confirm,
+                Standby | Renew => Decline,
                 Exited | SaveFailed => Cancel,
                 _ => return Err(io::ErrorKind::InvalidData.into()),
             };

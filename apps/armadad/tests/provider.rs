@@ -283,7 +283,8 @@ fn answer_prompt(master: &mut File, prompt: &str, answer: &[u8]) {
 
 #[test]
 fn adding_an_account_keeps_the_terminal_out_of_json_and_reattaches_before_saving() {
-    for cancel in [false, true] {
+    for (outcome, said) in [(Some(Kind::Added), "added"), (Some(Kind::Replaced), "replaced"), (None, "cancelled")] {
+        let cancel = outcome.is_none();
         let size = libc::winsize { ws_col: 80, ws_row: 24, ws_xpixel: 0, ws_ypixel: 0 };
         let (master, slave) = olo_pty::open(&size).unwrap();
         let mut master = File::from(master);
@@ -339,26 +340,88 @@ fn adding_an_account_keeps_the_terminal_out_of_json_and_reattaches_before_saving
                 (Kind::Exited, "Close and save? [y/N] ", Kind::Close),
                 (Kind::SaveFailed, "Retry save? [y/N] ", Kind::Retry),
                 (Kind::Standby, "Replace the saved standby sign-in? [y/N] ", Kind::Confirm),
+                (Kind::Renew, "Replace the active account’s saved sign-in? [y/N] ", Kind::Confirm),
             ] {
                 kind.send(&sock, &[]).unwrap();
                 answer_prompt(&mut master, prompt, b"y");
                 assert_eq!(Kind::read(&sock).unwrap().0, response);
             }
-            Kind::Added.send(&sock, &[]).unwrap();
+            outcome.unwrap().send(&sock, &[]).unwrap();
         });
         assert_eq!(out.status.success(), !cancel);
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         if cancel {
             assert_eq!(connections, 1);
-            assert_eq!(result["error_code"], "cancelled");
+            assert_eq!(result["error_code"], said);
         } else {
             assert_eq!(connections, 2);
-            assert_eq!(result, json!({"ok":true,"result":"added"}));
+            assert_eq!(result, json!({"ok":true,"result":said}));
         }
         assert!(out.stderr.is_empty());
     }
     let denied = run(&["account", "add", "codex", "--json"], None, |_, _| panic!("attempted login without a terminal"));
     assert!(!denied.status.success());
+}
+
+/// A sign-in that adds no account says why, in the question to try again and in the final
+/// answer. The daemon can be from an earlier or a later release. (Fault: every refusal read
+/// “No account added.”)
+#[test]
+fn an_account_that_was_not_added_says_why() {
+    // The sign-in version the daemon advertises, whether the program ran, the reason as it
+    // goes on the wire, and what `oa` says.
+    let cases: [(Option<u8>, bool, &[u8], &str); 5] = [
+        (None, true, &[], "No account added."),
+        (Some(3), false, &[5], "No account added. Another change to this program’s accounts is in progress."),
+        (Some(3), true, &[7], "No account added. Account Pool found no sign-in to save. If the program said it signed in, update Olo on this host."),
+        (Some(4), true, &[200], "No account added."),
+        (Some(3), true, &[14], "Account Pool stopped answering and may have saved the account. Check oa provider list before trying again."),
+    ];
+    for (advertised, ran, reason, said) in cases {
+        // (The pool may have saved this one, so `oa` doesn't ask to sign in again.)
+        let unsure = reason == [14];
+        let size = libc::winsize { ws_col: 80, ws_row: 24, ws_xpixel: 0, ws_ypixel: 0 };
+        let (master, slave) = olo_pty::open(&size).unwrap();
+        let mut master = Some(File::from(master));
+        let mut presence = None;
+        // (The closure owns the terminal's other end, so a failed check in it ends `oa` too.)
+        let out = run(&["account", "add", "codex", "--json"], Some(File::from(slave)), move |line, mut sock| {
+            if line.starts_with('{') {
+                let listing = Snapshot { login_version: advertised, ..fixture() };
+                return rpc(line, sock, |_| RpcReply::ok(1, ResponseData::ProviderAccounts(listing)));
+            }
+            let (channel, header) = line.split_once(' ').unwrap();
+            if channel == PRESENT_HEADER {
+                let ticket = ServerPush::Ports { ticket: "fictional-ticket".into(), forwards: vec![] };
+                writeln!(sock, "{}", serde_json::to_string(&ticket).unwrap()).unwrap();
+                presence = Some(sock);
+                return;
+            }
+            let open: login::Open = serde_json::from_str(header).unwrap();
+            assert!(presence.is_some());
+            assert_eq!(open.version, if advertised.is_some() { 3 } else { 1 });
+            assert_eq!(Kind::read(&sock).unwrap().0, Kind::Start);
+            let tty = master.as_mut().unwrap();
+            if ran {
+                Kind::Key.send(&sock, &[b'K'; login::KEY_BYTES]).unwrap();
+                assert_eq!(Kind::read(&sock).unwrap().0, Kind::Size);
+                Kind::Exited.send(&sock, &[]).unwrap();
+                answer_prompt(tty, "Close and save? [y/N] ", b"y");
+                assert_eq!(Kind::read(&sock).unwrap().0, Kind::Close);
+            }
+            Kind::NoAccount.send(&sock, reason).unwrap();
+            if unsure {
+                // A question would find its terminal gone.
+                master = None;
+            } else {
+                answer_prompt(tty, &format!("{said} Try again? [y/N] "), b"n");
+            }
+        });
+        assert_eq!(out.status.code(), Some(1));
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let code = if unsure { "unverified" } else { "no_account" };
+        assert_eq!((&result["error_code"], &result["error"]), (&json!(code), &json!(said)), "told {reason:?}");
+    }
 }
 
 /// A sign-in that installed its account with a warning says it signed in on stdout and the

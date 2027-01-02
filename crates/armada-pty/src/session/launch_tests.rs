@@ -153,7 +153,7 @@ fn request() -> PtySpawnConfig {
 fn the_reader_and_the_waiter_get_the_same_terminal_on_either_route() {
     let manager = PtyManager::new();
     for queued in [false, true] {
-        for end in [TerminalEnd::Exited, TerminalEnd::ReaderLost, TerminalEnd::Replaced] {
+        for end in [TerminalEnd::Exited { code: 0, signal: None }, TerminalEnd::ReaderLost, TerminalEnd::Replaced] {
             let recorded = std::cell::OnceCell::new();
             let (tell, events) = mpsc::channel();
             let result = manager.launch(
@@ -183,7 +183,7 @@ fn the_reader_and_the_waiter_get_the_same_terminal_on_either_route() {
                     if end == TerminalEnd::Replaced {
                         observer.finish(TerminalEnd::Replaced);
                     }
-                    reader.reader_done(end != TerminalEnd::ReaderLost);
+                    reader.reader_done((end != TerminalEnd::ReaderLost).then_some((0, None)));
                     observer.finish(TerminalEnd::Replaced);
                     Ok(id)
                 },
@@ -270,7 +270,7 @@ fn only_removing_the_recorded_terminal_can_preempt_its_exit() {
         if !remove {
             assert!(manager.remove_this("garden", "sam", &recorded).is_some());
         }
-        let expected = if remove { TerminalEnd::Replaced } else { TerminalEnd::Exited };
+        let expected = if remove { TerminalEnd::Replaced } else { TerminalEnd::Exited { code: 0, signal: None } };
         assert_eq!(ends.try_iter().collect::<Vec<_>>(), [(expected, remove)]);
     }
 }

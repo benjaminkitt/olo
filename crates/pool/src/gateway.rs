@@ -434,6 +434,8 @@ impl Writes {
 struct Writer<'a>(&'a Shared);
 
 const STOPPING: &str = /* words */ "Token Manager is stopping.";
+/// No vault is open, or the open one isn’t the file at its path any more.
+pub(crate) const CLOSED: &str = /* words */ "Token Manager’s accounts aren’t open.";
 
 impl Drop for Writer<'_> {
     fn drop(&mut self) {
@@ -2237,22 +2239,21 @@ impl Shared {
     pub(crate) fn ownership_step<T, R>(&self, flush: bool, validate: impl FnOnce(&Store) -> Result<T, String>, apply: impl FnOnce(&Store, T) -> Result<R, String>) -> Result<R, String> {
         let _write = self.writer()?;
         let path = crate::store::path().with_extension("lock");
-        let lock = if flush { crate::store::lock_at(&path) } else { crate::store::lock_within(&path, Duration::ZERO) };
+        let lock = if flush { crate::store::lock_at(&path) } else { crate::store::lock_within(&path, crate::ownership::STEP_WAIT) };
         let _held = lock.ok_or(crate::ownership::BUSY)?;
         if self.drain.draining() || self.drain.overlapping() {
             return Err("Wait for the Token Manager upgrade to finish.".into());
         }
         let current = |store: &&Store| store.lock_path() == path && !store.restored();
-        let closed = /* words */ "Token Manager’s accounts aren’t open.";
         let checked = {
             let store = self.store.lock().unwrap();
-            validate(store.as_ref().filter(current).ok_or(closed)?)?
+            validate(store.as_ref().filter(current).ok_or(CLOSED)?)?
         };
         if flush {
             self.write(false)?;
         }
         let store = self.store.lock().unwrap();
-        apply(store.as_ref().filter(current).ok_or(closed)?, checked)
+        apply(store.as_ref().filter(current).ok_or(CLOSED)?, checked)
     }
 
     /// The store's lock (`store::lock_at`), waited for with the store itself

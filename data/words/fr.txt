@@ -21917,6 +21917,9 @@ Un redémarrage met fin aux tâches encore en cours sur cet hôte.
 Restart Daemon
 Redémarrer le daemon
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad ne peut pas passer de lui-même à la nouvelle version.
+
 Switch to Battery Saver:
 Passer à l’économiseur de batterie :
 
@@ -34700,6 +34703,12 @@ Un changement de compte ailleurs dans ce projet n’est pas terminé. Suivez sa 
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 Un changement de compte ne s’est pas terminé. Voyez dans Fournisseurs ce qu’il lui faut, puis redémarrez l’agent.
 
+See the daemon’s log on the host, then choose Retry.
+Consultez le journal du daemon sur l’hôte, puis choisissez Réessayer.
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` s’est arrêté deux fois avant le début de sa nouvelle session. Consultez son terminal, puis choisissez Réessayer.
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 Quelqu’un se connecte à un compte {} sur cet hôte. Terminez ou annulez cette connexion, puis réessayez.
 
@@ -34733,14 +34742,11 @@ Une option de cet agent ou un réglage dans le dossier du compte remplacerait la
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 La connexion du compte actif sur cet hôte est incomplète, ou ce n’est pas la dernière enregistrée par Token Manager. Rien n’a été écrasé. Reconnectez-vous à ce compte dans Fournisseurs.
 
-The managed start was canceled.
-Le démarrage avec Account Pool a été annulé.
+The start was canceled.
+Le démarrage a été annulé.
 
 Remove the HOME override before starting this managed program.
 Supprimez la redéfinition de HOME avant de démarrer ce programme géré par Account Pool.
-
-Antigravity must start with an empty conversation store.
-Antigravity doit démarrer avec un stockage de conversations vide.
 
 Host Port
 Port de l’hôte
@@ -39758,6 +39764,9 @@ Token Manager n’est pas prêt sur cet hôte.
 Another change was in progress.
 Un autre changement était en cours.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Consultez Activité et le journal du daemon sur l’hôte, puis choisissez Réessayer.
+
 Preview the change again.
 Affichez de nouveau l’aperçu du changement.
 
@@ -39923,8 +39932,8 @@ Au lancement, le Token Manager était désactivé pour cet agent. Claude Code pe
 Check program settings and API keys
 Vérifier les paramètres du programme et les clés API
 
-Verify the current session
-Vérifier la session en cours
+Send it a message or stop it first
+Lui envoyer d’abord un message ou l’arrêter
 
 Job for {}
 Tâche de {}
@@ -39937,6 +39946,9 @@ Détacher
 
 Resolve the listed conflicts before changing the sign-in mode.
 Résolvez les conflits indiqués avant de changer de mode de connexion.
+
+Resolve the listed conflicts before changing the account.
+Résolvez les conflits indiqués avant de changer de compte.
 
 Share these agents’ transcripts across accounts
 Partager les transcriptions de ces agents entre les comptes

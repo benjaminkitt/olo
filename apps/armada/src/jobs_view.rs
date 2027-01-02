@@ -2679,13 +2679,20 @@ impl ArmadaApp {
                 }
             });
         });
+        let mut buttons_w = cancel.natural_width() + m::TIGHT + more.natural_width();
         let mut buttons = div().flex().flex_row().items_center().gap(px(m::TIGHT)).flex_shrink_0().child(cancel);
         if roomy {
+            buttons_w += m::TIGHT + rerun.natural_width();
             buttons = buttons.child(rerun);
         }
         buttons = buttons.child(more);
 
-        // Its name and how it stands, bold, with its mark.
+        // Its name and how it stands, bold, with its mark. Where the name would have less
+        // than 48 points, the word gives way: the mark and the lines below say it too.
+        let word = format!("· {}", olo_kit::words::tr(word));
+        let word_w = f32::from(style::text_width(word.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+        let title_w = w - buttons_w - m::TIGHT - if back { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
+        let said = title_w >= 8.0 + m::TIGHT + 48.0 + m::TIGHT + word_w;
         let title = div()
             .flex()
             .flex_row()
@@ -2695,7 +2702,7 @@ impl ArmadaApp {
             .min_w_0()
             .child(status_mark_el(mark, p.panel_background))
             .child(div().min_w_0().child(StringView::new(job.name.clone()).bold(true).height(m::LABEL_ROW)))
-            .child(div().flex_shrink_0().child(StringView::new(format!("· {}", olo_kit::words::tr(word))).dim(true).height(m::LABEL_ROW)));
+            .children(said.then(|| div().flex_shrink_0().child(StringView::new(word).dim(true).height(m::LABEL_ROW))));
         top = top.child(title).child(buttons);
 
         // What it is, a label and its value a line.

@@ -21769,6 +21769,9 @@ A restart ends the jobs still running on this host.
 Restart Daemon
 重新啟動常駐程式
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad 無法自行切換到新版本。
+
 Switch to Battery Saver:
 切換到省電模式：
 
@@ -34309,6 +34312,12 @@ An account change elsewhere in this project isn’t finished. See its progress i
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 有一次帳號切換未完成。請在「供應商」中查看所需操作，然後重新啟動代理程式。
 
+See the daemon’s log on the host, then choose Retry.
+請查看主機上的常駐程式記錄，然後選擇「重試」。
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` 在新的工作階段開始前結束了兩次。請查看它的終端機，然後選擇「重試」。
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 有人正在此主機上登入 {} 帳號。請完成或取消該次登入，然後再試一次。
 
@@ -34342,14 +34351,11 @@ One of this agent’s options, or a setting in the account’s folder, would rep
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 此主機上已啟用帳號的登入資訊不完整，或不是 Token Manager 最後儲存的那份。未覆寫任何內容。請在「供應商」中重新登入該帳號。
 
-The managed start was canceled.
-已取消透過 Account Pool 啟動。
+The start was canceled.
+已取消啟動。
 
 Remove the HOME override before starting this managed program.
 啟動由 Account Pool 管理的此程式前，請先移除對 HOME 的覆寫設定。
-
-Antigravity must start with an empty conversation store.
-Antigravity 啟動時，其對話儲存空間必須為空。
 
 Host Port
 主機連接埠
@@ -39340,6 +39346,9 @@ Token Manager isn’t ready on this host.
 Another change was in progress.
 當時正在進行其他變更。
 
+See Activity and the daemon’s log on the host, then choose Retry.
+請查看「活動」和主機上的常駐程式記錄，然後選擇「重試」。
+
 Preview the change again.
 請重新預覽此變更。
 
@@ -39505,8 +39514,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 檢查程式設定與 API 金鑰
 
-Verify the current session
-驗證目前的工作階段
+Send it a message or stop it first
+先傳送訊息給它，或將其停止
 
 Job for {}
 {} 的作業
@@ -39519,6 +39528,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 請先解決列出的衝突，再變更登入方式。
+
+Resolve the listed conflicts before changing the account.
+請先解決列出的衝突，再切換帳戶。
 
 Share these agents’ transcripts across accounts
 在帳戶間共用這些代理程式的對話紀錄

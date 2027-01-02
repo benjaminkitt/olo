@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::{AuthLevel, LockInfo, ResponseData, RpcReply, ServerPush, SlotInfo, UserIdentity};
+use olo_armada_proto::{AccountHold, AccountReason, AuthLevel, CliKind, LockInfo, ResponseData, RpcReply, ServerPush, SlotInfo, UserIdentity};
 
 #[path = "../../../tools/dev/test_isolated.rs"]
 mod isolated;
@@ -847,7 +847,9 @@ fn an_older_daemon_cannot_take_an_account_in_use() {
     signal(&d.child);
     until("the daemon decided whether to hand over", || d.child.try_wait().unwrap().is_some() || std::fs::read_to_string(&log).unwrap().contains("Account Pool"));
     assert!(d.child.try_wait().unwrap().is_none(), "an incompatible replacement took over");
-    let held = || d.run(&["status"]).1.contains("Restart the pool host");
+    let programs = vec![CliKind::Claude, CliKind::Codex, CliKind::Antigravity];
+    let hold = AccountHold { programs, reason: AccountReason::Unreachable, repair: None }.line();
+    let held = || d.run(&["status"]).1.contains(&hold);
     assert!(held(), "the original daemon lost the hold");
 
     // A compatible build takes the same socket and rechecks the marker.

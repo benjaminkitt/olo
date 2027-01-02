@@ -92,17 +92,22 @@ pub struct Program {
     pub expected_reset: Option<i64>,
     pub reason: Option<Reason>,
     pub fault: bool,
-    /// A confirmed mode change that ended before it began. A reader
-    /// from before this field ignores it.
+    /// A confirmed mode change that didn't change the mode. Where it had
+    /// begun, `reason` is [`Reason::ModeChange`] and Retry goes on with
+    /// it. A reader from before this field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_failure: Option<ModeFailure>,
+    /// Why a change of account waits for somebody's Retry, in the daemon's
+    /// words. A reader from before this field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<String>,
     pub actions: Vec<Action>,
     /// The host returns accounts in saved order, including disabled entries.
     pub accounts: Vec<Account>,
 }
 
-/// A mode change the operator confirmed that changed nothing: when it
-/// ended (Unix milliseconds), the mode asked for and why.
+/// A mode change the operator confirmed that didn't change the mode: when
+/// it ended (Unix milliseconds), the mode asked for and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModeFailure {
     pub at: i64,
@@ -110,8 +115,8 @@ pub struct ModeFailure {
     pub cause: ModeCause,
 }
 
-/// Why a mode change did not begin. A cause a later daemon adds reads
-/// as `Other`.
+/// Why a mode change did not begin, or can't go on. A cause a later
+/// daemon adds reads as `Other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum ModeCause {
@@ -126,6 +131,8 @@ pub enum ModeCause {
     TokenManager,
     /// Another change held the program.
     Busy,
+    /// It has begun. Activity or the daemon's log names what is in its way.
+    Unfinished,
     #[serde(other)]
     Other,
 }
@@ -155,6 +162,7 @@ impl ModeCause {
             Self::Missing => format!("Armada couldn’t find {name} on this host."),
             Self::TokenManager => "Token Manager isn’t ready on this host.".into(),
             Self::Busy => "Another change was in progress.".into(),
+            Self::Unfinished => "See Activity and the daemon’s log on the host, then choose Retry.".into(),
             Self::Other => "Preview the change again.".into(),
         };
         format!("The sign-in mode didn’t change. {cause}")

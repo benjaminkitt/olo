@@ -22,9 +22,11 @@ pub(crate) mod change;
 pub(crate) const NOTICE: &str = "Please write a handoff in this conversation, run `oa ack-drain`, and pause work.";
 type Result<T> = std::result::Result<T, DbError>;
 
-pub(crate) fn confirmed_notice(db: &Db, id: &str) -> Result<bool> {
+/// Whether the request is on its way to its agent, or has reached it. An agent can answer
+/// it before the daemon has noted that it arrived.
+pub(crate) fn notice_given(db: &Db, id: &str) -> Result<bool> {
     Ok(db.conn.lock().unwrap().prepare(
-        "SELECT 1 FROM inbox WHERE id=?1 AND drain_notice=1 AND delivered_at IS NOT NULL AND via IS NOT NULL AND handing=0"
+        "SELECT 1 FROM inbox WHERE id=?1 AND drain_notice=1 AND delivered_at IS NOT NULL AND via IS NOT NULL"
     )?.exists([id])?)
 }
 
@@ -62,6 +64,10 @@ struct Member {
     attempts: u32,
     proof: Option<Proof>,
     acknowledged: bool,
+    // The turn in which it acknowledged is over, by its program's own word.
+    // Codex's `proof` says that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    rested: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     asked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,11 +94,11 @@ impl Member {
     }
 
     fn waiting(&self) -> bool {
-        !self.manual && (!self.acknowledged || !self.proof.as_ref().is_some_and(Proof::complete))
+        !self.manual && !(self.acknowledged && (self.rested || self.proof.as_ref().is_some_and(Proof::complete)))
     }
 
     fn new(run: Run) -> Self {
-        Self { run, manual: false, notice: new_id(), attempts: 0, proof: None, acknowledged: false, asked: false, stop: None }
+        Self { run, manual: false, notice: new_id(), attempts: 0, proof: None, acknowledged: false, rested: false, asked: false, stop: None }
     }
 }
 
@@ -305,6 +311,73 @@ impl Change {
         Ok(Some(Settlement { start: start.clone(), launched, before: self.clone(), after: next }))
     }
 
+    /// The program of `start` ended, or never began, before its conversation was known. Nothing
+    /// of it can be handed over, so it leaves the change.
+    fn never_began(&mut self, db: &Db, start: &Start) -> Result<()> {
+        let mut next = self.clone();
+        next.starting.retain(|s| s != start);
+        for member in next.members.iter_mut().filter(|m| m.run.agent == start.agent && m.run.spawn == start.spawn && m.run.session.is_empty()) {
+            member.manual = true;
+        }
+        next.revision = self.revision.checked_add(1).ok_or_else(stale)?;
+        self.write(db, &next, true)?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Takes over a change whose daemon ended before the change was settled. The caller knows
+    /// that no program of that daemon is left: each ends with it. So nobody can answer a request
+    /// to pause any more. One run still needs the last save of its sign-in and the end of its
+    /// own work. A start without a conversation has nothing to hand over.
+    pub(crate) fn cut_off(self, db: &Db, owner: Account<'_>) -> Result<Self> {
+        if self.program != owner.program || self.account != owner.id || self.generation != owner.generation || self.sign_in != owner.sign_in {
+            return Err(stale());
+        }
+        let known = |agent: &str| match db.get_agent_by_id(agent) {
+            Ok(agent) => Ok(Some(agent)),
+            Err(DbError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let mut next = self.clone();
+        next.worker = new_id();
+        next.hard_limit = true;
+        let mut ended = Vec::new();
+        for start in std::mem::take(&mut next.starting) {
+            ended.extend(known(&start.agent)?.map(|agent| (agent, false)));
+        }
+        // (A program has one run at a time. Were more saved, the last is the one to finish.)
+        let last = next.members.iter().filter(|m| !m.manual && !m.saved() && !m.run.session.is_empty()).map(|m| m.run.spawn).max();
+        for member in next.members.iter_mut().filter(|m| !m.manual && !m.saved()) {
+            let agent = known(&member.run.agent)?;
+            let finish = agent.is_some() && Some(member.run.spawn) == last;
+            if finish {
+                member.stop = Some(Stop { exited: true, ..Stop::default() });
+            } else {
+                member.manual = true;
+            }
+            ended.extend(agent.map(|agent| (agent, finish)));
+        }
+        self.write_with(db, &next, false, |c| {
+            for (known, finish) in &ended {
+                // (Only a stopped agent's conversation is handed over. The daemon's start can
+                // have noted that this one's program is gone.)
+                let mut agent = super::read_agent(c, &known.manifest.tree_id, &known.manifest.handle)?;
+                if agent.agent_id == known.agent_id && (*finish || agent.state.is_live()) {
+                    agent.state = olo_armada_proto::AgentState::Stopped;
+                    super::write_agent(c, &agent, db.save_time())?;
+                }
+            }
+            Ok(())
+        })?;
+        let _ = db.account_holds.set(());
+        Ok(next)
+    }
+
+    /// The run whose last save, or whose own work, is still to be finished.
+    pub(crate) fn unsaved(&self) -> Option<&Run> {
+        self.members.iter().find(|m| !m.manual && !m.saved()).map(|m| &m.run)
+    }
+
     fn member(&mut self, run: &Run) -> Result<&mut Member> {
         self.members.iter_mut().find(|m| m.run == *run && !m.manual).ok_or_else(stale)
     }
@@ -368,6 +441,20 @@ impl Change {
         Ok(true)
     }
 
+    /// A turn of this run is over and nothing of it goes on, or (`!rests`) another began. The
+    /// first end after its acknowledgment completes the pause.
+    pub fn rests(&mut self, db: &Db, principal: &Principal, rests: bool) -> Result<bool> {
+        let Principal::Agent { agent_id, spawn } = principal else { return Ok(false) };
+        let mut next = self.clone();
+        let Some(m) = next.members.iter_mut().find(|m| m.run.agent == *agent_id && m.run.spawn == *spawn) else { return Ok(false) };
+        if m.rested == rests || m.manual || m.stop.is_some() || !m.acknowledged || rests && !notice_given(db, &m.notice)? {
+            return Ok(false);
+        }
+        m.rested = rests;
+        self.save(db, next)?;
+        Ok(true)
+    }
+
     /// Another batch is ready when this returns true. Otherwise wait
     /// for the next file event, even after a screen reports an idle turn.
     pub fn observe(&mut self, db: &Db, run: &Run, path: &Path) -> Result<bool> {
@@ -405,16 +492,15 @@ impl Change {
         self.requested.saturating_add(120_000)
     }
 
-    pub(crate) fn counts(&self, counts: &mut olo_armada_proto::provider_accounts::Counts) -> bool {
+    pub(crate) fn counts(&self, counts: &mut olo_armada_proto::provider_accounts::Counts) {
         counts.pending = self.starting.len();
         counts.missing = self.missing();
-        counts.paused = self.members.iter().filter(|m| !m.manual && !m.waiting()).count();
+        counts.paused = self.members.iter().filter(|m| !m.manual && (m.saved() || !m.waiting())).count();
         counts.stopped = self.members.iter().filter(|m| m.stop.as_ref().is_some_and(|s| s.exited)).count();
         counts.saved = self.members.iter().filter(|m| m.saved()).count();
         counts.runs = self.members.len() + counts.pending;
         counts.projects = self.members.iter().map(|m| &m.run.tree).chain(self.starting.iter().map(|s| &s.tree))
             .collect::<std::collections::HashSet<_>>().len();
-        self.members.iter().any(|m| m.stop.as_ref().is_some_and(|s| s.repair))
     }
 
     pub fn decision(&self, db: &Db, now: i64) -> Result<Decision> {
@@ -526,7 +612,7 @@ impl Change {
         let Principal::Agent { agent_id, spawn } = principal else { return Ok(false) };
         let Some(member) = self.members.iter().find(|m| &m.run.agent == agent_id && m.run.spawn == *spawn) else { return Ok(false) };
         let id = member.notice.clone();
-        if !confirmed_notice(db, &id)? {
+        if !notice_given(db, &id)? {
             return Ok(false);
         }
         self.ack(db, principal, &id)
@@ -562,11 +648,13 @@ impl Change {
             && current.members.iter().any(|m| !m.manual && m.stop.is_some() && run.resolves_to(&m.run)))
     }
 
-    pub fn retry_work(&mut self, db: &Db, run: &Run) -> Result<bool> {
+    /// Claims another try at ending what the run left. Armada gives up after the second, and a
+    /// person's Retry (`asked`) has one more each time.
+    pub fn retry_work(&mut self, db: &Db, run: &Run, asked: bool) -> Result<bool> {
         let mut next = self.clone();
         let stop = next.member(run)?.stop.as_mut().ok_or_else(stale)?;
-        if stop.attempts != 1 || stop.saved { return Ok(false) }
-        stop.attempts += 1;
+        if stop.saved || stop.attempts > 1 && !asked { return Ok(false) }
+        stop.attempts = stop.attempts.saturating_add(1);
         self.save(db, next)?;
         Ok(true)
     }
@@ -582,6 +670,9 @@ impl Change {
         let mut next = self.clone();
         let member = next.member(run)?;
         let missing = member.waiting();
+        // (It has said what it could. v2027.01.01 can't read a record that names this, its daemon
+        // ends at such a record, and a saved change can wait for days.)
+        member.rested = false;
         let stop = member.stop.as_mut().filter(|s| s.exited).ok_or_else(stale)?;
         stop.saved = true;
         stop.repair = copy.is_none();

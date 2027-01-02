@@ -152,7 +152,8 @@ oa tree export <TREE_ID> --toml                            # Export current tree
 oa tree up <TREE_ID> [--tag builders] [--stagger-ms 2000]  # Start stopped agents
 oa tree pause <TREE_ID> [--tag builders] [--provider anthropic] [--message "Stand by"]
 oa tree drain <TREE_ID> [--tag builders] [--provider anthropic] [--message "Wrap up"]
-oa ack-drain <TREE_ID> <HANDLE>                            # At a safe point after drain_requested, for yourself or an agent below you.
+oa ack-drain                                               # At a safe point after drain_requested, for yourself.
+oa ack-drain <TREE_ID> <HANDLE>                            # The same for an agent below you.
 # A late reply exits 0 and says "Nothing to acknowledge. No pause or drain is pending for NAME. Go on with your work."
 oa tree restore <TREE_ID> [--swap primary=backup] [--message "Resume"]
 ```
@@ -1253,7 +1254,8 @@ oa pool rm <ID>
 # Direct Host Antigravity (`agy`) Account Shortcuts (always direct, outside Token Manager)
 oa agy status --json
 oa agy login                                               # Prints Google OAuth URL, prompts for authorization code
-# (Or from the desktop app: Providers tab -> per-harness Token Manager toggles & Switch… buttons, or Armada → Sign In / Change Antigravity Account…)
+# In the desktop app, select Antigravity in Providers and choose Sign In….
+# Where it signs in with Account Pool, use Add Account… and Change Account… there.
 
 # Start a screen in your own run. If the host has no separate bundle,
 # Armada can use Olo Desktop's tools when they keep each agent's screens separate.

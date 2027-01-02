@@ -1596,6 +1596,8 @@ struct RunMarks {
     taken_up: bool,
     /// A turn's end of this run told, by its screen or its record.
     turn_end_told: bool,
+    /// Whether Antigravity's turn is over, as last told to a pause ([`ArmadaEngine::agy_rests`]).
+    rests: Option<bool>,
     /// The first record belongs to this run. A fresh Codex start
     /// sets this before either the hook or the watcher can find it.
     record_news: bool,
@@ -1721,6 +1723,7 @@ impl RunMarks {
             branch: None,
             taken_up: false,
             turn_end_told: false,
+            rests: None,
             record_news: false,
             codex_asked: None,
             codex_hooks: false,
@@ -4250,6 +4253,12 @@ impl ArmadaEngine {
                                 continue;
                             }
                             turn_record_has_unread = has_unread;
+                            // (A pause is over with the turn in which the agent acknowledged it. A
+                            // look mid-redraw reads idle too, so its prompt has to be there.)
+                            if cli == CliKind::Antigravity && matches!(stored.state, AgentState::Paused { .. }) {
+                                let idle = at_rest && olo_agent_screen::at_prompt(olo_agent_screen::Agent::Antigravity, &bottom) && !olo_agent_screen::agy_tasks_running(&bottom);
+                                eng.agy_rests(&stored, sess.run, prompt.submissions, idle);
+                            }
                             if cli == CliKind::Codex {
                                 codex_rollout_busy = rollout_busy;
                             }
@@ -10786,7 +10795,7 @@ impl ArmadaEngine {
         let admit = || {
             let stored = self.admit_start(tree_id, handle)?;
             if self.db.start_blocked(&stored) {
-                return Err(refused("Account Pool has paused starts for this agent.".into()));
+                return Err(refused(self.account_paused(stored.manifest.cli)));
             }
             Ok(stored)
         };
@@ -10843,7 +10852,7 @@ impl ArmadaEngine {
                     Ok::<_, String>((start, store))
                 })
                 .map_err(refused)?;
-            stop.wait(None).map_err(|_| refused("The managed start was canceled.".into()))?;
+            stop.wait(None).map_err(|_| refused("The start was canceled.".into()))?;
             // (Opened again, no lock held: it can have waited long for its last run to be
             // saved, and its folder have been replaced meanwhile.)
             own = open_folder()?;
@@ -10880,7 +10889,7 @@ impl ArmadaEngine {
             let settings = read_settings(&stored.manifest);
             let admitted = self.admit_program(stored.manifest.cli).map_err(refused)?;
             if self.db.start_blocked(&stored) {
-                return Err(refused("Account Pool has paused starts for this agent.".into()));
+                return Err(refused(self.account_paused(stored.manifest.cli)));
             }
             (Some(settings), admitted)
         } else {
@@ -11338,7 +11347,7 @@ impl ArmadaEngine {
             held.outside_run(|| {
                 start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
                 let cancel = cancel.as_ref().unwrap();
-                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was canceled.".into()));
+                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The start was canceled.".into()));
                 // (The forking thread is waited for first, which a job can hold as long as its
                 // own folder does, and its account is asked about, which can wait for the pool.
                 // Its folder is looked at next, with no lock held, since that takes as long as
@@ -25728,6 +25737,7 @@ exec cat"#;
         let mode = std::env::var("OLO_TEST_POOL_HOST").unwrap();
         let switch = matches!(mode.as_str(),"switch" | "lost" | "auth" | "early" | "auth-exit" | "exit" | "manual");
         let late = root.join("ownership-changed");
+        let (roster, save_works) = (root.join("roster.json"), root.join("save-works"));
         let mut published = None;
         let next_id = "000000000000000b";
         let next = pool.join("managed").join(name).join(format!("5-{next_id}"));
@@ -25735,7 +25745,6 @@ exec cat"#;
         std::fs::create_dir_all(&managed).unwrap();
         std::fs::write(pool.join("pool.accounts"), b"fixture").unwrap();
         std::thread::spawn(move || {
-            let mut lose_save = mode == "manual";
             let mut switched = mode == "published";
             let mut watches = Vec::new();
             for mut stream in listener.incoming().flatten() {
@@ -25761,6 +25770,7 @@ exec cat"#;
                         serde_json::json!({"managed":"ok","revision":1,"provider":name,
                             "generation":if switched {5} else {4}, "active":if switched {next_id} else {id}, "accounts":accounts})
                     }
+                    "native_roster" if roster.exists() => serde_json::from_slice(&std::fs::read(&roster).unwrap()).unwrap(),
                     "native_roster" if switch => serde_json::json!({"managed":"ok",
                         "generation":if switched {5} else {4}, "active":if switched {next_id} else {id},
                         "accounts":[{"id":id,"revision":2,"sign_in":2},{"id":next_id,"revision":3,"sign_in":2}]}),
@@ -25786,14 +25796,17 @@ exec cat"#;
                     "manage" => {
                         let run = request["run"].clone();
                         let saved = saved.clone();
-                        let interrupt = std::mem::take(&mut lose_save);
+                        // (The last save gets no answer until the test says so.)
+                        let lost = (mode == "manual").then(|| save_works.clone());
                         std::thread::spawn(move || {
                             let mut command = [0];
                             let ok = r#"{"managed":"ok"}"#;
                             writeln!(stream, "{ok}").unwrap();
                             while stream.read_exact(&mut command).is_ok() {
                                 assert!(matches!(command[0], b'S' | b'F'));
-                                if interrupt && command == *b"F" { return }
+                                if command == *b"F" && lost.as_ref().is_some_and(|works| !works.exists()) {
+                                    return;
+                                }
                                 writeln!(stream, "{ok}").unwrap();
                                 if command == *b"F" {
                                     saved.send(run).unwrap();
@@ -25865,7 +25878,13 @@ read -r later
         assert_eq!(receipt["id"], "000000000000000a");
         assert_eq!(receipt["operation"], format!("{:016x}", ep.spawn));
         assert!(session.wait_exit() >= 0);
-        assert!(eng.hold_account_runs(true, &[]).is_err(), "exit invented a conversation");
+        // (A run that ended before its conversation was known was waited for until the daemon
+        // restarted: every start and every update of the daemon was refused.)
+        until("the ended run was let go of", 10, &|| eng.hold_account_runs(true, &[], false).is_ok());
+        let again = ask(&eng, &caller, Request::AgentStart { tree_id: "t".into(), handle: "kim".into() });
+        assert!(again.ok, "{:?}", again.error);
+        assert!(ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false }).ok);
+        final_save.recv_timeout(Duration::from_secs(10)).unwrap();
     }
 
     /// Agent `t/kim` of a stand-in Claude Code on the managed host of [`managed_engine`], in
@@ -25911,7 +25930,7 @@ read -r later
             until("the stop never waited for the start", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.stops_waiting != 0));
             eng.folder_hold.let_go();
             let started = answer.recv_timeout(Duration::from_secs(30)).ok().and_then(|started| started.error);
-            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was canceled.")));
+            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The start was canceled.")));
             drop(change);
             assert!(stopped.join().unwrap().ok);
         });
@@ -26062,7 +26081,7 @@ read -r later
                     let change = taken.recv_timeout(Duration::from_secs(20)).ok();
                     scope.spawn(stop);
                     let stopped = answer.recv_timeout(Duration::from_secs(20)).ok().and_then(|started| started.error);
-                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was canceled.")));
+                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The start was canceled.")));
                     drop(change);
                     // (However many are stopped, the forking thread has the job alone to do.)
                     let left = [(); 3].map(|()| {
@@ -26070,7 +26089,7 @@ read -r later
                         let started = scope.spawn(start);
                         until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() > before);
                         stop();
-                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was canceled."));
+                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The start was canceled."));
                         eng.ptys.asked_for()
                     });
                     drop(job);
@@ -26279,10 +26298,9 @@ done
         assert!(saved.try_recv().is_err());
         let broken = std::env::var("OLO_TEST_POOL_HOST").as_deref() == Ok("broken");
         if broken {
-            // The first row still proves the workspace. The last row
-            // cannot be read, so the other program must wait for repair.
+            // A hard stop cut the last row off. The copy has the rest.
             use std::io::Write;
-            writeln!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{{").unwrap();
+            write!(std::fs::OpenOptions::new().append(true).open(&path).unwrap(), "{{\"type\":").unwrap();
             let offer = eng.account_stop_offer(cli).unwrap();
             assert!(eng.confirm_account_stop(cli, offer.clone()));
             assert!(!eng.confirm_account_stop(cli, offer));
@@ -26303,6 +26321,7 @@ done
                 assert_eq!(row.change_id.as_ref(), Some(id));
                 let again = |token: &str| operator(serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":token}));
                 assert!(!again(&offer.operation).ok);
+                std::fs::write(dir.join("save-works"), b"").unwrap();
                 let reply = again(id);
                 assert!(reply.ok, "retry must finish the same save before switching: {:?} {:?}", reply.error_code, reply.error);
             } else {
@@ -26339,15 +26358,6 @@ done
                     .any(|e| e.agent_id.as_ref() == Some(&agent.agent_id) && e.payload["account_stop_blocked"] == true)
             });
             assert!(eng.before_restart(&agent).is_err());
-            return;
-        }
-        if broken {
-            let mut peer = agent.clone();
-            peer.manifest.cli = CliKind::Codex;
-            peer.agent_id = "sam".into();
-            until("the project waits for repair", 30, &|| eng.db.account_blocked(&peer));
-            peer.manifest.tree_id = "unrelated".into();
-            assert!(!eng.db.account_blocked(&peer));
             return;
         }
         let files = files::agent_files_dir(&eng, &agent.agent_id).unwrap();
@@ -26497,6 +26507,28 @@ done
                 until("a saved exit and retry", 30, &|| journal().is_some_and(|c| c.returning(&agent.agent_id).is_some_and(|r| r.attempts == 2 && r.spawn.is_some_and(|n| n > first.run))));
                 until("one retry after a verified exit", 30, &|| eng.ptys.get("t", "kim").is_some_and(|p| p.run > first.run));
                 assert!(eng.db.undelivered_inbox_ids(&[inbox[0].id.clone()]).unwrap().contains(&inbox[0].id));
+            }
+            if mode == "exit" {
+                // The second ends like the first. The change waits for a person then, and
+                // Providers names the agent. (It had a button and no reason.)
+                let second = eng.ptys.get("t", "kim").unwrap();
+                {
+                    let _held = eng.hold_run_queued("t", "kim", RunWork::Start);
+                    second.write_input(b"finish\n".to_vec()).unwrap();
+                    assert_eq!(second.wait_exit(), 17);
+                    until("the monitor saved the second exit", 30, &|| matches!(eng.db.get_agent("t", "kim").unwrap().state, AgentState::Exited { code: 17 }));
+                }
+                saved.recv_timeout(pool_wait()).unwrap();
+                let row = || {
+                    let Some(ResponseData::ProviderAccounts(list)) = operator(serde_json::json!({"revision":1,"action":"list"})).data else { panic!("no account list") };
+                    list.programs.into_iter().find(|row| row.cli == cli).unwrap()
+                };
+                until("Providers names the agent", 30, &|| row().stuck.is_some_and(|why| why.contains("`kim`")));
+                assert!(row().fault);
+                let retry = serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":row().change_id});
+                until("the change takes the person's Retry", 30, &|| operator(retry.clone()).ok);
+                until("the start that the person asked for", 30, &|| eng.ptys.get("t", "kim").is_some_and(|p| p.run > second.run));
+                assert!(row().stuck.is_none(), "the reason outlived the start");
             }
             let reply = ask(&eng, &caller, Request::AgentStop { tree_id: "t".into(), handle: "kim".into(), tree_subtree: false });
             assert!(reply.ok, "{:?}", reply.error);

@@ -382,6 +382,13 @@ fn agy_footer_has_tasks(footer: &[&str]) -> bool {
     has_count && has_cmd
 }
 
+/// Whether Antigravity's footer says that a command it put in the background still runs. Its
+/// turn can have ended meanwhile. It begins another when that command ends.
+pub fn agy_tasks_running(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    lines.iter().rposition(|l| agy_rule(l)).is_some_and(|rule| agy_footer_has_tasks(&lines[rule + 1..]))
+}
+
 /// Whether `inside` (rows between two Antigravity rules directly above a `N task(s) · /tasks`
 /// footer) has strictly the shape of Antigravity's background task box: one or more
 /// `● [HH:MM:SS] … <state>` rows (with optional indented wrapped continuations and an optional

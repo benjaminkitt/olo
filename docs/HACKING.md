@@ -46923,7 +46923,9 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     affected programs and a repair. A managed program runs on its own
     sign-in. An older reader ignores the extra field. Its absence leaves
     the existing routes in place and grants no permission to change them.
-    No socket command or window selects Account Pool yet.
+    The daemon changes a program's mode with the private `ownership`
+    request, in the steps `inspect`, `begin`, `drain` and `finish`.
+    “Sign-In Mode…” in Providers and `oa provider mode` start the change.
   - `View`, `Watch` and Armada's `DaemonStatus` advertise
     `account_pool_revision: 1` separately. An older peer omits it.
     Without either ownership marker Armada needs no answer from a
@@ -46932,8 +46934,9 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     endpoints. With a marker, only the pool host can confirm ownership.
     A scratch daemon uses the markers beside its explicitly named
     `OLO_ARMADA_POOL_SOCK`. A missing or incompatible answer holds
-    Claude Code, Codex and Antigravity. A managed program stays held
-    until Armada supports launching it with its own account.
+    Claude Code, Codex and Antigravity. The daemon starts a managed
+    program on its active account (`account_pool.rs` in `armada-core`).
+    A daemon from before that holds the program.
   - `DaemonStatus.account_holds`, `AgentView.account_hold` and Activity
     carry the affected programs and the reason. The agent's note stays
     intact. Armada follows the pool's watch and reports a change once.
@@ -46955,26 +46958,38 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     build installed by hand cannot enforce these checks.
   - `pool.accounts` beside `pool.vault` uses the same key and sealing
     as the vault, with its own authenticated header (`OAPN`, format 1).
-    Each program has a mode, generation, parked Token Manager row IDs and,
-    during a change, an ID, target and phase. The optional `native`
-    field holds the active account ID and a map of opaque account IDs
-    to sign-ins. Neither `TABP` nor `TABL` changes. A host that has never
-    changed modes needs no new file or key. A surviving
-    `accounts_required` in `pool-clients.json` makes a missing file a
-    fault. Losing both records looks like first use.
+    Each program has a mode, a generation and, during a change, an ID,
+    target and phase. `parked` lists the Token Manager rows that were
+    set aside when the program went to Account Pool. Token Manager keeps
+    those rows and their sign-ins in its vault, uses none of them
+    meanwhile and takes them all back on a return. The list never holds
+    a return back, even in a record that an earlier release wrote. The
+    optional `native` field holds the active account ID and a map of
+    opaque account IDs to sign-ins. Neither `TABP` nor `TABL` changes.
+    A host that has never changed modes needs no new file or key. A
+    surviving `accounts_required` in `pool-clients.json` makes a missing
+    file a fault. Losing both records looks like first use.
     An unknown program or an unreadable record holds all three programs.
     A bad entry for a known program holds that program alone.
   - Only the pool opens native sign-ins. Each record keeps its revision,
     the last operation ID and the program’s own account fields. Codex
     keeps its complete file including OAuth provenance. Claude Code
-    keeps `claudeAiOauth`, the matching `oauthAccount` and that account’s
-    entry and organization in `knownAccounts`. Antigravity keeps its
-    complete file, including method and email. The pool derives identity
-    from these fields. Local claims can reveal a mismatch. Only the
-    program can establish whether its provider accepts the sign-in.
+    keeps `claudeAiOauth` and the matching `oauthAccount`. Both must name
+    the same account and organization, and `oauthAccount` must have an
+    address. Claude Code 2.1.358 writes no `knownAccounts` at a sign-in
+    and later lists an organization there by name. That entry is kept
+    only when it is there and agrees. Antigravity keeps its complete
+    file, including method and email. The pool derives identity from
+    these fields. Local claims can reveal a mismatch. Only the program
+    can establish whether its provider accepts the sign-in.
     The ownership cache and control socket carry none of these fields.
     An OAPN reader from before `native` holds that program as unknown
     and preserves the row when changing another program.
+    A Codex account is its workspace and user. Codex 0.180.0 makes a new
+    `login_owner_id` at each sign-in and keeps it when it renews. Up to
+    v2027.01.01 the pool took that for another account, so it can hold
+    one Codex account twice. Both rows stay, and the active copy, or else
+    the one listed first, answers a new sign-in.
   - A native save compares the program generation and the complete
     prior record under the store lock. A retry of the same operation
     with the same result confirms the directory sync and returns the
@@ -47000,14 +47015,62 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     the managed start if it cannot verify the writer lease.
   - The host pins and locks the program folder under
     `$XDG_CONFIG_HOME/olo/managed`. It stages each generation in
-    `<program>/<generation>-<id>` with 0700 folders and 0600
-    sign-in files. The host writes `.writer` before acknowledging
-    the run. A dropped connection leaves the generation held.
-    On return, the host checks the files against the sealed revision
-    and the generation’s `.revision` receipt. If the receipt is one
-    write behind, the operation ID and the complete set must match.
-    A missing file, link, wrong owner or unsafe mode blocks the swap.
-    A downgrade holds this program because it carries `native`.
+    `<program>/<generation>-<id>` with 0700 folders and 0600 sign-in
+    files. The host writes `.writer` before acknowledging the run. A
+    dropped connection leaves the generation held. On return, the host
+    checks the files against the sealed revision and the generation’s
+    `.revision` receipt. If the receipt is one write behind, the
+    operation ID and the complete set must match. The host refuses a
+    link, a wrong owner, an unsafe mode, a missing Claude Code profile
+    and a file that names another account. It accepts a signed-out
+    client. Claude Code empties both tokens in its file when its
+    provider refuses to renew them, a log-out in Claude Code or Codex
+    removes the file, and a power cut can leave it empty. Such a run
+    ends with nothing to save, and the sealed sign-in stays until the
+    person replaces it. Before the next run, check or account change
+    uses the folder, the host puts the sealed sign-in back beside the
+    settings and conversations there (`refill`). It does the same once
+    the person has signed in to the account again. After an account
+    change the folder's contents decide whether a run may start. Its
+    inode counts only while the change is under way. An account change
+    takes only the account's own sign-in out of the folder it leaves.
+    Claude Code keeps sign-ins to MCP servers in the same
+    `.credentials.json` (`mcpOAuth`), and those stay there. Each change
+    makes a new folder, so the person signs in to those servers again
+    from `/mcp`. A new Claude Code folder has `hasCompletedOnboarding:
+    true` and `theme: "auto"` beside the account in `.claude.json`.
+    Without them Claude Code opens with its theme chooser and security
+    notes, which Armada's reader of the screen can't name. The pool
+    never writes `settings.json` and never marks a folder as trusted.
+    Until an account change has finished, the staged profile can hold
+    only the account and these two keys. A downgrade holds this program
+    because it carries `native`.
+  - A run that has ended can still be refused at its last save. Its
+    folder then holds another account's sign-in, one older than the
+    vault's, or files that can't be read. While its `.writer` stands
+    nobody can sign in, change the account or leave Account Pool. Once no
+    process uses the folder, the daemon sends `abandon` with the same
+    `run` fields and peer checks as `manage`. The host tries the last
+    save again. If that is refused too, it copies each file of the
+    sign-in beside itself with `.unsaved` added to the name, removes
+    `.writer`, logs the run, the account's ID and the generation, and
+    answers `{"managed":"ok","unsaved":true}`. A plain `ok` says that the
+    save went through or that no run was left. Any other answer leaves
+    the run unfinished. A start whose files are refused before its
+    program has run ends the same way.
+    The sealed sign-in stays as it is, and the next start compares the
+    files again. So that start and a change to another account are
+    refused until the person has signed in to the account again, and
+    neither sign-in reaches the provider before that. Providers shows
+    the account as “Sign in again”, and Activity gives the reason once.
+    Where the folder itself is gone, the next start makes a new one from
+    the vault.
+    The copies go when a later run of that account ends with its sign-in
+    saved, or when an account change clears the folder. Until then only
+    what another run couldn't save replaces them. A return to Token
+    Manager leaves the folder as it is. The host never gives up a quota
+    check's marker. An older host answers `abandon` with an error, and
+    the run stays unfinished.
   - Antigravity 1.6 reads its sign-in from
     `.gemini/antigravity-cli/antigravity-oauth-token-unified` while
     `.gemini/antigravity-unified-session` exists, and from
@@ -47082,6 +47145,10 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     writers again and requests the final save. A conflict gets one
     recheck and a transient final write error gets one retry. A busy
     lock keeps the files for Retry without spending that retry.
+    No other run gets the account until that save is done. The next
+    start, a person's Retry and Token Manager's return each ask for it
+    again. After a conflict the daemon asks once more by itself and then
+    sends `abandon`.
     The host clears the read buffers, parsed record strings and
     ownership document strings on drop. JSON parsing can make
     temporary copies. Neither worker retains a parsed sign-in while
@@ -47094,6 +47161,47 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     byte, compares only the path in the program’s root variable,
     wipes the buffer before the next process and logs no values.
     `oa stop` wakes the worker without signaling a personal terminal.
+    Linux hides the environment and the files of some processes of that
+    user, such as a login's own, a browser's or a keyring's. The worker
+    waits for a hidden one only while `.writer` stands and only if the
+    run can have left it (`may_be_left`). Such a process is in the
+    daemon's control group, has only hidden parents up to the daemon or
+    a process above it, and didn't start more than a minute before
+    `.writer` was written. An init that ended by itself left nothing, so
+    nobody waits for a hidden process then. This check can't see a
+    hidden process that moved to another control group before its init
+    was killed, or a program that another service started for the run.
+    `oa stop` answers before the run's last save has ended, and the next
+    start waits for that save. It also waits up to 15 seconds for the
+    processes that use the folder (`PATIENCE`) and then names the one in
+    its way with its PID. A change of the sign-in mode goes on waiting,
+    and Activity names the process.
+  - A run's lease lasts as long as its connection to the pool, which an
+    update or a restart of Token Manager ends while the run goes on. The
+    daemon hears of it at once and asks for the folder again with the
+    run's own `run` fields (`Lease::take_up`). The pool gives it back
+    only to the run that `.writer` names and compares its files with the
+    sign-in it saved last. If another one was saved since, it answers
+    `conflict` and writes nothing over it. A hold that can pass, such as
+    Token Manager not answering, leaves the program's admission worker
+    alone. The worker retires only when the account is no longer the
+    program's (`account_lost`).
+  - The pool answers a daemon only once the daemon listens on its socket.
+    So the daemon first takes up its runs and the saved changes
+    (`take_account_runs`) and asks the pool about them when it listens
+    (`take_up_accounts`). An unfinished change never keeps it from
+    starting. A record that it can't use goes to its log, and that
+    program's next start says what is in the way. An update hands over a
+    run whose last save failed or whose conversation isn't known yet,
+    and a change whose run has ended, only to a build with the ELF
+    section `.olo.account.unsettled`. An earlier build would end as it
+    starts, and every agent of the host with it, so the daemon keeps
+    running and logs what the update waits for.
+  - A refused start tells the person in one sentence what helps
+    (`account_refusal.rs`). It names the agent that has the account, the
+    process in the way or the sign-in or change that isn't finished. The
+    daemon's log gets that sentence for a start, a change, a Retry and an
+    update, with the place in the code and what was found there.
   - For managed launches `check_flags` also refuses the words `resume`
     and `fork` and any argument starting with `-p`, even in prompt
     text. Codex CLI 0.177.4 lists both subcommands, the `-p` profile
@@ -47102,10 +47210,18 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     the SSH bridge’s `login` mode or an authenticated QUIC stream.
     The opening line names the program, version, user and connected
     app’s presence ticket. The account list advertises `login_version`.
-    If it is missing, the app requests version 1 and `NoAccount` has
-    no payload. Version 2 can send one byte to distinguish timeout,
-    scheduler stop and failure to start. A refusal still sends no
-    details. Reattaching selects the reconnecting app’s version.
+    The app opens with the newest version that it and the host know
+    (`account_login::spoken`), or 1 if the list names none. `NoAccount`
+    has no payload in version 1. In version 2 one byte tells timeout,
+    scheduler stop and failure to start apart, and an Account Pool that
+    isn't ready counts as a failure to start. v2027.01.01 speaks version
+    2 and takes any other byte for a lost connection, so it gets none for
+    the other reasons (`Failure::told`). Version 3 can send any reason in
+    `Failure` (`armada-proto`), also before the first key. An app shows a
+    byte that it doesn't know as “No account added” and asks the person
+    to update Olo on the app's computer. An app of version 3 can also be
+    asked `Renew` and told `Replaced`. Reattaching selects the
+    reconnecting app’s version.
     The bridges supply the identity they verified. A shared key with
     a self-declared name cannot open this terminal. Peers without
     private sign-in support close the stream. The app never falls
@@ -47125,13 +47241,12 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     reconnect cannot extend them. Daemon replacement waits until
     sign-in ends. A hard stop cancels it. While the program runs,
     Return and Esc go to its terminal and the dialog offers only
-    Cancel. Once it exits, Save Account becomes the default. agy in
-    line mode can save a token before its plan list, so Add Account
-    takes its sign-in only when it exits with 0. Another exit, or a
-    sign-in that ends before the program does, shows “No account
-    added” above what the program printed, or as a card when it
-    printed nothing. Try Again then opens a clean terminal; it also
-    retries the same save after a storage error. Before the daemon
+    Cancel. Once it exits, Save Account becomes the default. Add Account
+    takes agy's sign-in only when agy exits with 0. After a q at its plan
+    list, 1.6.7 exits with 1 and saves nothing. A sign-in that adds no
+    account shows its reason above what the program printed, or on a card
+    with what to do about it. Try Again then opens a clean terminal; it
+    also retries the same save after a storage error. Before the daemon
     tells the app, it waits for the pool to let go of the staged
     sign-in, until the deadline and for 20 s at most, so Try Again
     normally starts at once. When the pool takes longer, or while a
@@ -47151,7 +47266,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     menu (`TerminalView::paste_enabled`), so it is off once the
     program has ended. Over a card, all three are off and their keys
     send the daemon nothing. Once the program has ended (“Sign-in
-    ended”, or “No account added” over what it printed), the terminal
+    ended”, or the reason over what it printed), the terminal
     is read only (`TerminalView::set_reads_only`): a click or a drag
     selects, and its right-click menu opens, but it never takes the
     keyboard, so Esc and Return stay the dialog's. Cancel and a hard
@@ -47172,23 +47287,41 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     if one is running. A second lock admits one sign-in at a time.
     The host replies `O` for a clean 0700 home in
     `<program>/.login-<operation>`, `R` for a pending save or `N` on
-    refusal. An older host cannot authorize a launch.
-  - The daemon sends `C` to capture, `Y` to confirm a standby replacement,
-    `R` to retry or `X` to cancel. The host replies `?` for confirmation,
-    `B` for an active account in use, `=` for an idle active account,
-    `R` for Try Again, `N` for no account or `A` for a durable save.
-    The first account becomes active. Other accounts go on standby.
-    Replacing one requires the same identity and revision the host
-    offered. Neither path changes a running program’s files.
-  - Before saving, the host writes a 0600 `.pending-login` receipt
-    with the operation, generation and SHA-256 digest of the validated
-    set. The host keeps the folder for a retry only if the receipt
-    reached disk. Under the sign-in lock, the next open removes any
-    staging folders left after a crash that the receipt does not name.
-    After `A` the daemon acknowledges with `D`. A retry verifies
-    the saved operation and syncs the directory without writing a
-    second revision. A pending receipt blocks an ownership change.
-    The daemon never receives a credential through this socket.
+    refusal. One letter follows each `N`, and then the host closes the
+    connection: `m` no sign-in, `u` unreadable, `n` names nobody, `x`
+    names two accounts, `k` another kind of account, `t` in Token
+    Manager, `c` accounts changed, `b` busy, `f` not ready. The daemon
+    logs the reason with the program’s name and nothing from a file or
+    the terminal. v2027.01.01 and earlier send a bare `N`. A host that
+    doesn't know the request cannot authorize a launch.
+  - The daemon sends `C` to capture, `Y` to confirm a replacement, `R` to
+    retry or `X` to cancel. The host replies `?` to ask about an account
+    on standby, `=?` to ask about the active account when no program uses
+    it, `B` for an active account in use, `R` for Try Again, `N` and a
+    letter for no account or `A` for a durable save. The first account
+    becomes active. Other accounts go on standby. Replacing one requires
+    the same identity and revision the host offered. An older daemon
+    reads the `=` and leaves, an older host closes after it, and an older
+    app can't be asked. In each case the account stays as it is and the
+    person reads “This account is already active.” Adding or replacing
+    an account leaves a running program’s files alone. A confirmed
+    replacement ends with `Replaced` for an app of version 3 and with
+    `Added` for an earlier one. In Activity `AccountStep::Added` carries
+    `replaced`, which an earlier app ignores.
+  - Before saving, the host writes a 0600 `.pending-login` receipt with
+    the operation, generation and SHA-256 digest of the validated set.
+    The host keeps the folder for a retry only if the receipt reached
+    disk. Under the sign-in lock, the next open removes any staging
+    folders left after a crash that the receipt does not name. After
+    `A` the daemon acknowledges with `D`. A retry verifies the saved
+    operation and syncs the directory without writing a second
+    revision. An open sign-in holds the program's lock, so a quota
+    check and every change answer `busy` until it ends. A question
+    (`?`, `=?`) goes with its connection. A save that failed or that
+    nobody acknowledged stays for the next sign-in, and a quota check
+    leaves it alone. A change of account or mode that comes first
+    removes the receipt and then the home. The daemon never receives a
+    credential through this socket.
   - Choose Account Pool per program. No personal settings
     change. The quota readers in `armada-core/src/quota.rs` decide
     whether to pause, stop or check a reading. They start no program
@@ -47235,6 +47368,68 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     clear it. A preview that clears one sends `ProvidersUpdated`,
     since nobody may confirm it. `Reason`, `Phase` and the revision are
     unchanged, and an older reader ignores the field.
+    A change of mode that stops after its intent is saved sends its
+    cause in the same field, and Providers shows it beside Retry. Where
+    an account change waits for somebody, the optional `stuck` of the
+    row holds the daemon's sentence until somebody chooses Retry. An
+    older app ignores `stuck` and reads the cause `unfinished` as
+    `other`.
+  - Once its intent is saved, a change of mode asks the program's
+    running agents for a handoff (see the pause, below). It stops each
+    agent with its jobs and its pins' sources and keeps a copy of the
+    conversation for the agent's next session. After the last save the
+    pool begins, drains and finishes the change. After that, the agents
+    it stopped start again by themselves (`start_after_mode`), also
+    when the daemon has restarted in between. One that somebody has
+    started meanwhile is left as it is. With Account Pool they wait
+    until the program has an account. Account Pool runs one agent of a
+    program at a time on a host, so only one of them starts, a lead
+    before the agents below it. Activity says of each of the others
+    that it stays stopped. A daemon that starts with a saved intent
+    goes on from there.
+  - A change of mode goes by the agents there are. One that was removed
+    since the preview, or that runs another program now, counts as
+    stopped. One that was added is in the way only with a live terminal
+    or a job (`check_stopped`). The conversation that goes along is the
+    one the agent is in when it stops. A running agent whose conversation
+    isn't known yet has nothing to hand over, such as Claude Code before
+    its first message or after `/clear`. It keeps a change of mode or
+    account from starting, and the preview names it
+    (`Problem::Unconfirmed`). A stopped one keeps nothing waiting.
+  - A return to Token Manager asks nothing of its accounts. It goes ahead
+    with no account there, with none enabled, and with a sign-in that
+    expired or was refused. `proxy_ready` in the pool's answer to
+    `inspect` says that Token Manager can read its accounts. (Up to
+    v2027.01.01 it also wanted an enabled account and no parked sign-in,
+    which no host could meet while Account Pool held the program.) If the
+    vault can't be read, the pool still answers that question and refuses
+    every other step. After Confirm the daemon then says “Token Manager
+    isn’t ready on this host.” After the last step the pool points the
+    client at its proxy again and ends a pause the person had set on that
+    client, as Token Manager's own switch does. If that fails, the
+    program goes on with its own sign-in, the pool logs the reason, and
+    the host's next start tries again.
+    A step waits up to one second (`STEP_WAIT`) for the configuration
+    folder's lock and, except for the last step, for the store's. The
+    pool's own save, which a step sets off, or an agent that Armada is
+    starting can hold them for a moment. When Token Manager has no
+    account for the program, the app's review says so before the person
+    confirms. A pool from v2027.01.01 or earlier refuses the return. A
+    daemon from then can leave it at “switching” when the last save of
+    the run before it failed, and Retry doesn't help there.
+  - A parked sign-in can be spent in one case. An account that was added
+    to Token Manager from the sign-in Claude Code or Codex already had on
+    that computer shares its refresh token with that program. Without the
+    proxy the program renews its own sign-in, and the parked copy falls
+    one renewal behind. After the return the provider refuses the copy,
+    and that account asks for Sign In Again in Token Manager. The pool
+    tries it once, and the other accounts keep serving. The provider can
+    also take the spent token for a stolen one and end the program's own
+    sign-in on that computer, so the person may have to sign in there
+    too. An account that was signed in through the browser or the link
+    has a sign-in of its own and isn't affected. The pool doesn't read
+    the program's own sign-in file to find this out and never takes its
+    newer copy.
   - After other writers exit and the host grants the managed writer
     lease, the preparation worker checks the launch flags and updates
     that account's settings. It never follows a settings path from a
@@ -47325,6 +47520,41 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     takes priority. A rounded 5% or 1% alone cannot settle that boundary.
     The footer fixtures describe the layouts under test. No installed
     program's quota display or subscription coverage has been verified.
+  - A pause puts a notice in the agent's inbox that asks it to write a
+    handoff, run `oa ack-drain` and pause work (`NOTICE` in
+    `handoff.rs`). The agent counts as paused once the notice has reached
+    it, this run has acknowledged it and the turn in which it did so has
+    ended. Claude Code's turn ends with a `Stop` hook that hands it
+    nothing more and reports no background task. `StopFailure` doesn't
+    count, since it says nothing of background tasks, and neither does
+    `Stop` from a Claude Code that doesn't report them. Antigravity's
+    turn has ended when its screen is at the prompt, no task of its own
+    runs and its transcript shows no turn under way (`agy_rests`).
+    Codex's transcript has to end that turn with the three lines
+    `ACCOUNT_RULE` asks for (`Proof`). No timer ends the wait. After 120
+    seconds Providers offers “Stop Now…” for the agents that haven't
+    paused. Once all of them have, Armada stops them and goes on with the
+    change. A run that has ended needs no handoff. The same rule decides
+    for a change of account and a change of mode.
+  - An account change copies each stopped agent's transcript, as it is
+    and as readable text, before the folder is cleared
+    (`account_copies`). The transcript can have any size. In the readable
+    copy a record over 32 MiB, or a last line that a hard stop cut off,
+    becomes one line that names it. Where the transcript is gone or can't
+    be read, the change goes on without that agent. It stays stopped, and
+    Activity asks the person to choose another conversation for it. Up
+    to v2027.01.01 such a transcript held its whole project, for every
+    program and for good (`account_hold_v1` with an empty agent). The
+    daemon ends those holds as it starts (`end_project_holds`). A change
+    of mode waits for a transcript that is there and can't be read, and
+    passes one that is gone.
+  - After an account change Armada starts each agent that it stopped in a
+    fresh session with the saved transcript (`return_one`). If that start
+    ends before the session has begun, Armada tries once more. Then
+    Providers says what happened and offers Retry. If the program or the
+    daemon ends once the new conversation is on record, the agent counts
+    as back. It stays stopped, and its next start goes on in that
+    conversation, with the first message if that still waits.
   - A private quota check needs a reason. A reader has no measurement,
     fresh measurements disagree, a reading near a threshold is stale,
     a candidate has unknown quota or a reset has arrived. The worker
@@ -57306,7 +57536,9 @@ typed road is what is left where none is open
   pending notice by its inbox mark. A caller's `--message` and ordinary
   messages stay in the queue, even if their words match the notice.
   A restarted agent runs again. Restore leaves that run alone and
-  resumes the agents still held. A late `oa ack-drain TREE NAME` exits
+  resumes the agents still held. `oa ack-drain` without names
+  acknowledges for the agent that runs it: `oa` asks the daemon which
+  agent that is (`WhoAmI`). A late `oa ack-drain TREE NAME` exits
   0 and says "Nothing to acknowledge. No pause or drain is pending for
   NAME. Go on with your work." With `--json` it returns the current
   agent. Neither reply records a `DrainAcked` event.
@@ -61589,6 +61821,19 @@ Backups made before the move may still have the old key. Rolling back to
 an older daemon shows an empty legacy Vault. The moved items reappear on
 upgrade, and any items added during rollback move as new items.
 
+### Account Pool's live stories (`apps/armadad/tests/account_pool.rs`)
+
+Each story runs the built `olo-armadad`, `oa` and `olo-pool-host` in a
+PID namespace of its own, with stand-ins for Claude Code, Codex and
+Antigravity. Nothing reaches the host's daemon, its Token Manager or a
+provider. Each start of a stand-in renews the sign-in it finds, as the
+real programs do, so a sign-in that was lost or written over by an older
+one shows at the next start. Set `OLO_LIVE_TARGET` to the folder above
+`debug` with `olo-pool-host`, and `OLO_ARMADA_RELEASED_DAEMON` to a
+released static daemon for the story that starts from what an earlier
+release left. `tools/dev/test-changed` builds and names the helper by
+itself.
+
 ### Tested for real (`tools/dev/armada-live`, 2026-12-08)
 
 Ben, 2026-12-08: "make sure that all the work gets tested for real,
@@ -61839,6 +62084,19 @@ in it is a fixture, a demo or a painted stand-in):
   fails, and its well says the hold in words (till when, as a time; the
   holder's reason; that `oa daemon unhold`, as the daemon's account, ends
   it), and every Set Up offers the switch again till the hold is over.
+  The daemons of v2026.12.16 to v2027.01.01 refuse every new build once
+  Account Pool has lost track of a run, and nothing but their journal
+  says so: "The daemon could not prepare the update. Keeping the running
+  daemon." with the reason "Account Pool cannot verify this program's
+  current runs." The step looks for both in what the running process has
+  written since the step asked for the reload (its `_PID`). Where it
+  finds them and nothing runs under that daemon, it restarts the daemon.
+  Where agents, terminals or jobs run there, it ends with the line
+  `olo-armada: restart needed` and the number of agents and terminals,
+  and the wizard asks the person first, with Cancel as the default
+  (`SetupProgress::AskRestart`). It shows any other refusal and restarts
+  nothing. The daemon's step comes before Token Manager's, so Set Up
+  never updates Token Manager under a daemon from before.
   Every step that runs `oa` runs this build's, `/usr/local/bin/oa` by its
   path, after the step that puts it there and after the running daemon
   is this build's: `oa temp clean` asks the daemon for what a daemon
@@ -61849,7 +62107,9 @@ in it is a fixture, a demo or a painted stand-in):
   The unit says `TasksMax=infinity` (every agent and every program of
   every screen is a task of it), and stops being restarted after eight
   starts in two minutes (a fault that can't mend itself was retried every
-  2 s for good).
+  2 s for good). The step that writes the unit runs `systemctl
+  reset-failed` before it starts the service, so Set Up also starts a
+  daemon that systemd has given up on.
   Every program Set Up gives limits to starts with Olo's open files (the
   soft limit, S: `olo_crash::OPEN_FILES_LIMIT`, 1,048,576, never past what
   the kernel allows, `fs.nr_open`), never with what the host has: a host

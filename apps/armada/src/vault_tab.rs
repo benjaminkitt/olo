@@ -962,8 +962,11 @@ impl ArmadaApp {
         let has_item = !self.selected_vault_items.is_empty() && !self.vault.items.is_empty() && ready;
         let idle = self.pending_confirm.is_none() && self.sheet == InlineSheet::None;
         let tip = |button: Button| if has_project { button } else { button.tip("A Vault is a project’s: launch a lead agent to make this host’s first project.") };
-        let add = tip(Button::new("Add Item…").default(has_project && self.vault.items.is_empty() && self.page_default()).enabled(can_add).on_click(cx.msg(Msg::OpenVaultAddDialog)));
-        let mut room = avail_w - self.page_insets() - add.natural_width();
+        let default = has_project && self.vault.items.is_empty() && self.page_default();
+        let add = tip(Button::new("Add Item…").default(default).enabled(can_add).on_click(cx.msg(Msg::OpenVaultAddDialog)));
+        // (The ring round the default button takes room on both sides.)
+        let ring = if default { 2. * olo_kit::widgets::DEFAULT_RING } else { 0. };
+        let mut room = avail_w - self.page_insets() - add.natural_width() - ring;
         let mut fit = |button: Button| {
             let need = m::TIGHT + button.natural_width();
             if need > room {

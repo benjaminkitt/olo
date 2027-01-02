@@ -12,7 +12,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-use Failure::{Busy, Invalid, Stale, Store, Temporary};
+use Failure::{Busy, Invalid, Missing, Stale, Store, Temporary, Unnamed};
 type Result<T> = std::result::Result<T, Failure>;
 const LIMIT: u64 = 2 << 20;
 
@@ -80,9 +80,10 @@ pub(super) fn idle(provider: Provider) -> Result<Option<File>> {
     }
     let program = directory(&path, false)?;
     program.try_lock().map_err(|_| Busy)?;
-    if present(&at(&program).join(".writer"))? || present(&at(&program).join(login::PENDING))? {
+    if present(&at(&program).join(".writer"))? {
         return Err(Busy);
     }
+    login::forget(&program)?;
     Ok(Some(program))
 }
 
@@ -182,7 +183,8 @@ fn write(dir: &File, name: &str, value: &impl Serialize) -> Result<()> {
 }
 
 fn read(dir: &File, name: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(at(dir).join(name)).map_err(|_| Invalid)?;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(at(dir).join(name));
+    let file = file.map_err(|e| if e.kind() == io::ErrorKind::NotFound { Missing } else { Invalid })?;
     let m = file.metadata().map_err(|_| Store)?;
     if !m.is_file() || !owned(&m, 0o600) || m.nlink() != 1 || m.len() > LIMIT {
         return Err(Invalid);
@@ -196,12 +198,53 @@ fn read(dir: &File, name: &str) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
+// Claude Code opens a new folder with a theme chooser and its security
+// notes, and an agent would wait at either for somebody to answer. Mark both
+// as done, with the theme the chooser starts on. Trust in a working folder is
+// never marked here: Armada puts that question to the person.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunProfile<'a> {
+    #[serde(flatten)]
+    account: &'a serde_json::Value,
+    has_completed_onboarding: bool,
+    theme: &'static str,
+}
+
+impl<'a> RunProfile<'a> {
+    fn of(saved: &'a Record) -> Result<Self> {
+        Ok(Self { account: saved.metadata.as_ref().ok_or(Invalid)?, has_completed_onboarding: true, theme: "auto" })
+    }
+
+    // No program has run in a staged folder yet, so the profile there is as
+    // it was written. An earlier build wrote the account alone.
+    fn staged(dir: &File, name: &str, saved: &Record) -> Result<()> {
+        let mut actual: serde_json::Value = serde_json::from_slice(&read(dir, name)?).map_err(|_| Invalid)?;
+        let marks = actual.as_object_mut().map(|fields| (fields.remove("hasCompletedOnboarding"), fields.remove("theme")));
+        let marked = match marks {
+            Some((Some(done), Some(theme))) => done == true && theme == "auto",
+            Some((None, None)) => true,
+            _ => false,
+        };
+        let matches = marked && Some(&actual) == saved.metadata.as_ref();
+        super::native::wipe(&mut actual);
+        matches.then_some(()).ok_or(Stale)
+    }
+}
+
 fn snapshot(root: &File, p: Provider) -> Result<Record> {
     let pair = || -> Result<_> {
         let slot = unified(root, p)?;
         let (auth, metadata) = names(p, slot);
         let dir = files(root, p, false)?;
-        Ok((slot, read(&dir, auth)?, metadata.map(|name| read(&dir, name)).transpose()?))
+        let auth = read(&dir, auth)?;
+        // (Without its text, as a power cut can leave a file that was being written.)
+        if auth.iter().all(|&byte| byte == 0) {
+            return Err(Missing);
+        }
+        // (The profile is where Claude Code keeps the account's name.)
+        let metadata = metadata.map(|name| read(&dir, name).map_err(|e| if e == Missing { Unnamed } else { e })).transpose()?;
+        Ok((slot, auth, metadata))
     };
     // The slot and the bytes are read twice and must match. A change
     // between the reads that alters either invalidates the pair. One that
@@ -214,6 +257,16 @@ fn snapshot(root: &File, p: Provider) -> Result<Record> {
     Record::files(p, parse(&first.1)?, first.2.as_ref().map(parse).transpose()?, first.0)
 }
 
+// The sign-in in a run's folder, or none once its client is signed out or the file is empty.
+// Claude Code empties both tokens when its provider refuses to renew them, and a log-out in
+// Claude Code or Codex removes the file.
+fn signed_in(root: &File, p: Provider) -> Result<Option<Record>> {
+    match snapshot(root, p) {
+        Err(Missing) => Ok(None),
+        found => found.map(|next| (!next.signed_out()).then_some(next)),
+    }
+}
+
 // Written after the sealed record. If the pool stops between writes,
 // only the corresponding complete operation may advance this receipt.
 #[derive(Deserialize, Serialize)]
@@ -221,6 +274,166 @@ fn snapshot(root: &File, p: Provider) -> Result<Record> {
 struct Receipt {
     operation: String,
     revision: u64,
+}
+
+/// Puts the saved sign-in into a run's folder that has none, or an older one because the
+/// person signed in to the account again since. The client's settings and conversations
+/// there stay. The caller holds the program, and no program uses the folder. The receipt
+/// comes last, so a crash before it leaves all of this to do again.
+fn refill(path: &Path, p: Provider, saved: &Record, operation: &str) -> Result<()> {
+    if !present(path)? {
+        return Ok(());
+    }
+    let root = directory(path, false)?;
+    let receipt: Receipt = serde_json::from_slice(&read(&root, ".revision")?).map_err(|_| Invalid)?;
+    if !saved.signed_in_after(receipt.revision) && signed_in(&root, p)?.is_some() {
+        return Ok(());
+    }
+    let dir = files(&root, p, false)?;
+    let (auth, profile) = names(p, saved.unified);
+    put(&dir, p, auth, &saved.auth, &saved.auth)?;
+    if let Some(name) = profile {
+        put(&dir, p, name, saved.metadata.as_ref().ok_or(Invalid)?, &RunProfile::of(saved)?)?;
+    }
+    if p == Provider::Antigravity {
+        // (The marker moves once the file it selects is there. The other slot can only hold
+        // an older sign-in.)
+        if unified(&root, p)? != saved.unified {
+            if saved.unified { write_marker(&root)? } else { remove_marker(&directory(&at(&root).join(".gemini"), false)?)? }
+        }
+        remove_if_present(&at(&dir).join(names(p, !saved.unified).0))?;
+        dir.sync_all().map_err(|_| Store)?;
+    }
+    if !snapshot(&root, p)?.same_files(saved) {
+        return Err(Stale);
+    }
+    write(&root, ".revision", &Receipt { operation: operation.into(), revision: saved.revision })
+}
+
+// Claude Code keeps more than the sign-in in both of its files, so `new` goes in beside it. Its
+// list of accounts has to agree with the saved profile, which can be without one. Where there
+// is nothing to keep, or nothing that can be read as JSON, `whole` is the file.
+fn put(dir: &File, p: Provider, name: &str, new: &serde_json::Value, whole: &impl Serialize) -> Result<()> {
+    let kept = match read(dir, name) {
+        Ok(kept) if p == Provider::Claude => serde_json::from_slice(&kept).ok(),
+        Err(why) if p == Provider::Claude && why != Missing => return Err(why),
+        _ => None,
+    };
+    let Some(serde_json::Value::Object(mut fields)) = kept else { return write(dir, name, whole) };
+    fields.remove("knownAccounts");
+    fields.extend(new.as_object().ok_or(Invalid)?.clone());
+    let mut file = serde_json::Value::Object(fields);
+    let written = write(dir, name, &file);
+    super::native::wipe(&mut file);
+    written
+}
+
+// A sign-in file without its account's sign-in. Only Claude Code keeps more in there, and the
+// others' files end up empty. None if the account's sign-in isn't in the file.
+fn without_account(dir: &File, p: Provider, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let bytes = match read(dir, name) {
+        Err(Missing) => return Ok(None),
+        bytes => bytes?,
+    };
+    if p != Provider::Claude {
+        return Ok(Some(Zeroizing::new(Vec::new())));
+    }
+    let mut file: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| Invalid)?;
+    let fields = file.as_object_mut().ok_or(Invalid)?;
+    let account = fields.remove("claudeAiOauth");
+    let rest = if fields.is_empty() { Ok(Vec::new()) } else { serde_json::to_vec(fields) };
+    super::native::wipe(&mut file);
+    let rest = Zeroizing::new(rest.map_err(|_| Invalid)?);
+    Ok(account.map(|mut account| {
+        super::native::wipe(&mut account);
+        rest
+    }))
+}
+
+fn unmark(program: &File) -> Result<()> {
+    fs::remove_file(at(program).join(".writer")).and_then(|()| program.sync_all()).map_err(|_| Store)
+}
+
+// The person's next sign-in goes over the folder's own files. So what a run left there and the
+// pool could not save has a copy beside each file, with this added to its name. The copies go
+// once a later run ends with the account's sign-in saved, or a change of account clears the
+// folder. Until then only what another run could not save takes their place.
+const UNSAVED: &str = ".unsaved";
+
+// The files with the sign-in, in either of agy's slots, and the one that says whose it is.
+fn sign_in_files(p: Provider) -> impl Iterator<Item = &'static str> {
+    let ((auth, profile), (other, _)) = (names(p, false), names(p, true));
+    [Some(auth), (other != auth).then_some(other), profile].into_iter().flatten()
+}
+
+fn forget_unsaved(root: &File, p: Provider) {
+    let Ok(dir) = files(root, p, false) else { return };
+    for name in sign_in_files(p) {
+        // (One that can't be removed now goes with the next run.)
+        let _ = fs::remove_file(at(&dir).join(format!("{name}{UNSAVED}")));
+    }
+}
+
+// Copied as it is, also where its form or its mode is why it could not be saved. A link is not
+// followed. What it leads to stays where it is.
+fn keep_unsaved(dir: &File, name: &str) -> Result<()> {
+    let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(at(dir).join(name)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ELOOP) => return Ok(()),
+        Err(_) => return Err(Store),
+    };
+    if !file.metadata().map_err(|_| Store)?.is_file() {
+        return Ok(());
+    }
+    let path = at(dir).join(format!("{name}{UNSAVED}"));
+    let mut copy = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|_| Store)?;
+    io::copy(&mut file, &mut copy).and_then(|_| copy.sync_all()).map_err(|_| Store)
+}
+
+// Ends a run that can't be saved. While its marker stands nobody can sign in, change the
+// account or leave Account Pool. The folder and the saved sign-in stay as they are, so the next
+// start refuses them again until the person has signed in to this account. Neither goes to the
+// provider before that: an older one could make it end the newer one too.
+fn give_up(program: &File, run: &Run, why: &Failure) -> Result<()> {
+    // (No later write goes into a folder that can't be opened.)
+    if let Ok(dir) = directory(&at(program).join(run.name()), false).and_then(|root| files(&root, run.provider, false)) {
+        sign_in_files(run.provider).try_for_each(|name| keep_unsaved(&dir, name))?;
+        dir.sync_all().map_err(|_| Store)?;
+    }
+    unmark(program)?;
+    tracing::warn!(
+        "pool: gave up {}’s run {} of account {} (generation {}), whose sign-in can’t be saved ({why:?}). What it left of one is in that account’s folder, with {UNSAVED} added to the name.",
+        run.provider.client(),
+        run.operation,
+        run.id,
+        run.generation
+    );
+    Ok(())
+}
+
+// Armada asks for this once it has seen that no process of the run is left, which the pool
+// can't see. A client can have gone on writing after the save that was refused. So what can be
+// saved by now is saved, and only a run that is refused again is given up. True if it was.
+fn abandon(pool: &Shared, run: Run) -> Result<bool> {
+    let program = program(run.provider)?;
+    // (The run's own connection holds this lock until it is closed.)
+    program.try_lock().map_err(|_| Busy)?;
+    if !present(&at(&program).join(".writer"))? {
+        return Ok(false);
+    }
+    let owner: String = serde_json::from_slice(&read(&program, ".writer")?).map_err(|_| Invalid)?;
+    if owner != run.name() {
+        return Err(Stale);
+    }
+    let root = match directory(&at(&program).join(run.name()), false) {
+        Ok(root) => root,
+        Err(why) => return give_up(&program, &run, &why).map(|()| true),
+    };
+    let writer = Writer { run, program, root, check: false, recovering: false };
+    match writer.finish(pool) {
+        Err(why) if !why.passing() => give_up(&writer.program, &writer.run, &why).map(|()| true),
+        saved => saved.map(|()| false),
+    }
 }
 
 pub(crate) struct Writer {
@@ -571,9 +784,6 @@ impl Writer {
         }
         let program = program(run.provider)?;
         program.try_lock().map_err(|_| Busy)?;
-        if check && present(&at(&program).join(login::PENDING))? {
-            return Err(Busy);
-        }
         let pending = at(&program).join(".writer");
         let resume = present(&pending)?;
         if resume {
@@ -592,9 +802,9 @@ impl Writer {
         let path = at(&program).join(&name);
         if !check {
             let selected = super::LOCAL.get().ok_or(Stale)?.entries.lock().unwrap()[&run.provider].program.as_ref().map_err(|_| Stale)?.selection.clone();
-            if let Some(active) = selected
-                && (!active.ready() || active.change.to.id != run.id || node(&directory(&path, false)?)? != active.root)
-            {
+            // (A folder that was deleted, or put back from a backup, has another inode. What is
+            // in it decides, as it does before the first change of account.)
+            if selected.is_some_and(|active| !active.ready() || active.change.to.id != run.id) {
                 return Err(Stale);
             }
         }
@@ -607,6 +817,9 @@ impl Writer {
                     fs::remove_dir_all(scratch).map_err(|_| Store)?;
                 }
             }
+        }
+        if !resume {
+            refill(&at(&program).join(run.name()), run.provider, &saved, &run.operation)?;
         }
         if !present(&path)? {
             if resume {
@@ -623,7 +836,7 @@ impl Writer {
             let (auth, metadata) = names(run.provider, saved.unified);
             write(&dir, auth, &saved.auth)?;
             if let Some(name) = metadata {
-                write(&dir, name, saved.metadata.as_ref().ok_or(Invalid)?)?;
+                write(&dir, name, &RunProfile::of(&saved)?)?;
             }
             if saved.unified {
                 write_marker(&root)?;
@@ -638,8 +851,15 @@ impl Writer {
         }
         let writer = Self { run, program, root, check, recovering: check && resume };
         // Recovery waits for any surviving process before its final save.
-        if !writer.recovering {
-            writer.sync(pool)?;
+        if !writer.recovering
+            && let Err(why) = writer.sync(pool)
+        {
+            // (No program has started there yet. Once the files have been compared and refused,
+            // nothing is left to finish, and the person can sign in to the account again.)
+            if !check && !resume && !why.passing() {
+                give_up(&writer.program, &writer.run, &why)?;
+            }
+            return Err(why);
         }
         Ok(writer)
     }
@@ -648,8 +868,10 @@ impl Writer {
         finish(|| self.sync(pool))?;
         if self.check {
             self.reconcile(pool)?;
+        } else if matches!(signed_in(&self.root, self.run.provider), Ok(Some(_))) {
+            forget_unsaved(&self.root, self.run.provider);
         }
-        fs::remove_file(at(&self.program).join(".writer")).and_then(|()| self.program.sync_all()).map_err(|_| Store)?;
+        unmark(&self.program)?;
         if self.check {
             fs::remove_dir_all(at(&self.program).join(self.run.folder(true))).and_then(|()| self.program.sync_all()).map_err(|_| Store)?;
         }
@@ -674,7 +896,9 @@ impl Writer {
         let operation = format!("{}-{}-{}", run.id, receipt.operation, receipt.revision);
         let account = run.account();
         let saved = run.saved(pool, self.check)?;
-        let next = snapshot(&root, run.provider)?;
+        // (Signed out, the run has nothing to save and can end. The saved sign-in stays for
+        // the person to replace, and `refill` puts it back for the next program.)
+        let Some(next) = signed_in(&root, run.provider)? else { return Ok(()) };
         let unchanged = saved.same_files(&next);
         let revision = if saved.revision == receipt.revision {
             if unchanged {
@@ -695,7 +919,7 @@ impl Writer {
 // Contention on the store lock is a separate, retryable outcome.
 pub(super) fn finish(mut sync: impl FnMut() -> Result<()>) -> Result<()> {
     let mut result = sync();
-    if matches!(result, Err(Stale | Invalid)) {
+    if result.as_ref().is_err_and(|e| *e == Stale || e.unusable()) {
         result = sync();
     }
     if result == Err(Temporary) {
@@ -775,19 +999,16 @@ fn check_copy(root: &File, provider: Provider, saved: &Record, operation: Option
     if receipt.revision != saved.revision || !valid_id(&receipt.operation) || operation.is_some_and(|op| op != receipt.operation) {
         return Err(Stale);
     }
-    // Claude can keep unrelated entries beside its sign-in. Never
-    // retire those or let a staged profile import unrelated settings.
-    if provider == Provider::Claude {
-        let exact = |name, value: &serde_json::Value| {
-            let mut actual: serde_json::Value = serde_json::from_slice(&read(root, name)?).map_err(|_| Invalid)?;
-            let matches = actual == *value;
-            super::native::wipe(&mut actual);
-            matches.then_some(()).ok_or(Stale)
-        };
-        exact(".credentials.json", &saved.auth)?;
-        if operation.is_some() {
-            exact(".claude.json", saved.metadata.as_ref().ok_or(Invalid)?)?;
+    // Claude Code can keep more beside its sign-in, such as the person's sign-ins to MCP
+    // servers. Those stay in the folder that they are in, so a staged one has none.
+    if provider == Provider::Claude && operation.is_some() {
+        let mut actual: serde_json::Value = serde_json::from_slice(&read(root, ".credentials.json")?).map_err(|_| Invalid)?;
+        let matches = actual == saved.auth;
+        super::native::wipe(&mut actual);
+        if !matches {
+            return Err(Stale);
         }
+        RunProfile::staged(root, ".claude.json", saved)?;
     }
     let observed = snapshot(root, provider)?;
     if !observed.same_files(saved) {
@@ -845,9 +1066,10 @@ impl Installation {
         change.next()?;
         let program = open_program(change.provider, false)?;
         program.try_lock().map_err(|_| Busy)?;
-        if present(&at(&program).join(".writer"))? || present(&at(&program).join(login::PENDING))? {
+        if present(&at(&program).join(".writer"))? {
             return Err(Busy);
         }
+        login::forget(&program)?;
         Ok(Self { program, change })
     }
 
@@ -885,10 +1107,8 @@ impl Installation {
             if let Some(previous) = slot.as_ref().filter(|s| s.change == *c) {
                 return Ok(previous.phase);
             }
+            refill(&self.path(false)?, c.provider, old, &c.operation)?;
             let source = self.original(old)?;
-            if slot.as_ref().is_some_and(|prior| prior.root != source) {
-                return Err(Stale);
-            }
             let dir = directory(&self.path(true)?, true)?;
             if fs::read_dir(at(&dir)).map_err(|_| Store)?.next().is_some() {
                 return Err(Stale);
@@ -932,7 +1152,10 @@ impl Installation {
             };
             stage(&dir, auth, &incoming.auth)?;
             if let Some(name) = metadata {
-                stage(&dir, name, incoming.metadata.as_ref().ok_or(Invalid)?)?;
+                if present(&at(&dir).join(name))? {
+                    RunProfile::staged(&dir, name, incoming)?;
+                }
+                write(&dir, name, &RunProfile::of(incoming)?)?;
             }
             if incoming.unified {
                 write_marker(&root)?;
@@ -968,7 +1191,11 @@ impl Installation {
 
     fn complete(&self, pool: &Shared) -> Result<()> {
         self.verify(pool)?;
-        self.retire(pool)
+        self.retire(pool)?;
+        if let Ok(old) = directory(&self.path(false)?, false) {
+            forget_unsaved(&old, self.change.provider);
+        }
+        Ok(())
     }
 
     pub(crate) fn verify(&self, pool: &Shared) -> Result<()> {
@@ -1009,7 +1236,6 @@ impl Installation {
         })?
     }
 
-
     pub(crate) fn retire(&self, pool: &Shared) -> Result<()> {
         let c = &self.change;
         c.step(pool, |slot, old, incoming| {
@@ -1025,20 +1251,24 @@ impl Installation {
             if staged_settings(&root, c.provider, incoming.unified)? != state.settings {
                 return Err(Stale);
             }
-            // Leave settings, the Claude profile and all transcripts in place.
+            // Leave settings, the Claude profile, all transcripts and the person's sign-ins to
+            // MCP servers in place.
             let prior = directory(&self.path(false)?, false)?;
             if node(&prior)? != state.source {
                 return Err(Stale);
             }
             let dir = files(&prior, c.provider, false)?;
             let Some(pin) = state.outgoing.filter(|_| c.provider == Provider::Antigravity) else {
-                let auth = at(&dir).join(names(c.provider, old.unified).0);
-                if present(&auth)? {
+                let name = names(c.provider, old.unified).0;
+                // (None if an earlier try took it out and stopped before the record was saved.)
+                if let Some(rest) = without_account(&dir, c.provider, name)? {
                     check_copy(&prior, c.provider, old, None)?;
                     if node(&files(&prior, c.provider, false)?)? != node(&dir)? {
                         return Err(Stale);
                     }
-                    fs::remove_file(auth).map_err(|_| Store)?;
+                    let file = at(&dir).join(name);
+                    let done = if rest.is_empty() { fs::remove_file(file) } else { write_private(&file, &rest) };
+                    done.map_err(|_| Store)?;
                 }
                 dir.sync_all().map_err(|_| Store)?;
                 state.phase = Phase::Ready;
@@ -1110,6 +1340,7 @@ pub(crate) enum Request {
     Ownership { revision: u32, provider: Provider, step: super::Step, generation: u64, operation: String, target: super::Mode },
     Manage { run: Run },
     Check { run: Run },
+    Abandon { run: Run },
     Login { provider: Provider, operation: String },
     NativeRoster { provider: Provider },
     NativeDirectory { revision: u32, provider: Provider },
@@ -1142,7 +1373,7 @@ fn reply(socket: &mut UnixStream, result: Result<()>) -> io::Result<()> {
         Ok(()) => "ok",
         Err(Busy) => "busy",
         Err(Temporary | Store) => "retry",
-        Err(Invalid) => "incomplete",
+        Err(e) if e.unusable() => "incomplete",
         Err(_) => "conflict",
     };
     writeln!(socket, "{{\"managed\":\"{state}\"}}")
@@ -1158,12 +1389,18 @@ pub(crate) fn serve(pool: &Shared, mut stream: UnixStream, request: Request) -> 
             let change = super::Change { provider: *provider, generation: *generation, id: operation.clone(), target: *target };
             return match change.step(pool, *step) {
                 Ok(view) => writeln!(stream, "{view}"),
-                Err(e) if e == super::BUSY => reply(&mut stream, Err(Busy)),
-                Err(_) => reply(&mut stream, Err(Stale)),
+                Err(why) => {
+                    // The daemon learns only whether to try again. (It asks
+                    // for the state often, so that is not worth a line.)
+                    if !matches!(step, super::Step::Inspect) {
+                        tracing::warn!("pool: {}’s change to {target:?} stopped: {why}", provider.client());
+                    }
+                    reply(&mut stream, Err(if why == super::BUSY { Busy } else { Stale }))
+                }
             };
         }
         Request::NativeSwitch { change } => change.provider,
-        Request::Manage { run } | Request::Check { run } => run.provider,
+        Request::Manage { run } | Request::Check { run } | Request::Abandon { run } => run.provider,
         Request::Login { provider, .. } | Request::NativeRoster { provider }
         | Request::NativeDirectory { provider, .. } | Request::NativeAvailability { provider, .. } => *provider,
     };
@@ -1175,6 +1412,12 @@ pub(crate) fn serve(pool: &Shared, mut stream: UnixStream, request: Request) -> 
         Request::NativeSwitch { change } => return switch(pool, stream, change),
         Request::Manage { run } => (run, false),
         Request::Check { run } => (run, true),
+        Request::Abandon { run } => {
+            return match abandon(pool, run) {
+                Ok(true) => writeln!(stream, r#"{{"managed":"ok","unsaved":true}}"#),
+                saved => reply(&mut stream, saved.map(|_| ())),
+            };
+        }
         Request::Login { provider, operation } => return login::serve(pool, stream, provider, operation),
         Request::NativeDirectory { revision, provider } => {
             if revision != super::REVISION { return reply(&mut stream, Err(Invalid)) }

@@ -21917,6 +21917,9 @@ A restart ends the jobs still running on this host.
 Restart Daemon
 डेमन रीस्टार्ट करें
 
+olo-armadad can’t switch to the new build by itself.
+olo-armadad अपने आप नए बिल्ड पर स्विच नहीं कर सकता।
+
 Switch to Battery Saver:
 बैटरी बचत पर जाएँ:
 
@@ -34700,6 +34703,12 @@ An account change elsewhere in this project isn’t finished. See its progress i
 An account change didn’t finish. See what it needs in Providers, then start the agent again.
 खाता बदलने का काम पूरा नहीं हुआ। प्रदाता में देखें कि इसके लिए क्या चाहिए, फिर एजेंट दोबारा शुरू करें।
 
+See the daemon’s log on the host, then choose Retry.
+होस्ट पर डेमन का लॉग देखें, उसके बाद “फिर कोशिश करें” चुनें।
+
+`{}` ended twice before its fresh session began. See its terminal, then choose Retry.
+`{}` अपना नया सत्र शुरू होने से पहले दो बार बंद हो गया। इसका टर्मिनल देखें, उसके बाद “फिर कोशिश करें” चुनें।
+
 Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
 इस होस्ट पर कोई {} के खाते में साइन इन कर रहा है। उस साइन इन को पूरा या रद्द करें, फिर कोशिश करें।
 
@@ -34733,14 +34742,11 @@ One of this agent’s options, or a setting in the account’s folder, would rep
 The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
 इस होस्ट पर सक्रिय खाते का साइन इन अधूरा है, या वह नहीं है जिसे Token Manager ने आख़िरी बार सहेजा था। किसी चीज़ को बदला नहीं गया। प्रदाता में उस खाते में फिर से साइन इन करें।
 
-The managed start was canceled.
-Account Pool के साथ शुरू करना रद्द किया गया।
+The start was canceled.
+शुरू करना रद्द कर दिया गया।
 
 Remove the HOME override before starting this managed program.
 Account Pool से प्रबंधित इस प्रोग्राम को शुरू करने से पहले HOME का बदला हुआ मान हटाएँ।
-
-Antigravity must start with an empty conversation store.
-Antigravity को बातचीत के ख़ाली भंडार के साथ ही शुरू होना चाहिए।
 
 Host Port
 होस्ट पोर्ट
@@ -39758,6 +39764,9 @@ Token Manager isn’t ready on this host.
 Another change was in progress.
 एक और बदलाव हो रहा था।
 
+See Activity and the daemon’s log on the host, then choose Retry.
+गतिविधि टैब और होस्ट पर डेमन का लॉग देखें, उसके बाद “फिर कोशिश करें” चुनें।
+
 Preview the change again.
 बदलाव का पूर्वावलोकन फिर से देखें।
 
@@ -39923,8 +39932,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 प्रोग्राम की सेटिंग और API कुंजियाँ जाँचें
 
-Verify the current session
-मौजूदा सत्र की पुष्टि करें
+Send it a message or stop it first
+पहले इसे संदेश भेजें या रोकें
 
 Job for {}
 {} का जॉब
@@ -39937,6 +39946,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 साइन इन का तरीका बदलने से पहले सूची में दिए गए टकराव दूर करें।
+
+Resolve the listed conflicts before changing the account.
+खाता बदलने से पहले सूची में दिए गए टकराव दूर करें।
 
 Share these agents’ transcripts across accounts
 इन एजेंट की बातचीत के रिकॉर्ड खातों के बीच साझा करें

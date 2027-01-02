@@ -921,7 +921,8 @@ fn account_line(program: olo_armada_proto::CliKind, step: olo_armada_proto::acti
         S::WaitingForHandoffs => tr!("Waiting for agents to finish their handoffs.").to_owned(),
         S::ModeChanged { mode } => tr!("Armada changed the sign-in mode to {}.", words::tr(mode_name(mode))),
         S::ModeBlocked => tr!("Armada couldn’t finish the mode change. Check Providers.").to_owned(),
-        S::Added => tr!("Account added.").to_owned(),
+        S::Added { replaced: false } => tr!("Account added.").to_owned(),
+        S::Added { replaced: true } => tr!("Saved sign-in replaced.").to_owned(),
         S::NotAdded => tr!("No account added.").to_owned(),
         S::LoginBlocked => tr!("Armada couldn’t verify the account after sign-in. Check Providers.").to_owned(),
         S::PauseRequested => tr!("Armada asked {} to write a handoff and pause.", who),
@@ -929,8 +930,12 @@ fn account_line(program: olo_armada_proto::CliKind, step: olo_armada_proto::acti
         S::Stopping { missing } => tr!("Armada is stopping {} and its jobs. {}.", who, words::count(missing as u64, "1 handoff is missing", "{n} handoffs are missing")),
         S::Saved => tr!("Armada saved the sign-in and transcript for {}.", who),
         S::MissingHandoff => tr!("{} stopped without a handoff. The next session will use the saved transcript.", who),
-        S::RepairTranscript => tr!("Restore the transcript for {} in its original workspace, then retry the account change.", who),
-        S::SaveBlocked => tr!("Armada couldn’t confirm the save for {}. The original files are still on this host.", who),
+        S::RepairTranscript => tr!("Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.", who),
+        S::SaveBlocked { given_up: false } => tr!("Armada couldn’t confirm the save for {}. The original files are still on this host.", who),
+        S::SaveBlocked { given_up: true } => {
+            tr!("The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.")
+                .to_owned()
+        }
         S::PauseBlocked => tr!("Armada couldn’t save the pause for {}. Check the database and retry.", who),
         S::StopBlocked => tr!("Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.", who),
         S::SwitchBlocked => tr!("Armada couldn’t change accounts for {}. Check Providers.", who),
@@ -942,7 +947,8 @@ fn account_line(program: olo_armada_proto::CliKind, step: olo_armada_proto::acti
         },
         S::Changed => tr!("Armada changed the active account.").to_owned(),
         S::Resumed => tr!("{} resumed in a fresh session with the saved transcript.", who),
-        S::RestartBlocked => tr!("{} couldn’t resume. Check Providers.", who),
+        S::RestartBlocked { another_runs: false } => tr!("{} couldn’t resume. Check Providers.", who),
+        S::RestartBlocked { another_runs: true } => tr!("{} stays stopped. Account Pool runs one {} agent at a time on a host.", who, program.display_name()),
         S::Finished => tr!("Armada finished the account handoff.").to_owned(),
     };
     format!("{} · {text}", program.display_name())
@@ -3833,7 +3839,7 @@ pub(crate) mod tests {
         let (nodes, _) = drawn_sized(&window, 900., 680., |ns| ns.iter().any(|n| n.role == "Document"));
         for role in ["Row", "Document"] {
             assert!(nodes.iter().any(|n| n.role == role && n.name.iter().chain(n.value.iter()).any(|s| {
-                s.contains("Codex") && s.contains("kim") && s.contains("transcript") && s.contains("retry")
+                s.contains("Codex") && s.contains("kim") && s.contains("transcript") && s.contains("another conversation")
             })), "{role} must explain the repair");
         }
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("without a handoff"))));
