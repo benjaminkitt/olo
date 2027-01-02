@@ -3945,6 +3945,69 @@ mod stop_lifecycle {
         assert!(!pane.redraw(PARTIAL));
         assert!(!pane.redraw(OTHER), "there was no return to the input field");
     }
+
+    /// A split beside an agent, larger text or a narrower window ended its
+    /// countdown for good. The host's word of the new size had Rex read
+    /// the rows before the agent drew them again. They were cut at the new
+    /// edge, and a cut answer reads as another one.
+    #[test]
+    fn a_narrower_pane_is_read_once_its_agent_has_drawn_again() {
+        use crate::agent::Unseen;
+
+        let asks = |second: &str| format!("\x1b[2J\x1b[HClaude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. {second}\r\n   3. No\r\n Esc to cancel\r\n");
+        let wrapped = asks("Yes, and don't ask again for ls commands in\r\n      /work/home/garden");
+        let hub = RexHub::test_offline(|_| {});
+        let due = |pane: &Pane| pane.block().lock().unwrap().watch.pending.as_ref().filter(|p| !p.stopped).map(|p| p.due);
+        let cannot_see = |pane: &Pane| pane.block().lock().unwrap().watch.cannot_see();
+        let draw = |pane: &Pane, screen: &str| {
+            let block = pane.block();
+            let mut g = block.lock().unwrap();
+            g.live_output(screen.as_bytes());
+            g.guess_later();
+        };
+        let narrowed = |host: &str| {
+            let (ctrl, _wire) = hub.rt.block_on(hub.test_requests());
+            let pane = Pane { key: approval_pane(&hub, host, ctrl.clone()), hub: hub.clone() };
+            hub.test_action_queue_on(host, &ctrl);
+            assert!(pane.redraw(&format!("\x1b[?1049h{}", asks("Yes, and don't ask again for ls commands in /work/home/garden"))));
+            let before = due(&pane);
+            {
+                let block = pane.block();
+                let mut g = block.lock().unwrap();
+                g.received_bytes = 1;
+                g.resize(50, 10, 8, 16).unwrap();
+                g.inline(InlineApc::Resize { cols: 50, rows: 10, cell_width_px: 8, cell_height_px: 16, owner: None }, None).unwrap();
+                g.guess_later();
+            }
+            hub.inner.agent_look(&pane.key);
+            assert_eq!(due(&pane), before, "{host}: the rows cut at the new edge were judged");
+            (pane, before)
+        };
+        let [(same, before), (changed, _), (typed, _), (slow, _)] = ["narrow-same", "narrow-changed", "narrow-typed", "narrow-slow"].map(narrowed);
+        draw(&same, &wrapped);
+        draw(&changed, &asks("Yes, and don't ask again for any command"));
+        hub.typed(&typed.key);
+        draw(&typed, &wrapped);
+        hub.rt.block_on(async {
+            let told = async {
+                while cannot_see(&slow).is_none() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), told).await.expect("the pane says that the question waits for the person");
+        });
+        assert_eq!(due(&same), before, "the same question goes on as it was");
+        for (pane, why) in [(&changed, "another list"), (&typed, "a key")] {
+            assert_eq!(due(pane), None, "{why} leaves the question to the person");
+            assert!(hub.help(&pane.key).theirs.is_some(), "{why}");
+        }
+        // Over a slow link the agent's rows come after all that.
+        assert_eq!((due(&slow), cannot_see(&slow)), (None, Some(Unseen::Part)));
+        draw(&slow, &wrapped);
+        hub.inner.agent_look(&slow.key);
+        assert!(due(&slow) > before, "a whole countdown from there");
+        assert_eq!(cannot_see(&slow), None);
+    }
 }
 
 #[test]

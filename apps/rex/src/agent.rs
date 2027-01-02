@@ -330,6 +330,8 @@ pub struct Watch {
     /// Since when a question stands that isn't all on the screen
     /// (`Countdown::Unseen`), what is missing, and whether the pane says so.
     unseen: Option<(Instant, Unseen, bool)>,
+    /// The rows may end at the new edge of a pane that got narrower.
+    pub cut: bool,
     pub pending: Option<Pending>,
     /// How many questions it has answered.
     pub approved: u32,
@@ -367,6 +369,7 @@ impl Watch {
             menu: None,
             changed_menu: None,
             unseen: None,
+            cut: false,
             pending: None,
             approved: 0,
         }
@@ -410,7 +413,11 @@ impl Watch {
             }
         }
         let before = (self.pending.as_ref().map(|p| p.key), self.stopped_key(), self.cannot_see());
-        let reading = agent.and_then(|a| countdown_reading(a, screen));
+        let reading = agent.and_then(|a| countdown_reading(a, screen)).map(|reading| match reading {
+            // (A cut answer reads as another. Its list is judged once it is whole.)
+            Countdown::Ready(ask) if self.cut && self.menu != Some((ask.request_key, ask.choices_key)) => Countdown::Unseen(Unseen::Part),
+            reading => reading,
+        });
         self.unseen = match reading {
             Some(Countdown::Unseen(what)) if self.state == Some(State::Blocked) && help.theirs.is_none() => {
                 let (since, _, said) = self.unseen.unwrap_or((now, what, false));
@@ -443,6 +450,7 @@ impl Watch {
             // A partial repaint without a mark tells us nothing.
             (true, Some(State::Blocked), Some(Countdown::Unseen(_)) | None) => {
                 if let Some(a) = agent
+                    && !self.cut
                     && self.watching_question()
                     && self.stopped_key().is_none()
                     && let Some((request, choices, at)) = olo_agent_screen::parse_folder_trust_for(a, screen)

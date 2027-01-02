@@ -386,6 +386,10 @@ mod tests {
     async fn package_version_needs_one_complete_bounded_report_and_a_successful_exit() {
         use std::{os::unix::fs::PermissionsExt, time::Duration};
 
+        // (In a process of its own, as the one below.)
+        if olo_kit::lint::own_program("server::local::tests::package_version_needs_one_complete_bounded_report_and_a_successful_exit").is_some() {
+            return;
+        }
         let private = crate::test_dir::with_limit("rx-", 70);
         let exe = private.path().join("rex");
         let script = |body: &str| {

@@ -142,6 +142,11 @@ fn at_its_time(rt: &tokio::runtime::Handle, at: Instant, then: impl std::future:
 /// doing there is made again ([`BlockRuntime::guess_later`]).
 const GUESS_AFTER: Duration = Duration::from_millis(150);
 
+/// How long Auto Approve waits for the agent in a pane that got narrower
+/// to draw again. Until then its rows end at the new edge, and an answer
+/// cut there reads as another one.
+const REDRAWN_BY: Duration = Duration::from_secs(1);
+
 /// A terminal's stream is pouring: it has brought this much, with no
 /// pause as long as [`POUR_PAUSE`], for [`POURED_FOR`] (a flood, or a
 /// link too narrow for what the terminal writes). The pause is long:
@@ -400,6 +405,9 @@ pub struct BlockRuntime {
     updating_since: Option<Instant>,
     staged: StagedFrame,
     resize_wait: Option<ResizeWait>,
+    /// When it last got narrower, whether its program has drawn since its
+    /// host has that size, and whether the look at [`REDRAWN_BY`] is set.
+    narrowed: Option<(Instant, bool, bool)>,
     pub received_bytes: u64,
     /// A file going to or from its host, said in the window's status bar
     /// (a strip on the pane took rows from its terminal, which a program
@@ -802,6 +810,7 @@ impl BlockRuntime {
             updating_since: None,
             staged: StagedFrame::None,
             resize_wait: None,
+            narrowed: None,
             received_bytes: 0,
             upload_progress: None,
             file_stop: None,
@@ -837,6 +846,7 @@ impl BlockRuntime {
         self.updating_since = None;
         self.staged = StagedFrame::None;
         self.resize_wait = None;
+        self.narrowed = None;
         self.mouse = None;
         self.mouse_held = None;
         self.size.new_screen();
@@ -1005,6 +1015,9 @@ impl BlockRuntime {
         if first.is_some() {
             self.resize_wait = None;
         }
+        if let Some((_, drawn, _)) = &mut self.narrowed {
+            *drawn |= self.size.host.is_some_and(|(cols, rows, ..)| (cols, rows) == self.terminal.size());
+        }
     }
 
     /// Capture the latest complete screen. If several updates arrived
@@ -1127,8 +1140,16 @@ impl BlockRuntime {
             return Ok(false);
         }
         let selected = self.find_query.is_some() && !self.finding && self.search.selected_index().is_some();
+        // (A pane its host has not shown yet has no rows to cut.)
+        let narrower = self.received_bytes > 0 && cols < self.terminal.size().0;
         self.terminal.resize(cols, rows, cw, ch)?;
         self.geometry = Some(geometry);
+        if narrower {
+            let now = Instant::now();
+            self.narrowed = Some((now, false, false));
+            // (Nothing is answered before its rows are read again.)
+            self.watch.touched(now + REDRAWN_BY);
+        }
         // Ghostty can drop the current hit on the first feed after reflow.
         // Refresh here once, before paint reads the viewport highlights.
         if selected && self.search.feed().is_ok() && self.search.selected_index().is_none() && self.search.total_matches() > 0 {
@@ -11747,6 +11768,20 @@ impl RexHubInner {
             // Read the saved Stop under the same lock as typing. Pin
             // the connection only when this look could change a Stop.
             let mut help = help_of(bk);
+            g.narrowed = g.narrowed.filter(|(since, drawn, _)| !drawn || (since.elapsed() < REDRAWN_BY && g.last_output.elapsed() < GUESS_AFTER));
+            g.watch.cut = g.narrowed.is_some();
+            if let Some((since, drawn, set)) = g.narrowed
+                && help.auto_approve
+                && since.elapsed() < REDRAWN_BY
+            {
+                // (This look comes later, also if the agent draws nothing.)
+                if !set {
+                    g.narrowed = Some((since, drawn, true));
+                    let (hub, bk) = (self.clone(), bk.clone());
+                    at_its_time(&self.rt_handle, since + REDRAWN_BY, async move { hub.agent_look(&bk) });
+                }
+                return;
+            }
             let current = (help.theirs.is_some() || g.watch.watching_question()).then_some(state);
             let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
