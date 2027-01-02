@@ -10611,12 +10611,11 @@ the pointer resting exactly over a new dialog's button. Move the
 pointer to the title tab before opening **Change App** as a user would.
 Olo guards a click on a button that appeared under a stationary pointer.
 
-For a saved agent request, verify the draft from the real **Ask for a
+For a saved request, verify the draft from the real **Ask for a
 Change** window. Use the named profile with `requests`, `outline`,
 `batch`, `preview` and `reply`. Check the returned ID, effects and
-revision. A checked reply enables comparison without changing the
-running app. A test that waits only for **Refresh Review** can miss the
-successful reply, which already shows **Compare**.
+revision. After a checked reply the window shows both versions and
+**Accept**. The running app stays as it is until then.
 
 Check an OTalk review on a second display with a document on each
 display. Open **Review Access** on one and **Review Update…** on the
@@ -10626,9 +10625,9 @@ alone cannot match a dialog whose parent disappeared. The first layout
 of its owner is a safe time to reopen it. Never infer the intended
 owner from the keyboard in a worker.
 
-Move **Ask for a Change** near a corner occupied by Deskbar and continue
-to the agent chooser. The larger window needs room for its frame on
-that display. Check once before a reload and once after. Keep an empty
+Move **New App** near a corner occupied by Deskbar and choose **Ask
+Claude Code**. The larger window needs room for its frame on that
+display. Check once before a reload and once after. Keep an empty
 surface out of placement calculations until the client provides a real
 size. An early resize request once left DeskCalc at one pixel square.
 Also check a deliberate overlap and a change of display origin. Those
@@ -10712,13 +10711,19 @@ agent that built it".
 If a feature of one Rex client needs the other program, treat that as a
 fault, and ask the owner before you call it deliberate.
 
-- Either client can serve the desktop (`olo_rex_manage::serving`). One
-  serves at a time, and the other takes over when it quits.
+The first fix let both clients run at once, and one took over when the
+other quit. Later that day the owner decided that only one of them may
+run ("One Rex client at a time" in HACKING). Each still does everything
+without the other. Don't write code for the case that both are open.
+
+- Either client can serve the desktop (`olo_rex_manage::serving`). The
+  one that runs does.
 - A desktop program that shows something in Rex calls
   `olo_rex_manage::open`. It never starts `olo-rex` by name.
-- A host counts the two clients of one desktop as one and asks one of
-  them (`crates/rex-link/src/desktop.rs`). Before, `olo` commands on a
-  host exited with 69 while both were connected to it.
+- A personal OTalk app with Rex in it can run beside either client. A
+  host counts the clients of one desktop as one and asks one of them
+  (`crates/rex-link/src/desktop.rs`). Before, `olo` commands on a host
+  exited with 69 while two were connected to it.
 - The desktops of `tools/dev/otalk-rex --client` and
   `tools/dev/otalk-embedded` have no `olo-rex`, so a new dependence
   fails there first. Only the work list's check adds it, because that
@@ -10831,3 +10836,13 @@ made this way holds nothing of the person's.
   cells narrower than the rule above it. In a short pane its middle is
   left out ("… [+65 chars] …") and a "Trusting:" row comes under the
   keys. In nine rows or fewer the yes isn't drawn.
+
+## A launch outlives the program that sent it (2027-01-01)
+
+A launch handed to a running app waits in that app's socket. The program
+that sent it gives up after 3 seconds, and the launch stays. A client
+that was stopped with SIGSTOP opened five windows when it went on, one
+for each try of a single click. The listener now drops a launch whose
+program has closed the connection (`Listener::receive` in
+`crates/kit-base/src/instance.rs`). If you send a request again after a
+timeout, check what the receiver does with the first one.
