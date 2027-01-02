@@ -970,6 +970,10 @@ fn is_canonical_trust_choice(label: &str, allow_codex_continue: bool) -> bool {
 const CODEX_TRUST_YES: &str = "trust and continue";
 const CODEX_TRUST_NO: &str = "back to agent command center";
 
+/// What a question about a folder to trust asks in older words: Claude Code's (2.1.339) and Antigravity's.
+const TRUST_ASKED: [&str; 4] =
+    ["is this a project you created or one you trust", "is this a directory you created or one you trust", "do you trust the contents of this project", "do you trust the files in this folder"];
+
 /// A trust dialog's choice that says yes: "Yes, …", or Codex 0.174's "Trust and continue".
 fn says_yes(label: &str) -> bool {
     let nl = normalize_choice_text(label);
@@ -1994,6 +1998,17 @@ pub fn claude_limit_line(screen: &str) -> Option<String> {
     }
 }
 
+/// Whether Claude Code is past its account's usage limit with the limit's words still in
+/// sight: "∷ Usage limit reset · Continuing automatically", or "∷ Automatic continue stopped ·
+/// your login changed or ended · send a prompt to continue", after another account signed in
+/// (2.1.358). The limit's line stays over that, as does its word that it would go on by itself.
+pub fn claude_past_its_limit(screen: &str) -> bool {
+    let lines = own_rows(screen);
+    let over = &lines[..claude_field_row(&lines).unwrap_or(lines.len())];
+    let mut notices = (0..over.len()).rev().filter(|&i| over[i].starts_with('∷')).filter_map(|i| claude_notice(over, i));
+    notices.find(|(_, said)| said.starts_with("Usage limit ") || said.starts_with("Automatic continue ")).is_some_and(|(_, said)| !claude_limit_notice(&said))
+}
+
 /// Codex stopped on OpenAI's cybersecurity/Daybreak content banner immediately
 /// above its chat input field (`field_span`), with no later turn, tool output,
 /// or working status below it.
@@ -2545,6 +2560,14 @@ impl ApprovalPrompt {
 }
 
 impl FolderTrustPrompt {
+    /// The root of a repository that the question names without the folder in it that the
+    /// agent was started in: "Trust this repository?" (Claude Code 2.1.358). Whoever started
+    /// the agent knows that folder.
+    pub fn repository_alone(&self) -> Option<&str> {
+        let alone = self.whole && self.folder.is_none() && self.choices.get(self.trust_index).is_some_and(|yes| normalize_choice_text(yes) == "yes, i trust this repository");
+        self.repository.as_deref().filter(|root| alone && !root.is_empty())
+    }
+
     pub fn request_key(&self, agent: Agent) -> u64 {
         approval_key(("trust", agent, &self.folder, self.is_add_dir, &self.repository))
     }
@@ -3491,8 +3514,10 @@ fn without_auto_block<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Option<u32>) {
 /// Startup folder-trust safety dialog (Claude Code workspace/`--add-dir` trust or Codex directory trust).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderTrustPrompt {
+    /// The folder that it asks about, where the question names one and it was read whole.
     pub folder: Option<String>,
-    /// True when Claude Code is asking about a secondary `--add-dir` directory rather than the primary workspace.
+    /// True when Claude Code is asking about a secondary `--add-dir` directory rather than the primary workspace
+    /// (or about one to move to, `/cd`).
     pub is_add_dir: bool,
     /// 0-based index of the currently highlighted choice (`❯` / `›`).
     pub selected_index: usize,
@@ -3502,7 +3527,8 @@ pub struct FolderTrustPrompt {
     pub selected_trust: bool,
     /// Its question was read: false in a terminal too short for the dialog's head, where
     /// its choices and foot alone stand (and its folder, and what else its yes trusts, are
-    /// unread). Only a whole one is ever Auto Approve's ([`trust_ask`]).
+    /// unread), or too short for its folder's path, the middle of it left out. Only a whole
+    /// one is ever Auto Approve's ([`trust_ask`]).
     pub whole: bool,
     /// A mark was seen on one of its choices (without one,
     /// `selected_index` is the first by default and nothing is known of
@@ -3518,13 +3544,15 @@ pub struct FolderTrustPrompt {
     /// Code 2.1.33x: "This folder is part of the repository at: /var/tmp.
     /// Saying yes trusts that whole repository, including anything added
     /// there later, and its settings can run commands."), as it names it;
-    /// empty where it says so and its root couldn't be read. A yes to more
+    /// empty where it says so and its root couldn't be read, and where the
+    /// question says more than is known here (2.1.358: "Yes lets it
+    /// pre-approve tools, add folders and run header commands."). A yes to more
     /// than the folder is never Auto Approve's ([`trust_ask`]): on one host
     /// an empty `/var/tmp/.git`, not its account's, made every folder under
     /// `/var/tmp` part of one world-writable "repository" (2026-12-07).
     pub repository: Option<String>,
-    /// Its words of what else it trusts, as one line, where it names a
-    /// repository: what the person is to read before saying yes.
+    /// Its words of what else it trusts, as one line, where `repository`
+    /// is there: what the person is to read before saying yes.
     pub repository_said: Option<String>,
 }
 
@@ -3888,7 +3916,151 @@ enum TrustReading {
     ExtraMark(usize),
 }
 
+/// A question about a folder to trust in the words of Claude Code 2.1.358: "Trust this
+/// folder?" and the folder, or "Trust this repository?" and the repository's root, where it
+/// was started further down or in a worktree. A folder added or moved to stands under "Adding
+/// a new directory:" or "Moving to a new directory:". Then come what else the yes does, a no
+/// and a yes without numbers, and the keys, with nothing under them.
+///
+/// Only where every word of it is known here does the yes trust that folder or repository and
+/// nothing more. Any other question is the person's ([`FolderTrustPrompt::repository`]).
+fn claude_trust(lines: &[&str]) -> Option<FolderTrustPrompt> {
+    let drawn = |to: usize| lines[..to].iter().rposition(|l| !l.trim().is_empty()).map(|i| i + 1);
+    let mut end = drawn(lines.len())?;
+    // (In a terminal too short for the question, its folder has a row under the keys as well.)
+    if lines[end - 1].trim_start().starts_with("Trusting:") {
+        end = drawn(end - 1)?;
+    }
+    let confirms = |l: &str| l.trim_start().get(..16).is_some_and(|t| t.eq_ignore_ascii_case("enter to confirm"));
+    let keys = (end.saturating_sub(3)..end).find(|&i| confirms(lines[i]))?;
+    if !["enter to confirm · esc to cancel", "enter to confirm · esc to exit"].contains(&normalize_choice_text(&lines[keys..end].join(" ")).as_str()) {
+        return None;
+    }
+    // Its answers, one under the other. The rest of a wrapped one is set in as far as its start.
+    let under = drawn(keys)?;
+    let first = (0..under).rev().take_while(|&i| lines[i].trim_start().starts_with('❯') || (indent_of(lines[i]) > 2 && !lines[i].trim().is_empty())).last()?;
+    let (mut choices, mut marked) = (Vec::<String>::new(), Vec::new());
+    for l in &lines[first..under] {
+        let (mark, label) = l.trim().strip_prefix('❯').map_or((false, l.trim()), |label| (true, label.trim_start()));
+        match choices.last_mut() {
+            Some(answer) if !mark && !label.starts_with("Yes,") && !label.starts_with("No,") => {
+                answer.push(' ');
+                answer.push_str(label);
+            }
+            _ => {
+                marked.extend(mark.then_some(choices.len()));
+                choices.push(label.to_owned());
+            }
+        }
+    }
+    let [selected_index] = marked[..] else { return None };
+    let trust_index = choices.iter().position(|c| says_yes(c))?;
+    let yes = normalize_choice_text(&choices[trust_index]);
+    let no = normalize_choice_text(choices.iter().find(|c| trust_says_no(c))?);
+
+    // Its words, under the rule that it begins with. None of them where that is out of sight.
+    let rule = (first.saturating_sub(40)..first).rev().find(|&i| box_rule(lines[i]));
+    let words: Vec<&str> = lines[rule.map_or(first, |i| i + 1)..first].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let asks = (1..=words.len().min(3)).find(|&n| words[n - 1].ends_with(['?', ':'])).unwrap_or(0);
+    let asked = words[..asks].join(" ");
+    let head = asked.to_ascii_lowercase();
+    let is_add_dir = ["no, start without it", "no, leave it out", "no, stay put"].contains(&no.as_str());
+    if !is_add_dir && !head.starts_with("trust ") {
+        // (An older version's question, and one with its top out of sight, are read as ever.
+        // Any other yes that trusts something is asked for in words not known here.)
+        let said = normalize_choice_text(&words.join(" "));
+        let older = head == "accessing workspace:" || TRUST_ASKED.iter().any(|q| said.contains(q));
+        let out_of_sight = rule.is_none() && no == "no, exit" && yes.starts_with("yes, i trust this folder");
+        if older || out_of_sight || !(yes.starts_with("yes, i trust ") || yes.starts_with("yes, trust ")) {
+            return None;
+        }
+    }
+
+    // The path it names, on one row, or behind a bar on as many as it needs. Under that comes
+    // the folder it was started in, where it is outside the repository.
+    let words = &words[asks..];
+    let rows = match words.first() {
+        Some(l) if l.starts_with(['/', '~', '│']) => 1 + words[1..].iter().take_while(|l| l.starts_with('│') || l.starts_with("Opened from")).count(),
+        _ => 0,
+    };
+    let (named, more) = words.split_at(rows);
+    let (named, more) = (named.iter().map(|l| unquoted(l)).collect::<Vec<_>>(), more.join(" "));
+    let (path, from) = named.split_at(named.iter().position(|l| l.starts_with("Opened from")).unwrap_or(rows));
+    // (The bar, the blanks beside it and the last column take four.)
+    let room = rule.map_or(0, |i| lines[i].trim().chars().count().saturating_sub(4));
+    let (path, from) = (unwrapped_path(path, room), unwrapped_path(from, room));
+    // (Too long for a short terminal, a path has its middle left out: "/home/sam… [+65 chars] …uter-most".)
+    let cut = |path: &str| path.contains("… [+");
+    let read = |path: &str| (path.starts_with(['/', '~']) && !cut(path)).then(|| path.to_owned());
+    let (named, opened) = (read(&path), from.strip_prefix("Opened from ").and_then(read));
+
+    // What else it says, apart from its link. (Compared without blanks. A row wraps at one,
+    // and a terminal made narrower breaks it anywhere until the next draw.)
+    let close = |text: &str| normalize_choice_text(text).replace(' ', "");
+    let more = match more.rsplit_once("Learn more") {
+        Some((more, link)) if ["", ":https://code.claude.com/docs/en/permissions"].contains(&close(link).as_str()) => more,
+        _ => more.as_str(),
+    };
+    let said = close(more);
+    let said = said.strip_prefix(&close("This is your home folder, so Yes lasts for this session only.")).unwrap_or(&said);
+    let known = said == close("Files here can run code without asking.");
+    let answers = |trusts: &str| known && choices.len() == 2 && no == "no, exit" && yes == trusts;
+    let (folder, repository) = match head.as_str() {
+        "trust this folder?" if answers("yes, i trust this folder") && from.is_empty() && (named.is_some() || cut(&path)) => (named, None),
+        "trust this repository?" if answers("yes, i trust this repository") => (opened, Some(named.unwrap_or_default())),
+        _ if head.starts_with("trust this repository") => (opened, Some(String::new())),
+        _ => (named, Some(String::new())),
+    };
+    let question = match (&folder, head.as_str()) {
+        (Some(folder), "trust this folder?") => format!("Trust {folder}?"),
+        (Some(folder), "adding a new directory:") => format!("Add and trust {folder}?"),
+        (Some(folder), "moving to a new directory:") => format!("Move to {folder} and trust it?"),
+        _ if head.ends_with('?') => asked,
+        _ if speaks_of_a_repository(&yes) => "Trust this repository?".to_owned(),
+        _ => "Trust this folder?".to_owned(),
+    };
+    // (For the person, with its path where the question leaves that out.)
+    let repository_said = repository.as_ref().map(|_| {
+        let path = if question.contains(&path) { "" } else { path.as_str() };
+        [path, from.as_str(), more].iter().map(|t| t.trim().trim_end_matches('.')).filter(|t| !t.is_empty()).map(|t| format!("{t}.")).collect::<Vec<_>>().join(" ")
+    });
+    Some(FolderTrustPrompt {
+        whole: rule.is_some() && !cut(&path) && !cut(&from),
+        folder,
+        is_add_dir,
+        selected_index,
+        trust_index,
+        selected_trust: selected_index == trust_index,
+        marked: true,
+        question,
+        choices,
+        repository,
+        repository_said: repository_said.filter(|said| !said.is_empty()),
+    })
+}
+
+/// A path that Claude Code wrapped onto `rows`, `room` cells wide: at a blank, or within a word
+/// where that is wider than a row.
+fn unwrapped_path(rows: &[&str], room: usize) -> String {
+    // (From the Chinese, Japanese and Korean characters on, each takes two cells.)
+    let wide = |c: char| c >= '\u{2E80}';
+    let width = |text: Option<&str>| text.unwrap_or_default().chars().map(|c| 1 + usize::from(wide(c))).sum::<usize>();
+    let mut path = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        let word = width(path.rsplit(' ').next()) + width(row.split(' ').next());
+        // (A row that ends within a word has no room for the next one's first character.)
+        if i > 0 && (word <= room || width(rows.get(i - 1).copied()) + usize::from(row.starts_with(wide)) < room) {
+            path.push(' ');
+        }
+        path.push_str(row);
+    }
+    path
+}
+
 fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading> {
+    if let Some(trust) = claude_trust(lines) {
+        return Some(TrustReading::Prompt(trust, TrustMenu::default()));
+    }
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3904,13 +4076,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     // Center" over "enter continue · esc back · ^c quit". Seen, on the mock.)
     let is_codex_access = lower.contains("folder access") && (lower.contains(CODEX_TRUST_YES) || lower.contains(CODEX_TRUST_NO));
     let is_codex_trust = (lower.contains("do you trust the contents of this directory") && lower.contains("yes, continue")) || is_codex_access;
-    let is_folder_trust = has_add_dir_header
-        || is_codex_trust
-        || lower.contains("trust this folder")
-        || lower.contains("is this a project you created or one you trust")
-        || lower.contains("is this a directory you created or one you trust")
-        || lower.contains("do you trust the contents of this project")
-        || lower.contains("do you trust the files in this folder");
+    let is_folder_trust = has_add_dir_header || is_codex_trust || lower.contains("trust this folder") || TRUST_ASKED.iter().any(|q| lower.contains(q));
     // (In a terminal too short for its head, only its choices and foot stand: still the
     // dialog, by them alone below.)
     if !is_folder_trust && !lower.contains("yes, i trust this folder") {
@@ -3969,12 +4135,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     if dialog_codex_trust && codex_dialog_ended(&lines[last_choice_idx + 1..]) {
         return None;
     }
-    let asked = dialog_add_dir_header
-        || dialog_codex_trust
-        || dialog_lower.contains("is this a project you created or one you trust")
-        || dialog_lower.contains("is this a directory you created or one you trust")
-        || dialog_lower.contains("do you trust the contents of this project")
-        || dialog_lower.contains("do you trust the files in this folder");
+    let asked = dialog_add_dir_header || dialog_codex_trust || TRUST_ASKED.iter().any(|q| dialog_lower.contains(q));
     // (Its question cut off above, in a terminal shorter than the dialog (the app's pane at
     // 2x, under its banner, 2026-12-08): its own choices, its yes trusting a folder, and
     // its foot right under them, are the dialog, read less: with no folder, never one the
@@ -8323,6 +8484,46 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         assert!(approvable_for(Agent::Claude, &named).is_some(), "its own folder's trust is Auto Approve's");
     }
 
+    /// Claude Code 2.1.358 asks about a folder to trust in other words. Auto Approve no longer
+    /// counted down for it (Ben, 2026-11-26: "i want folder trust auto approved"), Armada left
+    /// each agent's own folder to the person and said that the terminal was too short, and an
+    /// agent could answer for a whole repository. A folder alone is Auto Approve's again.
+    /// Whatever else a yes trusts is named, and is the person's.
+    #[test]
+    fn claude_codes_new_trust_questions_are_named_and_only_a_folder_alone_counts_down() {
+        let agent = Agent::Claude;
+        let asked = |what: &str| recorded(&format!("claude-2.1.358-trust-{what}.txt"));
+        let own = "/home/rae/.local/share/olo/otalk/.agent";
+        let long = "/home/rae/Projects/Somewhere with a long name/that the dialog has to wrap/onto a second row/otalk/.agent";
+        for (what, folder) in [("folder", own), ("folder-wrapped", long), ("home-folder", "/home/sam")] {
+            let ask = approvable_for(agent, &asked(what)).unwrap_or_else(|| panic!("no countdown: {what}"));
+            assert_eq!((ask.question, ask.down), (format!("Trust {folder}?"), 1), "{what}");
+        }
+        for (what, folder, repository) in [
+            ("repository", None, "/home/rae/Projects/Somewhere with a long name"),
+            ("worktree", Some("/home/sam/garden-spring"), "/home/sam/garden"),
+            // (A yes to more than a folder and its repository has no repository's name.)
+            ("repository-and-home", Some(own), ""),
+            ("permissions", Some("/home/sam/parent/child"), ""),
+            ("added-folder", Some("/home/sam/with-settings"), ""),
+            ("move", Some("/home/sam/garden/beds"), ""),
+            // (A terminal too short for the root's path shows its two ends.)
+            ("root-cut", None, ""),
+        ] {
+            let trust = parse_folder_trust(&asked(what)).unwrap_or_else(|| panic!("not named: {what}"));
+            assert_eq!((trust.folder.as_deref(), trust.repository.as_deref(), trust.whole), (folder, Some(repository), what != "root-cut"), "{what}");
+            // (Armada answers this one where the agent's own folder lies in the root.)
+            assert_eq!(trust.repository_alone().is_some(), what == "repository", "{what}");
+            assert!(approvable_for(agent, &asked(what)).is_none(), "{what}");
+        }
+        // A sentence that isn't known here can give the yes more to trust. An answer that
+        // quotes the question asks nothing.
+        let more = asked("folder").replace(" Files here", " Its hooks start at once. Files here");
+        assert!(parse_folder_trust(&more).is_some_and(|trust| trust.whole) && approvable_for(agent, &more).is_none());
+        let quoted = format!("● It asks:\n{}\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n", asked("folder"), rule = "─".repeat(100));
+        assert!(parse_folder_trust(&quoted).is_none() && at_prompt(agent, &quoted));
+    }
+
     /// Claude Code's warning before it runs with no permission checks, as an Armada agent
     /// with Full Permissions drew it (the live suite's screen): named, so that it is a
     /// person's to answer, and nothing else taken for it.
@@ -8752,6 +8953,8 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             assert_eq!((claude_goes_on_by_itself(&screen), claude_limit_line(&screen)), (goes_on, line), "{screen}");
         }
         assert_eq!(claude_limit_menu(&limit("menu")), hit("Jan 5, 7:45am"));
+        // (Armada looks for the limit's own words, which stay in sight once it is past.)
+        assert!(claude_past_its_limit(&limit("then-another-sign-in")) && !claude_past_its_limit(&wait));
         // Its answer before the limit ended in "Would you like to …?". With the wait's "esc to
         // cancel" under it, Rex showed a question that nobody could read.
         assert_eq!(classify(Agent::Claude, &wait), State::Idle);

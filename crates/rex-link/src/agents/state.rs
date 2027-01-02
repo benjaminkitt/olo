@@ -557,9 +557,11 @@ pub fn classify_live_screen(cli: AgentCli, activity: Activity, screen_text: &str
 
     // 1. Folder-trust prompt (never misclassified as tool approval).
     if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen_text).filter(|_| !draft_in_front) {
-        let sum = match &trust.folder {
-            Some(f) => format!("Trust folder {f}?"),
-            None => "Trust this folder?".into(),
+        let sum = match (&trust.folder, &trust.repository_said) {
+            // (What else its yes trusts, in its own words.)
+            (_, Some(said)) => format!("{} {said}", trust.question),
+            (Some(f), None) => format!("Trust folder {f}?"),
+            (None, None) => "Trust this folder?".into(),
         };
         return ScreenClassification {
             state: SubagentLiveState::WaitingQuestion,

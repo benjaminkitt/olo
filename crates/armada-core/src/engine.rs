@@ -14342,6 +14342,7 @@ fn pin_picture_keys(view: &serde_json::Value, data: &serde_json::Value) -> Optio
 /// group- or world-writable, not a shared sticky folder). Read from the screen: there is no
 /// hook before a folder is trusted. (2026-12-07: an empty `/var/tmp/.git`, not this
 /// account's, made Claude Code ask every agent under `/var/tmp` to trust all of it.)
+/// Claude Code 2.1.358 names the root alone to an agent further down in its repository.
 fn trust_is_its_own(trust: &olo_agent_screen::FolderTrustPrompt, cwd: &str, home: &std::path::Path, chosen: &[String]) -> bool {
     use std::os::unix::fs::MetadataExt;
     use std::path::{Component, Path, PathBuf};
@@ -14352,8 +14353,9 @@ fn trust_is_its_own(trust: &olo_agent_screen::FolderTrustPrompt, cwd: &str, home
         };
         (p.is_absolute() && !p.components().any(|c| c == Component::ParentDir)).then(|| p.components().collect())
     };
-    let (Some(own), Some(folder)) = (path(cwd), trust.folder.as_deref().and_then(path)) else { return false };
-    if trust.is_add_dir || folder != own {
+    let Some(own) = path(cwd) else { return false };
+    let asks_of_it = trust.folder.as_deref().and_then(path).is_some_and(|folder| folder == own) || trust.repository_alone().is_some();
+    if trust.is_add_dir || !asks_of_it {
         return false;
     }
     let Some(root) = trust.repository.as_deref() else { return true };
@@ -24126,8 +24128,24 @@ done
         assert!(answered(&repo(&lead), &own), "a repository above it, within what was chosen, ours and closed");
         assert!(!answered(&repo(&dir), &own), "a repository above what was chosen");
         assert!(!answered(&repo(std::path::Path::new("/var/tmp")), &own), "/var/tmp, everybody's");
+
+        // The same in 2.1.358's words, which left every agent's own folder to the person. A
+        // repository's question names its root alone, and the agent's folder has to lie in it.
+        let asks = |what: &str, named: &str, path: &std::path::Path| std::fs::read_to_string(format!("{fixtures}claude-2.1.358-trust-{what}.txt")).unwrap().replace(named, &path.to_string_lossy());
+        let folder = "/home/rae/.local/share/olo/otalk/.agent";
+        assert!(answered(&asks("folder", folder, &own), &own), "its own folder");
+        assert!(!answered(&asks("folder", folder, &own), &lead), "another folder than its own");
+        assert!(answered(&asks("home-folder", "/home/sam", &own), &own), "its own folder, the person's home");
+        let repository = |root: &std::path::Path| asks("repository", "/home/rae/Projects/Somewhere with a long name", root);
+        assert!(answered(&repository(&lead), &own), "a repository above it, within what was chosen, ours and closed");
+        assert!(!answered(&repository(&dir), &own), "a repository above what was chosen");
+        assert!(!answered(&repository(&lead.join("docs")), &own), "a repository that its folder isn't in");
+        let with_home = asks("repository-and-home", folder, &own).replace("/home/rae", &lead.to_string_lossy());
+        assert!(!answered(&with_home, &own), "a repository and the person's home");
+        assert!(!answered(&asks("permissions", "/home/sam/parent/child", &own), &own), "its own folder, and leave to pre-approve tools");
         std::fs::set_permissions(&lead, std::fs::Permissions::from_mode(0o775)).unwrap();
         assert!(!answered(&repo(&lead), &own), "a repository others may write in");
+        assert!(!answered(&repository(&lead), &own), "the same in 2.1.358's words");
     }
 
     /// Claude Code's folder-trust dialog (2.1.339's words), drawn by a fake that reads its

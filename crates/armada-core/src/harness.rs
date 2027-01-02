@@ -3271,7 +3271,9 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
     {
         return (out_of_quota(cli, &said, prev_state, false), compacted);
     }
-    if says(&QUOTA) {
+    // (Not the words of a limit that Claude Code is past: they stay over its prompt.)
+    let past = screen_agent(cli) == Some(olo_agent_screen::Agent::Claude) && olo_agent_screen::claude_past_its_limit(screen_text);
+    if !past && says(&QUOTA) {
         return (AgentState::QuotaExhausted { provider: cli.provider_name().into(), account: None, reset_at: None, detail: said(&QUOTA), dialog: None }, compacted);
     }
 
@@ -4747,6 +4749,15 @@ mod tests {
         let (state, _) = classify_screen(CliKind::Claude, &read("claude-2.1.339-first-start-in-repository-80x24.txt"), &AgentState::Starting);
         let AgentState::WaitingApproval(asked) = state else { panic!("not a box: {state:?}") };
         assert!(asked.summary.contains("part of the repository at: /var/tmp") && asked.summary.contains("its settings can run commands"), "{}", asked.summary);
+
+        // (2.1.358's words. Armada said of every one that its terminal was too short.)
+        let said = |what: &str| match classify_screen(CliKind::Claude, &read(&format!("claude-2.1.358-trust-{what}.txt")), &AgentState::Starting).0 {
+            AgentState::WaitingApproval(asked) if asked.tool.as_deref() == Some(TRUST_TOOL) => asked.summary,
+            other => panic!("not a folder to trust: {other:?}"),
+        };
+        assert_eq!(said("folder"), "Trust /home/rae/.local/share/olo/otalk/.agent?");
+        assert_eq!(said("repository-and-home"), "Trust this repository and your home folder? /home/rae. Opened from /home/rae/.local/share/olo/otalk/.agent. Files here can run code without asking.");
+        assert!(said("root-cut").contains("too short"), "{}", said("root-cut"));
     }
 
     /// A notice's detail is its own words: no row of the harness's field, its box's border,
@@ -5140,6 +5151,17 @@ mod tests {
         for words in ["… · resets Dec 14, 12am (../../etc/passwd)", "… · resets Dec 14, 12am (/etc/localtime)", "… · resets Dec 14, 12am (Mars/Base)", "… · resets soon", "… · resets 13pm (UTC)"] {
             assert_eq!(claude_resets_at(words, dec8), None, "{words}");
         }
+    }
+
+    /// After another account signs in, Claude Code 2.1.358 waits for a message, with the words
+    /// of the old account's limit still over its prompt. Armada read the agent as out of quota,
+    /// with no time for the reset, and held every message to it for good.
+    #[test]
+    fn claude_codes_limit_is_past_once_another_account_signed_in() {
+        let screen = |what: &str| fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-2.1.358-limit-{what}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let (waits, _) = classify_screen(CliKind::Claude, &screen("wait"), &AgentState::Working);
+        assert!(matches!(waits, AgentState::QuotaExhausted { .. }), "{waits:?}");
+        assert_eq!(classify_screen(CliKind::Claude, &screen("then-another-sign-in"), &waits).0, AgentState::Idle);
     }
 
     #[test]

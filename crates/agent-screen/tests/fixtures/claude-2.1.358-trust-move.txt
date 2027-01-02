@@ -1,0 +1,40 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/plain
+
+
+❯ /cd /home/sam/garden/beds
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Moving to a new directory:
+
+ /home/sam/garden/beds
+
+ This directory is part of the repository at /home/sam/garden. Trusting it trusts that whole
+ repository, including its other worktrees and subdirectories.
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here.
+
+ Files here can run code and change settings without asking.
+ Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, stay put
+   Yes, move here
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

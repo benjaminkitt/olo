@@ -34689,7 +34689,12 @@ answered too**, with its yes (Ben, 2026-11-26: "i want folder trust
 auto approved. plans should not be though"; `trust_ask` over
 `parse_folder_trust`: "Yes, I trust this folder", Codex's "Yes,
 continue", "Yes, add it" for a folder added; the countdown says "Trust
-FOLDER?"). Claude Code draws it with the mark on "No, exit" and the
+FOLDER?"). Claude Code 2.1.358 asks in other words (`claude_trust`).
+"Trust this folder?" counts down where the reader knows every word of
+it. The person answers "Trust this repository?", a repository with
+their home folder, a folder added or moved to, and a question with any
+other sentence.
+Claude Code draws it with the mark on "No, exit" and the
 yes under it, Antigravity with the mark on the yes (both read from the
 programs that day, each started in a new folder), so for Claude Code
 the mark is moved down one first, as above. Not a
@@ -56693,6 +56698,17 @@ first, and from its screen where it says nothing:
   `trust-own-repository` was taken for one); a folder wider than its
   terminal is read on over the rows it
   wraps onto (read in part, a redraw at another width was a new box).
+  Claude Code 2.1.358 asks "Trust this folder?", or "Trust this
+  repository?" in a folder further down in one, which names the root and
+  not the folder (`FolderTrustPrompt::repository_alone`). The daemon
+  answers the second where the agent's folder lies in that root and the
+  root passes the checks above. "Trust this repository and your home
+  folder?" and any question with words that the reader doesn't know have
+  an empty `repository`. A person answers those, and no agent can, in
+  Armada or with `olo agent`. `olo agent start --trust` and `olo agent
+  send` also leave a repository to a person where another account owns
+  its root or can write to it (`persons_trust` in
+  `agentd/service.rs`).
   And a dialog once read asking more than is the agent's own (naming a
   repository it doesn't own, or adding a folder) is the person's for
   the rest of that run, whatever a later read misses: the app's

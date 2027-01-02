@@ -1,0 +1,40 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/plain
+
+
+❯ /add-dir /home/sam/with-settings
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Adding a new directory:
+
+ /home/sam/with-settings
+
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here. Its skills, commands, and agents
+ load and can run commands, and so can the git settings of its repository. Your answer holds for
+ this session. Starting Claude Code in this directory and trusting it there lasts, and covers its
+ whole repository or everything below it.
+
+ Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, leave it out
+   Yes, add it
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

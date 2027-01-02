@@ -995,27 +995,30 @@ mod tests {
     /// 2026-11-26: "i want folder trust auto approved"): Claude Code's
     /// mark starts on "No, exit", so it is moved down one first and
     /// Return sent once it is seen on the yes. A plan never counts down.
+    /// Claude Code 2.1.358 asks in other words, and nothing counted down
+    /// for those.
     #[test]
     fn a_folder_to_trust_is_answered_and_a_plan_is_not() {
-        let trust = |on_yes: bool| {
-            let (no, yes) = if on_yes { ("  ", "❯ ") } else { ("❯ ", "  ") };
-            format!(
-                "{}\n Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n {no}No, exit\n {yes}Yes, I trust this folder\n Enter to confirm · Esc to cancel\n",
-                "─".repeat(40)
-            )
-        };
+        let asks = |what: &str| std::fs::read_to_string(format!("{}/../../crates/agent-screen/tests/fixtures/claude-2.1.358-trust-{what}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let older = format!(
+            "{}\n Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n",
+            "─".repeat(40)
+        );
         let t0 = Instant::now();
         let help = Help { auto_approve: true, ..Help::default() };
         let after = Duration::from_secs(30);
-        let mut w = Watch::new(t0);
-        assert!(w.looked(Some(Agent::Claude), &trust(false), &help, after, t0), "it counts down");
-        assert_eq!(w.counting(t0).map(|(q, left)| (q.to_owned(), left.as_secs())), Some(("Trust /var/tmp/new?".into(), 30)));
-        assert_eq!(w.due(&help, &trust(false), &going(""), t0 + after - Duration::from_secs(1)), None, "not before its time");
-        assert_eq!(w.due(&help, &trust(false), &going(""), t0 + after), Some(Do::Down(1)));
-        assert!(!w.looked(Some(Agent::Claude), &trust(true), &help, after, t0 + after), "the same question with its mark moved");
-        let soon = t0 + after + Duration::from_millis(350);
-        assert_eq!(w.due(&help, &trust(true), &going(""), soon), Some(Do::Return));
-        assert_eq!(w.approved, 1);
+        for (folder, on_no) in [("/var/tmp/new", older), ("/home/rae/.local/share/olo/otalk/.agent", asks("folder"))] {
+            let on_yes = on_no.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust");
+            let mut w = Watch::new(t0);
+            assert!(w.looked(Some(Agent::Claude), &on_no, &help, after, t0), "it counts down: {folder}");
+            assert_eq!(w.counting(t0).map(|(q, left)| (q.to_owned(), left.as_secs())), Some((format!("Trust {folder}?"), 30)));
+            assert_eq!(w.due(&help, &on_no, &going(""), t0 + after - Duration::from_secs(1)), None, "not before its time");
+            assert_eq!(w.due(&help, &on_no, &going(""), t0 + after), Some(Do::Down(1)));
+            assert!(!w.looked(Some(Agent::Claude), &on_yes, &help, after, t0 + after), "the same question with its mark moved");
+            let soon = t0 + after + Duration::from_millis(350);
+            assert_eq!(w.due(&help, &on_yes, &going(""), soon), Some(Do::Return));
+            assert_eq!(w.approved, 1);
+        }
         // Antigravity starts on Yes. Moving back to it leaves the
         // question to the person who chose No.
         let yes = "Accessing workspace:\n/var/tmp/new\nDo you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ Navigate · enter Confirm\n";
@@ -1028,13 +1031,16 @@ mod tests {
         assert_eq!(w.due(&help, yes, &going(""), t0 + after), None);
         // With Auto Approve off, nothing.
         let mut w = Watch::new(t0);
-        assert!(!w.looked(Some(Agent::Claude), &trust(false), &Help::default(), after, t0));
-        // A plan to choose a mode for is the person's, on or off.
+        assert!(!w.looked(Some(Agent::Claude), &asks("folder"), &Help::default(), after, t0));
+        // A plan to choose a mode for is the person's, on or off. So is a
+        // yes that trusts more than the folder.
         let plan = " Would you like to proceed?\n ❯ 1. Yes, and auto-accept edits\n   2. Yes, and manually approve edits\n   3. No, keep planning\n";
-        let mut w = Watch::new(t0);
-        assert!(!w.looked(Some(Agent::Claude), plan, &help, after, t0));
-        assert!(w.pending.is_none());
-        assert_eq!(w.due(&help, plan, &going(""), t0 + after), None);
+        for theirs in [plan.to_owned(), asks("repository"), asks("repository-and-home")] {
+            let mut w = Watch::new(t0);
+            assert!(!w.looked(Some(Agent::Claude), &theirs, &help, after, t0), "{theirs}");
+            assert!(w.pending.is_none());
+            assert_eq!(w.due(&help, &theirs, &going(""), t0 + after), None);
+        }
     }
 
     #[test]

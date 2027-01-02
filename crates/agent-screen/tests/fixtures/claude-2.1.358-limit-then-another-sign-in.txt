@@ -1,0 +1,17 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Add a week total to hours.txt.
+  ⎿  You've hit your limit · resets 11:30pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+∷ Usage limit reached · set to continue automatically at 11:30pm
+
+∷ Automatic continue stopped · your login changed or ended · send a prompt to continue
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
