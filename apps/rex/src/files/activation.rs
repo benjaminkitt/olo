@@ -1,5 +1,6 @@
 //! Desktop activation reserves known destinations and query-only forms
-//! for sessions and saved hosts. Tracker owns other rex://HOST/PATH links.
+//! for sessions, saved hosts and what another program asks to see.
+//! Tracker owns other rex://HOST/PATH links.
 use super::*;
 use crate::ui::host_actions::saved::{self, HostAction};
 use std::{
@@ -25,6 +26,7 @@ enum Activation {
     Host { id: String, action: HostAction },
     Session(SessionLink),
     Folders(Vec<PathBuf>),
+    Show(Option<Place>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +34,20 @@ struct SessionLink {
     instance: String,
     session: String,
     window: Option<String>,
+    block: Option<String>,
+}
+
+fn no_host() -> &'static str {
+    olo_kit::tr!("The host you asked for isn’t in Olo Rex Client.")
+}
+
+/// What another program of the desktop asks to see (`rex://show`). It
+/// can be shown and nothing more. No host is connected for it, nothing
+/// starts and nothing is typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Place {
+    host: String,
+    session: Option<String>,
     block: Option<String>,
 }
 
@@ -45,6 +61,7 @@ fn parse(raw: &str) -> Result<Option<Activation>, String> {
         "rex://settings" => return Ok(Some(Activation::Preferences(None))),
         "rex://pairing" => return Ok(Some(Activation::Pairing)),
         "rex://diagnostics" => return Ok(Some(Activation::Diagnostics)),
+        "rex://show" => return Ok(Some(Activation::Show(None))),
         _ => {}
     }
     if let Some(path) = raw.strip_prefix("rex://settings/") {
@@ -71,6 +88,30 @@ fn parse(raw: &str) -> Result<Option<Activation>, String> {
             }
         }
         return Ok(Some(Activation::Host { id: id.ok_or(INVALID)?, action: action.ok_or(INVALID)? }));
+    }
+    if let Some(query) = raw.strip_prefix("rex://show?") {
+        const INVALID: &str = "This Rex link is incomplete or invalid.";
+        if raw.len() > LIMIT || query.split('&').any(str::is_empty) {
+            return Err(INVALID.into());
+        }
+        let (mut host, mut session, mut block) = (None, None, None);
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            let (slot, valid) = match key.as_ref() {
+                // A host can go by its label.
+                "host" => (&mut host, !value.is_empty() && !value.contains(char::is_control)),
+                "session" => (&mut session, identifier(&value)),
+                "block" => (&mut block, identifier(&value)),
+                _ => return Err(INVALID.into()),
+            };
+            if slot.is_some() || !valid {
+                return Err(INVALID.into());
+            }
+            *slot = Some(value.into_owned());
+        }
+        if block.is_some() && session.is_none() {
+            return Err(INVALID.into());
+        }
+        return Ok(Some(Activation::Show(Some(Place { host: host.ok_or(INVALID)?, session, block }))));
     }
     let Some(query) = raw.strip_prefix("rex://session?") else { return Ok(None) };
     if raw.len() > LIMIT || query.split('&').any(str::is_empty) {
@@ -123,6 +164,25 @@ impl crate::HostedRex {
         Ok(true)
     }
 
+    /// Show a pane of this computer in this client's own workspace, for
+    /// the agent's terminal in Ask for a Change. That window belongs to
+    /// this process and can outlast every workspace.
+    pub async fn show_pane(session: &str, block: &str) -> Result<(), String> {
+        // With no window open, a request waits for a launch to bring one.
+        if !wins().map.values().any(|w| w.role == WinRole::Workspace && w.handle.is_open()) {
+            new_workspace().await?;
+        }
+        let place = Place { host: "id:local".into(), session: Some(session.to_owned()), block: Some(block.to_owned()) };
+        let (done, shown) = oneshot::channel();
+        enqueue(
+            Activation::Show(Some(place)),
+            Box::new(move |result| {
+                let _ = done.send(result);
+            }),
+        )?;
+        shown.await.map_err(|_| CHANGED)?
+    }
+
     /// The launcher supplies absolute paths on this computer. A worker
     /// checks them all before creating the first tab.
     pub fn open_folders(paths: Vec<PathBuf>) -> Result<(), String> {
@@ -134,6 +194,69 @@ impl crate::HostedRex {
                 }
             }),
         )
+    }
+}
+
+/// What `olo-rex` does for another program of the desktop.
+impl RexWindow {
+    /// Bring the workspaces forward as they are, or open one.
+    pub(crate) fn come_forward() {
+        match crate::ui::workspace() {
+            Some(window) => olo_kit::raise_app(&window),
+            None => open_workspace_window(None),
+        }
+    }
+
+    /// Show the host that `name` names, by its label or its key.
+    pub(crate) fn show_host(name: &str, launch: LaunchTarget) {
+        let key = crate::files_sock::host_asked(&the_hub().state.lock().unwrap_or_else(|e| e.into_inner()), name);
+        Self::go_to(Target::Host(key.unwrap_or_else(|| name.to_owned())), launch);
+    }
+
+    /// Go where a launch asks. If this client no longer has the host, the
+    /// workspace comes forward where it was and says so.
+    pub(crate) fn go_to(target: Target, launch: LaunchTarget) {
+        let (Target::Host(host) | Target::Session { host_key: host, .. } | Target::Pane(BlockKey { host_key: host, .. })) = &target;
+        let here = the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host);
+        if launch == LaunchTarget::Existing {
+            if here {
+                return show_target(target, None);
+            }
+            Self::come_forward();
+        }
+        // A new workspace opens in front already. Another activation can
+        // hide the host key question that opened alongside it.
+        if let Some(window) = crate::ui::workspace() {
+            window.messenger().send(if here { WinMsg::StartAt(target) } else { WinMsg::Said(no_host().into()) });
+        }
+    }
+}
+
+impl Place {
+    /// What is there now that comes nearest to this place. None: this
+    /// client has no such host.
+    fn nearest(&self, state: &HubState) -> Option<Target> {
+        let key = crate::files_sock::host_asked(state, &self.host)?;
+        let host = state.hosts.get(&key)?;
+        let connected = host.conn_state == HostConnState::Connected;
+        // (A host that isn't connected may still have the session.)
+        let Some(session) = self.session.as_ref().filter(|id| !connected || host.session_summaries.iter().any(|s| s.session_id == **id)) else { return Some(Target::Host(key)) };
+        let shown = |block: &String| host.sessions.get(session)?.find_block(block).filter(|(_, _, pane)| pane.availability.as_ref().is_none_or(|a| a.is_ready()));
+        Some(match self.block.as_ref().filter(|block| connected && shown(block).is_some()) {
+            Some(block) => Target::Pane(BlockKey { host_key: key, session_id: session.clone(), block_id: block.clone() }),
+            None => Target::Session { host_key: key, session_id: session.clone() },
+        })
+    }
+
+    /// Whether the host has yet to say if the pane is there.
+    fn unsettled(&self, state: &HubState) -> bool {
+        let (Some(session), Some(_)) = (&self.session, &self.block) else { return false };
+        let Some(host) = crate::files_sock::host_asked(state, &self.host).and_then(|key| state.hosts.get(&key)) else { return false };
+        match host.conn_state {
+            HostConnState::Connecting | HostConnState::Reconnecting { .. } => true,
+            HostConnState::Connected => host.session_summaries.iter().any(|s| s.session_id == *session) && !host.sessions.contains_key(session),
+            _ => false,
+        }
     }
 }
 
@@ -331,6 +454,14 @@ fn workspace(linked: Option<Located>) -> Option<Ready> {
     Some(Ready { id, window: win.handle.clone(), linked })
 }
 
+async fn new_workspace() -> Result<(), String> {
+    let (opened, window) = oneshot::channel();
+    let mut request = crate::NewWorkspace::restore(None);
+    request.opened = Some(opened);
+    olo_kit::proxy().send(request);
+    window.await.map(|_| ()).map_err(|_| "The workspace closed before it appeared.".into())
+}
+
 async fn wait_for(activation: &Activation) -> Result<Ready, String> {
     if matches!(activation, Activation::Host { .. }) {
         crate::ui::sign_in::wait_for_desktop().await;
@@ -342,14 +473,17 @@ async fn wait_for(activation: &Activation) -> Result<Ready, String> {
             let hub = the_hub();
             let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
             match activation {
-                Activation::Server | Activation::Preferences(_) | Activation::Pairing | Activation::Diagnostics | Activation::Host { .. } => state.hosts.contains_key("local").then_some(None),
+                Activation::Server | Activation::Preferences(_) | Activation::Pairing | Activation::Diagnostics | Activation::Host { .. } | Activation::Show(_) => {
+                    state.hosts.contains_key("local").then_some(None)
+                }
                 Activation::Folders(_) => local_ready(&state)?.then_some(None),
                 Activation::Session(link) => locate(&state, link)?.map(Some),
             }
         };
+        let placed = ready.is_some();
         if let Some(owner) = ready.and_then(workspace) {
             let active = wins().map.get(&owner.id).is_some_and(|w| w.selection.active && !w.selection.host.is_empty());
-            if active || matches!(activation, Activation::Server | Activation::Preferences(_)) {
+            if active || matches!(activation, Activation::Server | Activation::Preferences(_) | Activation::Show(_)) {
                 return Ok(owner);
             }
             if raised != Some(owner.id) {
@@ -386,6 +520,11 @@ async fn wait_for(activation: &Activation) -> Result<Ready, String> {
                     owner.window.messenger().send(WinMsg::Raise);
                 }
             }
+        } else if placed && wins().map.values().any(|w| w.role == WinRole::Workspace && w.handle.is_open()) {
+            // Quick Terminal and a detached tab stay at their own session.
+            // With no window at all, the launcher is opening one.
+            new_workspace().await?;
+            continue;
         }
         changed.await;
     }
@@ -394,6 +533,10 @@ async fn wait_for(activation: &Activation) -> Result<Ready, String> {
 async fn dispatch(owner: Ready, target: Activation) -> Result<(), String> {
     match target {
         Activation::Host { id, action } => saved::activate(owner.id, &id, action).await,
+        Activation::Show(place) => {
+            show(owner, place).await;
+            Ok(())
+        }
         Activation::Preferences(id) => preferences::open(id),
         Activation::Diagnostics | Activation::Pairing => {
             use automation::{ActionRef, Intent, Selection};
@@ -427,6 +570,52 @@ async fn dispatch(owner: Ready, target: Activation) -> Result<(), String> {
                 }
             });
             tokio::time::timeout(Duration::from_secs(10), receive).await.map_err(|_| "The workspace didn’t respond.")?.map_err(|_| CHANGED)?
+        }
+    }
+}
+
+/// Bring the workspace forward at `place`. The host comes up at once. If
+/// it is still connecting, its pane follows when the host has named it,
+/// unless the person has gone somewhere else or asked for something else
+/// by then.
+async fn show(owner: Ready, place: Option<Place>) {
+    let at = || wins().map.get(&owner.id).map(|w| w.selection.clone()).unwrap_or_default();
+    // Going to a place dismisses an open question. Only the person can.
+    let Some(place) = place.filter(|_| at().prompt.is_none()) else { return olo_kit::raise_app(&owner.window) };
+    let look = || {
+        let state = the_hub().state.lock().unwrap_or_else(|e| e.into_inner());
+        (place.nearest(&state), place.unsettled(&state))
+    };
+    let (found, mut unsettled) = look();
+    let Some(target) = found else {
+        olo_kit::raise_app(&owner.window);
+        owner.window.messenger().send(WinMsg::Said(no_host().into()));
+        return;
+    };
+    let Target::Session { host_key, session_id } = target.clone() else {
+        // (A detached tab can have the pane.)
+        if matches!(target, Target::Pane(_)) {
+            show_target(target, None);
+        } else {
+            owner.window.messenger().send(WinMsg::ShowTarget(target, None));
+        }
+        return;
+    };
+    owner.window.messenger().send(WinMsg::ShowTarget(target, None));
+    let end = tokio::time::Instant::now() + STARTUP;
+    let asked_again = || !QUEUE.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+    let mut arrived = false;
+    while unsettled && !asked_again() && tokio::time::timeout_at(end, CHANGED_STATE.notified()).await.is_ok() {
+        let now = at();
+        let here = now.matches(&host_key, Some(&session_id), None) && now.prompt.is_none();
+        if arrived && !here {
+            return;
+        }
+        arrived |= here;
+        let (found, waits) = look();
+        unsettled = waits;
+        if let Some(pane @ Target::Pane(_)) = found {
+            return show_target(pane, None);
         }
     }
 }
@@ -465,7 +654,8 @@ fn show_session(view: &mut RexWindow, cx: &mut Cx<RexWindow>, link: &SessionLink
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hub::HostRuntime;
+    use crate::{hub::HostRuntime, ui::client_tests::Desk};
+    use olo_kit::lint::{drawn, until_drawn};
     use olo_rex_client::{ServerStatus, SessionView};
 
     fn link() -> SessionLink {
@@ -542,6 +732,281 @@ mod tests {
         assert!(parse(&format!("rex://host?host_id={}&action=edit", "x".repeat(257))).is_err());
         assert_eq!(parse("rex://host/folder?file").unwrap(), None);
         assert_eq!(parse("rex://host").unwrap(), None);
+    }
+
+    #[test]
+    fn a_show_link_names_a_place_and_nothing_to_run_or_connect() {
+        let place = |host: &str, session: Option<&str>, block: Option<&str>| Place { host: host.into(), session: session.map(Into::into), block: block.map(Into::into) };
+        assert_eq!(parse("rex://show").unwrap(), Some(Activation::Show(None)));
+        for (query, expected) in [
+            ("host=Studio%20%26%20Co", place("Studio & Co", None, None)),
+            ("host=id%3Alocal&session=session%3AA", place("id:local", Some("session:A"), None)),
+            ("host=id%3Astudio&session=session%3AA&block=block%3AB", place("id:studio", Some("session:A"), Some("block:B"))),
+        ] {
+            let link = format!("rex://show?{query}");
+            assert!(crate::HostedRex::accepts_link(&link).unwrap());
+            assert_eq!(parse(&link).unwrap(), Some(Activation::Show(Some(expected))));
+        }
+        for query in
+            ["", "host=", "host=a%0Ab", "host=a&", "host=a&host=b", "session=s", "host=a&block=b", "host=a&session=s&block=", "host=a&session=s%2Ft", "host=a&action=connect", "host=a&dir=%2Ftmp"]
+        {
+            assert!(parse(&format!("rex://show?{query}")).is_err(), "{query}");
+        }
+        assert!(parse(&format!("rex://show?host={}", "x".repeat(LIMIT))).is_err());
+        for file in ["rex://show/etc/hosts", "rex://showroom/work"] {
+            assert_eq!(parse(file).unwrap(), None, "Tracker opens {file}");
+        }
+    }
+
+    /// A client with a pane open on Studio. Attic isn't connected.
+    fn client(test: &str, open: fn(&str) -> Option<Desk>) -> Option<Desk> {
+        let desk = open(&format!("ui::files::activation::tests::{test}"))?;
+        let control = desk.hub.state.lock().unwrap().hosts["local"].control.clone().unwrap();
+        let pane = crate::hub::files::install_test_pane(&desk.hub, control);
+        let mut state = desk.hub.state.lock().unwrap();
+        let studio = state.hosts.get_mut(&pane.host_key).unwrap();
+        studio.label = "Studio".into();
+        studio.session_summaries.push(olo_rex_client::SessionSummary { session_id: pane.session_id, label: "Notes".into() });
+        let mut attic = HostRuntime::test_connected("attic-key", HashMap::new());
+        attic.label = "Attic".into();
+        attic.conn_state = HostConnState::Disconnected;
+        state.hosts.insert("attic-key".into(), attic);
+        drop(state);
+        Some(desk)
+    }
+
+    fn shown(desk: &Desk) -> (String, Option<String>) {
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| (v.active_host.clone(), v.active_session.clone())).unwrap())
+    }
+
+    fn notice(desk: &Desk) -> Option<String> {
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.notice.text().map(ToString::to_string)).unwrap())
+    }
+
+    fn start(link: &str) -> oneshot::Receiver<Result<(), String>> {
+        let (done, outcome) = oneshot::channel();
+        let taken = crate::HostedRex::activate_link(link, move |result| {
+            let _ = done.send(result);
+        });
+        assert!(taken.unwrap(), "{link}");
+        outcome
+    }
+
+    fn finish(desk: &Desk, outcome: oneshot::Receiver<Result<(), String>>) -> Result<(), String> {
+        desk.hub.rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), outcome).await }).expect("the request was still waiting").unwrap()
+    }
+
+    /// The fixture's runtime moves only while the test runs it.
+    fn run_waiting(desk: &Desk) {
+        desk.hub.rt.block_on(async {
+            for _ in 0..16 {
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+
+    #[test]
+    fn a_show_request_goes_to_the_nearest_place_still_there_and_connects_nothing() {
+        let Some(desk) = client("a_show_request_goes_to_the_nearest_place_still_there_and_connects_nothing", Desk::open_otalk) else { return };
+        let notes = ("work".to_owned(), Some("S".to_owned()));
+        let local = ("local".to_owned(), None);
+        let attic = ("attic-key".to_owned(), None);
+        for (query, expected) in [
+            ("host=id%3Awork&session=S&block=B", &notes),
+            ("host=id%3Alocal", &local),
+            // The pane closed, then its session ended.
+            ("host=id%3Awork&session=S&block=closed", &notes),
+            ("host=id%3Alocal", &local),
+            ("host=studio&session=ended", &notes),
+            ("host=Attic", &attic),
+            ("host=Basement", &attic),
+        ] {
+            assert_eq!(notice(&desk), None, "{query}");
+            assert_eq!(finish(&desk, start(&format!("rex://show?{query}"))), Ok(()), "{query}");
+            assert_eq!(shown(&desk), *expected, "{query}");
+        }
+        assert_eq!(notice(&desk).as_deref(), Some(no_host()));
+        assert_eq!(finish(&desk, start("rex://show")), Ok(()));
+        assert_eq!(shown(&desk), attic);
+        assert_eq!(desk.hub.state.lock().unwrap().hosts["attic-key"].conn_state, HostConnState::Disconnected);
+    }
+
+    #[test]
+    fn a_pane_on_a_connecting_host_follows_unless_something_else_was_asked_for() {
+        let Some(desk) = client("a_pane_on_a_connecting_host_follows_unless_something_else_was_asked_for", Desk::open_otalk) else { return };
+        let link = "rex://show?host=id%3Awork&session=S&block=B";
+        let host = |state: HostConnState| {
+            desk.hub.state.lock().unwrap().hosts.get_mut("work").unwrap().conn_state = state;
+            changed();
+        };
+        let waits = || {
+            host(HostConnState::Connecting);
+            let outcome = start(link);
+            run_waiting(&desk);
+            assert_eq!(shown(&desk), ("work".into(), Some("S".into())));
+            run_waiting(&desk);
+            outcome
+        };
+        let focused = || desk.hub.state.lock().unwrap().hosts["work"].sessions["S"].windows[0].focused_block_id.clone();
+
+        let pane = waits();
+        assert_eq!(focused(), None);
+        host(HostConnState::Connected);
+        assert_eq!(finish(&desk, pane), Ok(()));
+        assert_eq!(shown(&desk).0, "work");
+        assert_eq!(focused().as_deref(), Some("B"));
+
+        // A newer request isn't held up behind the one that waits.
+        let pane = waits();
+        assert_eq!(finish(&desk, start("rex://show?host=id%3Alocal")), Ok(()));
+        assert_eq!(finish(&desk, pane), Ok(()));
+        assert_eq!(shown(&desk).0, "local");
+
+        // The person chose another host before the pane was there.
+        let pane = waits();
+        desk.window.messenger().send(WinMsg::SelectHost("local".into()));
+        assert_eq!(shown(&desk).0, "local");
+        assert_eq!(finish(&desk, pane), Ok(()));
+        host(HostConnState::Connected);
+        run_waiting(&desk);
+        assert_eq!(shown(&desk).0, "local");
+    }
+
+    #[test]
+    fn a_detached_tab_takes_its_own_session_and_other_requests_ask_for_a_workspace() {
+        let Some(desk) = client("a_detached_tab_takes_its_own_session_and_other_requests_ask_for_a_workspace", Desk::open_otalk) else { return };
+        desk.hub.state.lock().unwrap().hosts.get_mut("work").unwrap().server_status = Some(ServerStatus { instance_id: "server-1".into(), ..Default::default() });
+        drawn(&desk.window, |cx| {
+            cx.headless_active(true);
+            cx.update_main_view(|v: &mut RexWindow, cx| {
+                let pin: PinnedWorkspace = serde_json::from_value(json!({"address": {"host": "work", "session": "S", "tab": "W"}, "quick": false})).unwrap();
+                wins().map.get_mut(&v.id).unwrap().selection.pinned = Some(pin.clone());
+                v.presentation.pinned = Some(pin);
+                cx.invalidate();
+            })
+            .unwrap();
+        });
+        until_drawn(&desk.window, "the detached tab in front", |v: &mut RexWindow, _| v.window_active && v.active_host == "work");
+        assert_eq!(finish(&desk, start("rex://session?instance_id=server-1&session_id=S")), Ok(()));
+        // Nothing runs the client here, so the window it asks for can't
+        // open. The request says so and doesn't wait to time out.
+        let closed = Err("The workspace closed before it appeared.".to_owned());
+        assert_eq!(finish(&desk, start("rex://show?host=Attic")), closed);
+        let (done, outcome) = oneshot::channel();
+        enqueue(folders(vec!["/work".into()]).unwrap(), Box::new(move |result| done.send(result).unwrap())).unwrap();
+        assert_eq!(finish(&desk, outcome), closed);
+        assert_eq!(shown(&desk), ("work".into(), Some("S".into())));
+    }
+
+    #[test]
+    fn an_agents_pane_comes_up_in_this_client_which_asks_for_a_workspace_if_it_has_none() {
+        let Some(desk) = client("an_agents_pane_comes_up_in_this_client_which_asks_for_a_workspace_if_it_has_none", Desk::open_otalk) else { return };
+        {
+            // This computer has a pane like Studio's.
+            let mut state = desk.hub.state.lock().unwrap();
+            let studio = BlockKey { host_key: "work".into(), session_id: "S".into(), block_id: "B".into() };
+            let (view, block) = (state.hosts["work"].sessions["S"].clone(), state.blocks[&studio].clone());
+            state.blocks.insert(BlockKey { host_key: "local".into(), ..studio }, block);
+            let here = state.hosts.get_mut("local").unwrap();
+            here.session_summaries.push(olo_rex_client::SessionSummary { session_id: "S".into(), label: "otalk".into() });
+            here.sessions.insert("S".into(), view);
+        }
+        let show = || desk.hub.rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), crate::HostedRex::show_pane("S", "B")).await }).expect("the request was still waiting");
+        assert_eq!(show(), Ok(()));
+        assert_eq!(shown(&desk), ("local".into(), Some("S".into())));
+        assert_eq!(desk.hub.state.lock().unwrap().hosts["local"].sessions["S"].windows[0].focused_block_id.as_deref(), Some("B"));
+        // (Nothing runs the client here, so no workspace opens.)
+        wins().map.clear();
+        assert_eq!(show(), Err("The workspace closed before it appeared.".into()));
+    }
+
+    /// `olo-rex` started from `/home/test` with these arguments.
+    fn launch(args: &[&str], launch: LaunchTarget) {
+        let args: Vec<_> = args.iter().map(ToString::to_string).collect();
+        crate::follow_launch(crate::parse_args(&args, Some("/home/test".as_ref())), launch);
+    }
+
+    fn raises(desk: &Desk) -> u64 {
+        drawn(&desk.window, |cx| cx.headless_activations()).recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+
+    #[test]
+    fn a_launch_goes_to_its_place_and_says_so_when_its_host_is_gone() {
+        let Some(desk) = client("a_launch_goes_to_its_place_and_says_so_when_its_host_is_gone", Desk::open) else { return };
+        for at in [LaunchTarget::Opening, LaunchTarget::Existing] {
+            let before = raises(&desk);
+            let places: [(&[&str], &str); 6] = [
+                (&["--focus-host", "Studio"], "work"),
+                (&["--focus-host", "id:local"], "local"),
+                (&["--session", "work", "S"], "work"),
+                (&["--focus-host", "attic"], "attic-key"),
+                (&["--focus-block", "work", "S", "B"], "work"),
+                (&["--focus-host", "attic-key"], "attic-key"),
+            ];
+            for (args, host) in places {
+                launch(args, at);
+                assert_eq!(shown(&desk).0, host, "{args:?}");
+            }
+            // SSH Authentication can have opened in front of a new
+            // workspace by now.
+            let raised = if at == LaunchTarget::Opening { 0 } else { places.len() as u64 };
+            assert_eq!(raises(&desk), before + raised);
+            for args in [&["--focus-host", "Basement"][..], &["--session", "basement", "S"], &["--focus-block", "basement", "S", "B"]] {
+                assert_eq!(notice(&desk), None, "{args:?}");
+                launch(args, at);
+                assert_eq!(shown(&desk), ("attic-key".into(), None), "{args:?}");
+                assert_eq!(notice(&desk).as_deref(), Some(no_host()), "{args:?}");
+                desk.window.messenger().send(WinMsg::SelectHost("attic-key".into()));
+            }
+            if at == LaunchTarget::Opening {
+                assert_eq!(raises(&desk), before);
+            }
+        }
+    }
+
+    #[test]
+    fn a_launch_opens_its_folder_once_this_computer_answers() {
+        let Some(desk) = client("a_launch_opens_its_folder_once_this_computer_answers", Desk::open) else { return };
+        let (control, mut requests) = desk.hub.rt.block_on(desk.hub.test_requests());
+        let server = |state: HostConnState| {
+            let mut hub = desk.hub.state.lock().unwrap();
+            let here = hub.hosts.get_mut("local").unwrap();
+            here.control = (state == HostConnState::Connected).then(|| control.clone());
+            here.endpoint = Some(olo_rex_client::RexEndpoint::Unix("/server".into()));
+            here.conn_state = state;
+            drop(hub);
+            crate::ui::handle_hub_notice(HubNotice::StateChanged);
+        };
+        let mut opened = || loop {
+            let (request, reply) = desk.hub.rt.block_on(async { tokio::time::timeout(Duration::from_secs(5), requests.recv()).await }).expect("the folder never opened").unwrap();
+            let _ = reply.send(json!({}));
+            if request["method"] == "session.create" {
+                break request["payload"]["initial_windows"][0]["layout"]["block"]["options"]["cwd"].clone();
+            }
+        };
+        let problem = || {
+            drawn(&desk.window, |_| ());
+            drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.problem.is_some()).unwrap())
+        };
+        server(HostConnState::Connecting);
+        launch(&["--dir", "notes"], LaunchTarget::Opening);
+        assert!(!problem(), "the folder didn’t wait for the server to start");
+        server(HostConnState::Connected);
+        assert_eq!(opened(), "/home/test/notes");
+
+        // If the server doesn't start, Try Again still has the folder.
+        server(HostConnState::Connecting);
+        launch(&["--dir", "/work"], LaunchTarget::Opening);
+        server(HostConnState::Reconnecting { attempt: 1, last_error: "No such file".into() });
+        until_drawn(&desk.window, "what happened to the folder", |v: &mut RexWindow, _| v.problem.is_some());
+        server(HostConnState::Connected);
+        desk.window.messenger().send(WinMsg::TryAgain);
+        assert_eq!(opened(), "/work");
+
+        let before = raises(&desk);
+        launch(&["--dir", "/shared"], LaunchTarget::Existing);
+        assert_eq!(opened(), "/shared");
+        assert_eq!(raises(&desk), before + 1, "the folder opened behind the other windows");
     }
 
     #[test]

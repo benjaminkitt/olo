@@ -200,6 +200,41 @@ fn one_approved_split_keeps_the_guide_and_pins_the_new_agent() {
 }
 
 #[test]
+fn only_the_chosen_agent_at_its_prompt_takes_the_request() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let mut requests = setup(&hub, false).await;
+        let anchor = MigrationAnchor::snapshot(&hub, &selected(), crate::ui::WinId(71)).unwrap();
+        let cancel = AtomicBool::new(false);
+        let after = split(view(false));
+        let (result, ()) = tokio::join!(anchor.create(&hub, Harness::Pi, opts(), &cancel, visible), async {
+            expect(&mut requests, "session.view", json!(view(false))).await;
+            expect(&mut requests, "session.new_split", json!({"anchor_id":"base","block_ids":["new"]})).await;
+            expect(&mut requests, "session.view", json!(after)).await;
+        });
+        let tab = result.unwrap();
+        let live = Arc::new(Mutex::new(runtime("bash", std::process::id())));
+        {
+            let mut state = hub.state.lock().unwrap();
+            state.hosts.get_mut(LOCAL).unwrap().sessions.insert("setup".into(), after);
+            state.blocks.insert(tab.key.clone(), live.clone());
+        }
+        let front = |p: ProcessInfo| live.lock().unwrap().process.as_mut().unwrap().foreground = Some(ProcessInfo { pid: std::process::id(), user_id: uid(), ..p });
+        // A shell can show any title. Only the program in front counts.
+        live.lock().unwrap().title = "Pi".into();
+        assert!(tab.agent(&hub).unwrap().is_none());
+        front(ProcessInfo { name: "codex".into(), ..Default::default() });
+        assert!(tab.agent(&hub).is_err());
+        // Pi runs in Node. Its editor is there once it asks for pastes.
+        front(ProcessInfo { name: "node".into(), path: Some("/usr/bin/node".into()), script: Some("/opt/pi-coding-agent/dist/cli.js".into()), ..Default::default() });
+        live.lock().unwrap().terminal.vt_write(b"\x1b[?2004l");
+        assert!(tab.agent(&hub).unwrap().is_none());
+        live.lock().unwrap().terminal.vt_write(b"\x1b[?2004h");
+        assert_eq!(tab.agent(&hub).unwrap().unwrap().harness, Harness::Pi);
+    });
+}
+
+#[test]
 fn a_pending_split_cannot_follow_a_replacement_block_with_the_same_id() {
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
@@ -242,10 +277,8 @@ fn opencode_opens_to_the_right_but_never_receives_a_paste() {
         let program = Harness::OpenCode;
         assert_eq!(program.name(), "OpenCode");
         assert_eq!(program.binary(), "opencode");
-        assert!(!Harness::ALL.contains(&program));
         assert!(program.screen().is_none());
         let why = opencode_copy_hint();
-        assert_eq!(crate::otalk_tabs::start(&hub, program, Path::new("/inert")).await.err().as_deref(), Some(why));
         let cancel = Arc::new(AtomicBool::new(false));
         let anchor = MigrationAnchor::snapshot(&hub, &selected(), crate::ui::WinId(71)).unwrap();
         let mut options = opts();
@@ -266,20 +299,7 @@ fn opencode_opens_to_the_right_but_never_receives_a_paste() {
         assert_eq!(tab.agent(&hub).err().as_deref(), Some(why));
         // Even a fabricated recipient must fail before inspecting terminal
         // contents or asking the host for a prompt.
-        let target = LocalAgent {
-            key: tab.key,
-            window_id: tab.window_id,
-            control: tab.control,
-            harness: program,
-            session: String::new(),
-            tab: String::new(),
-            folder: String::new(),
-            activity: None,
-            pid: 42,
-            start_ticks: None,
-            process: ProcessInfo::default(),
-            split: tab.split,
-        };
+        let target = LocalAgent { key: tab.key, window_id: tab.window_id, control: tab.control, harness: program, pid: 42, start_ticks: None, process: ProcessInfo::default(), split: tab.split };
         assert_eq!(readiness(&hub, &target).err().as_deref(), Some(why));
         assert_eq!(prefill(&hub, Arc::new(target), "Review key bindings", cancel).await.err().as_deref(), Some(why));
         assert!(requests.try_recv().is_err());

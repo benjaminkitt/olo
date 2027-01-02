@@ -1,6 +1,10 @@
 use super::*;
 use olo_kit::{Child, Cx, Element, ParentElement as _, Styled as _, View, div, lint};
 
+#[allow(dead_code)]
+#[path = "../../../crates/rex-manage/src/open/stand_in.rs"]
+mod stand_in;
+
 #[test]
 fn all_folder_windows_follow_the_holders_command_policy() {
     use olo_folder_view::Holder;
@@ -18,10 +22,15 @@ struct Host {
 }
 
 fn private_rex() -> Option<std::os::unix::net::UnixListener> {
+    private_rex_with(|_, _| {})
+}
+
+fn private_rex_with(setup: impl FnOnce(&mut std::process::Command, &Path)) -> Option<std::os::unix::net::UnixListener> {
     let mut scratch = None;
     if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
         let home = scratch.insert(test_dir::with_limit("rex-folder-", 100)).path();
         child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("files")).current_dir(home);
+        setup(child, home);
     })
     .is_some()
     {
@@ -52,6 +61,35 @@ fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value)
     let request = serde_json::from_str(&line).unwrap();
     writeln!(stream, "{reply}").unwrap();
     request
+}
+
+#[test]
+fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
+    let setup = |child: &mut std::process::Command, home: &Path| {
+        child.env("PATH", home.join("bin"));
+    };
+    let Some(listener) = private_rex_with(setup) else { return };
+    drop(listener);
+    let _lint = lint::Lint::new();
+    // Only the OTalk one is here.
+    stand_in::otalk_client();
+    for (path, asked) in [("rex://Build/docs", "rex://show?host=Build"), ("rex://", "rex://show")] {
+        let window = olo_kit::open_window(WindowOptions::new("Build", 560., 360.), move |cx| FolderWin::new(1, path.into(), ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the answer that no client runs", |view, _| !view.loading);
+        let nodes = lint::nodes(&window);
+        let named = |words: &str| nodes.iter().find(|n| n.name.as_deref() == Some(words)).unwrap_or_else(|| panic!("{path} has no “{words}”"));
+        named("Olo Rex Client isn’t running");
+        named("Open it to browse files on remote hosts.");
+        let button = named("Open Olo Rex Client");
+        let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.), olo_kit::px(button.y + button.height / 2.));
+        lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(stand_in::starts(), format!("otalk|open|rex|{asked}"));
+        window.close();
+    }
+    // Open in Olo Rex Client, in the menus of a folder and of the desktop.
+    let folder = fs::home().join("Notes");
+    fs::open_in_rex([folder.clone()]);
+    assert_eq!(stand_in::starts(), format!("otalk|open|rex|{}", folder.display()));
 }
 
 #[test]

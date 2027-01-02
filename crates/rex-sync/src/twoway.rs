@@ -15,14 +15,13 @@
 //! - Unreadable entries (`Index::unread`) are never propagated as deletions.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::ffi::CString;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::folder::Folder;
 use crate::index::{Entry, EntryKind, Filter, Index, PART_PREFIX, final_dir_mode, validate_rel_path};
 
 const INDEX_FRAME_MAGIC: &[u8; 4] = b"OLIX";
@@ -643,93 +642,58 @@ pub fn post_sync_baseline(local: &Index, remote: &Index, plan: &TwoWayPlan) -> I
     Index { entries, ..Index::default() }
 }
 
-/// Ensure no component along `rel`'s parent directories under `root` is a symlink.
-fn check_no_symlink_ancestors(root: &Path, rel: &str) -> io::Result<()> {
-    let mut cur = root.to_path_buf();
-    let parts: Vec<&str> = rel.split('/').collect();
-    for seg in &parts[..parts.len().saturating_sub(1)] {
-        cur.push(seg);
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("symlink ancestor refused: {}", cur.display())));
-            }
-            Ok(meta) if !meta.is_dir() => {
-                return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("not a directory: {}", cur.display())));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
+/// `rel`, if it stays below the root it is said from.
+fn confined(rel: &str) -> io::Result<&str> {
+    validate_rel_path(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{rel}: {e}")))?;
+    Ok(rel)
 }
 
-fn set_mtime_nofollow(path: &Path, mtime_ns: i64) {
-    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else { return };
-    let secs = mtime_ns.div_euclid(1_000_000_000);
-    let nsecs = mtime_ns.rem_euclid(1_000_000_000);
-    let times = [libc::timespec { tv_sec: secs, tv_nsec: nsecs }, libc::timespec { tv_sec: secs, tv_nsec: nsecs }];
-    // SAFETY: `cpath` is NUL-terminated and `times` is a valid 2-element array.
-    unsafe {
-        libc::utimensat(libc::AT_FDCWD, cpath.as_ptr(), times.as_ptr(), libc::AT_SYMLINK_NOFOLLOW);
-    }
-}
-
-fn copy_entry_confined(root: &Path, src: &str, dst: &str) -> io::Result<()> {
+fn copy_entry_confined(root: &Folder, src: &str, dst: &str) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    validate_rel_path(src).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{src}: {e}")))?;
-    validate_rel_path(dst).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{dst}: {e}")))?;
-    check_no_symlink_ancestors(root, src)?;
-    check_no_symlink_ancestors(root, dst)?;
-
-    let src_path = root.join(src);
-    let dst_path = root.join(dst);
-    let meta = fs::symlink_metadata(&src_path)?;
-    if let Some(parent) = dst_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
+    let (from, src_name) = root.parent_of(confined(src)?)?;
+    confined(dst)?;
+    let st = from.stat(src_name)?;
+    let (to, dst_name) = root.parent_made(dst)?;
 
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!("{PART_PREFIX}{:08x}{:08x}", std::process::id(), seq);
-    let tmp_path = dst_path.parent().unwrap_or(root).join(tmp_name);
+    let part = format!("{PART_PREFIX}{:08x}{:08x}", std::process::id(), seq);
 
     let res = (|| -> io::Result<()> {
-        if meta.file_type().is_symlink() {
-            let target = fs::read_link(&src_path)?;
-            symlink(&target, &tmp_path)?;
-            set_mtime_nofollow(&tmp_path, mtime_ns);
-            fs::rename(&tmp_path, &dst_path)?;
-            return Ok(());
-        }
-        if !meta.file_type().is_file() {
+        if st.is_link() {
+            to.symlink(from.link(src_name)?, &part)?;
+        } else if st.is_file() {
+            let mut reader = from.file(src_name)?;
+            let mut writer = to.create(&part)?;
+            io::copy(&mut reader, &mut writer)?;
+            let _ = writer.set_permissions(fs::Permissions::from_mode(st.mode() & 0o777));
+        } else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{src}: not a regular file or symlink")));
         }
-        let mut reader = fs::File::open(&src_path)?;
-        let mut writer = fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
-        io::copy(&mut reader, &mut writer)?;
-        drop(writer);
-        let mode = meta.permissions().mode() & 0o777;
-        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode));
-        set_mtime_nofollow(&tmp_path, mtime_ns);
-        fs::rename(&tmp_path, &dst_path)?;
-        Ok(())
+        let _ = to.set_mtime(&part, st.mtime_ns());
+        to.rename(&part, dst_name)
     })();
     if res.is_err() {
-        let _ = fs::remove_file(&tmp_path);
+        let _ = to.remove(&part);
     }
     res
 }
 
+fn remove_entry_confined(root: &Folder, rel: &str) -> io::Result<()> {
+    let (dir, name) = root.parent_of(confined(rel)?)?;
+    if dir.stat(name)?.is_dir() { dir.remove_folder(name) } else { dir.remove(name) }
+}
+
 /// Apply local mutations (copies first, then deepest-first removes, then
-/// shallowest-first mkdirs) confined strictly under `root`.
+/// shallowest-first mkdirs) confined strictly under `root`, which is held open
+/// meanwhile. Nothing is reached through a symlink below it.
 /// Used identically on desktop and inside `olo-rex-link sync mutate` on a host.
 pub fn apply_mutations(root: &Path, copies: &[(String, String)], removes: &[String], mkdirs: &[(String, u32)]) -> io::Result<()> {
     fs::create_dir_all(root)?;
+    let root = Folder::open(root)?;
 
     // 1. Copies (preserve losing files before anything is removed or overwritten).
     for (src, dst) in copies {
-        copy_entry_confined(root, src, dst)?;
+        copy_entry_confined(&root, src, dst)?;
     }
 
     // 2. Removals, deepest-first (never removes non-empty dirs holding excluded files).
@@ -737,26 +701,9 @@ pub fn apply_mutations(root: &Path, copies: &[(String, String)], removes: &[Stri
     rem_sorted.sort_by(|a, b| b.matches('/').count().cmp(&a.matches('/').count()).then_with(|| b.cmp(a)));
     rem_sorted.dedup();
     for rel in &rem_sorted {
-        validate_rel_path(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{rel}: {e}")))?;
-        check_no_symlink_ancestors(root, rel)?;
-        let full = root.join(rel);
-        let meta = match fs::symlink_metadata(&full) {
-            Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        if meta.file_type().is_dir() {
-            match fs::remove_dir(&full) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::DirectoryNotEmpty => {}
-                Err(e) => return Err(e),
-            }
-        } else {
-            match fs::remove_file(&full) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
+        match remove_entry_confined(&root, rel) {
+            Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty) => return Err(e),
+            _ => {}
         }
     }
 
@@ -765,12 +712,10 @@ pub fn apply_mutations(root: &Path, copies: &[(String, String)], removes: &[Stri
     mk_sorted.sort_by(|a, b| a.0.matches('/').count().cmp(&b.0.matches('/').count()).then_with(|| a.0.cmp(&b.0)));
     mk_sorted.dedup_by(|a, b| a.0 == b.0);
     for (rel, mode) in &mk_sorted {
-        validate_rel_path(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("{rel}: {e}")))?;
-        check_no_symlink_ancestors(root, rel)?;
-        let full = root.join(rel);
-        fs::create_dir_all(&full)?;
+        let (dir, name) = root.parent_made(confined(rel)?)?;
+        dir.folder_made(name)?;
         if *mode != 0 {
-            let _ = fs::set_permissions(&full, fs::Permissions::from_mode(final_dir_mode(*mode)));
+            let _ = dir.set_mode(name, final_dir_mode(*mode));
         }
     }
 
@@ -960,5 +905,34 @@ mod tests {
         // Non-empty dir kept safely.
         assert_eq!(fs::read(root.join("sub/keep.tmp")).unwrap(), b"excluded");
         assert!(root.join("fresh/nested").is_dir());
+    }
+
+    /// A link in the folder leads none of these out of it, on the way to what
+    /// is named or as what is named.
+    #[test]
+    fn apply_mutations_leads_nowhere_through_a_link() {
+        let scratch = crate::test_dir::new("twoway-links-");
+        let (root, outside) = (scratch.path().join("root"), scratch.path().join("outside"));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept"), b"the person's own").unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o750)).unwrap();
+        fs::write(root.join("a"), b"a").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+
+        assert!(apply_mutations(&root, &[("link/kept".into(), "copy".into())], &[], &[]).is_err());
+        assert!(apply_mutations(&root, &[("a".into(), "link/copy".into())], &[], &[]).is_err());
+        assert!(apply_mutations(&root, &[], &["link/kept".into()], &[]).is_err());
+        assert!(apply_mutations(&root, &[], &[], &[("link/made".into(), 0o755)]).is_err());
+        assert!(apply_mutations(&root, &[], &[], &[("link".into(), 0o700)]).is_err());
+
+        assert!(!root.join("copy").exists());
+        let there: Vec<_> = fs::read_dir(&outside).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(there, ["kept"]);
+        assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o750);
+
+        // The link itself can go.
+        apply_mutations(&root, &[], &["link".into()], &[]).unwrap();
+        assert!(fs::symlink_metadata(root.join("link")).is_err() && outside.join("kept").exists());
     }
 }

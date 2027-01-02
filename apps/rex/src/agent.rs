@@ -5,8 +5,8 @@
 
 use std::time::{Duration, Instant};
 
-pub use olo_agent_screen::{AUTO_APPROVE_AFTER, Agent, State};
-use olo_agent_screen::{Countdown, classify, countdown_reading, field_empty_drawn, fingerprint};
+pub use olo_agent_screen::{AUTO_APPROVE_AFTER, Agent, State, Unseen};
+use olo_agent_screen::{Countdown, classify, countdown_reading, field_empty_drawn, field_holds, fingerprint};
 use olo_rex_client::{ProgramPriority, ProgramStatusRecord};
 
 /// High-level agent state shown on tab icons, pane headers, Activity sidebar,
@@ -155,6 +155,8 @@ pub enum Rested {
     Row(u32),
     /// Said this many times to this agent's session, the most.
     Session(u32),
+    /// Its message is in the agent's field and wasn't sent ([`Unsent`]).
+    Unsent,
 }
 
 /// Which coding agent a pane's program is: by its program (its name, its
@@ -231,6 +233,47 @@ pub struct Said {
     pub pid: Option<u32>,
 }
 
+/// How long after Keep It Going's whole message shows in the field its
+/// Return is pressed. Codex reads one that comes right behind the text
+/// as a line break in it.
+const SEND_AFTER: Duration = Duration::from_millis(150);
+
+/// How long after the host took that Return the field is looked at once
+/// more, and how many Returns one message gets. Codex loses one that
+/// comes while its session is still starting, and its first Return on a
+/// file's name ("@notes.txt") only puts the name in.
+const SEND_AGAIN: Duration = Duration::from_secs(2);
+const SENDS: u32 = 3;
+
+/// How long the message can stand in the field before the pane says that
+/// it wasn't sent.
+const UNSENT_AFTER: Duration = Duration::from_secs(5);
+
+/// Keep It Going's message from when it is typed until the agent has it.
+/// A slow pane shows it late, or a part of it first, and until all of it
+/// stands alone in the field a Return could send less, or answer what
+/// covers the field. It was looked for once, after 150 ms, and left there
+/// for good where it didn't show by then (Ben, 2027-01-01).
+#[derive(Debug, Clone)]
+struct Unsent {
+    says: String,
+    /// The screen whose empty field it was typed into. None for a message
+    /// found in the field.
+    before: Option<String>,
+    typed: Instant,
+    /// When its Return is due: none until all of it shows.
+    due: Option<Instant>,
+    /// Returns pressed for it.
+    pressed: u32,
+    /// The pane says that it wasn't sent.
+    late: bool,
+}
+
+/// How long a question that isn't all on the screen stands before its
+/// pane says that Auto Approve leaves it to the person. An agent can take
+/// several paints to draw a long one.
+const UNSEEN_AFTER: Duration = Duration::from_secs(1);
+
 /// Keep the mark while a chooser is between paints. Only arrows sent by
 /// this countdown can advance it without stopping the question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,6 +314,7 @@ pub struct Watch {
     /// agent's session in all.
     row: u32,
     session: u32,
+    unsent: Option<Unsent>,
     /// The person typed here since Keep It Going last spoke, and the
     /// agent has not been seen at work since: the work that follows is
     /// for them, and the times in a row are counted from nothing by it.
@@ -283,6 +327,9 @@ pub struct Watch {
     /// A pause caused by a changed list ends at a new live request.
     /// A manual Stop still needs a return to the input field.
     changed_menu: Option<u64>,
+    /// Since when a question stands that isn't all on the screen
+    /// (`Countdown::Unseen`), what is missing, and whether the pane says so.
+    unseen: Option<(Instant, Unseen, bool)>,
     pub pending: Option<Pending>,
     /// How many questions it has answered.
     pub approved: u32,
@@ -291,13 +338,13 @@ pub struct Watch {
 /// What a pane is to be sent, by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Do {
-    /// Return: Yes, the answer chosen.
+    /// Return: Yes, the answer chosen, or Keep It Going's message sent.
     Return,
     /// The mark moved down this many answers, to the yes for this once
     /// (Claude Code's read outside the working directories: the fourth).
     /// The screen is looked at again before anything else is sent.
     Down(usize),
-    /// Keep It Going's message, then Return a moment after.
+    /// Keep It Going's message. Its Return comes once the field shows it.
     Say(String),
 }
 
@@ -313,11 +360,13 @@ impl Watch {
             worked: None,
             row: 0,
             session: 0,
+            unsent: None,
             person_typed: false,
             asking: false,
             drawing: None,
             menu: None,
             changed_menu: None,
+            unseen: None,
             pending: None,
             approved: 0,
         }
@@ -352,8 +401,24 @@ impl Watch {
             self.print = print;
             self.since = now;
         }
-        let before = (self.pending.as_ref().map(|p| p.key), self.stopped_key());
-        match (help.auto_approve, self.state, agent.and_then(|a| countdown_reading(a, screen))) {
+        if let Some(unsent) = &mut self.unsent {
+            let there = agent.is_some_and(|a| field_holds(a, unsent.before.as_deref(), screen, &unsent.says));
+            if self.state == Some(State::Working) || (unsent.pressed > 0 && !there) {
+                self.unsent = None;
+            } else if there && unsent.pressed == 0 && unsent.due.is_none() {
+                unsent.due = Some(now + SEND_AFTER);
+            }
+        }
+        let before = (self.pending.as_ref().map(|p| p.key), self.stopped_key(), self.cannot_see());
+        let reading = agent.and_then(|a| countdown_reading(a, screen));
+        self.unseen = match reading {
+            Some(Countdown::Unseen(what)) if self.state == Some(State::Blocked) && help.theirs.is_none() => {
+                let (since, _, said) = self.unseen.unwrap_or((now, what, false));
+                Some((since, what, said))
+            }
+            _ => None,
+        };
+        match (help.auto_approve, self.state, reading) {
             (true, Some(State::Blocked), Some(Countdown::DrawingChoice(at))) => self.wait_for_choices(at),
             (true, Some(State::Blocked), Some(Countdown::Ready(ask))) => {
                 let moved = self.drawing.take().is_some_and(|mark| mark.observe(ask.selected) == Drawing::Moved) && self.menu.is_none_or(|(request, _)| request == ask.request_key);
@@ -376,7 +441,7 @@ impl Watch {
             // A different mark can make the chooser ineligible. Leave
             // that question to the person even if they move back to Yes.
             // A partial repaint without a mark tells us nothing.
-            (true, Some(State::Blocked), None) => {
+            (true, Some(State::Blocked), Some(Countdown::Unseen(_)) | None) => {
                 if let Some(a) = agent
                     && self.watching_question()
                     && self.stopped_key().is_none()
@@ -386,7 +451,7 @@ impl Watch {
                         .or_else(|| {
                             let ask = olo_agent_screen::parse_approval(a, screen)?;
                             let at = ask.selected_index?;
-                            (at > 0 || a != Agent::Claude || ask.command_whole).then(|| (ask.request_key(a), ask.choices_key(), at))
+                            (at > 0 || ask.seen_whole()).then(|| (ask.request_key(a), ask.choices_key(), at))
                         })
                     && self.menu.is_none_or(|(old, _)| old == request)
                 {
@@ -423,7 +488,7 @@ impl Watch {
             && (self.state == Some(State::Blocked)
                 || (self.menu.is_some() && agent.is_none_or(|a| !olo_agent_screen::at_prompt(a, screen)))
                 || (self.state == Some(State::Idle) && agent.is_some_and(|a| !olo_agent_screen::at_prompt(a, screen) && olo_agent_screen::unread_box_question_for(a, screen).is_some())));
-        before != (self.pending.as_ref().map(|p| p.key), self.stopped_key())
+        before != (self.pending.as_ref().map(|p| p.key), self.stopped_key(), self.cannot_see())
     }
 
     fn menu_changed(&self, request: u64, choices: u64) -> bool {
@@ -435,6 +500,7 @@ impl Watch {
         self.drawing = None;
         self.menu = None;
         self.changed_menu = None;
+        self.unseen = None;
     }
 
     pub fn watching_question(&self) -> bool {
@@ -521,6 +587,8 @@ impl Watch {
     pub fn typed(&mut self, now: Instant) -> Option<u64> {
         self.since = now;
         self.person_typed = true;
+        self.unseen = None;
+        self.leave_message();
         self.stop().or_else(|| (self.asking && self.pending.is_none()).then_some(0))
     }
 
@@ -528,6 +596,22 @@ impl Watch {
     /// another agent's session in the pane.
     pub fn begin_again(&mut self) {
         (self.row, self.session, self.said, self.worked, self.looked, self.person_typed) = (0, 0, None, None, None, false);
+        self.leave_message();
+    }
+
+    /// No Return follows the message Keep It Going typed: the person is
+    /// adding to it, or it never reached the pane.
+    pub fn leave_message(&mut self) {
+        self.unsent = None;
+    }
+
+    /// The host passed a Return on. Keep It Going looks once more whether
+    /// its message left the field. Before the host has answered, the
+    /// screen here could be one from before that Return.
+    pub fn return_passed_on(&mut self, now: Instant) {
+        if let Some(unsent) = self.unsent.as_mut().filter(|u| (1..SENDS).contains(&u.pressed)) {
+            unsent.due = Some(now + SEND_AGAIN);
+        }
     }
 
     /// Whether the agent did nothing for what Keep It Going last said:
@@ -541,7 +625,9 @@ impl Watch {
 
     /// Why Keep It Going says nothing more for now, if it doesn't.
     pub fn rested(&self, going: &Going) -> Option<Rested> {
-        if self.session >= going.session {
+        if self.unsent.as_ref().is_some_and(|unsent| unsent.late) {
+            Some(Rested::Unsent)
+        } else if self.session >= going.session {
             Some(Rested::Session(self.session))
         } else if self.row >= going.row && self.idle_since_said(going) {
             Some(Rested::Row(self.row))
@@ -562,31 +648,27 @@ impl Watch {
     /// moved the mark to "always allow" just before the countdown's end,
     /// its repaint still on its way, and Return confirmed that.)
     pub fn touched(&mut self, now: Instant) -> bool {
-        match self.pending.as_mut().filter(|p| !p.stopped && p.due < now + SETTLE) {
-            Some(p) => {
-                p.due = now + SETTLE;
-                true
-            }
-            None => false,
+        let settled = now + SETTLE;
+        let answer = self.pending.as_mut().filter(|p| !p.stopped).map(|p| &mut p.due);
+        // (Keep It Going's Return waits as well.)
+        let send = self.unsent.as_mut().and_then(|unsent| unsent.due.as_mut());
+        let mut moved = false;
+        for due in [answer, send].into_iter().flatten().filter(|due| **due < settled) {
+            *due = settled;
+            moved = true;
         }
+        moved
     }
 
     /// A different answer list can reach the server before this pane.
     /// Without two complete readings, keep the usual Stop safeguards.
-    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>, physical: Option<&olo_agent_screen::Ask>) -> Option<u64> {
+    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>) -> Option<u64> {
         let key = self.stop()?;
         if let Some((request, choices)) = self.menu
             && let Some((remote, local)) = readings
+            && [remote, local].iter().any(|a| a.request_key == request && a.choices_key != choices)
         {
-            // Compare an older server's list with the physical rows
-            // of the same request, then pause that request locally.
-            let changed = match physical {
-                Some(rows) => local.request_key == request && remote.request_key == rows.request_key && remote.choices_key != rows.choices_key,
-                None => remote.request_key == request && remote.choices_key != choices,
-            };
-            if changed || (local.request_key == request && local.choices_key != choices) {
-                self.changed_menu = Some(request);
-            }
+            self.changed_menu = Some(request);
         }
         Some(key)
     }
@@ -605,6 +687,12 @@ impl Watch {
         self.pending.as_ref().filter(|p| !p.stopped).map(|p| (p.question.as_str(), p.due.saturating_duration_since(now)))
     }
 
+    /// What the pane says Auto Approve can't see of the question on it,
+    /// which it leaves to the person.
+    pub fn cannot_see(&self) -> Option<Unseen> {
+        self.unseen.and_then(|(_, what, said)| said.then_some(what))
+    }
+
     /// When it is next to look on its own: the question's answer, or the
     /// end of Keep It Going's quiet. None: nothing to wait for. Keep It
     /// Going has nothing to wait for once it has looked at its time and
@@ -614,8 +702,10 @@ impl Watch {
     /// again each quiet, for good, at a pane where nothing could change.
     pub fn next(&self, help: &Help, going: &Going) -> Option<Instant> {
         let approve = self.pending.as_ref().filter(|p| help.auto_approve && !p.stopped).map(|p| p.due);
+        let unseen = self.unseen.filter(|(.., said)| help.auto_approve && !said).map(|(since, ..)| since + UNSEEN_AFTER);
         let keep = (help.keep_going && self.session < going.session && self.looked.is_none_or(|looked| looked < self.since)).then(|| self.since + going.quiet);
-        [approve, keep].into_iter().flatten().min()
+        let send = self.unsent.as_ref().filter(|_| help.keep_going).and_then(|unsent| unsent.due.or_else(|| (!unsent.late).then(|| unsent.typed + UNSENT_AFTER)));
+        [approve, unseen, keep, send].into_iter().flatten().min()
     }
 
     /// Its time has come (`next`): what to send the pane, read from its
@@ -635,6 +725,14 @@ impl Watch {
     /// A client can reconnect to an existing draft. Only text the
     /// program draws faintly can be treated as a Claude suggestion.
     pub fn due_drawn(&mut self, help: &Help, screen: &str, unfaint: &str, going: &Going, now: Instant) -> Option<Do> {
+        if let Some((since, _, said)) = &mut self.unseen
+            && !*said
+            && now >= *since + UNSEEN_AFTER
+        {
+            *said = true;
+            // (Its pane got smaller while it counted down.)
+            self.pending.take_if(|p| !p.stopped);
+        }
         if let Some(p) = self.pending.as_mut().filter(|p| help.auto_approve && !p.stopped && now >= p.due) {
             match self.agent.and_then(|a| countdown_reading(a, screen)) {
                 Some(Countdown::DrawingChoice(at)) => {
@@ -664,6 +762,23 @@ impl Watch {
             }
             return None;
         }
+        if help.keep_going
+            && let Some(unsent) = &mut self.unsent
+        {
+            if unsent.due.take_if(|due| now >= *due).is_some() {
+                if self.agent.is_some_and(|a| field_holds(a, unsent.before.as_deref(), screen, &unsent.says)) {
+                    unsent.pressed += 1;
+                    return Some(Do::Return);
+                }
+                // (Sent, or something covers it. The next look at the
+                // screen finds the message again when it is clear.)
+                if unsent.pressed > 0 {
+                    self.unsent = None;
+                }
+                return None;
+            }
+            unsent.late |= now >= unsent.typed + UNSENT_AFTER;
+        }
         let quiet_enough = now.saturating_duration_since(self.since) >= going.quiet;
         if help.keep_going && quiet_enough && self.session < going.session {
             // (In a row only while it does nothing for them: an agent that
@@ -671,14 +786,20 @@ impl Watch {
             let row = if self.idle_since_said(going) { self.row } else { 0 };
             let says = going.says.trim();
             let free = self.agent.is_some_and(|a| classify(a, screen) == State::Idle && field_empty_drawn(a, screen, unfaint));
-            if free && row < going.row && !says.is_empty() {
+            // (Its message left in the field by a lost Return, by an
+            // older client or by another desktop needs only the Return.)
+            let before = self.unsent.take().and_then(|unsent| unsent.before);
+            let left = !free && self.agent.is_some_and(|a| field_holds(a, before.as_deref(), screen, says));
+            if (free || left) && row < going.row && !says.is_empty() {
                 (self.row, self.session) = (row + 1, self.session + 1);
                 // (What it does next is for this, not for what was typed before.)
                 self.person_typed = false;
                 self.said = Some(now);
                 self.since = now;
                 self.looked = None;
-                return Some(Do::Say(says.to_owned()));
+                let before = if free { Some(screen.to_owned()) } else { before };
+                self.unsent = Some(Unsent { says: says.to_owned(), before, typed: now, due: None, pressed: u32::from(left), late: false });
+                return Some(if free { Do::Say(says.to_owned()) } else { Do::Return });
             }
             self.looked = Some(now);
         }
@@ -1002,29 +1123,6 @@ mod tests {
         assert_eq!(w.due(&help, once, &going(""), t0 + after * 2), None);
     }
 
-    #[test]
-    fn a_codex_edit_gets_a_new_deadline_when_its_destination_changes() {
-        let edit = |folder: &str| {
-            format!(
-                "  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /work/{folder}/notes.txt\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"
-            )
-        };
-        let (first, next) = (edit("one"), edit("two"));
-        let start = Instant::now();
-        let after = Duration::from_secs(30);
-        let help = Help { auto_approve: true, ..Help::default() };
-        let mut watch = Watch::new(start);
-        watch.looked(Some(Agent::Codex), &first, &help, after, start);
-        let mut redrawn = watch.clone();
-        let changed = start + Duration::from_secs(25);
-        redrawn.looked(Some(Agent::Codex), &first, &help, after, changed);
-        assert_eq!(redrawn.due(&help, &first, &going(""), start + after), Some(Do::Return));
-        assert_eq!(watch.clone().due(&help, &next, &going(""), start + after), None, "the destination changed at the final check");
-        watch.looked(Some(Agent::Codex), &next, &help, after, changed);
-        assert_eq!(watch.due(&help, &next, &going(""), start + after), None);
-        assert_eq!(watch.due(&help, &next, &going(""), changed + after), Some(Do::Return));
-    }
-
     /// A question Auto Approve may answer is answered Yes once its time
     /// has come, if it is still the one asked; not before.
     #[test]
@@ -1049,6 +1147,41 @@ mod tests {
         let mut w = Watch::new(t0);
         assert!(!w.looked(Some(Agent::Claude), &claude_asks("touch x"), &off, after, t0));
         assert_eq!(w.next(&off, &going("")), None);
+    }
+
+    /// A question that isn't all there to read never counts down. Its pane
+    /// says so once the agent has had time to draw it, until the person
+    /// takes it up or all of it shows.
+    #[test]
+    fn a_question_that_cannot_all_be_seen_is_the_persons_and_they_are_told() {
+        let t0 = Instant::now();
+        let secs = Duration::from_secs;
+        let help = Help { auto_approve: true, ..Help::default() };
+        let after = secs(30);
+        let dashed = "╌".repeat(40);
+        // Claude Code's box in a pane too small for it, then in a taller one.
+        let cut = format!(" │ line 31\n │ line 32\n{dashed}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 34 more lines\n tab to amend · esc to cancel\n");
+        let whole = format!("{RULE}\n Bash command\n{dashed}\n │ line 31\n │ line 32\n{dashed}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n tab to amend · esc to cancel\n");
+        let mut w = Watch::new(t0);
+        w.looked(Some(Agent::Claude), &cut, &help, after, t0);
+        let told = t0 + UNSEEN_AFTER;
+        assert_eq!((w.cannot_see(), w.next(&help, &going(""))), (None, Some(told)), "it may still be drawing");
+        assert_eq!(w.due(&help, &cut, &going(""), told), None);
+        assert_eq!((w.cannot_see(), w.counting(told)), (Some(Unseen::Part), None));
+        let mut typed = w.clone();
+
+        let taller = told + secs(5);
+        w.looked(Some(Agent::Claude), &whole, &help, after, taller);
+        assert_eq!(w.cannot_see(), None);
+        assert_eq!(w.counting(taller).map(|(_, left)| left), Some(after), "a whole countdown from there");
+        // Smaller again while it counts down.
+        w.looked(Some(Agent::Claude), &cut, &help, after, taller + secs(10));
+        assert_eq!(w.due(&help, &cut, &going(""), taller + secs(11)), None);
+        assert_eq!((w.cannot_see(), w.counting(taller + secs(11))), (Some(Unseen::Part), None));
+        assert_eq!(w.due(&help, &cut, &going(""), taller + after), None, "no yes at the old time");
+
+        assert_eq!(typed.typed(told + secs(1)), Some(0), "the person's from their first key");
+        assert_eq!(typed.cannot_see(), None);
     }
 
     /// A question the person stopped under the build before this one is
@@ -1149,7 +1282,7 @@ mod tests {
         assert_eq!(w.next(&help, &go), Some(t0 + quiet));
         assert_eq!(w.due(&help, &rest, &go, t0 + Duration::from_secs(60)), None, "not quiet long enough");
         assert_eq!(w.due(&help, &rest, &go, t0 + quiet), Some(Do::Say("keep going".into())));
-        assert_eq!(w.next(&help, &go), Some(t0 + quiet * 2), "its quiet is counted again from what it said");
+        assert_eq!(w.next(&help, &go), Some(t0 + quiet + UNSENT_AFTER), "it sees to its message before another quiet");
         // Asking a question: not into it, and nothing more waited for until its screen changes.
         let mut w = Watch::new(t0);
         let asks = claude_asks("touch x");
@@ -1168,6 +1301,73 @@ mod tests {
         let mut w = Watch::new(t0);
         w.looked(None, &rest, &help, AUTO_APPROVE_AFTER, t0);
         assert_eq!(w.due(&help, &rest, &go, t0 + quiet), None);
+    }
+
+    /// The message is sent once all of it stands in the field, however
+    /// slowly the pane shows it. It was looked for once, 150 ms after it
+    /// was typed, and stayed in the field where it didn't show by then
+    /// (Ben, 2027-01-01: "isn't hitting enter/submitting when it types
+    /// it").
+    #[test]
+    fn keep_it_going_sends_its_message_once_all_of_it_shows() {
+        const SAYS: &str = "go on with the plan";
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let help = Help { keep_going: true, ..Help::default() };
+        let go = going(SAYS);
+        let look = |w: &mut Watch, text: &str, at: Instant| {
+            let screen = format!("● Done.\n\n{RULE}\n❯ {text}\n{RULE}\n  ? for shortcuts\n");
+            w.looked(Some(Agent::Claude), &screen, &help, AUTO_APPROVE_AFTER, at);
+            w.due(&help, &screen, &go, at)
+        };
+        let said = t0 + go.quiet;
+        let mut typed = Watch::new(t0);
+        assert_eq!(look(&mut typed, "", t0), None);
+        assert_eq!(look(&mut typed, "", said), Some(Do::Say(SAYS.into())));
+
+        // Drawn late, and a part of it first.
+        let mut w = typed.clone();
+        for (text, after) in [("", 150), ("go on wi", 600), (SAYS, 900)] {
+            assert_eq!(look(&mut w, text, said + ms(after)), None, "{text:?}");
+        }
+        let mut at = said + ms(900) + SEND_AFTER;
+        assert_eq!(w.next(&help, &go), Some(at));
+        assert_eq!(look(&mut w, SAYS, at), Some(Do::Return));
+        // The agent lost that Return: two more, each once the host has passed the last one on.
+        for _ in 1..SENDS {
+            assert_eq!(look(&mut w, SAYS, at + ms(100)), None);
+            w.return_passed_on(at + ms(200));
+            at += ms(200) + SEND_AGAIN;
+            assert_eq!(look(&mut w, SAYS, at), Some(Do::Return));
+        }
+        w.return_passed_on(at);
+        assert_eq!(look(&mut w, SAYS, at + SEND_AGAIN), None, "three in all");
+
+        // Not there after five seconds: the person is told, and it is still sent when it comes.
+        let mut w = typed.clone();
+        let late = said + UNSENT_AFTER;
+        assert_eq!(w.next(&help, &go), Some(late));
+        assert_eq!((look(&mut w, "", late), w.rested(&go)), (None, Some(Rested::Unsent)));
+        assert_eq!(look(&mut w, SAYS, late + ms(500)), None);
+        assert_eq!(look(&mut w, SAYS, late + ms(500) + SEND_AFTER), Some(Do::Return));
+        look(&mut w, "", late + ms(900));
+        assert_eq!(w.rested(&go), None, "sent");
+
+        // A key of the person's makes the field theirs. A click only has the Return wait for the screen.
+        let mut clicked = typed;
+        assert_eq!(look(&mut clicked, SAYS, said + ms(200)), None);
+        let mut w = clicked.clone();
+        w.typed(said + ms(300));
+        assert_eq!(look(&mut w, SAYS, said + ms(300) + SETTLE), None);
+        assert!(clicked.touched(said + ms(300)));
+        assert_eq!(look(&mut clicked, SAYS, said + ms(200) + SEND_AFTER), None);
+        assert_eq!(look(&mut clicked, SAYS, said + ms(300) + SETTLE), Some(Do::Return));
+
+        // An older version left its message in the field: this one only sends it, and counts it.
+        let mut w = Watch::new(t0);
+        assert_eq!(look(&mut w, SAYS, t0), None);
+        assert_eq!(look(&mut w, SAYS, said), Some(Do::Return));
+        assert_eq!(w.said(None, said, 0).map(|s| (s.row, s.session)), Some((1, 1)));
     }
 
     /// An agent that does nothing for the message is told only so many

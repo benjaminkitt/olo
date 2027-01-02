@@ -3614,6 +3614,17 @@ impl RexSettings {
         }
         self.hosts.iter().find(|h| h.id == id).map(|h| h.grants).unwrap_or_default()
     }
+
+    /// Settings from a client built before [`RexGrants::save_files`] and
+    /// [`RexGrants::read_files`]: every host keeps what `current` says of
+    /// the two, unless the client turned its one switch off.
+    pub fn keep_file_choices(&mut self, current: &Self) {
+        self.local.keep_file_choices(&current.local);
+        for host in &mut self.hosts {
+            let known = current.hosts.iter().find(|h| h.id == host.id);
+            host.grants.keep_file_choices(&known.map(|h| h.grants).unwrap_or_default());
+        }
+    }
 }
 
 /// A host Rex connects to (Preferences ▸ Rex).
@@ -3640,7 +3651,7 @@ pub struct RexHost {
 /// here only if granted. Nothing is granted to a host until the person
 /// grants it. This computer's sessions have a separate set of defaults.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(from = "RexGrantsWire", into = "RexGrantsWire")]
 pub struct RexGrants {
     /// Open links here (in the person's browser).
     pub open_links: bool,
@@ -3662,12 +3673,78 @@ pub struct RexGrants {
     /// leave as Passwords asks it. Not this computer's own sessions':
     /// they have Passwords' agent as every program here has.
     pub ssh_keys: bool,
-    /// Save files a program there sends (`olo send`) on this computer,
-    /// in Downloads ▸ Rex ▸ HOST, and nowhere else.
-    pub send_files: bool,
+    /// Save files a program there sends (`olo send`, `olo sync`) in
+    /// Downloads ▸ Rex ▸ HOST, and nowhere else. A folder that `olo sync`
+    /// keeps to the host or both ways also sends the host what is in that
+    /// folder there, and no other file.
+    pub save_files: bool,
+    /// Read any file and list any folder here that the person's account
+    /// can (`olo get`, `olo ls`).
+    pub read_files: bool,
     /// Run commands on this computer (`olo run`), each asked first on the
     /// desktop unless Approve Without Asking is on in the tray.
     pub run_commands: bool,
+    /// Set to `true` only when incoming JSON has neither `save_files` nor
+    /// `read_files`.
+    #[doc(hidden)]
+    pub files_omitted: OmittedFlag,
+}
+
+/// [`RexGrants`] as JSON. Through 2027.01.01 one switch, `send_files`, let
+/// a host both save files here and read any of them. An older Olo still
+/// reads that key alone, so it is true only where both choices are on. JSON
+/// with neither new key is an older Olo's, and its `send_files` says both.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct RexGrantsWire {
+    open_links: bool,
+    forward_ports: bool,
+    agent_screens: bool,
+    passwords: bool,
+    clipboard: bool,
+    ui_remote_control: bool,
+    ssh_keys: bool,
+    send_files: bool,
+    save_files: Option<bool>,
+    read_files: Option<bool>,
+    run_commands: bool,
+}
+
+impl From<RexGrantsWire> for RexGrants {
+    fn from(w: RexGrantsWire) -> Self {
+        let omitted = w.save_files.is_none() && w.read_files.is_none();
+        RexGrants {
+            open_links: w.open_links,
+            forward_ports: w.forward_ports,
+            agent_screens: w.agent_screens,
+            passwords: w.passwords,
+            clipboard: w.clipboard,
+            ui_remote_control: w.ui_remote_control,
+            ssh_keys: w.ssh_keys,
+            save_files: w.save_files.unwrap_or(omitted && w.send_files),
+            read_files: w.read_files.unwrap_or(omitted && w.send_files),
+            run_commands: w.run_commands,
+            files_omitted: OmittedFlag(omitted),
+        }
+    }
+}
+
+impl From<RexGrants> for RexGrantsWire {
+    fn from(g: RexGrants) -> Self {
+        RexGrantsWire {
+            open_links: g.open_links,
+            forward_ports: g.forward_ports,
+            agent_screens: g.agent_screens,
+            passwords: g.passwords,
+            clipboard: g.clipboard,
+            ui_remote_control: g.ui_remote_control,
+            ssh_keys: g.ssh_keys,
+            send_files: g.save_files && g.read_files,
+            save_files: Some(g.save_files),
+            read_files: Some(g.read_files),
+            run_commands: g.run_commands,
+        }
+    }
 }
 
 impl RexGrants {
@@ -3675,12 +3752,44 @@ impl RexGrants {
     pub const fn all() -> Self {
         // (Not `ssh_keys`: it is a host's alone, and counted here it made
         // this computer's own permissions differ from their defaults.)
-        RexGrants { open_links: true, forward_ports: true, agent_screens: true, passwords: true, clipboard: true, ui_remote_control: false, ssh_keys: false, send_files: true, run_commands: true }
+        RexGrants {
+            open_links: true,
+            forward_ports: true,
+            agent_screens: true,
+            passwords: true,
+            clipboard: true,
+            ui_remote_control: false,
+            ssh_keys: false,
+            save_files: true,
+            read_files: true,
+            run_commands: true,
+            files_omitted: OmittedFlag(false),
+        }
     }
 
     /// Whether anything is granted.
     pub fn any(&self) -> bool {
-        self.open_links || self.forward_ports || self.agent_screens || self.passwords || self.clipboard || self.ui_remote_control || self.ssh_keys || self.send_files || self.run_commands
+        self.open_links
+            || self.forward_ports
+            || self.agent_screens
+            || self.passwords
+            || self.clipboard
+            || self.ui_remote_control
+            || self.ssh_keys
+            || self.save_files
+            || self.read_files
+            || self.run_commands
+    }
+
+    /// An older client shows one switch, on only where both choices are on,
+    /// and sends it with everything else it saves. Turned off there, both
+    /// go off. Otherwise both stay as they are, since that switch can't say
+    /// which of the two the person wants.
+    fn keep_file_choices(&mut self, current: &Self) {
+        let turned_off = !self.save_files && current.save_files && current.read_files;
+        if std::mem::take(&mut self.files_omitted.0) && !turned_off {
+            (self.save_files, self.read_files) = (current.save_files, current.read_files);
+        }
     }
 }
 
@@ -6417,6 +6526,37 @@ mod tests {
         assert!(none.rex.notify_minded_subagents_omitted.0 && !back.rex.notify_minded_subagents_omitted.0);
         assert_eq!(part.rex.hosts[0].label, "");
         assert!(!part.rex.hosts[0].grants.any() && !part.rex.hosts[0].connect_at_start);
+    }
+
+    /// One switch let a host both save files here and read any of them. A
+    /// host that had it on keeps both now that they are two, and one that
+    /// had it off has neither. An older Olo reads the one switch alone and
+    /// drops the two as it saves. It must never read or leave behind more
+    /// than the person chose.
+    #[test]
+    fn a_hosts_one_switch_for_files_became_two() {
+        let files = |s: &Settings| s.rex.hosts.iter().map(|h| (h.grants.save_files, h.grants.read_files)).collect::<Vec<_>>();
+        // (The last host's grants are from before hosts could send files.)
+        let before: Settings = serde_json::from_str(
+            r#"{"rex":{"local":{"open_links":true,"send_files":true},"hosts":[
+                {"id":"on","grants":{"open_links":true,"send_files":true}},
+                {"id":"off","grants":{"open_links":true,"send_files":false}},
+                {"id":"older","grants":{"open_links":true}}]}}"#,
+        )
+        .unwrap();
+        assert!(before.rex.local.save_files && before.rex.local.read_files);
+        assert_eq!(files(&before), [(true, true), (false, false), (false, false)]);
+
+        let choices = [(false, false), (true, false), (false, true), (true, true)];
+        let mut now = Settings::default();
+        now.rex.hosts = choices.map(|(save_files, read_files)| RexHost { grants: RexGrants { save_files, read_files, ..Default::default() }, ..Default::default() }).into();
+        let mut json = serde_json::to_value(&now).unwrap();
+        assert_eq!(files(&serde_json::from_value(json.clone()).unwrap()), choices);
+        for host in json["rex"]["hosts"].as_array_mut().unwrap() {
+            let grants = host["grants"].as_object_mut().unwrap();
+            assert!(grants.remove("save_files").is_some() && grants.remove("read_files").is_some());
+        }
+        assert_eq!(files(&serde_json::from_value(json).unwrap()), [(false, false), (false, false), (false, false), (true, true)]);
     }
 
     /// The red dots fade over a second as they come. Settings saved the

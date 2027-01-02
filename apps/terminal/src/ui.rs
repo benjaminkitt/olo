@@ -884,10 +884,19 @@ fn lerp(a: Hsla, b: Hsla, t: f32) -> Hsla {
 /// s" and Stop (the question is then the person's). Agents read it as a
 /// Status, its Stop a button. (At the bottom it covered, in a narrow
 /// pane, the question it was about: an agent asks at its screen's foot.)
-fn auto_approve_box(screen: Bounds<Pixels>, shell: u64, left: u32) -> Element {
-    let stop = on(move |t, _: &olo_kit::ClickEvent, _| t.auto_approve_stop(&mut Cx, shell));
-    let timer = widgets::agent_marks::auto_approve_in_pane(left as u64, f32::from(screen.size.width), format!("auto-approve-stop-{shell}"), stop);
-    div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(timer)
+/// A question that can't all be seen has a note there that says so,
+/// until the person takes it up. None: nothing to say.
+fn auto_approve_box(screen: Bounds<Pixels>, shell: u64, on_now: &crate::AutoApprove) -> Option<Element> {
+    let width = f32::from(screen.size.width);
+    let note = if let Some(p) = &on_now.pending {
+        let left = p.due.saturating_duration_since(std::time::Instant::now()).as_secs_f32().ceil() as u64;
+        let stop = on(move |t, _: &olo_kit::ClickEvent, _| t.auto_approve_stop(&mut Cx, shell));
+        widgets::agent_marks::auto_approve_in_pane(left, width, format!("auto-approve-stop-{shell}"), stop)
+    } else {
+        let what = on_now.unseen.filter(|_| on_now.theirs.is_none())?;
+        widgets::agent_marks::auto_approve_unseen_in_pane(width, what == crate::agent::Unseen::Edit)
+    };
+    Some(div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(note))
 }
 
 /// A tab's icon: Terminal's, with the kit's marks of what its agent is
@@ -1512,9 +1521,8 @@ impl Terminal {
             }
             // Auto Approve waiting on a question: its countdown, in the
             // pane's corner, with Stop.
-            if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()) {
-                let left = p.due.saturating_duration_since(std::time::Instant::now()).as_secs_f32().ceil() as u32;
-                root = root.child(auto_approve_box(screen, shell, left));
+            if let Some(note) = tab.auto_approve.as_ref().and_then(|a| auto_approve_box(screen, shell, a)) {
+                root = root.child(note);
             }
         }
         root

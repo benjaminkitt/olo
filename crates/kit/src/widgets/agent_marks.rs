@@ -131,6 +131,37 @@ pub fn auto_approve_in_pane(
     div().absolute().left(inset).right(inset).top(inset).flex().flex_row().justify_end().child(timer).into_element()
 }
 
+/// What Auto Approve says in place of its countdown where not all of a
+/// question is on the screen: that it is the person's to answer. `edit`
+/// is for a question about an edit that it doesn't show. The "!" is the
+/// one on the tab's icon while an agent waits. A pane too narrow for the
+/// sentence gets a short form of it.
+pub fn auto_approve_unseen_in_pane(width: f32, edit: bool) -> olo_interface::Element {
+    use olo_interface::{IntoElement as _, ParentElement as _, Styled as _, div};
+    use olo_kit_base::metrics as m;
+    const MARK: f32 = 12.0;
+    // (What the box can give its words.)
+    let room = width - 2.0 * (m::SPACING + m::TIGHT) - MARK - m::MARK_GAP;
+    let wide = |text: &'static str| style::rounded_label_width(f32::from(style::text_width(text, style::PLAIN_SIZE, style::ui_font(olo_interface::FontWeight::NORMAL))));
+    let (sentence, short) = if edit {
+        (crate::words::tr("Auto Approve can’t see this edit, so it’s yours to answer."), crate::words::tr("Auto Approve can’t see this edit"))
+    } else {
+        (crate::words::tr("Auto Approve can’t see all of this question, so it’s yours to answer."), crate::words::tr("Too long for Auto Approve"))
+    };
+    let said = if width >= 480.0 && wide(sentence) <= room { sentence } else { short };
+    let mark_of = olo_interface::canvas(move |g, b| {
+        let p = theme::palette();
+        mark(g, b.center(), 5.0, style::c(p.hue(olo_theme::Hue::Orange)), style::c(p.panel_background), Glyph::Bang, style::c([0x2b, 0x16, 0x00, 0xff]));
+    })
+    .paint_key(3)
+    .w(px(MARK))
+    .h(px(MARK))
+    .flex_shrink_0();
+    let note = super::banner::note_box(mark_of, said.into(), (wide(said) > room).then_some(room.max(1.0)));
+    let inset = px(m::SPACING);
+    div().absolute().left(inset).right(inset).top(inset).flex().flex_row().justify_end().child(note).into_element()
+}
+
 /// Auto Approve's countdown over a terminal's screen, as Terminal and
 /// Rex show it (`widgets::countdown_box`): its check, as on the tab's
 /// icon, so the one explains the other; "Auto Approve answers Yes in N

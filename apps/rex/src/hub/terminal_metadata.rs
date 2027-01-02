@@ -574,9 +574,10 @@ impl RexHubInner {
             return;
         }
         let key = BlockKey { host_key: host.into(), session_id, block_id };
-        // Legacy Rex accepts OSC 52 from a connected terminal. The alternate
-        // client uses the host's clipboard grant for both event sources.
-        let Some(grant) = ClipboardGrant::capture(&self.state, host, ctrl, alternate, alternate.then_some(&key)) else { return };
+        // What a program in a connected terminal copies (OSC 52) is copied
+        // here, as in Terminal. A selection made on the host needs the
+        // host's clipboard grant.
+        let Some(grant) = ClipboardGrant::capture(&self.state, host, ctrl, selection, alternate.then_some(&key)) else { return };
         if let Some(text) = payload["text"].as_str().filter(|s| s.len() as u64 <= CLIPBOARD_MOST) {
             (self.notify)(HubNotice::SetClipboard(ClipboardWrite::new(grant, text.to_owned())));
             return;

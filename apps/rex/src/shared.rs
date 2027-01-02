@@ -62,7 +62,8 @@ pub fn policy(g: RexGrants) -> HostBridgePolicy {
         allow_remote_control: g.clipboard,
         allow_ui_remote_control: g.ui_remote_control,
         allow_ssh_agent: g.ssh_keys,
-        allow_send_files: g.send_files,
+        allow_send_files: g.save_files,
+        allow_read_files: g.read_files,
         allow_run_commands: g.run_commands,
     }
 }
@@ -97,12 +98,9 @@ impl OldPolicy {
             agent_screens: self.allow_agent_screens,
             passwords: self.allow_passwords_op,
             clipboard: self.allow_remote_control,
-            ui_remote_control: false,
-            // (Rex's own file wrote one for this and never acted on
+            // (Rex's own file wrote one for `ssh_keys` and never acted on
             // it: not carried over as a yes.)
-            ssh_keys: false,
-            send_files: false,
-            run_commands: false,
+            ..Default::default()
         }
     }
 }

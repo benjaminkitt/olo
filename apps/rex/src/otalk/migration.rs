@@ -1,6 +1,7 @@
 //! Keep the selected source, draft and destination together during setup.
-//! Only the picker can start a program. The program receives no prompt
-//! until the person reviews the new pane and chooses Place in Pane.
+//! Only a click in this window can start a program. The program receives
+//! no prompt until the person reviews the new pane and chooses Place in
+//! Pane.
 
 use super::*;
 use crate::otalk_tabs::MigrationAnchor;
@@ -52,7 +53,7 @@ pub(crate) fn assist(origin: ui::WinId, key: Option<BlockKey>) -> Result<(), Str
     });
     let drafts = Drafts::new();
     let request = Otalk { title: tr("Migrate Shortcuts").into(), prompt: drafts.text[0].clone(), folder: root.join("migration-review") };
-    open_picker(hub, request, Some(Review { origin, anchor, drafts, offered: Vec::new(), choice: None }))
+    open(hub, request, Review { origin, anchor, drafts, offered: Vec::new(), choice: None })
 }
 
 fn prepare(folder: &Path) -> Result<(), String> {
@@ -66,7 +67,7 @@ fn prepare(folder: &Path) -> Result<(), String> {
 
 impl Picker {
     pub(super) fn migration_options(&self, cx: &mut Cx<Self>, width: f32) -> Element {
-        let review = self.migration.as_ref().unwrap();
+        let review = &self.migration;
         let free = !self.busy && self.target.is_none();
         let source = MenuField::new("migration-source", ui::MIGRATION_SOURCES.iter().map(|&s| s.into()).collect(), review.drafts.source).label("From").enabled(free).on_change(cx.listener(
             |v: &mut Self, i: &usize, cx| {
@@ -76,9 +77,7 @@ impl Picker {
                     return;
                 }
                 let current = v.field.read(cx).text().to_owned();
-                if let Some(review) = v.migration.as_mut()
-                    && let Some(draft) = review.drafts.choose(*i, &current)
-                {
+                if let Some(draft) = v.migration.drafts.choose(*i, &current) {
                     v.field.update(cx, |f, cx| {
                         f.set_text(draft, cx);
                         f.set_selection(0..0, cx);
@@ -104,11 +103,10 @@ impl Picker {
                 if !v.busy
                     && !olo_kit::agent::invoking()
                     && v.target.is_none()
-                    && let Some(review) = v.migration.as_mut()
                     && let Some(&choice) = shown.get(*i)
-                    && review.offered.contains(&choice)
+                    && v.migration.offered.contains(&choice)
                 {
-                    review.choice = Some(choice);
+                    v.migration.choice = Some(choice);
                     cx.invalidate();
                 }
             }));
@@ -118,7 +116,7 @@ impl Picker {
     }
 
     pub(super) fn migration_note(&mut self) {
-        let Some(review) = &self.migration else { return };
+        let review = &self.migration;
         self.status = if let Err(problem) = &review.anchor {
             olo_kit::words::of_said(problem)
         } else if review.offered.is_empty() {
@@ -129,7 +127,7 @@ impl Picker {
     }
 
     pub(super) fn migration_loaded(&mut self, offered: Vec<Harness>) {
-        let Some(review) = &mut self.migration else { return };
+        let review = &mut self.migration;
         if !review.choice.is_some_and(|choice| offered.contains(&choice)) {
             review.choice = offered.first().copied();
         }
@@ -140,14 +138,15 @@ impl Picker {
     }
 
     pub(super) fn can_split(&self) -> bool {
-        !self.loading && !self.busy && self.target.is_none() && self.migration.as_ref().is_some_and(|r| r.anchor.is_ok() && r.choice.is_some_and(|h| r.offered.contains(&h)))
+        let review = &self.migration;
+        !self.loading && !self.busy && self.target.is_none() && review.anchor.is_ok() && review.choice.is_some_and(|h| review.offered.contains(&h))
     }
 
     pub(super) fn start_split(&mut self, cx: &mut Cx<Self>) {
         if !self.by_hand(cx) || !self.can_split() || !self.check_text(cx) {
             return;
         }
-        let Some(Review { anchor: Ok(anchor), choice: Some(program), .. }) = self.migration.as_ref() else { return };
+        let Review { anchor: Ok(anchor), choice: Some(program), .. } = &self.migration else { return };
         let ((anchor, monitor), program) = (anchor.clone(), *program);
         let (hub, folder, cancel, to) = (self.hub.clone(), self.request.folder.clone(), self.cancel.clone(), cx.messenger());
         self.busy = true;

@@ -3161,27 +3161,28 @@ impl FolderWin {
     }
 
     /// Designed empty/error state shown inside the document canvas when a remote
-    /// host isn't connected, Rex isn't running, or a folder can't be read.
+    /// host isn't connected, no Rex client runs, or a folder can't be read.
     fn error_view(&self, err: &str, cx: &mut Cx<Self>) -> Element {
         let rex = fs::rex_path(&self.path);
-        let is_rex_stopped = matches!(self.remote_state, Some(crate::remote::HostState::RexNotRunning)) || err.contains("Rex isn");
+        let is_armada = rex.as_ref().is_some_and(|rp| rp.scheme == fs::RemoteScheme::Armada);
+        let is_rex_stopped = matches!(self.remote_state, Some(crate::remote::HostState::RexNotRunning)) || err == fs::rex_stopped();
         let is_remote_conn =
             is_rex_stopped || (rex.is_some() && matches!(self.remote_state, Some(crate::remote::HostState::Disconnected | crate::remote::HostState::Error(_) | crate::remote::HostState::Unknown)));
         let (title, body): (String, String) = if is_rex_stopped {
-            ("Rex isn’t running".to_owned(), "Open Rex to browse files on remote hosts.".to_owned())
+            (olo_kit::tr!("Olo Rex Client isn’t running").to_owned(), olo_kit::tr!("Open it to browse files on remote hosts.").to_owned())
         } else if let Some(rp) = &rex
             && is_remote_conn
         {
             // (A host of Olo Agent Armada's is connected in its own window, by name.)
-            let how = if rp.scheme == fs::RemoteScheme::Armada { "Connect to this host to see its files." } else { "Connect it in Olo Rex Client to browse its files." };
-            (format!("{} isn’t connected", self.host_shown(rp)), how.to_owned())
+            let how = if is_armada { olo_kit::tr!("Connect to this host to see its files.") } else { olo_kit::tr!("Connect it in Olo Rex Client to browse its files.") };
+            (olo_kit::tr!("{} isn’t connected", self.host_shown(rp)), how.to_owned())
         } else if let Some(rp) = &rex {
-            (format!("Couldn’t open folder on {}", self.host_shown(rp)), err.to_owned())
+            (olo_kit::tr!("Couldn’t open folder on {}", self.host_shown(rp)), err.to_owned())
         } else {
-            ("Couldn’t open folder".to_owned(), err.to_owned())
+            (olo_kit::tr!("Couldn’t open folder").to_owned(), err.to_owned())
         };
-        let is_remote = rex.is_some();
-        let remote_icon = if rex.as_ref().is_some_and(|rp| rp.scheme == fs::RemoteScheme::Armada) { "agent-armada" } else { "rex" };
+        let is_remote = fs::is_remote(&self.path);
+        let remote_icon = if is_armada { "agent-armada" } else { "rex" };
 
         let icon = canvas(move |g, b| {
             let p = theme::palette();
@@ -3236,14 +3237,15 @@ impl FolderWin {
         let retry = cx.listener(|f: &mut FolderWin, _: &ClickEvent, cx| {
             f.run("reload", cx);
         });
-        let buttons = if is_remote_conn {
-            div().flex().flex_row().items_center().gap(px(m::SPACING + 2.0)).child(Button::new("Try Again").on_click(retry)).child(Button::new("Open Rex").default(true).on_click(|_, _| {
-                if let Some(bin) = olo_xdg::find_program("olo-rex") {
-                    let _ = std::process::Command::new(bin).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
-                }
-            }))
+        let again = Button::new("Try Again").on_click(retry);
+        let buttons = div().flex().flex_row().items_center();
+        let buttons = if is_remote_conn && !is_armada {
+            // (At this host, whose page there has the button that connects it.)
+            let path = self.path.clone();
+            let open = Button::new("Open Olo Rex Client").default(true).on_click(move |_, _| fs::open_in_rex([path.clone()]));
+            buttons.gap(px(m::SPACING + 2.0)).child(again).child(open)
         } else {
-            div().flex().flex_row().items_center().child(Button::new("Try Again").default(true).on_click(retry))
+            buttons.child(again.default(true))
         };
 
         let bg = canvas(|g, b| {
@@ -3751,7 +3753,7 @@ impl FolderWin {
                     fs::open_in_terminal(&dir);
                 }
             }
-            "rex" => fs::open_in_rex(&dir),
+            "rex" => fs::open_in_rex([dir]),
             "back" => self.go(-1, cx),
             "forward" => self.go(1, cx),
             // File ▸ New Window (⌘N): another window on this folder, as
@@ -3769,11 +3771,7 @@ impl FolderWin {
                     fs::open_in_terminal(&e.path);
                 }
             }
-            "rex-selected" => {
-                for e in entries.iter().filter(|e| e.is_dir) {
-                    fs::open_in_rex(&e.path);
-                }
-            }
+            "rex-selected" => fs::open_in_rex(entries.iter().filter(|e| e.is_dir).map(|e| e.path.clone())),
             "older-versions" => {
                 if let Some(e) = entries.iter().find(|e| !e.is_dir && !fs::is_remote(&e.path)) {
                     crate::backups::older_versions(&e.path);

@@ -39,6 +39,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 pub mod agents;
+pub mod desktop;
 #[cfg(feature = "screen-process")]
 pub mod screen_process;
 pub mod screen_wire;

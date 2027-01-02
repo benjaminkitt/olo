@@ -9168,6 +9168,7 @@ dependencies = [
  "olo-kit",
  "olo-kit-base",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sync",
  "olo-theme",
  "olo-xdg",
@@ -9662,6 +9663,7 @@ dependencies = [
  "olo-kit-base",
  "olo-preview",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sync",
  "olo-theme",
  "olo-xdg",
@@ -9833,6 +9835,7 @@ dependencies = [
  "olo-kit-base",
  "olo-preferences-index",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-todo",
  "olo-xdg",
  "serde",
@@ -10382,6 +10385,7 @@ dependencies = [
  "olo-pqc",
  "olo-protocol",
  "olo-rex-link",
+ "olo-rex-manage",
  "olo-rex-sync",
  "olo-sync",
  "olo-theme",
@@ -10459,6 +10463,8 @@ dependencies = [
 name = "olo-rex-manage"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "olo-xdg",
  "rustix 1.1.5",
  "serde",
  "serde_json",

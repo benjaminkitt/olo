@@ -1,5 +1,6 @@
 //! Only a native window can ask Passwords about the selected connection.
 //! The OTalk view knows the tool name, never the account or the decision.
+//! In the Rex app that Olo ships, the host permission decides instead.
 
 use super::{HostConnState, RexWindow, app_hub, sign_in};
 use crate::hub::forwarding::{Selection, State, Status};
@@ -17,6 +18,8 @@ enum Next {
     Change(Selection),
 }
 
+const PERMISSION: &str = "Sign in to other hosts with your SSH keys";
+
 #[derive(Clone, PartialEq)]
 struct Page {
     host: String,
@@ -24,9 +27,12 @@ struct Page {
     connection: u64,
     label: String,
     account: Option<String>,
+    /// `{}` stands for [`PERMISSION`].
     status: &'static str,
     offered: Option<bool>,
-    action: Option<(&'static str, Next)>,
+    /// The names of the keys this host was offered, or why there are none.
+    keys: Option<Result<Vec<String>, String>>,
+    actions: Vec<(&'static str, Next)>,
 }
 
 impl Page {
@@ -43,14 +49,14 @@ impl Page {
         let mut label = String::new();
         let mut account = None;
         let mut offered = None;
-        let (status, action) = match status {
-            Status::Unavailable => ("SSH agent forwarding is unavailable in this window.", None),
+        let (status, actions) = match status {
+            Status::Unavailable => ("SSH agent forwarding is unavailable in this window.", Vec::new()),
             Status::NoHost | Status::NotSsh => {
                 let others = state.settings.saved_hosts.iter().any(|h| h.id != *host && matches!(crate::setup::address(&h.endpoint), crate::setup::Address::Ssh(_)));
                 if workspace.presentation.pinned.is_some() {
-                    ("SSH agent forwarding is unavailable in this window.", None)
+                    ("SSH agent forwarding is unavailable in this window.", Vec::new())
                 } else {
-                    ("Choose a saved SSH host.", Some(if others { ("Switch Hosts…", Next::Switch) } else { ("Add Host…", Next::Add) }))
+                    ("Choose a saved SSH host.", vec![if others { ("Switch Hosts…", Next::Switch) } else { ("Add Host…", Next::Add) }])
                 }
             }
             Status::NotConnected => {
@@ -58,36 +64,50 @@ impl Page {
                     label.clone_from(&h.label);
                 }
                 if current.is_some_and(|h| matches!(h.conn_state, HostConnState::Connecting)) {
-                    ("Connecting…", None)
+                    ("Connecting…", Vec::new())
                 } else {
-                    ("Connect to this host to verify the SSH account.", Some(("Connect", Next::Connect)))
+                    ("Connect to this host to verify the SSH account.", vec![("Connect", Next::Connect)])
                 }
             }
-            Status::WaitingForIdentity => ("Rex is verifying the SSH account…", None),
+            Status::WaitingForIdentity => ("Rex is verifying the SSH account…", Vec::new()),
             Status::NeedsPermission { account: id } => {
                 account = Some(id);
-                ("Turn on “{}” in Host Permissions.", Some(("Host Permissions…", Next::Permissions)))
+                ("Turn on “{}” in Host Permissions.", vec![("Host Permissions…", Next::Permissions)])
             }
             Status::Ready { account: id, state, selection, offered: live } => {
                 account = Some(id);
-                if matches!(state, State::Once | State::Remembered) {
+                if matches!(state, State::Allowed | State::Once | State::Remembered) {
                     offered = Some(live);
                 }
                 match state {
-                    State::Off => ("Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.", Some(("Request Access…", Next::Change(selection)))),
-                    State::Requesting => ("Waiting for your choice in Passwords…", None),
-                    State::Once => ("Allowed for this connection only.", Some(("Stop", Next::Change(selection)))),
-                    State::Remembered => ("Allowed for this account, including when this app reconnects.", Some(("Revoke", Next::Change(selection)))),
-                    State::Stopping => ("Stopping SSH agent forwarding…", None),
+                    State::Allowed => {
+                        let always = current.and_then(|h| h.verified_ssh.as_ref()).is_some_and(|peer| crate::app_ssh::remembers(host, peer));
+                        let status = if always {
+                            "“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access."
+                        } else {
+                            "“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys."
+                        };
+                        (status, vec![("Host Permissions…", Next::Permissions), ("Stop", Next::Change(selection))])
+                    }
+                    State::Stopped => (
+                        "Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.",
+                        vec![("Host Permissions…", Next::Permissions), ("Start", Next::Change(selection))],
+                    ),
+                    State::Off => ("Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.", vec![("Request Access…", Next::Change(selection))]),
+                    State::Requesting => ("Waiting for your choice in Passwords…", Vec::new()),
+                    State::Once => ("Allowed for this connection only.", vec![("Stop", Next::Change(selection))]),
+                    State::Remembered => ("Allowed for this account, including when this app reconnects.", vec![("Revoke", Next::Change(selection))]),
+                    State::Stopping => ("Stopping SSH agent forwarding…", Vec::new()),
                 }
             }
         };
-        Some(Self { host: host.clone(), instance, connection, label, account, status, offered, action })
+        let keys = current.filter(|_| offered.is_some()).and_then(|h| h.agent_keys.clone());
+        Some(Self { host: host.clone(), instance, connection, label, account, status, offered, keys, actions })
     }
 
     // Losing the agent does not take away the right to stop or revoke.
     fn same_action(&self, shown: &Self) -> bool {
-        self.host == shown.host && self.instance == shown.instance && self.connection == shown.connection && self.account == shown.account && self.label == shown.label && self.action == shown.action
+        self.host == shown.host && self.instance == shown.instance && self.connection == shown.connection && self.account == shown.account && self.label == shown.label && self.actions == shown.actions
     }
 }
 
@@ -138,7 +158,7 @@ impl RexWindow {
 }
 
 impl Panel {
-    fn act(&self, shown: &Page, cx: &mut Cx<Self>) {
+    fn act(&self, shown: &Page, action: usize, cx: &mut Cx<Self>) {
         if agent::invoking() || !cx.is_window_active() || !cx.is_window_shown() || !self.page.same_action(shown) {
             return;
         }
@@ -158,7 +178,7 @@ impl Panel {
             if !Page::read(workspace).is_some_and(|current| current.same_action(&page)) {
                 return workspace.refresh_forwarding();
             }
-            let Some((_, next)) = page.action.clone() else { return };
+            let Some((_, next)) = page.actions.get(action).cloned() else { return };
             match next {
                 Next::Add => workspace.execute_action("client.host.add", None, cx),
                 Next::Switch => workspace.execute_action("client.host.switch", None, cx),
@@ -216,24 +236,26 @@ impl View for Panel {
         } else if !self.page.label.is_empty() {
             body = body.child(StringView::private_lines(self.page.label.clone(), 4).bold(true));
         }
-        let status = if matches!(self.page.action, Some((_, Next::Permissions))) {
-            olo_kit::tr!("Turn on “{}” in Host Permissions.", olo_kit::words::tr("Sign in to other hosts with your SSH keys"))
-        } else {
-            olo_kit::words::tr(self.page.status).into()
-        };
+        let status = olo_kit::words::fill(olo_kit::words::tr(self.page.status), &[&olo_kit::words::tr(PERMISSION)]);
         body = body.child(StringView::new(status).wrap(true));
         if let Some(offered) = self.page.offered {
             let availability = if offered { "The SSH agent is available on this host." } else { "The SSH agent is not available on this host right now." };
             body = body.child(StringView::new(availability).wrap(true));
         }
+        body = match &self.page.keys {
+            Some(Ok(names)) if names.is_empty() => body.child(StringView::new("Passwords has no SSH keys to offer.").wrap(true)),
+            Some(Ok(names)) => body.child(StringView::private_lines(olo_kit::tr!("SSH keys offered: {}.", names.join(", ")), 8)),
+            Some(Err(why)) => body.child(StringView::new(format!("{}.", why.trim_end_matches('.'))).wrap(true)),
+            None => body,
+        };
         if let Some(why) = &self.problem {
             let p = olo_kit::theme::palette();
             body = body.child(StringView::new(why.clone()).wrap(true).color(olo_kit::style::failure_ink(&p, p.panel_background)));
         }
         let mut footer = div().flex().justify_end().gap(px(m::SPACING)).mt(px(m::SPACING));
-        if let Some((label, _)) = &self.page.action {
+        for (action, (label, _)) in self.page.actions.iter().enumerate() {
             let shown = self.page.clone();
-            footer = footer.child(Button::new(*label).on_click(cx.listener(move |v: &mut Self, _, cx| v.act(&shown, cx))));
+            footer = footer.child(Button::new(*label).on_click(cx.listener(move |v: &mut Self, _, cx| v.act(&shown, action, cx))));
         }
         body.child(footer.child(Button::new("Done").default(true).on_click(cx.listener(|_: &mut Self, _, cx| cx.request_close()))))
     }

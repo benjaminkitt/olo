@@ -19,21 +19,32 @@
 //!
 //! Each step is done once: a journal on disk says which are done (in Rex's
 //! own state folder), so Try Again goes on from where a move stopped, even
-//! after Rex itself was closed, and a source stopped by a move is never
-//! connected to at Rex's start until the move is gone on or gone back from.
-//! Go Back starts the source again as it was. One move at a time.
+//! after Rex itself was closed. Go Back starts the source again as it was.
+//! One move at a time.
+//!
+//! The standalone client and the OTalk one share the journals. Neither
+//! connects to a source that a move has stopped until the move is gone on
+//! with or gone back from ([`held`]), whichever of them makes the move:
+//! connecting would start its Rex server again. Either one shows a move that
+//! was interrupted ([`show_interrupted`]), but not while the other is at
+//! work on it ([`lock`]).
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{
-    Arc,
+    Arc, LazyLock, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
 
-use olo_rex_client::{RexEndpoint, SshTarget, migrate, provision::RootBy};
+use olo_rex_client::{
+    RexEndpoint, SshTarget, migrate,
+    provision::{RootBy, Runner},
+};
 use olo_sync::Mutex;
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::hub::RexHub;
 
@@ -75,8 +86,12 @@ impl Journal {
         self.done.iter().any(|d| d == step)
     }
 
+    /// Whether the source has to be started again if the move is gone back
+    /// from. "stopping" is on record before the first thing there is
+    /// stopped, since a stop can end halfway. Journals of earlier releases
+    /// have only "stopped", from its end.
     fn stopped(&self) -> bool {
-        self.has("stopped")
+        self.has("stopping") || self.has("stopped")
     }
 }
 
@@ -129,10 +144,93 @@ fn unfinished() -> Vec<Journal> {
     rd.filter_map(|e| serde_json::from_slice::<Journal>(&std::fs::read(e.ok()?.path()).ok()?).ok()).filter(|j| !j.finished).collect()
 }
 
-/// The hosts not to connect to as Rex starts: each a source a move stopped
-/// and hasn't finished (connecting would start its Rex again, mid-move).
-pub fn held_hosts() -> Vec<String> {
-    unfinished().into_iter().filter(Journal::stopped).map(|j| j.source).collect()
+/// The lock on the journals. A client at work on a move shares it until the
+/// move is over or its app has quit. To take up an interrupted move a client
+/// needs all of it ([`File::try_lock`]), and is refused while another one
+/// works.
+fn lock() -> std::io::Result<File> {
+    std::fs::create_dir_all(journal_dir())?;
+    File::options().write(true).create(true).truncate(false).open(journal_dir().join(".lock"))
+}
+
+/// A share of the lock, for this client's own move.
+fn share() -> std::io::Result<Arc<File>> {
+    let lock = lock()?;
+    lock.lock_shared()?;
+    Ok(Arc::new(lock))
+}
+
+/// A host whose Rex server a move has stopped, or is about to.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Held {
+    host: String,
+    /// What the host its account moves to is called.
+    pub(crate) to: String,
+    undoing: bool,
+    /// The move is over. It stays here for whoever waited for that and has
+    /// yet to see whether it was gone back from.
+    over: bool,
+}
+
+static HELD: LazyLock<watch::Sender<Vec<Held>>> = LazyLock::new(|| watch::Sender::new(Vec::new()));
+
+fn read_held() {
+    // (One at a time: what the last one read stands.)
+    static READING: Mutex<()> = Mutex::new(());
+    let _reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut now: Vec<Held> = unfinished().into_iter().filter(Journal::stopped).map(|j| Held { undoing: j.has("undoing"), host: j.source, to: j.dest_label, over: false }).collect();
+    HELD.send_if_modified(|was| {
+        let over: Vec<Held> = was.iter().filter(|h| !now.iter().any(|n| n.host == h.host)).map(|h| Held { over: true, ..h.clone() }).collect();
+        now.extend(over);
+        let changed = *was != now;
+        *was = now;
+        changed
+    });
+}
+
+/// The hosts that moves hold, as the journals say and followed on disk. The
+/// move can be another client's.
+fn follow_held() -> watch::Receiver<Vec<Held>> {
+    static FOLLOWED: OnceLock<Option<olo_kit::watch::Watch>> = OnceLock::new();
+    FOLLOWED.get_or_init(|| {
+        // (Made here: until it is there the folder above is watched, and
+        // Rex writes its own state to that one.)
+        let _ = std::fs::create_dir_all(journal_dir());
+        olo_kit::watch::follow([journal_dir()], |_| read_held())
+    });
+    HELD.subscribe()
+}
+
+/// The move that has `host` stopped now, if one has. A client connects to
+/// the host only after this says there is none: that starts its server.
+pub(crate) fn held(host: &str) -> Option<Held> {
+    let all = follow_held();
+    read_held();
+    all.borrow().iter().find(|h| h.host == host && !h.over).cloned()
+}
+
+/// Returns when a move has `host` stopped or is about to stop it.
+pub(crate) async fn until_held(host: &str) {
+    let mut all = follow_held();
+    let _ = all.wait_for(|all| all.iter().any(|h| h.host == host && !h.over)).await;
+}
+
+/// Returns when no move has `host` stopped any more, and whether that is
+/// because the move was gone back from.
+pub(crate) async fn released(host: &str) -> bool {
+    let mut all = follow_held();
+    let over = all.wait_for(|all| !all.iter().any(|h| h.host == host && !h.over)).await;
+    over.is_ok_and(|all| all.iter().any(|h| h.host == host && h.undoing))
+}
+
+/// Whether a client is at work on the move that has `host` stopped. This
+/// client isn't while its page waits for the person's answer. Another one
+/// counts as at work for as long as it has the move.
+pub(crate) fn at_work(host: &str) -> bool {
+    if let Some(live) = live().as_ref().filter(|l| l.journal.source == host) {
+        return matches!(live.mv.stage, Stage::Copying { .. } | Stage::Switching { .. } | Stage::GoingBack);
+    }
+    lock().is_ok_and(|lock| matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 struct Live {
@@ -141,6 +239,9 @@ struct Live {
     turn: u64,
     stop: Arc<AtomicBool>,
     task: Option<tokio::task::AbortHandle>,
+    /// A share of the lock from when the journal is on disk ([`lock`]). The
+    /// work under way has one too: it can end a moment after this does.
+    working: Option<Arc<File>>,
 }
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -175,6 +276,15 @@ fn journal(turn: u64, f: impl FnOnce(&mut Journal)) {
     }
 }
 
+/// Puts on record that the source is about to be stopped. On disk first:
+/// that is how every client hears of it and lets go of the host.
+fn record_stop(turn: u64) -> std::io::Result<()> {
+    let mut live = live();
+    let Some(live) = live.as_mut().filter(|l| l.turn == turn) else { return Err(std::io::ErrorKind::Interrupted.into()) };
+    live.journal.done.push("stopping".into());
+    save(&live.journal).inspect_err(|_| drop(live.journal.done.pop()))
+}
+
 fn journal_of(turn: u64) -> Option<Journal> {
     live().as_ref().filter(|l| l.turn == turn).map(|l| l.journal.clone())
 }
@@ -195,13 +305,28 @@ where
         live.turn += 1;
         live.stop = Arc::new(AtomicBool::new(false));
         live.mv.stage = stage;
-        (live.mv.clone(), live.turn, live.stop.clone())
+        (live.mv.clone(), live.turn, live.stop.clone(), live.working.clone())
     };
-    let task = hub.spawn(f(hub.clone(), begun.0, begun.1, begun.2));
-    if let Some(live) = live().as_mut().filter(|l| l.turn == begun.1) {
+    let (turn, working) = (begun.1, begun.3);
+    let does = f(hub.clone(), begun.0, begun.1, begun.2);
+    let task = hub.spawn(async move {
+        let _working = working;
+        does.await;
+    });
+    if let Some(live) = live().as_mut().filter(|l| l.turn == turn) {
         live.task = Some(task);
     }
     crate::ui::move_changed();
+}
+
+/// The app has quit, and its process can run on without windows. Its move is
+/// interrupted, and the next client can take it up once the work has ended.
+pub(crate) fn quits() {
+    let Some(was) = live().take() else { return };
+    was.stop.store(true, Ordering::Relaxed);
+    if let Some(task) = was.task {
+        task.abort();
+    }
 }
 
 /// A host of the hub's reached over SSH: its name here and where it is
@@ -235,14 +360,53 @@ fn new_id() -> String {
     format!("m{now}-{:02x}{:02x}{:02x}", bytes[0], bytes[1], bytes[2])
 }
 
-/// As Rex starts: a move it was in the middle of shown again, to go on with
-/// or go back from (its source held meanwhile, [`held_hosts`]). Whether
-/// there was one.
-pub fn resume_unfinished() -> bool {
-    let Some(j) = unfinished().into_iter().next() else { return false };
-    if live().is_some() {
+/// A move whose client ended in the middle of it, shown again in
+/// Preferences. For a thread other than a window's. While the other client
+/// is at work on a move, this one waits for it to end, on a thread of its
+/// own, and shows the move if it wasn't finished.
+pub(crate) fn show_interrupted() {
+    static WAITS: AtomicBool = AtomicBool::new(false);
+    fn show(wait: bool) -> bool {
+        let shown = resume_unfinished(wait);
+        if shown {
+            crate::manage::changed();
+            crate::alternate::open_settings("rex/move");
+        }
+        shown
+    }
+    if show(false) || live().is_some() || unfinished().is_empty() || WAITS.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let waits = || {
+        show(true);
+        WAITS.store(false, Ordering::Release);
+    };
+    if let Err(why) = std::thread::Builder::new().name("rex-move".into()).spawn(waits) {
+        WAITS.store(false, Ordering::Release);
+        tracing::warn!("Couldn’t wait for the other client’s move: {why}");
+    }
+}
+
+/// An interrupted move taken up, to go on with or go back from. Whether
+/// there was one that no client is at work on. With `wait` this blocks for
+/// as long as one is.
+pub(crate) fn resume_unfinished(wait: bool) -> bool {
+    if live().is_some() || unfinished().is_empty() {
         return false;
     }
+    let all = lock().and_then(|lock| {
+        match wait {
+            true => lock.lock()?,
+            false => lock.try_lock()?,
+        }
+        Ok(lock)
+    });
+    let lock = match all {
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return false,
+        lock => lock.ok(),
+    };
+    // (Read again: the client that worked on it may have finished it.)
+    let Some(j) = unfinished().into_iter().next() else { return false };
     let stopped = j.stopped();
     let mv = Move {
         source: j.source.clone(),
@@ -269,7 +433,14 @@ pub fn resume_unfinished() -> bool {
             }
         },
     };
-    *live() = Some(Live { mv, journal: j, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None });
+    if let Some(lock) = &lock {
+        let _ = lock.lock_shared();
+    }
+    let mut live = live();
+    if live.is_some() {
+        return false;
+    }
+    *live = Some(Live { mv, journal: j, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None, working: lock.map(Arc::new) });
     true
 }
 
@@ -294,6 +465,7 @@ pub fn begin(hub: &Arc<RexHub>, source: &str) {
         turn: 0,
         stop: Arc::new(AtomicBool::new(false)),
         task: None,
+        working: None,
     });
     crate::ui::move_changed();
 }
@@ -398,7 +570,6 @@ fn look(hub: &Arc<RexHub>) {
         }
         looking(2, olo_kit::words::tr("Looking at both hosts").to_string());
         let look = |out: Result<olo_rex_client::provision::Ran, olo_rex_client::provision::Failed>| -> Result<migrate::Facts, String> { migrate::Facts::read(&out.map_err(|f| f.why)?.output) };
-        use olo_rex_client::provision::Runner as _;
         let to = match look(d.run(false, &migrate::look_command(crate::link::ID), &mut |_| {}).await) {
             Ok(f) => f,
             Err(e) => return failed("The new host couldn’t be looked at", e),
@@ -435,11 +606,41 @@ fn look(hub: &Arc<RexHub>) {
     });
 }
 
+/// The source stopped, and left alone by every client of this desktop from
+/// before that ([`held`]).
+async fn stop_source(hub: &RexHub, turn: u64, source: &mut impl Runner, plan: &Plan) -> Result<(), (String, String)> {
+    let j = journal_of(turn).ok_or_else(|| (olo_kit::words::tr("The move was given up").to_owned(), String::new()))?;
+    // The desktop's other client can be connected to the source too. It
+    // lets go as it reads this, while the server there still runs. Its
+    // terminals would start the server again if that ended first.
+    if !j.has("stopping") {
+        record_stop(turn).map_err(|e| (olo_kit::words::tr("Couldn’t move that account").to_owned(), olo_kit::tr!("Couldn’t save: {}", e).to_string()))?;
+    }
+    // (Wait for the host's SSH sessions to finish closing before running
+    // anything on the same pool. Asked for again, this client waits for
+    // the move too, and says so.)
+    hub.disconnect_host_and_wait(&j.source).await;
+    hub.connect_host(&j.source);
+    // (No title: the page says that the source is stopped, as some of it is.)
+    let failed = |what: &'static str, why: String| (String::new(), format!("{}: {why}", olo_kit::words::tr(what)));
+    let agents: Vec<u32> = plan.panes.iter().filter_map(|p| p.agent.as_ref().map(|a| a.pid)).collect();
+    match migrate::stop_source(source, crate::link::ID, &plan.from, &j.id, &agents).await {
+        Ok(left) if left.is_empty() => {}
+        Ok(left) => return Err(failed("Something on the old host wouldn’t stop", left.iter().filter_map(|l| l["name"].as_str()).collect::<Vec<_>>().join(", "))),
+        Err(e) => return Err(failed("The old host couldn’t be stopped", e)),
+    }
+    let crontab = migrate::saved_crontab(source, &plan.from, &j.id).await.ok().flatten();
+    journal(turn, |j| {
+        j.crontab = crontab;
+        j.done.push("stopped".into());
+    });
+    Ok(())
+}
+
 /// The source's sessions read whole, each pane's agent and the session it
 /// is in found (its screen told to the helper: two panes in one folder are
 /// told apart by it).
 async fn read_panes(ctrl: &olo_rex_client::ControlClient, s: &mut olo_rex_client::provision::OverSsh) -> Result<(Vec<migrate::CapturedSession>, Vec<migrate::Pane>), String> {
-    use olo_rex_client::provision::Runner as _;
     let sessions = ctrl.session_list().await.map_err(|e| e.to_string())?.payload;
     let mut captured = Vec::new();
     for session in &sessions {
@@ -486,6 +687,9 @@ pub fn go(hub: &Arc<RexHub>) {
                 }
             }
             _ => return,
+        }
+        if live.working.is_none() {
+            live.working = share().ok();
         }
         if let Err(e) = save(&live.journal) {
             live.mv.stage =
@@ -564,10 +768,10 @@ fn start_undo(hub: &Arc<RexHub>, mut state: olo_sync::MutexGuard<'_, Option<Live
 
 /// Cleanup removes the destination's saved originals. Run it only after
 /// both hosts and any Token Manager accounts have been restored.
-async fn undo<S: olo_rex_client::provision::Runner, D: olo_rex_client::provision::Runner>(hub: &RexHub, j: &Journal, source: &mut S, dest: &mut D) -> Result<(), String> {
+async fn undo<S: Runner, D: Runner>(hub: &RexHub, j: &Journal, source: &mut S, dest: &mut D) -> Result<(), String> {
     let (from, to, id) = (&j.plan.from, &j.plan.to, j.id.as_str());
     if j.has("kept") {
-        let restored = if j.stopped() {
+        let restored = if j.has("stopped") {
             migrate::restore_destination(dest, crate::link::ID, from, to, id).await
         } else {
             // The first copy hasn't installed keys, services or crontabs.
@@ -689,19 +893,7 @@ async fn run(hub: &Arc<RexHub>, mv: &Move, turn: u64, stop: &AtomicBool) -> Resu
             journal(turn, |j| j.pool_moved = moved);
             done("pool_off");
         }
-        // (Held: never connected to again while the move goes on, nor at
-        // Rex's start. Wait for the host's SSH sessions to finish closing
-        // before running stop_source on the same pool.)
-        hub.disconnect_host_and_wait(&j0.source).await;
-        let agents: Vec<u32> = plan.panes.iter().filter_map(|p| p.agent.as_ref().map(|a| a.pid)).collect();
-        match migrate::stop_source(&mut s, crate::link::ID, &from, &id, &agents).await {
-            Ok(left) if left.is_empty() => {}
-            Ok(left) => return Err(fail("Something on the old host wouldn’t stop", left.iter().filter_map(|l| l["name"].as_str()).collect::<Vec<_>>().join(", "))),
-            Err(e) => return Err(fail("The old host couldn’t be stopped", e)),
-        }
-        let crontab = migrate::saved_crontab(&mut s, &from, &id).await.ok().flatten();
-        journal(turn, |j| j.crontab = crontab);
-        done("stopped");
+        stop_source(hub, turn, &mut s, &plan).await?;
     }
     step(1);
     if !has("pass2") {
@@ -993,7 +1185,7 @@ fn at_prompt(agent: &str, screen: &str) -> bool {
 pub fn show_demo(named: &str) -> bool {
     let Some(mv) = demo(named) else { return false };
     let journal = Journal { id: "demo".into(), source: mv.source.clone(), source_label: mv.source_label.clone(), dest: "big-box".into(), dest_label: mv.dest_label.clone(), ..Journal::default() };
-    *live() = Some(Live { mv, journal, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None });
+    *live() = Some(Live { mv, journal, turn: 0, stop: Arc::new(AtomicBool::new(false)), task: None, working: None });
     true
 }
 
@@ -1093,6 +1285,9 @@ fn demo(named: &str) -> Option<Move> {
 }
 
 #[cfg(test)]
+mod held_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1104,7 +1299,7 @@ mod tests {
 
     #[test]
     fn undo_retries_without_erasing_the_saved_originals_on_failure() {
-        use olo_rex_client::provision::{Failed, Ran, Runner};
+        use olo_rex_client::provision::{Failed, Ran};
         #[derive(Default)]
         struct Host {
             refuse: bool,
@@ -1134,7 +1329,7 @@ mod tests {
 
     #[test]
     fn canceling_the_first_copy_leaves_both_hosts_services_alone() {
-        use olo_rex_client::provision::{Failed, Ran, Runner};
+        use olo_rex_client::provision::{Failed, Ran};
         #[derive(Default)]
         struct Host {
             busy: bool,

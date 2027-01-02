@@ -1182,18 +1182,37 @@ pub fn open_in_terminal(dir: &Path) {
     }
 }
 
-/// A new Rex workspace session in `dir` (or focuses the host in Rex for a remote folder).
-pub fn open_in_rex(dir: &Path) {
-    let rex = olo_xdg::find_program("olo-rex").map_or_else(|| "olo-rex".into(), PathBuf::into_os_string);
-    if let Some(rp) = rex_path(dir) {
-        if let Err(e) = opener::spawn(&[rex, "--focus-host".into(), rp.host.into()]) {
-            tracing::warn!("rex host {}: {e}", dir.display());
+/// What Tracker answers for a folder on a host while no Rex client runs.
+/// A folder window that has it as its error offers to open one.
+pub fn rex_stopped() -> &'static str {
+    olo_kit::tr!("Olo Rex Client isn’t running. Open it to browse files on remote hosts.")
+}
+
+/// Each of `dirs` in a new session of Olo Rex Client, whichever client
+/// the person uses. For a folder on a host, the client shows that host.
+pub fn open_in_rex(dirs: impl IntoIterator<Item = PathBuf>) {
+    use olo_rex_manage::open::{Request, open as open_in_client};
+    let mut requests: Vec<_> = dirs
+        .into_iter()
+        .map(|dir| match rex_path(&dir) {
+            Some(at) => Request::Host { host: at.host },
+            // (The list of hosts.)
+            None if is_remote(&dir) => Request::Client,
+            None => Request::Folder(dir),
+        })
+        .collect();
+    requests.dedup();
+    // One after another, on a worker: the first may have to start the client.
+    std::thread::spawn(move || {
+        let mut failed = None;
+        for request in &requests {
+            failed = open_in_client(request).err().or(failed);
         }
-        return;
-    }
-    if let Err(e) = opener::spawn(&[rex, "--dir".into(), dir.as_os_str().to_owned()]) {
-        tracing::warn!("rex in {}: {e}", dir.display());
-    }
+        if let Some(why) = failed {
+            tracing::warn!("Olo Rex Client: {why}");
+            crate::ask(crate::FolderAsk::Said(olo_kit::words::tr(why.message()).to_owned()));
+        }
+    });
 }
 
 pub fn open_in_viewer(path: &Path) {

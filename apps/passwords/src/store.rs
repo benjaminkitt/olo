@@ -201,16 +201,10 @@ pub enum Job {
     DeleteVault {
         id: String,
     },
-    /// Allow `program` the item `reference` for good (Approve Always).
-    Allow {
-        program: String,
-        reference: String,
-    },
-    /// Take back what `program` was allowed of `reference`.
-    TakeBack {
-        program: String,
-        reference: String,
-    },
+    /// Keep an approval for good (Approve Always).
+    Allow(crate::vault::Allowed),
+    /// Take one back.
+    TakeBack(crate::vault::Allowed),
 }
 
 /// How syncing with 1Password is going.
@@ -800,7 +794,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             {
                 continue;
             }
-            Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::TakeBackLogin(_) | Job::Approve { .. } if !fresh() => continue,
+            Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow(_) | Job::Sync { .. } | Job::TakeBackLogin(_) | Job::Approve { .. } if !fresh() => continue,
             _ => {}
         }
         // Only the latest selection's item is worth fetching.
@@ -841,8 +835,8 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     | Job::CreateVault { .. }
                     | Job::EditVault { .. }
                     | Job::DeleteVault { .. }
-                    | Job::Allow { .. }
-                    | Job::TakeBack { .. }
+                    | Job::Allow(_)
+                    | Job::TakeBack(_)
                     | Job::TakeBackLogin(_)
             )
         {
@@ -1345,16 +1339,16 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     Err(e) => reply(Reply::Error(describe(&e))),
                 }
             }
-            Job::Allow { program, reference } => {
-                v.data.allowed.retain(|a| (&a.program, &a.reference) != (&program, &reference));
-                v.data.allowed.push(crate::vault::Allowed { program, reference, since: Utc::now() });
+            Job::Allow(allowed) => {
+                v.data.allowed.retain(|a| !a.same(&allowed));
+                v.data.allowed.push(allowed);
                 match v.save() {
                     Ok(()) => reply(Reply::Allowed(v.data.allowed.clone())),
                     Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t keep the approval: {}", describe(&e)))),
                 }
             }
-            Job::TakeBack { program, reference } => {
-                v.data.allowed.retain(|a| (&a.program, &a.reference) != (&program, &reference));
+            Job::TakeBack(allowed) => {
+                v.data.allowed.retain(|a| !a.same(&allowed));
                 match v.save() {
                     Ok(()) => reply(Reply::Allowed(v.data.allowed.clone())),
                     Err(e) => reply(Reply::Error(olo_kit::tr!("Couldn’t take the approval back: {}", describe(&e)))),

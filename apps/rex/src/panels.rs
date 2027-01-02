@@ -301,8 +301,12 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
         if already_active {
             continue;
         }
+        let made = match kf.made {
+            olo_protocol::RexForwardMaker::Person => crate::forwards::Made::Person,
+            olo_protocol::RexForwardMaker::Agent => crate::forwards::Made::Agent,
+        };
         let err_key = (kf.host.clone(), kf.remote_host.clone(), kf.remote_port, kf.local_port);
-        let err = st.kept_forward_errors.get(&err_key).cloned();
+        let err = if st.forward_may_stand(&kf.host, made) { st.kept_forward_errors.get(&err_key).cloned() } else { Some(olo_kit::words::tr(crate::hub::forwarding_off()).to_owned()) };
         let host_conn = st.hosts.get(&kf.host).map(|h| &h.conn_state);
         let (light, base_state, trouble) = match err {
             Some(why) => (Light::Down, "Failed", Some(why)),
@@ -310,10 +314,6 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
                 Some(HostConnState::Connecting | HostConnState::Reconnecting { .. } | HostConnState::Connected) => (Light::Waiting, "Waiting for host", None),
                 _ => (Light::Off, "Waiting for host", None),
             },
-        };
-        let made = match kf.made {
-            olo_protocol::RexForwardMaker::Person => crate::forwards::Made::Person,
-            olo_protocol::RexForwardMaker::Agent => crate::forwards::Made::Agent,
         };
         rows.push((
             (place(&kf.host), kf.remote_port, 0),

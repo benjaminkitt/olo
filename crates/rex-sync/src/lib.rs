@@ -21,6 +21,7 @@ fn scratch_dirs() -> impl Fn(&str) -> std::path::PathBuf {
 }
 
 pub mod chunk;
+mod folder;
 pub mod index;
 pub mod recipe;
 pub mod twoway;

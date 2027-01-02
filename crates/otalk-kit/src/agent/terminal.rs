@@ -139,7 +139,7 @@ impl Pane {
                         self.fit(cx);
                         cx.invalidate();
                     }
-                    Event::Closed(_) => {
+                    Event::Closed { .. } => {
                         self.connected = false;
                         self.clear_input(cx);
                         self.preedit.clear();
@@ -173,11 +173,14 @@ impl Pane {
     }
 
     // A worker can be applying a chunk of output. Retry only while it
-    // holds the terminal, without making the window wait for it.
+    // holds the terminal, without making the window wait for it. Input
+    // goes out first. A window out of sight can put off drawing until it
+    // is back, and a paste answered there would wait with it.
     fn retry(&mut self, cx: &mut Cx<Self>) {
         if self.retry.is_none() {
             self.retry = Some(cx.after_do(Duration::from_millis(8), |this, cx| {
                 this.retry = None;
+                this.drain(cx);
                 cx.invalidate_at_frame();
             }));
         }

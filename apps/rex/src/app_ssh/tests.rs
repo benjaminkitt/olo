@@ -145,7 +145,7 @@ fn a_connection_grant_relays_only_its_own_agent_requests_and_drops_late_replies(
     let permit = app.target("saved", &peer()).unwrap().authorize(token, || true).unwrap();
     assert!(!permit.remembered() && access.list().is_empty());
     assert!(app.target("saved", &peer()).unwrap().restore(id()).is_none());
-    let origin = SshOrigin { host: "saved".into(), address: permit.account(), terminal: None };
+    let origin = SshOrigin { host: "saved".into(), address: permit.account(), terminal: None, key: None };
     let sign = |flags| Request::SshSignFor { origin: origin.clone(), key: "aw==".into(), data: "ZA==".into(), flags };
     for request in [
         Request::SshKeys,

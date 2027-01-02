@@ -8,15 +8,22 @@
 //! and terminal, read from the kernel, not taken from `op`'s word). An
 //! allowed session stays allowed while it keeps asking at least every
 //! 10 minutes, for at most 12 hours, and until Passwords locks.
+//!
+//! Rex runs `op` here for the hosts it is connected to. One answer covers
+//! one host, for as long as a terminal session's would.
 
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
 
-use olo_keychain::{CliQuery, Response};
+use olo_keychain::{
+    CliQuery, Response, SshOrigin,
+    carrier::{Carrier, HostOp},
+};
 use onepassword::{Item, ItemCategory, ItemField, ItemFieldType, ItemState, VaultOverview, reference, totp::Totp};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::vault::{Data, Entry};
 
@@ -25,36 +32,67 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 /// How long it stays allowed however often it asks.
 const MOST: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// A terminal session: the kernel's session id and controlling terminal.
+/// What one approval covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Session {
-    pub sid: i32,
-    pub tty: u64,
+pub enum Session {
+    /// A terminal session: the kernel's session id and controlling
+    /// terminal (0: none).
+    Terminal { sid: i32, tty: u64 },
+    /// One of Olo's own apps that sign in to hosts by themselves, by its
+    /// name: Rex, or Token Manager, which keeps its pool on a host in step
+    /// with no window and no terminal. It can ask from any session of the
+    /// kernel's. Another app has an answer of its own.
+    Olo(&'static str),
+    /// The SSH keys, for a host's terminals ([`Session::of_host`]).
+    Host([u8; 32]),
+    /// The same for a host that nobody gave a key for. An answer covers
+    /// one request ([`Session::lasts`]).
+    UnknownHost([u8; 32]),
+    /// A host's `op` ([`Session::of_op`]).
+    Op([u8; 32]),
 }
 
 impl Session {
-    /// A local command's process session, with or without a terminal.
+    /// A command that runs on this computer. Rex runs a host's `op` here,
+    /// so the settings for local commands apply to it too.
     pub fn is_local(self) -> bool {
-        self.sid >= 0
+        matches!(self, Session::Terminal { .. } | Session::Op(_))
     }
 
-    /// Olo's own apps that sign in to hosts by themselves (Rex, the
-    /// Token Manager, which keeps its pool on a host in step with no
-    /// window and no terminal): one leave for them all, so the pool's
-    /// sign-in counts as Rex's own does, whatever session of the
-    /// kernel's each happens to be in. (No session of the kernel's has
-    /// a number below 1.)
-    pub fn of_olo() -> Session {
-        Session { sid: -2, tty: 0 }
+    pub fn has_terminal(self) -> bool {
+        matches!(self, Session::Terminal { tty: 1.., .. })
     }
 
-    /// A host whose terminals ask through Rex (`address`: as Rex
-    /// reaches it), allowed and forgotten as a terminal session of this
-    /// computer is. (No session of the kernel's has a number below
-    /// nothing; the address is the rest of it.)
-    pub fn of_host(address: &str) -> Session {
-        let hash = address.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
-        Session { sid: -1, tty: hash }
+    /// A host whose terminals ask through Rex or Armada, allowed and
+    /// forgotten as a terminal session of this computer is. Another
+    /// machine at the same address has another key, so it is asked about
+    /// again.
+    pub fn of_host(origin: &SshOrigin) -> Session {
+        let key = origin.key.as_deref().filter(|key| !key.trim().is_empty());
+        let covered = Sha256::digest(json!([origin.address, key]).to_string()).into();
+        if key.is_some() { Session::Host(covered) } else { Session::UnknownHost(covered) }
+    }
+
+    /// Whether an answer covers later requests too. Another machine can
+    /// answer at the address of a host that gave no key.
+    pub fn lasts(self) -> bool {
+        !matches!(self, Session::UnknownHost(_))
+    }
+
+    /// A host's `op`. Another machine at the same address has another
+    /// key, so it is asked about again. A host with no key is known by
+    /// Rex's connection to it, and the next connection is asked about
+    /// again. Both of Rex's own clients share the answer for a host with a
+    /// key. A personal OTalk app needs its own, which ends with the app's
+    /// process. With nothing to tell the host by, the answer covers the
+    /// one command.
+    pub fn of_op(op: &HostOp) -> Session {
+        let covered = match (&op.host, &op.carrier) {
+            (Some(host), Carrier::Rex) => json!(["host", host]),
+            (Some(host), Carrier::App { process, .. }) => json!(["app", host, process.pid, process.started]),
+            _ => json!(["command", op.process.pid, op.process.started]),
+        };
+        Session::Op(Sha256::digest(covered.to_string()).into())
     }
 }
 
@@ -65,7 +103,7 @@ pub fn session_of(pid: i32) -> Option<Session> {
     // state, ppid, pgrp, session, tty_nr.
     let rest = &stat[stat.rfind(')')? + 2..];
     let f: Vec<&str> = rest.split_whitespace().collect();
-    Some(Session { sid: f.get(3)?.parse().ok()?, tty: f.get(4)?.parse().ok()? })
+    Some(Session::Terminal { sid: f.get(3)?.parse().ok()?, tty: f.get(4)?.parse().ok()? })
 }
 
 /// For the alert: what is asking, e.g. "op inject -i .env.example -o .env",
@@ -932,18 +970,19 @@ mod tests {
     #[test]
     fn sessions() {
         let me = session_of(std::process::id() as i32).unwrap();
+        let Session::Terminal { sid, tty } = me else { panic!("{me:?}") };
         let mut g = Grants::default();
         assert!(!g.check(me));
         g.allow(me);
         assert!(g.check(me));
-        assert!(!g.check(Session { sid: me.sid + 1, tty: me.tty }));
+        assert!(!g.check(Session::Terminal { sid: sid + 1, tty }));
         g.clear();
         assert!(!g.check(me));
     }
 
     #[test]
     fn reading_and_writing_expire_independently() {
-        let session = Session { sid: 42, tty: 7 };
+        let session = Session::Terminal { sid: 42, tty: 7 };
         let mut grants = Grants::default();
         let now = Instant::now();
         for expired in [(now - IDLE, now - IDLE), (now - MOST, now)] {
@@ -969,19 +1008,18 @@ mod host_tests {
     use super::*;
 
     /// A host is allowed and forgotten as a terminal session is, by its
-    /// address: the same host is the same session, another host
-    /// another, and none is a session of the kernel's.
+    /// address and key: the same host is the same session, another host
+    /// another.
     #[test]
     fn a_host_is_a_session_of_its_own() {
-        let build = Session::of_host("you@build.example");
-        assert_eq!(build, Session::of_host("you@build.example"));
-        assert_ne!(build, Session::of_host("you@staging.example"));
-        assert_ne!(build, Session::of_host("root@build.example"));
-        assert!(build.sid < 0, "no terminal session of this computer has a number below nothing");
+        let host = |address: &str, key: &str| Session::of_host(&SshOrigin { host: "build".into(), address: address.into(), terminal: None, key: Some(key.into()) });
+        let build = host("you@build.example", "ssh-ed25519 AAAA");
+        assert_eq!(build, host("you@build.example", "ssh-ed25519 AAAA"));
+        let others = [host("you@staging.example", "ssh-ed25519 AAAA"), host("root@build.example", "ssh-ed25519 AAAA"), host("you@build.example", "ssh-ed25519 BBBB"), host("you@build.example", "")];
         let mut grants = Grants::default();
         assert!(!grants.check(build));
         grants.allow(build);
-        assert!(grants.check(build) && !grants.check(Session::of_host("you@staging.example")));
+        assert!(grants.check(build) && others.into_iter().all(|other| !grants.check(other)));
         grants.clear();
         assert!(!grants.check(build), "locking ends a host's leave as it ends a terminal's");
     }

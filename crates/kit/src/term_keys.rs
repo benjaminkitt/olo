@@ -7,7 +7,7 @@
 //! code": it sent ESC before the arrow's own sequence). The kitty keyboard
 //! protocol's encoding is the terminal's own, over this.
 
-use crate::Keystroke;
+use crate::{KeyDownEvent, Keystroke, Modifiers, WindowCx};
 
 /// A key as the terminal encodes it: its keystroke's name, unshifted (it
 /// names shifted symbols as themselves: "_" for ⇧-), and its modifiers,
@@ -132,6 +132,42 @@ pub fn kitty_encodes(k: Key, flags: u8) -> bool {
         return false;
     }
     k.ctrl || k.alt || k.shift || k.name == "escape" || flags & 8 != 0
+}
+
+/// Whether ⌘ was down when the last of its line keys was pressed.
+#[derive(Default)]
+struct WithCommand(bool);
+
+/// The key a terminal's program gets for ⌘←, ⌘→ or ⌘⌫ with a Mac's keys:
+/// Home, End or Ctrl+U, which a shell reads as "delete to the start of the
+/// line". None for any other key, and with another profile's keys.
+///
+/// app_server sends these itself to the programs it knows as terminals
+/// (`olo_protocol::app_keys::OLO_TERMINALS`). An app with a terminal among
+/// its other controls gets the command key as it is. It asks here as it
+/// takes each press and repeat that its own shortcuts left to the terminal.
+pub fn mac_line_key(e: &KeyDownEvent, cx: &mut WindowCx) -> Option<KeyDownEvent> {
+    let (k, m) = (&e.keystroke, &e.keystroke.modifiers);
+    let (key, control) = match k.key.as_str() {
+        "left" => ("home", false),
+        "right" => ("end", false),
+        "backspace" => ("u", true),
+        _ => return None,
+    };
+    if !m.control || m.alt || m.shift || m.platform {
+        return None;
+    }
+    // ⌘ can be up before the key is. A repeat is still what its press was.
+    // Sent as Ctrl+⌫, it would delete one more word.
+    if !e.is_held {
+        let command = crate::keys::mac_command() && !crate::keys::extra_control(cx, k);
+        cx.window_state::<WithCommand>().0 = command;
+    }
+    if !cx.window_state::<WithCommand>().0 {
+        return None;
+    }
+    let modifiers = Modifiers { control, ..Default::default() };
+    Some(KeyDownEvent { keystroke: Keystroke { key: key.into(), modifiers, ..Default::default() }, is_held: e.is_held })
 }
 
 /// A one-character key's character.

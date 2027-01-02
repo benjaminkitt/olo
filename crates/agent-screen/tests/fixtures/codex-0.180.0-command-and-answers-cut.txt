@@ -1,0 +1,30 @@
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: May I count the pears?
+
+  $ printf 'pear 1 of the made-up list, which is longer
+  than its row\n'
+  printf 'pear 2 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 3 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 4 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 5 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 6 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 7 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 8 of the made-up list, which is longer than
+  its row\n'
+  printf 'pear 9 of the made-up list, which is longer than
+  its row\n'
+  [… 54 lines] ^a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with
+     `printf "pear 1 of the made-up list, which is longer
+  Press enter to confirm or esc to cancel

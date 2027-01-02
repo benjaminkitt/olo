@@ -56,6 +56,8 @@ mod vault;
 mod went;
 mod workspace;
 
+use std::path::Path;
+
 // (The terminal as it is drawn and typed into is `olo-rex-term`'s, shared with Olo Agent
 // Armada: here under the names its modules had as this app's own.)
 use olo_kit::instance::{self, Launch};
@@ -63,11 +65,12 @@ use olo_rex_term::{copy_mode, frame, links, predict, terminal_pane, themes};
 
 use crate::{
     settings::Settings,
-    ui::{APP_ID, SavedAppState, SavedWorkspaceState},
+    ui::{APP_ID, LaunchTarget, SavedAppState, SavedWorkspaceState},
 };
 
 struct CliArgs {
     new_window: bool,
+    show: bool,
     open_settings: bool,
     open_hosts: bool,
     open_diagnostics: bool,
@@ -78,19 +81,27 @@ struct CliArgs {
     focus_block: Option<(String, String, String)>,
 }
 
-fn parse_args(args: &[String]) -> CliArgs {
-    let mut out = CliArgs { new_window: false, open_settings: false, open_hosts: false, open_diagnostics: false, open_qr: false, dir: None, session: None, focus_host: None, focus_block: None };
+/// `cwd` is where the launch came from. A client that is running already
+/// has a working directory of its own.
+fn parse_args(args: &[String], cwd: Option<&Path>) -> CliArgs {
+    let folder = |dir: &str| {
+        let dir = cwd.unwrap_or(Path::new("")).join(dir);
+        std::path::absolute(&dir).unwrap_or(dir).to_string_lossy().into_owned()
+    };
+    let mut out =
+        CliArgs { new_window: false, show: false, open_settings: false, open_hosts: false, open_diagnostics: false, open_qr: false, dir: None, session: None, focus_host: None, focus_block: None };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--new-window" => out.new_window = true,
+            "--show" => out.show = true,
             "--settings" => out.open_settings = true,
             "--hosts" => out.open_hosts = true,
             "--diagnostics" => out.open_diagnostics = true,
             "--qr" => out.open_qr = true,
             "--dir" | "-d" => {
                 if let Some(v) = args.get(i + 1) {
-                    out.dir = Some(v.clone());
+                    out.dir = Some(folder(v));
                     i += 1;
                 }
             }
@@ -113,15 +124,44 @@ fn parse_args(args: &[String]) -> CliArgs {
                 }
             }
             other if !other.starts_with('-') && out.dir.is_none() => {
-                if std::path::Path::new(other).is_dir() {
-                    out.dir = Some(other.to_owned());
-                }
+                out.dir = Some(folder(other)).filter(|dir| Path::new(dir).is_dir());
             }
             _ => {}
         }
         i += 1;
     }
     out
+}
+
+/// Do what a launch asks. One that started this client has a workspace
+/// open already.
+fn follow_launch(asked: CliArgs, launch: LaunchTarget) {
+    let running = launch == LaunchTarget::Existing;
+    if let Some((h, s, b)) = asked.focus_block {
+        ui::focus_block_from_cli(h, s, b, launch);
+    } else if let Some(host) = asked.focus_host {
+        ui::RexWindow::show_host(&host, launch);
+    } else if let Some((h, s)) = asked.session {
+        ui::select_session_from_cli(h, s, launch);
+    } else if asked.show && running {
+        // (Another program's way here. A plain launch opens another
+        // window.)
+        ui::RexWindow::come_forward();
+    } else if asked.open_settings {
+        ui::open_settings_from_cli();
+    } else if asked.open_hosts {
+        ui::open_section_from_cli("hosts");
+    } else if asked.open_diagnostics {
+        ui::open_section_from_cli("diagnostics");
+    } else if asked.open_qr {
+        ui::open_section_from_cli("remote-access");
+    } else if asked.new_window && running {
+        ui::open_workspace_window(None);
+    } else if let Some(dir) = asked.dir {
+        ui::create_session_from_cli(dir, launch);
+    } else if running {
+        ui::open_workspace_window(None);
+    }
 }
 
 pub use alternate::{HostedRex, NewWorkspace, ShowWorkspace};
@@ -137,14 +177,10 @@ pub use ui::{PaneControl, PaneHeader, PinnedWorkspace, TerminalLayout, TerminalS
 
 fn restore_connections(restored: Option<&SavedAppState>) {
     // (Not connected to as Rex starts: what the person let go of before an
-    // upgrade, and the source of a move Rex closed in the middle of: its
-    // Rex would start again there, mid-move.)
+    // upgrade. A host that a move has stopped isn't connected to either,
+    // but the hub shows why and brings it back if the move is undone.)
     let mut let_go = restored.map(|a| a.let_go.clone()).unwrap_or_default();
-    for held in moving::held_hosts() {
-        if !let_go.contains(&held) {
-            let_go.push(held);
-        }
-    }
+    let_go.retain(|host| moving::held(host).is_none());
     hub::set_let_go(let_go);
     hub::set_helps(restored.map(|a| a.help.clone()).unwrap_or_default());
     hub::set_saved_forwards(restored.map(|a| a.forwards.clone()).unwrap_or_default());
@@ -178,7 +214,7 @@ pub fn run() {
     // PID across an in-place upgrade `exec` so agents are never locked out (Astra #5).
     olo_screen_pane::screens::clear_controlled_by_me();
 
-    let cli = parse_args(&raw_args);
+    let cli = parse_args(&raw_args, std::env::current_dir().ok().as_deref());
     let restored_raw = olo_kit::restored_state();
     let restored: Option<SavedAppState> = restored_raw.as_deref().and_then(|s| serde_json::from_str::<SavedAppState>(s).ok());
     restore_connections(restored.as_ref());
@@ -208,9 +244,7 @@ pub fn run() {
         settings.save();
     }
 
-    // (Its window's thread at the shell's tier, as Terminal's is: a key's
-    // echo is drawn there. Its I/O threads raise themselves: hub.rs.)
-    olo_system::priority::raise_self_patiently(olo_protocol::performance::SHELL_NICE);
+    alternate::starts(restored_raw.is_some());
     olo_kit::run(APP_ID, move |app_cx| {
         instance::listen(APP_ID, olo_kit::proxy());
 
@@ -222,8 +256,6 @@ pub fn run() {
             // jump to a pane.)
             if let Some(req) = msg.downcast_ref::<ui::OpenHostOnApp>() {
                 ui::open_host_on_app(&req.host_key, req.tab);
-            } else if let Some(target) = msg.downcast_ref::<otalk::Focus>() {
-                target.show();
             } else if let Some(asked) = msg.downcast_ref::<manage::Asked>() {
                 // (What the manage socket was asked: done here, as a
                 // window's button does it.)
@@ -231,32 +263,11 @@ pub fn run() {
                     asked.go(&hub);
                 }
             } else if let Some(launch) = msg.downcast_ref::<Launch>() {
-                let req = parse_args(&launch.args);
-                if let Some((h, s, b)) = req.focus_block {
-                    ui::focus_block_from_cli(h, s, b);
-                } else if let Some(host) = req.focus_host {
-                    ui::show_target(attention::Target::Host(host), None);
-                } else if let Some((h, s)) = req.session {
-                    ui::select_session_from_cli(h, s, ui::LaunchTarget::Existing);
-                } else if req.open_settings {
-                    ui::open_settings_from_cli();
-                } else if req.open_hosts {
-                    ui::open_section_from_cli("hosts");
-                } else if req.open_diagnostics {
-                    ui::open_section_from_cli("diagnostics");
-                } else if req.open_qr {
-                    ui::open_section_from_cli("remote-access");
-                } else if req.new_window {
-                    ui::open_workspace_window(None);
-                } else if let Some(dir) = req.dir {
-                    ui::create_session_from_cli(dir);
-                } else {
-                    ui::open_workspace_window(None);
-                }
+                follow_launch(parse_args(&launch.args, launch.cwd.as_deref()), LaunchTarget::Existing);
             }
         });
 
-        ui::init_app(settings.clone(), cli.dir.clone(), restored_workspaces.clone());
+        ui::init_app(settings.clone());
         // And followed from then on: a host added or removed in
         // Preferences appears or goes at once, a permission withdrawn
         // stops the next request.
@@ -269,30 +280,12 @@ pub fn run() {
         } else {
             ui::open_workspace_window(None);
         }
-        // (A move Rex closed in the middle of, shown again: gone on, or
-        // gone back from.)
-        if moving::resume_unfinished() {
-            olo_kit::app_menu::open_settings("rex/move");
-        }
 
-        if let Some((h, s, b)) = cli.focus_block {
-            ui::focus_block_from_cli(h, s, b);
-        } else if let Some(host) = cli.focus_host {
-            ui::show_target(attention::Target::Host(host), None);
-        } else if let Some((h, s)) = cli.session {
-            ui::select_session_from_cli(h, s, ui::LaunchTarget::Opening);
-        }
-        if cli.open_settings {
-            ui::open_settings_from_cli();
-        }
-        if cli.open_hosts {
-            ui::open_section_from_cli("hosts");
-        }
-        if cli.open_diagnostics {
-            ui::open_section_from_cli("diagnostics");
-        }
-        if cli.open_qr {
-            ui::open_section_from_cli("remote-access");
+        // (An upgraded client is given the arguments it was first started
+        // with. Its windows come back where they were, and a folder it
+        // opened then isn't opened again.)
+        if restored_raw.is_none() && !olo_kit::restore::restarted() {
+            follow_launch(cli, LaunchTarget::Opening);
         }
         if let Ok(mode) = std::env::var("OLO_REX_DEMO_RUN")
             && !mode.trim().is_empty()
@@ -305,5 +298,4 @@ pub fn run() {
             ui::open_demo_activity(mode.trim());
         }
     });
-    ui::shutdown_app();
 }

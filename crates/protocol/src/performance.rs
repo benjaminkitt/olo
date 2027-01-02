@@ -749,7 +749,9 @@ pub fn tier(name: &str) -> Option<i32> {
     match name {
         "olo-app-server" => Some(CORE_NICE),
         "olo-voice" | "olo-airpods" => Some(AUDIO_NICE),
-        "olo-session" | "olo-deskbar" | "olo-wlproxy" | "olo-termd" | "olo-terminal" | "olo-rex" => Some(SHELL_NICE),
+        // (The last is the Rex client that ships with OTalk. It names itself
+        // so as it starts, and any other OTalk app stays `olo-otalk`.)
+        "olo-session" | "olo-deskbar" | "olo-wlproxy" | "olo-termd" | "olo-terminal" | "olo-rex" | "olo-otalk-rex" => Some(SHELL_NICE),
         "olo-rescue" => Some(RESCUE_NICE),
         _ => None,
     }

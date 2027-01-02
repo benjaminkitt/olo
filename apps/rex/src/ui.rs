@@ -508,7 +508,7 @@ pub fn follow_desktop_settings(rex: &olo_protocol::RexSettings) {
     hub.follow_shared(rex);
 }
 
-pub fn init_app(mut settings: Settings, _initial_cwd: Option<String>, _restored: Vec<SavedWorkspaceState>) {
+pub fn init_app(mut settings: Settings) {
     let active_theme = crate::settings::otalk::resolve_theme(&mut settings, &theme::palette());
     sign_in::start();
     let askpass = OloAskpass::new(
@@ -1300,11 +1300,6 @@ fn selected_workspace(host: &str, session: Option<&str>, block: Option<&str>) ->
     wins().map.iter().filter(|(_, w)| w.role == WinRole::Workspace && w.selection.matches(host, session, block)).min_by_key(|(id, w)| (!w.selection.active, **id)).map(|(_, w)| w.handle.clone())
 }
 
-pub(crate) fn otalk_target_ready(key: &BlockKey, window: &str) -> bool {
-    let shown = wins().map.values().any(|slot| slot.role == WinRole::Workspace && slot.selection.terminal && slot.selection.matches(&key.host_key, Some(&key.session_id), Some(&key.block_id)));
-    shown && !app().broadcast_windows.contains(&(key.host_key.clone(), key.session_id.clone(), window.to_owned()))
-}
-
 pub(crate) fn migration_target_ready(id: WinId, key: &BlockKey, tab: &str) -> bool {
     let shown = wins().map.get(&id).is_some_and(|slot| {
         let s = &slot.selection;
@@ -1325,22 +1320,6 @@ fn workspace() -> Option<WindowHandle<RexWindow>> {
 
 fn can_focus_otalk(prompt_open: bool, searching: bool, pending: Option<&BlockKey>) -> bool {
     !prompt_open && !searching && pending.is_none()
-}
-
-pub(crate) fn review_otalk(key: &BlockKey, above: impl FnOnce() + Send + 'static) {
-    if workspace().is_none() {
-        open_workspace_window(None);
-    }
-    if let Some(window) = workspace() {
-        window.messenger().send(WinMsg::ReviewOtalk(key.clone()));
-        window.with(move |_| above());
-    }
-}
-
-pub(crate) fn placed_otalk(key: &BlockKey) {
-    if let Some(window) = selected_workspace(&key.host_key, Some(&key.session_id), Some(&key.block_id)) {
-        window.messenger().send(WinMsg::OtalkPlaced(key.clone()));
-    }
 }
 
 pub fn notification_event(event: olo_kit::notify::NoteEvent) {
@@ -1426,32 +1405,31 @@ pub fn show_target(target: Target, token: Option<String>) {
     }
 }
 
-pub fn focus_block_from_cli(host_key: String, session_id: String, block_id: String) {
-    show_target(Target::Pane(BlockKey { host_key, session_id, block_id }), None);
-}
-
+/// Whether a launch started this client or reached it running.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LaunchTarget {
     Opening,
     Existing,
 }
 
-pub fn select_session_from_cli(host_key: String, session_id: String, target: LaunchTarget) {
-    if let Some(w) = workspace() {
-        w.messenger().send(WinMsg::SelectSession(host_key, session_id));
-        // A new workspace opens in front already. A second activation
-        // can hide the host key question that opened alongside it.
-        if matches!(target, LaunchTarget::Existing) {
-            w.messenger().send(WinMsg::Raise);
-        }
-    }
+pub fn focus_block_from_cli(host_key: String, session_id: String, block_id: String, launch: LaunchTarget) {
+    RexWindow::go_to(Target::Pane(BlockKey { host_key, session_id, block_id }), launch);
 }
 
-pub fn create_session_from_cli(dir: String) {
+pub fn select_session_from_cli(host_key: String, session_id: String, launch: LaunchTarget) {
+    RexWindow::go_to(Target::Session { host_key, session_id }, launch);
+}
+
+/// Open a folder of this computer in a session of its own.
+pub fn create_session_from_cli(dir: String, launch: LaunchTarget) {
     if workspace().is_none() {
         open_workspace_window(None);
     }
     if let Some(w) = workspace() {
-        w.messenger().send(WinMsg::CreateSession("local".into(), Some(dir)));
+        w.messenger().send(WinMsg::OpenFolder(dir));
+        if launch == LaunchTarget::Existing {
+            w.messenger().send(WinMsg::Raise);
+        }
     }
 }
 
@@ -1597,9 +1575,12 @@ pub enum WinMsg {
     Redraw,
     Screens,
     ShowTarget(Target, Option<String>),
-    ReviewOtalk(BlockKey),
+    /// Where the launch that opened this window asked to go.
+    StartAt(Target),
     OtalkPlaced(BlockKey),
     CreateSession(String, Option<String>),
+    /// A folder of this computer that a launch asked for.
+    OpenFolder(String),
     Created(u64, String, String),
     StartFeedback(u64),
     /// What would do again the thing this feedback (its serial) is of:
@@ -1912,6 +1893,8 @@ pub struct RexWindow {
     pub active_session: Option<String>,
     session_index: usize,
     pending_focus: Option<BlockKey>,
+    /// Folders asked for before this computer's server answered.
+    pending_folders: Vec<String>,
     created_session: Option<(String, String)>,
     preview_job: Option<tokio::task::AbortHandle>,
     feedback_serial: u64,
@@ -2553,6 +2536,24 @@ impl RexWindow {
             self.side_pane.show_rest();
         }
         cx.invalidate();
+    }
+
+    /// Open the folders in `pending_folders`, unless the first attempt to
+    /// reach this computer's server is still to come or under way. If it
+    /// failed, each folder's problem offers Try Again.
+    fn open_pending_folders(&mut self, cx: &mut olo_kit::Cx<Self>) {
+        if self.pending_folders.is_empty() {
+            return;
+        }
+        let starting = {
+            let state = the_hub().state.lock().unwrap_or_else(|e| e.into_inner());
+            state.hosts.get("local").is_some_and(|h| matches!(h.conn_state, HostConnState::Disconnected | HostConnState::Connecting))
+        };
+        if !starting {
+            for dir in std::mem::take(&mut self.pending_folders) {
+                self.message(WinMsg::CreateSession("local".into(), Some(dir)), cx);
+            }
+        }
     }
 
     /// Retry or expire `pending_restored_screen` once host/desktop discovery and
@@ -3399,6 +3400,7 @@ impl RexWindow {
             active_session: restored.and_then(|r| r.active_session),
             side_pane,
             pending_focus: None,
+            pending_folders: Vec::new(),
             sidebar_scroll: olo_kit::ScrollHandle::new(),
             run_scroll: olo_kit::ScrollHandle::new(),
             transcript_scroll: olo_kit::ScrollHandle::new(),
@@ -3490,6 +3492,7 @@ impl RexWindow {
             session_index: 0,
             side_pane: SidePane::new(220.0, 168.0),
             pending_focus: None,
+            pending_folders: Vec::new(),
             sidebar_scroll: olo_kit::ScrollHandle::new(),
             run_scroll: olo_kit::ScrollHandle::new(),
             transcript_scroll: olo_kit::ScrollHandle::new(),
@@ -5068,10 +5071,13 @@ impl RexWindow {
             cx.stop_propagation();
             return;
         }
+        // (By the key pressed: its release names that one.)
+        let press = new_tab::Press::of(&e.keystroke, cx);
         let terminal = keymap::terminal_key(e, cx);
         let e = terminal.as_ref();
+        // (⌘← and ⌘→ are plain Home and End from here.)
+        let cmd = cmd && e.keystroke.modifiers.control;
         let bytes = e.keystroke.key.len() + e.keystroke.key_char.as_ref().map_or(0, String::len);
-        let press = new_tab::Press::of(&e.keystroke, cx);
         if self.hold_tab_input(bytes, || new_tab::Input::Key(e.clone(), cmd, press.clone()), cx) {
             cx.stop_propagation();
             return;
@@ -7341,13 +7347,6 @@ impl View for RexWindow {
                     cx.invalidate();
                 }
             }
-            WinMsg::ReviewOtalk(key) => {
-                // ShowTarget dismisses overlays. Keep an unfinished Rex
-                // question and its live caller together until it is answered.
-                if can_focus_otalk(self.overlay.is_some(), self.find_open, self.pending_focus.as_ref()) {
-                    self.message(WinMsg::ShowTarget(Target::Pane(key), None), cx);
-                }
-            }
             WinMsg::OtalkPlaced(key) => {
                 if can_focus_otalk(self.overlay.is_some(), self.find_open, self.pending_focus.as_ref()) && self.terminals_shown.get() && self.focused_block_key().as_ref() == Some(&key) {
                     self.focus.focus(cx);
@@ -7357,6 +7356,17 @@ impl View for RexWindow {
                 }
             }
             WinMsg::ShowTarget(target, token) => {
+                self.message(WinMsg::StartAt(target), cx);
+                if let Some(token) = token {
+                    cx.activate_window_with_token(&token);
+                } else if crate::alternate::profile().is_some() {
+                    // An action from Notifications can arrive without a key or pointer serial.
+                    windows::raise_panel(&cx.view_handle());
+                } else {
+                    cx.activate_window();
+                }
+            }
+            WinMsg::StartAt(target) => {
                 self.exit_screen_for_navigation(cx);
                 self.pending_focus = None;
                 if self.overlay.is_some() {
@@ -7376,14 +7386,6 @@ impl View for RexWindow {
                 if self.side_pane.alone() {
                     self.side_pane.show_rest();
                 }
-                if let Some(token) = token {
-                    cx.activate_window_with_token(&token);
-                } else if crate::alternate::profile().is_some() {
-                    // An action from Notifications can arrive without a key or pointer serial.
-                    windows::raise_panel(&cx.view_handle());
-                } else {
-                    cx.activate_window();
-                }
                 cx.invalidate();
             }
             WinMsg::Created(serial, hk, sid) => {
@@ -7402,8 +7404,13 @@ impl View for RexWindow {
                 let again = WinMsg::CreateSession(hk.clone(), dir.clone());
                 the_hub().create_session(&hk, None, dir, Feedback::start(self.id).again(again));
             }
+            WinMsg::OpenFolder(dir) => {
+                self.pending_folders.push(dir);
+                self.open_pending_folders(cx);
+            }
             WinMsg::Redraw => {
                 self.deliver_tab_input(cx);
+                self.open_pending_folders(cx);
                 self.window_requests.review.changed();
                 migration_review::changed(self, cx);
                 if self.pending_restored_screen.is_some() {
@@ -8348,12 +8355,6 @@ impl Drop for RexWindow {
         if self.role == WinRole::Workspace && !wins().map.values().any(|s| s.role == WinRole::Workspace) {
             crate::activity_watch::stop_all();
         }
-        if wins().map.is_empty() {
-            // Stop the screens service BEFORE `olo_interface::run` can linger
-            // windowless for the clipboard so a newly launched Rex instance can
-            // take over cleanly (Astra finding 6).
-            shutdown_app();
-        }
     }
 }
 
@@ -9084,7 +9085,7 @@ fn render_single_pane(
     };
 
     let follow = crate::alternate::profile().is_some() && preferences::appearance::follows_program(&metrics.style);
-    let (creator_name, has_stream, (title, has_folder), pwd, activity, ports_list, password_prompt, scrolled, counting, runs_agent, program, retry) = {
+    let (creator_name, has_stream, (title, has_folder), pwd, activity, ports_list, password_prompt, scrolled, counting, unseen, runs_agent, program, retry) = {
         let g = br.lock().unwrap_or_else(|e| e.into_inner());
         (
             g.creator_name.clone(),
@@ -9098,6 +9099,7 @@ fn render_single_pane(
             // (Auto Approve's question, and how long till it's answered:
             // what the countdown says.)
             g.watch.counting(Instant::now()).map(|(_, left)| left.as_secs_f32().ceil() as u64),
+            g.watch.cannot_see(),
             g.runs_agent(),
             if follow { preferences::appearance::program_background(&g, metrics.style.padding_fill) } else { None },
             g.stream_retry.clone().filter(|_| !g.has_ended()),
@@ -9811,15 +9813,21 @@ fn render_single_pane(
     // Auto Approve counting down to its Yes, with Stop (the question is
     // then the person's), as Terminal has it: at the screen's top right,
     // over older output (at its foot it covered, in a narrow pane, the
-    // question it was about: an agent asks at the bottom).
-    if let Some(left) = counting {
-        let hub_stop = the_hub().clone();
-        let key_stop = bk.clone();
+    // question it was about: an agent asks at the bottom). There it also
+    // says that it can't see all of a question.
+    if counting.is_some() || unseen.is_some() {
         // (Its screen's width as last drawn: `pane_w` is the window's
         // share, the sidebar's width in it.)
         let drawn = f32::from(visual.bounds.get().size.width);
         let width = if drawn > 0.0 { drawn } else { pane_w };
-        screen_box = screen_box.child(widgets::agent_marks::auto_approve_in_pane(left, width, format!("rex-auto-approve-stop-{}", bk.block_id), move |_, _| hub_stop.stop_auto_approve(&key_stop)));
+        screen_box = screen_box.child(match counting {
+            Some(left) => {
+                let hub_stop = the_hub().clone();
+                let key_stop = bk.clone();
+                widgets::agent_marks::auto_approve_in_pane(left, width, format!("rex-auto-approve-stop-{}", bk.block_id), move |_, _| hub_stop.stop_auto_approve(&key_stop))
+            }
+            None => widgets::agent_marks::auto_approve_unseen_in_pane(width, unseen == Some(crate::agent::Unseen::Edit)),
+        });
     }
     if let Some(retry) = retry {
         screen_box = screen_box.child(retry_terminal_panel(bk.clone(), br.clone(), retry, panes, size));
@@ -12277,6 +12285,7 @@ fn keep_going_tip(hub: &RexHub, bk: &BlockKey) -> String {
         None => " · Keep It Going".to_owned(),
         Some(Rested::Row(n)) => format!(" · {}", olo_kit::tr!("Keep It Going: said {} times in a row, waiting for the agent to work", n)),
         Some(Rested::Session(n)) => format!(" · {}", olo_kit::tr!("Keep It Going: said {} times this session, the most", n)),
+        Some(Rested::Unsent) => format!(" · {}", olo_kit::words::tr("Keep It Going: its message is in the agent’s field but wasn’t sent")),
     }
 }
 

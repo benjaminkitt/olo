@@ -21,6 +21,7 @@ olo-protocol.workspace = true
 olo-calendar.workspace = true
 olo-todo.workspace = true
 olo-keychain.workspace = true
+olo-rex-manage.workspace = true
 # The file index (walked once, then followed): the Armada daemon's too.
 olo-file-index.workspace = true
 serde.workspace = true

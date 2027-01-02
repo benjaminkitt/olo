@@ -92,6 +92,62 @@ local function perform(client, name, with, timeout)
   return rex.call("client.perform", { client_id = client, action = name, args = with, session_id = session, block_id = block, timeout_ms = timeout or 30000 })
 end
 
+-- One desktop can have two clients attached here, the Rex app and the
+-- OTalk one. Ask one of them, and neither when two desktops are attached.
+-- `olo agent` and olo-op do the same with crates/rex-link/src/desktop.rs,
+-- which has the reasons. crates/rex-link/tests/desktop.rs compares the two.
+local function attached(list)
+  local ids = {}
+  for _, c in ipairs(list.clients or {}) do
+    if desktop(c) then
+      for _, sid in ipairs(c.session_ids or {}) do
+        if named(sid) and (not session or sid == session) then
+          ids[#ids + 1] = c.client_id
+          break
+        end
+      end
+    end
+  end
+  return ids
+end
+
+-- The account this server let a client in as.
+local function account(who)
+  if type(who) ~= "table" or not named(who.kind) then return nil end
+  if type(who.uid) == "number" then return who.kind .. " " .. who.uid end
+  if type(who.tags) == "table" and #who.tags > 0 then return nil end
+  return named(who.user_id) and who.kind .. " " .. who.user_id
+end
+
+local function choose(ids)
+  if #ids < 2 then return ids[1] end
+  local ready = {}
+  for _, id in ipairs(ids) do
+    local ok, seen = pcall(rex.call, "client.inspect", { client_id = id })
+    if not ok or type(seen) ~= "table" or type(seen.client) ~= "table" then return nil end
+    if type(seen.actions) == "table" and #seen.actions > 0 then
+      ready[#ready + 1] = { id = id, actions = seen.actions, account = account(seen.client.principal) }
+    end
+  end
+  if #ready == 1 then return ready[1].id end
+  local app, since, same
+  for _, c in ipairs(ready) do
+    local id, serving = nil, 0
+    for _, action in ipairs(c.actions) do
+      if action.name == "olo.desktop" and named(action.keywords) then
+        local words = " " .. action.keywords
+        id, serving = words:match(" desktop:(%S+)"), tonumber(words:match(" serving:(%d+)") or 0)
+        break
+      end
+    end
+    local whose = c.account and id and c.account .. " " .. id
+    if not whose or (same and same ~= whose) then return nil end
+    same = whose
+    if not app or serving >= since then app, since = c.id, serving end
+  end
+  return app
+end
+
 if cmd == "ui" then
   local function usage()
     fail([[usage: olo ui open FILE.otalk [--mode panel|form|approval] [--asset assets/name.png=PATH ...]
@@ -219,25 +275,17 @@ if cmd == "ui" then
     encoded = rex.json.encode(request)
   end
   if #encoded > 2 * 1024 * 1024 then fail("the encoded olo ui request exceeds 2 MiB", 2) end
-  -- Both clients use the same name. Probe with no user data and bind
-  -- the whole transfer and every wait to one client in this session.
+  -- Only an OTalk client shows panels. Ask each with no user data, then
+  -- keep the whole transfer and every wait with one client.
   local list = rex.call("client.list", { session_id = session })
   if not list then fail("couldn't list the clients in this Rex session", 69) end
-  local app
-  for _, c in ipairs(list.clients or {}) do
-    if desktop(c) then
-      for _, id in ipairs(c.session_ids or {}) do
-        if id == session then
-          local r = perform(c.client_id, "olo.ui", { request = rex.json.encode({ op = "probe" }) }, 3000)
-          if r and type(r.result) == "table" and r.result.ok == true then
-            if app and app ~= c.client_id then fail("more than one OTalk client is showing this session", 69) end
-            app = c.client_id
-          end
-          break
-        end
-      end
-    end
+  local able = {}
+  for _, id in ipairs(attached(list)) do
+    local r = perform(id, "olo.ui", { request = rex.json.encode({ op = "probe" }) }, 3000)
+    if r and type(r.result) == "table" and r.result.ok == true then able[#able + 1] = id end
   end
+  local app = choose(able)
+  if #able > 1 and not app then fail("more than one OTalk client is showing this session", 69) end
   if not app then fail("open this session in Olo Rex Client (otalk) and check Control Rex windows and panes for this host", 69) end
 
   local function send(payload)
@@ -538,24 +586,19 @@ local list, err = rex.call("client.list", {})
 -- (69: the desktop couldn't be asked, here or for this. The desktop
 -- commands beside this go on to the host's own then.)
 if not list then fail("the Rex server here didn't answer: " .. fmt_err(err), 69) end
-local app
-for _, c in ipairs(list.clients or {}) do
-  if desktop(c) then
-    for _, sid in ipairs(c.session_ids or {}) do
-      if named(sid) and (not session or sid == session) then
-        if app and app ~= c.client_id then
-          fail("more than one Olo desktop is connected. Set REX_CLIENT to the client ID from rex client ls --json.", 69)
-        end
-        app = c.client_id
-        break
-      end
-    end
-  end
-end
-if not app then
+local apps = attached(list)
+if #apps == 0 then
   if wanted then fail("the selected Olo desktop isn't attached here. Check REX_CLIENT.", 69) end
   fail("no Olo desktop is attached here. Open this Rex session in Olo.", 69)
 end
+-- This is a process of its own, which doesn't know which client took the
+-- run. Tell each. The run's ID means nothing to the others.
+if cmd == "run_cancel" then
+  for _, id in ipairs(apps) do pcall(perform, id, action, a, 2000) end
+  os.exit(0)
+end
+local app = choose(apps)
+if not app then fail("more than one Olo desktop is connected. Set REX_CLIENT to the client ID from rex client ls --json.", 69) end
 
 -- With no desktop, the host's op gets the original pipe. Otherwise
 -- reject bad options here. The shell left stdin alone, and an older
@@ -590,9 +633,6 @@ local function ask(name, with, on_loss)
 end
 
 local r = ask(action, a)
-if cmd == "run_cancel" then
-  os.exit(0)
-end
 if cmd == "run" then
   local function flush_chunk(chunk)
     if chunk.stdout and chunk.stdout ~= "" then

@@ -11,7 +11,7 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use olo_keychain::{CliQuery, Request, Response};
-use olo_rex_client::{ControlClient, ControlEvent, KeymapAction};
+use olo_rex_client::{ControlClient, ControlEvent, KeymapAction, desktop::ENTRY};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -52,12 +52,15 @@ impl Shell {
         symlink(env!("CARGO_BIN_EXE_olo-op"), server.dir.join("op"))?;
         let (desktop, events) = server.connect().await?;
         let (session, _, block) = server.session(&desktop, "op").await?;
-        Self::attach(&desktop, &session).await?;
+        Self::attach(&desktop, &session, None).await?;
         Ok(Some(Self { server, passwords, desktop, events, session, block, settings: Vec::new() }))
     }
 
-    async fn attach(desktop: &ControlClient, session: &str) -> Result {
-        let actions = ["olo.op", "olo.wait", "olo.file"].map(|name| KeymapAction { kind: Some("client".into()), name: name.into(), args: Some(json!({"type": "object"})), ..Default::default() });
+    /// `words` says which desktop the client is of. An older one doesn't say.
+    async fn attach(desktop: &ControlClient, session: &str, words: Option<&str>) -> Result {
+        let action = |name: &str| KeymapAction { kind: Some("client".into()), name: name.into(), args: Some(json!({"type": "object"})), ..Default::default() };
+        let mut actions = Vec::from(["olo.op", "olo.wait", "olo.file"].map(action));
+        actions.extend(words.map(|words| KeymapAction { args: None, keywords: Some(words.into()), ..action(ENTRY) }));
         desktop.client_keymap(&actions, &[], &[]).await?;
         desktop.session_attach(session).await?;
         Ok(())
@@ -212,6 +215,13 @@ fn inject(references: &[&str]) -> Value {
     json!({"args": ["inject"], "stdin": STANDARD.encode(input)})
 }
 
+/// Fails the test when this client is asked anything. Ends with its connection.
+async fn not_asked(events: &mut Events) {
+    while let Some(event) = events.recv().await {
+        assert!(!matches!(event.event, ControlEvent::ClientPerformRequested(_)), "sent to the second desktop");
+    }
+}
+
 fn succeeds(out: Output, expected: &[u8]) {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, expected);
@@ -267,7 +277,7 @@ async fn an_inherited_pane_can_read_a_binary_reply_from_only_its_chosen_desktop(
         let (second, _, _) = shell.server.session(&shell.desktop, "second").await?;
         shell.desktop.session_attach(&second).await?;
         let (other, _events) = shell.server.connect().await?;
-        Shell::attach(&other, &second).await?;
+        Shell::attach(&other, &second, None).await?;
         // A background shell remembers a pane that no longer exists.
         shell.block = "block:11111111-1111-7111-8111-111111111111".into();
         shell.session.clear();
@@ -281,6 +291,31 @@ async fn an_inherited_pane_can_read_a_binary_reply_from_only_its_chosen_desktop(
         let out = shell.run(&["op", "read", REMOTE, "-o", "download"], "", None, Some(Desktop::Transfer(steps.into()))).await?;
         succeeds(out, b"download\n");
         assert_eq!(fs::read(shell.server.dir.join("download"))?, [255, 0, 1, 2]);
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn a_lookup_and_all_that_follows_it_go_to_the_client_that_serves_the_desktop() -> Result {
+    timeout(Duration::from_secs(45), async {
+        let Some(mut shell) = Shell::start().await? else { return Ok(()) };
+        // The Rex app and the OTalk one both show this pane. The one that
+        // doesn't serve connected last.
+        let (other, mut events) = shell.server.connect().await?;
+        Shell::attach(&other, &shell.session, Some("desktop:one")).await?;
+        Shell::attach(&shell.desktop, &shell.session, Some("desktop:one serving:5")).await?;
+        let steps = [
+            ("olo.op", json!({"args":["read", REMOTE, "--no-newline"]}), json!({"pending":"approval"})),
+            ("olo.wait", json!({"id":"approval"}), json!({"ok":true, "files":[{"id":"print", "stdout":true, "size":2}]})),
+            ("olo.file", json!({"id":"print", "offset":0}), json!({"ok":true, "count":2, "base64":STANDARD.encode([255, 0]), "done":true})),
+        ];
+        let out = tokio::select! {
+            result = shell.run(&["op", "read", REMOTE, "-o", "download"], "", None, Some(Desktop::Transfer(steps.into()))) => result?,
+            _ = not_asked(&mut events) => panic!("second desktop disconnected"),
+        };
+        succeeds(out, b"download\n");
+        assert_eq!(fs::read(shell.server.dir.join("download"))?, [255, 0]);
         Ok(())
     })
     .await?
@@ -335,14 +370,10 @@ async fn refusals_stop_op_before_it_replaces_an_existing_file() -> Result {
 
         // Two desktops watching the same pane. Neither may receive the lookup.
         let (second, mut events) = shell.server.connect().await?;
-        Shell::attach(&second, &shell.session).await?;
+        Shell::attach(&second, &shell.session, None).await?;
         let out = tokio::select! {
             result = shell.run(&command, &input, None, None) => result?,
-            _ = async {
-                while let Some(event) = events.recv().await {
-                    assert!(!matches!(event.event, ControlEvent::ClientPerformRequested(_)), "sent to the second desktop");
-                }
-            } => panic!("second desktop disconnected"),
+            _ = not_asked(&mut events) => panic!("second desktop disconnected"),
         };
         assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
         assert_eq!(fs::read_to_string(&path)?, "previous contents");

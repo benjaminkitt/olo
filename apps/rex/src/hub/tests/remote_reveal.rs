@@ -75,18 +75,19 @@ fn a_remote_file_link_cannot_follow_an_edit_to_the_host_before_tracker_lists_it(
     assert_eq!(result["ok"], true, "{result}");
     let uri = olo_kit_base::tracker::RexPath::parse(&opened.try_recv().unwrap()).unwrap();
     let listed_as = crate::files_sock::answers_name_for_test(&hub.state, &uri.host).unwrap();
-    // An older Tracker lists exactly what stat returned. A fresh Rex
-    // service can reuse both counters but not this process stamp.
+    // An older Tracker lists exactly what stat returned.
     assert_eq!(listed_as, uri.host);
     assert_eq!(olo_kit_base::tracker::reveal_name(&uri.host), Some("id:Studio"));
     assert!(!result["stdout"].as_str().unwrap().contains("id:reveal:"));
-    let earlier = olo_kit_base::tracker::reveal_host(0, 1, 1, "Studio");
-    assert!(crate::files_sock::answers_name_for_test(&hub.state, &earlier).is_err());
+    let elsewhere = olo_kit_base::tracker::reveal_host(0, 1, 1, "Studio");
+    assert!(crate::files_sock::answers_name_for_test(&hub.state, &elsewhere).is_err());
     assert_eq!(crate::files_sock::answers_name_for_test(&hub.state, "id:Studio").as_deref(), Ok("id:Studio"));
     let mut replacement = host_over_ssh("Studio", "New", 3, 3);
     replacement.endpoint = Some(RexEndpoint::parse("ssh://you@replacement.example", Arc::new(SshSessionPool::default()), None).unwrap());
     let (control, _peer) = hub.rt.block_on(mock_control_client());
     replacement.control = Some(control);
+    // (Its name leads to another computer now, which only its key tells.)
+    replacement.verified_ssh = Some(olo_rex_client::ssh::Verified { hostname: "build.example".into(), port: 22, user: "you".into(), key: "fixture three".into() });
     hub.state.lock().unwrap().hosts.insert("Studio".into(), replacement);
     // A bookmark the person opens after the edit should still work.
     assert!(crate::files_sock::answers_name_for_test(&hub.state, "id:Studio").is_ok());

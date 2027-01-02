@@ -23,14 +23,14 @@ use std::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
         unix::{
             ffi::OsStrExt as _,
-            fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
+            fs::{DirBuilderExt as _, MetadataExt as _},
             net::UnixStream as StdUnixStream,
         },
     },
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -51,7 +51,7 @@ use olo_sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Interest, unix::AsyncFd},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast, watch},
 };
 
@@ -2773,15 +2773,19 @@ enum PendingPublishOp {
 }
 
 /// Resources owned by a running [`ScreensService`] listener, held under the
-/// per-display `flock` until `shutdown()` finishes cleaning up.
+/// socket's `flock` until `shutdown()` finishes cleaning up.
 struct OwnedServiceFiles {
     sock_dir_fd: OwnedFd,
     sock_name: String,
     sock_inode: (u64, u64),
-    state_dir_fd: OwnedFd,
-    state_name: String,
+    state: Option<OwnedStateFile>,
+    lock: std::fs::File,
+}
+
+struct OwnedStateFile {
+    dir_fd: OwnedFd,
+    name: String,
     written_rev: u64,
-    _lock_fd: OwnedFd,
 }
 
 struct TrackedHost {
@@ -3205,8 +3209,12 @@ impl ServiceState {
 
 /// Core state and broadcast coordinator for Rex's remote screens service.
 pub struct ScreensService {
+    /// This client's own socket, for the viewers it opens.
     socket_path: PathBuf,
+    /// The state file that goes with it. Empty: none.
     state_path: PathBuf,
+    /// The socket that the state file names, once there is one.
+    published_socket: OnceLock<PathBuf>,
     pid: u32,
     write_files: AtomicBool,
     publisher_started: AtomicBool,
@@ -3226,7 +3234,7 @@ pub struct ScreensService {
     shutdown_tx: watch::Sender<bool>,
     client_permits: Arc<Semaphore>,
     inner: Mutex<ServiceState>,
-    owned_files: Mutex<Option<OwnedServiceFiles>>,
+    owned_files: Mutex<Vec<OwnedServiceFiles>>,
     file_lock: Mutex<()>,
 }
 
@@ -3245,6 +3253,7 @@ impl ScreensService {
         Arc::new(Self {
             socket_path,
             state_path,
+            published_socket: OnceLock::new(),
             pid,
             write_files: AtomicBool::new(false),
             publisher_started: AtomicBool::new(false),
@@ -3272,7 +3281,7 @@ impl ScreensService {
                 pending_host_seq: HashMap::new(),
                 pending_last_used_seq: HashMap::new(),
             }),
-            owned_files: Mutex::new(None),
+            owned_files: Mutex::new(Vec::new()),
             file_lock: Mutex::new(()),
         })
     }
@@ -3442,7 +3451,8 @@ impl ScreensService {
             (st.rev, st.seq, list)
         };
         let hosts = raw_hosts.into_iter().map(|raw| raw.into_rex_host(&self.owner_resolver)).collect();
-        let mut snap = RexScreensState { version: STATE_VERSION, pid: self.pid, socket: self.socket_path.to_string_lossy().into_owned(), rev, hosts };
+        let socket = self.published_socket.get().unwrap_or(&self.socket_path).to_string_lossy().into_owned();
+        let mut snap = RexScreensState { version: STATE_VERSION, pid: self.pid, socket, rev, hosts };
         enforce_aggregate_snapshot_budget(&mut snap);
         (seq, snap)
     }
@@ -3464,11 +3474,9 @@ impl ScreensService {
         let mut owned = self.owned_files.lock().unwrap_or_else(|e| e.into_inner());
         // A queued wake can refer to a change already included in the last
         // snapshot. LastUsed advances the event sequence alone.
-        if let Some(files) = owned.as_mut()
-            && files.written_rev != snap.rev
-        {
-            write_state_atomic_at(&files.state_dir_fd, &files.state_name, &snap)?;
-            files.written_rev = snap.rev;
+        for state in owned.iter_mut().filter_map(|files| files.state.as_mut()).filter(|state| state.written_rev != snap.rev) {
+            write_state_atomic_at(&state.dir_fd, &state.name, &snap)?;
+            state.written_rev = snap.rev;
         }
         Ok(())
     }
@@ -4297,18 +4305,18 @@ impl ScreensService {
             }
         }
         // Only remove the state file if it still carries our PID!
-        if read_state_file_at(&files.state_dir_fd, &files.state_name).is_some_and(|s| s.pid == self.pid)
-            && let Ok(stc) = c_name(&files.state_name)
+        if let Some(state) = &files.state
+            && read_state_file_at(&state.dir_fd, &state.name).is_some_and(|s| s.pid == self.pid)
+            && let Ok(stc) = c_name(&state.name)
         {
             // SAFETY: valid pinned dirfd and single component name.
-            unsafe { libc::unlinkat(files.state_dir_fd.as_raw_fd(), stc.as_ptr(), 0) };
+            unsafe { libc::unlinkat(state.dir_fd.as_raw_fd(), stc.as_ptr(), 0) };
         }
         // Explicitly unlock before closing so a concurrent mid-`fork()`
         // child process (before `exec` clears `O_CLOEXEC`) cannot hold
         // the OFD flock open across handoff.
-        // SAFETY: valid owned lock fd.
-        unsafe { libc::flock(files._lock_fd.as_raw_fd(), libc::LOCK_UN) };
-        // `_lock_fd` closes here as `files` drops AFTER cleanup!
+        let _ = files.lock.unlock();
+        // `lock` closes here as `files` drops AFTER cleanup!
     }
 
     /// Stop all host followers, active relays, publisher/writer tasks, and
@@ -4329,8 +4337,8 @@ impl ScreensService {
         // `shutdown()` returns without being cleaned up immediately.
         let _guard = self.file_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_files.store(false, Ordering::Release);
-        let files = self.owned_files.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(files) = files {
+        let files = std::mem::take(&mut *self.owned_files.lock().unwrap_or_else(|e| e.into_inner()));
+        for files in files {
             self.cleanup_owned_files(files);
         }
     }
@@ -4433,83 +4441,69 @@ impl ScreensService {
         });
     }
 
-    /// Verify private directories, acquire the per-display ownership flock,
-    /// safely reclaim a verified stale socket (never unlinking non-sockets or
-    /// live listeners), bind `socket_path` (`0600`), write initial `state_path`
-    /// (`0600`) propagating errors cleanly, and spawn accept + ordered publisher
-    /// + coalescing disk-writer tasks on `rt`.
+    /// Answer at this client's own socket, `socket_path`.
     pub fn start_server(self: &Arc<Self>, rt: &tokio::runtime::Handle) -> io::Result<()> {
+        self.open(rt, &self.socket_path, Some(self.state_path.as_path()).filter(|p| !p.as_os_str().is_empty()), false)
+    }
+
+    /// Answer at the desktop's socket too and keep its state file, for the
+    /// client that serves the desktop. This waits for an older client that
+    /// still has them.
+    pub(crate) fn serve_desktop(self: &Arc<Self>, rt: &tokio::runtime::Handle) -> io::Result<()> {
+        self.open(rt, &screen_paths::rex_screens_socket(), Some(&screen_paths::rex_screens_state_path()), true)
+    }
+
+    /// Verify private directories, take `socket` under its ownership flock
+    /// (replacing only a verified stale socket, never a live listener or
+    /// another kind of file), write the initial `state` file (`0600`)
+    /// propagating errors cleanly, and spawn accept + ordered publisher
+    /// + coalescing disk-writer tasks on `rt`. With `wait` this blocks for as
+    /// long as another process has the socket.
+    fn open(self: &Arc<Self>, rt: &tokio::runtime::Handle, socket: &Path, state: Option<&Path>, wait: bool) -> io::Result<()> {
         if *self.shutdown_tx.borrow() {
             return Ok(());
         }
         // Ensure hub updates always drain cleanly even if socket startup fails.
         self.start_publisher(rt);
-        let sock_parent = self.socket_path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid socket path"))?;
-        let sock_name = self.socket_path.file_name().and_then(|n| n.to_str()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid socket filename"))?.to_owned();
-        let state_parent = self.state_path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid state path"))?;
-        let state_name = self.state_path.file_name().and_then(|n| n.to_str()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid state filename"))?.to_owned();
 
         // 1. Verify BOTH socket and state directories before modifying anything!
-        let sock_dir_fd = open_verified_private_dir(sock_parent)?;
-        let state_dir_fd = open_verified_private_dir(state_parent)?;
+        let place = |path: &Path| {
+            let invalid = || io::Error::new(io::ErrorKind::InvalidInput, format!("invalid path {}", path.display()));
+            let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(invalid)?.to_owned();
+            let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(invalid)?;
+            Ok::<_, io::Error>((open_verified_private_dir(parent)?, name))
+        };
+        let (sock_dir_fd, sock_name) = place(socket)?;
+        let state = state.map(place).transpose()?;
 
-        // 2. Acquire exclusive non-blocking per-display lock so two live Rex
-        //    instances can never overwrite or unlink each other's socket/state.
-        let lock_fd = acquire_lock_at(&sock_dir_fd, &format!("{sock_name}.lock"), None)?;
-
-        // 3. Inspect any pre-existing entry at `sock_name` without following symlinks.
+        // 2. One listener at a time, so that two live Rex instances can never
+        //    overwrite or unlink each other's socket/state.
+        let Some((listener, lock)) = crate::alternate::listen(rt, socket, wait)? else {
+            return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("another live listener already serves {}", socket.display())));
+        };
         let sock_c = c_name(&sock_name)?;
-        let mut existing_st: libc::stat = unsafe { std::mem::zeroed() };
-        if unsafe { libc::fstatat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), &mut existing_st, libc::AT_SYMLINK_NOFOLLOW) } == 0 {
-            if (existing_st.st_mode & libc::S_IFMT) != libc::S_IFSOCK {
-                return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("refusing to remove non-socket entry {}", self.socket_path.display())));
-            }
-            if existing_st.st_uid != my_euid() {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("socket {} owned by another uid", self.socket_path.display())));
-            }
-            match StdUnixStream::connect(&self.socket_path) {
-                Ok(_) => {
-                    return Err(io::Error::new(io::ErrorKind::AddrInUse, format!("another live listener already serves {}", self.socket_path.display())));
-                }
-                Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
-                    // Verified stale socket from a crashed/re-exec'd Rex: unlink safely.
-                    if unsafe { libc::unlinkat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), 0) } != 0 {
-                        let err = io::Error::last_os_error();
-                        if err.kind() != io::ErrorKind::NotFound {
-                            return Err(err);
-                        }
-                    }
-                }
-                Err(e) => return Err(e),
-            }
-        }
-
-        // 4. Bind socket and record its exact (dev, ino) before writing state.
-        let _enter = rt.enter();
-        let listener = UnixListener::bind(&self.socket_path)?;
-        if let Err(e) = std::fs::set_permissions(&self.socket_path, std::fs::Permissions::from_mode(0o600)) {
-            unsafe { libc::unlinkat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), 0) };
-            return Err(e);
-        }
         let mut bound_st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: valid pinned dirfd and single component name.
         if unsafe { libc::fstatat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), &mut bound_st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
-            let err = io::Error::last_os_error();
-            unsafe { libc::unlinkat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), 0) };
-            return Err(err);
+            return Err(io::Error::last_os_error());
         }
-        let sock_inode = (bound_st.st_dev, bound_st.st_ino);
+        let mut files = OwnedServiceFiles { sock_dir_fd, sock_name, sock_inode: (bound_st.st_dev, bound_st.st_ino), state: None, lock };
 
-        // 5. Write initial state file ONLY AFTER bind succeeds, propagating any
+        // 3. Write initial state file ONLY AFTER bind succeeds, propagating any
         //    failure and cleaning up our newly bound socket on error (Finding 35).
-        let init_snap = self.snapshot();
-        if let Err(e) = write_state_atomic_at(&state_dir_fd, &state_name, &init_snap) {
-            drop(listener);
-            unsafe { libc::unlinkat(sock_dir_fd.as_raw_fd(), sock_c.as_ptr(), 0) };
-            return Err(e);
+        if let Some((dir_fd, name)) = state {
+            let _ = self.published_socket.set(socket.to_owned());
+            let first = self.snapshot();
+            let written = write_state_atomic_at(&dir_fd, &name, &first);
+            files.state = Some(OwnedStateFile { dir_fd, name, written_rev: first.rev });
+            if let Err(e) = written {
+                drop(listener);
+                self.cleanup_owned_files(files);
+                return Err(e);
+            }
         }
 
-        let files = OwnedServiceFiles { sock_dir_fd, sock_name, sock_inode, state_dir_fd, state_name, written_rev: init_snap.rev, _lock_fd: lock_fd };
-        {
+        let starts_writing = {
             // Serialize file ownership installation against `shutdown()` (Agy Finding 1):
             // if shutdown raced ahead while we were binding/writing, tear down our
             // newly bound socket, state file, and flock immediately and exit.
@@ -4519,35 +4513,38 @@ impl ScreensService {
                 self.cleanup_owned_files(files);
                 return Ok(());
             }
-            *self.owned_files.lock().unwrap_or_else(|e| e.into_inner()) = Some(files);
-            self.write_files.store(true, Ordering::Release);
+            let has_state = files.state.is_some();
+            self.owned_files.lock().unwrap_or_else(|e| e.into_inner()).push(files);
+            has_state && !self.write_files.swap(true, Ordering::AcqRel)
+        };
+
+        tracing::info!("Rex screens socket listening at {}", socket.display());
+
+        // 4. Spawn single coalescing disk-writer task (runs file I/O on blocking
+        //    pool so GUI and `rex-io` threads never block on disk writes; 0 wakeups at rest).
+        if starts_writing {
+            let svc_disk = self.clone();
+            let disk_notify = self.disk_notify.clone();
+            let mut shutdown_disk = self.shutdown_tx.subscribe();
+            rt.spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = disk_notify.notified() => {}
+                        _ = wait_true(&mut shutdown_disk) => break,
+                    }
+                    if *shutdown_disk.borrow() {
+                        break;
+                    }
+                    let svc_io = svc_disk.clone();
+                    let res = tokio::task::spawn_blocking(move || svc_io.flush_state_file_sync()).await;
+                    if let Ok(Err(e)) = res {
+                        tracing::warn!("Rex screens state write failed: {e}");
+                    }
+                }
+            });
         }
 
-        tracing::info!("Rex screens socket listening at {} (state: {})", self.socket_path.display(), self.state_path.display());
-
-        // 6. Spawn single coalescing disk-writer task (runs file I/O on blocking
-        //    pool so GUI and `rex-io` threads never block on disk writes; 0 wakeups at rest).
-        let svc_disk = self.clone();
-        let disk_notify = self.disk_notify.clone();
-        let mut shutdown_disk = self.shutdown_tx.subscribe();
-        rt.spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = disk_notify.notified() => {}
-                    _ = wait_true(&mut shutdown_disk) => break,
-                }
-                if *shutdown_disk.borrow() {
-                    break;
-                }
-                let svc_io = svc_disk.clone();
-                let res = tokio::task::spawn_blocking(move || svc_io.flush_state_file_sync()).await;
-                if let Ok(Err(e)) = res {
-                    tracing::warn!("Rex screens state write {} failed: {e}", svc_disk.state_path.display());
-                }
-            }
-        });
-
-        // 8. Spawn local Unix socket accept loop with admission control.
+        // 5. Spawn local Unix socket accept loop with admission control.
         let svc = self.clone();
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         rt.spawn(async move {
@@ -5445,9 +5442,10 @@ pub fn conn_state_to_rex(s: &HostConnState) -> (RexHostConn, Option<String>) {
     }
 }
 
-/// Default socket and state file paths (from `olo_screen_pane::paths`).
+/// This client's own socket. Only the client that serves the desktop keeps
+/// a state file ([`ScreensService::serve_desktop`]).
 pub fn default_paths() -> (PathBuf, PathBuf) {
-    (crate::alternate::endpoint(screen_paths::rex_screens_socket()), crate::alternate::endpoint(screen_paths::rex_screens_state_path()))
+    (crate::alternate::endpoint(screen_paths::rex_screens_socket()), PathBuf::new())
 }
 
 /// Isolated paths for demo mode (`OLO_REX_DEMO=1`): requires a non-empty
@@ -5670,7 +5668,8 @@ async fn write_follow_line_cancellable(w: &mut tokio::net::unix::OwnedWriteHalf,
 mod tests {
     use super::*;
     use olo_screen_pane::ScreenSource;
-    use std::{collections::VecDeque, sync::atomic::AtomicUsize};
+    use std::{collections::VecDeque, os::unix::fs::PermissionsExt as _, sync::atomic::AtomicUsize};
+    use tokio::net::UnixListener;
 
     #[test]
     fn only_system_ancestors_can_stand_in_for_unmapped_root() {

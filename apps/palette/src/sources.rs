@@ -14,6 +14,7 @@ use olo_kit::{
     window_actions::{Activation, Authoring},
 };
 use olo_protocol::{Client, Reply, Request, WindowInfo, shortcuts};
+use olo_rex_manage::open as rex;
 use olo_xdg::{
     apps::{OUR_APPS, our_app, preference_panes},
     desktop_entry,
@@ -80,6 +81,15 @@ pub enum Action {
     Launch(String, Arc<desktop_entry::DesktopEntry>),
     /// One of our programs, with arguments.
     Spawn(Vec<String>),
+    /// A Rex session or pane.
+    Rex {
+        /// The client that listed it. Each connects to hosts on its own,
+        /// so the other one may not be connected to this one.
+        client: rex::Client,
+        place: rex::Request,
+        /// Whether a client is here that runs with OTalk off.
+        without_otalk: bool,
+    },
     /// The shortcut id and, for Focus and Swap Main without a front
     /// window, the display where the Palette opened.
     Shortcut(String, Option<String>),
@@ -131,6 +141,7 @@ impl Action {
                 Action::Spawn(args) => !matches!(args.as_slice(), [bin, panel, .., show, name]
                     if bin == "olo-preferences" && panel == "experimental" && show == "--show" && name == "Enable OTalk"),
                 Action::Menu { target, command, .. } => target.is_none() && !otalk_command(command),
+                Action::Rex { without_otalk, .. } => *without_otalk,
                 _ => true,
             }
     }
@@ -140,6 +151,10 @@ impl Action {
         Some(match self {
             Action::Launch(c, _) => format!("launch:{c}"),
             Action::Spawn(a) => format!("spawn:{}", a.join(" ")),
+            // (As they were kept when `olo-rex` was the one client, so
+            // what was chosen before an upgrade still counts.)
+            Action::Rex { place: rex::Request::Session { host, session }, .. } => format!("spawn:olo-rex --session {host} {session}"),
+            Action::Rex { place: rex::Request::Pane { host, session, block }, .. } => format!("spawn:olo-rex --focus-block {host} {session} {block}"),
             Action::Shortcut(id, _) => format!("shortcut:{id}"),
             Action::Open(p) => format!("open:{}", p.display()),
             Action::Password { vault, id } => format!("password:{vault}/{id}"),
@@ -147,7 +162,7 @@ impl Action {
             Action::Keys(keys) => format!("keys:{}", keys.iter().map(u32::to_string).collect::<Vec<_>>().join("+")),
             // Windows and menus come and go; sums, searches and paths gone
             // to are one-offs.
-            Action::Activate(_) | Action::Menu { .. } | Action::Copy(_) | Action::Search(_) | Action::Reveal(_) | Action::Fill(_) | Action::Ask(_) => return None,
+            Action::Activate(_) | Action::Menu { .. } | Action::Copy(_) | Action::Search(_) | Action::Reveal(_) | Action::Fill(_) | Action::Ask(_) | Action::Rex { .. } => return None,
         })
     }
 }
@@ -539,17 +554,24 @@ pub fn context() -> (Option<WindowInfo>, Vec<Item>) {
 }
 
 /// Rex's sessions, here and on other hosts, and the panes of those it
-/// shows, as `olo-rex` keeps them written in its state folder: chosen,
-/// a session is shown in Rex and a pane is gone to.
+/// shows. The client that serves the desktop keeps them in this file,
+/// which outlives it. None while no client can start.
 fn rex_session_items() -> Vec<Item> {
     let path = olo_xdg::state_dir().join("rex/palette-index.json");
-    std::fs::read(&path).map(|bytes| rex_items(&bytes)).unwrap_or_default()
+    match std::fs::read(&path) {
+        Ok(bytes) if rex::available().is_some() => rex_items(&bytes, rex::can_start(rex::Client::Standalone)),
+        _ => Vec::new(),
+    }
 }
 
 /// [`rex_session_items`], of the index's bytes.
-fn rex_items(bytes: &[u8]) -> Vec<Item> {
+fn rex_items(bytes: &[u8], without_otalk: bool) -> Vec<Item> {
     #[derive(serde::Deserialize)]
     struct Entry {
+        /// The client that wrote it. One from before this was here is
+        /// the standalone client.
+        #[serde(default)]
+        client: Option<rex::Client>,
         host_key: String,
         host_label: String,
         session_id: String,
@@ -569,19 +591,21 @@ fn rex_items(bytes: &[u8]) -> Vec<Item> {
     entries
         .into_iter()
         .map(|e| {
+            let client = e.client.unwrap_or(rex::Client::Standalone);
             let mut places = vec!["Olo Rex Client".to_owned(), e.host_label.clone()];
-            let action = match &e.block_id {
+            let (host, session) = (e.host_key.clone(), e.session_id.clone());
+            let place = match &e.block_id {
                 Some(block) => {
                     places.extend([e.session.clone(), e.tab.clone()].into_iter().filter(|s| !s.is_empty() && *s != e.label));
-                    Action::Spawn(vec!["olo-rex".into(), "--focus-block".into(), e.host_key.clone(), e.session_id.clone(), block.clone()])
+                    rex::Request::Pane { host, session, block: block.clone() }
                 }
-                None => Action::Spawn(vec!["olo-rex".into(), "--session".into(), e.host_key.clone(), e.session_id.clone()]),
+                None => rex::Request::Session { host, session },
             };
             if !e.cwd.is_empty() {
                 places.push(e.cwd.clone());
             }
             let kind = if e.block_id.is_some() { "pane" } else { "session workspace" };
-            Item::new(Kind::Command, e.label.clone(), action)
+            Item::new(Kind::Command, e.label.clone(), Action::Rex { client, place, without_otalk })
                 .subtitle(places.join(" · "))
                 .icon("rex")
                 .keywords(format!("rex {kind} terminal {} {} {} {} {}", e.host_label, e.host_key, e.session, e.tab, e.cwd))
@@ -1073,6 +1097,12 @@ pub fn perform(action: Action, front: Option<u64>, version: u64, gone: mpsc::Rec
                     .map_err(|e| e.to_string()),
                 None => Err(format!("{} isn’t installed", argv[0])),
             },
+            Action::Rex { client, place, .. } => {
+                // (Both clients know a host by the same key, so the other
+                // one can stand in.)
+                let opened = if rex::can_start(client) { rex::open_in(client, &place) } else { rex::open(&place).map(drop) };
+                opened.map_err(|e| e.to_string())
+            }
             Action::Shortcut(id, output) => {
                 ipc(Request::RunShortcut { id, window: front, output });
                 Ok(())
@@ -1309,6 +1339,16 @@ mod test_child;
 #[path = "../../../tools/dev/test_language.rs"]
 mod test_language;
 
+#[cfg(test)]
+#[allow(clippy::duplicate_mod)] // (`test_language` has it too.)
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
+#[allow(dead_code)] // (Shared: each test uses some of it.)
+#[path = "../../../crates/rex-manage/src/open/stand_in.rs"]
+mod stand_in;
+
 #[test]
 fn tasks_in_different_lists_open_the_matching_palette_result() {
     let now = jiff::civil::date(2026, 11, 18).at(10, 0, 0, 0).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
@@ -1404,24 +1444,74 @@ mod tests {
         assert_eq!(reply.unwrap()[0].title, "kim");
     }
 
+    /// What OTalk's Rex client lists, and a row from before a client was
+    /// named, which is the standalone one's.
+    const REX_INDEX: &[u8] = br#"[{"client":"otalk","host_key":"local","host_label":"This computer","session_id":"s1","label":"main","cwd":"/work"},
+                 {"client":"otalk","host_key":"local","host_label":"This computer","session_id":"s1","label":"cargo test","cwd":"/work/olo","block_id":"b7","session":"main","tab":"build"},
+                 {"host_key":"h2","host_label":"Build box","session_id":"s9","label":"deploy"}]"#;
+
     /// Rex's index: a session is shown, a pane of it gone to, and each
-    /// says where it is (the host, and for a pane its session and tab);
-    /// an index written before panes were in it still reads.
+    /// says where it is (the host, and for a pane its session and tab).
     #[test]
     fn rexs_sessions_and_panes() {
-        let items = super::rex_items(
-            br#"[{"host_key":"local","host_label":"This computer","session_id":"s1","label":"main","cwd":"/work"},
-                 {"host_key":"local","host_label":"This computer","session_id":"s1","label":"cargo test","cwd":"/work/olo","block_id":"b7","session":"main","tab":"build"},
-                 {"host_key":"h2","host_label":"Build box","session_id":"s9","label":"deploy"}]"#,
-        );
-        assert_eq!(items.len(), 3);
-        assert_eq!((items[0].title.as_str(), items[0].subtitle.as_str()), ("main", "Olo Rex Client · This computer · /work"));
-        assert!(matches!(&items[0].action, super::Action::Spawn(a) if a == &["olo-rex", "--session", "local", "s1"]));
-        assert_eq!((items[1].title.as_str(), items[1].subtitle.as_str()), ("cargo test", "Olo Rex Client · This computer · main · build · /work/olo"));
-        assert!(matches!(&items[1].action, super::Action::Spawn(a) if a == &["olo-rex", "--focus-block", "local", "s1", "b7"]));
-        assert!(items[1].keywords.contains("pane") && items[1].keywords.contains("build"));
-        assert_eq!(items[2].subtitle, "Olo Rex Client · Build box");
-        assert!(super::rex_items(b"not json").is_empty());
+        let items = rex_items(REX_INDEX, true);
+        let [session, pane, old] = items.as_slice() else { panic!("{items:?}") };
+        assert_eq!((session.title.as_str(), session.subtitle.as_str()), ("main", "Olo Rex Client · This computer · /work"));
+        assert_eq!((pane.title.as_str(), pane.subtitle.as_str()), ("cargo test", "Olo Rex Client · This computer · main · build · /work/olo"));
+        assert!(pane.keywords.contains("pane") && pane.keywords.contains("build"));
+        assert_eq!(old.subtitle, "Olo Rex Client · Build box");
+        // A recent choice keeps its place from before OTalk's client was listed.
+        assert_eq!(pane.action.key().as_deref(), Some("spawn:olo-rex --focus-block local s1 b7"));
+        assert_eq!(old.action.key().as_deref(), Some("spawn:olo-rex --session h2 s9"));
+        assert!(rex_items(b"not json", true).is_empty());
+    }
+
+    /// A row opens in the client that listed it, or in the other one while
+    /// that one can't start. None shows while neither can.
+    #[test]
+    fn rexs_rows_open_in_their_own_client_or_in_the_one_that_can_start() {
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let alone = test_invocation::Invocation { marker: "OLO_PALETTE_REX_TEST", test, args: &["--exact", test, "--nocapture"] };
+        if !alone.is_child() {
+            // On a desktop of its own, which has no client yet.
+            let home = PathBuf::from(std::env::var_os("TMPDIR").unwrap_or_else(|| "/var/tmp".into())).join(format!("palette-rex-{}", std::process::id()));
+            std::fs::create_dir(&home).unwrap();
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.env_clear().env("HOME", &home).env("TMPDIR", &home).env("PATH", home.join("bin")).env("XDG_RUNTIME_DIR", home.join("run"));
+            let ran = alone.prepare(&mut command).output();
+            std::fs::remove_dir_all(home).unwrap();
+            let ran = ran.unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+            return;
+        }
+        let index = olo_xdg::state_dir().join("rex/palette-index.json");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(index, REX_INDEX).unwrap();
+        let row = |title: &str| rex_session_items().into_iter().find(|i| i.title == title).unwrap().action;
+        let opens = |row: Action, expected: &str| {
+            perform(row, None, generation(), mpsc::channel().1, None);
+            assert_eq!(stand_in::starts(), expected);
+        };
+        let pane = "otalk|open|rex|rex://show?host=id%3Alocal&session=s1&block=b7";
+        assert!(rex_session_items().is_empty(), "neither client is here");
+
+        stand_in::otalk_client();
+        opens(row("cargo test"), pane);
+        opens(row("deploy"), "otalk|open|rex|rex://show?host=id%3Ah2&session=s9");
+        assert!(!row("cargo test").available(false), "nothing else could open it with OTalk off");
+
+        stand_in::program("olo-rex", "");
+        opens(row("cargo test"), pane);
+        opens(row("deploy"), "olo-rex|--session|h2|s9");
+        // OTalk is turned off while the Palette shows.
+        let shown = row("cargo test");
+        olo_xdg::experimental::set_otalk_enabled(false);
+        opens(shown, "olo-rex|--focus-block|local|s1|b7");
+
+        stand_in::remove("olo-rex");
+        assert!(rex_session_items().is_empty(), "neither client can start");
     }
 
     use super::*;

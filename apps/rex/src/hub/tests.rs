@@ -197,7 +197,10 @@ fn saved_forward_can_outlive_its_session_only_when_kept() {
 }
 
 mod agent_forward;
+mod agent_help;
 mod alert_focus;
+mod desktop;
+mod file_permissions;
 mod program_panels;
 mod remote_reveal;
 
@@ -3661,126 +3664,6 @@ fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
     }
 }
 
-const CODEX_EDIT: &str = "  Would you like to make the following edits?\r\n\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n  Destination: /work/second/check.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
-
-#[test]
-fn resizing_a_codex_edit_preserves_the_timer_when_only_its_destination_wraps() {
-    let mut pane = BlockRuntime::new(96, 24, &TerminalTheme::default());
-    pane.process = Some(demo_process("codex"));
-    let help = Help { auto_approve: true, ..Help::default() };
-    let start = Instant::now();
-    let after = Duration::from_secs(30);
-    let page = "  Would you like to make the following edits?\r\n\r\n  Description: Apply proposed file edits\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
-    let remaining = |pane: &mut BlockRuntime, elapsed| {
-        let now = start + Duration::from_secs(elapsed);
-        let (agent, screen) = pane.agent_screen();
-        pane.watch.looked(agent, &screen, &help, after, now);
-        pane.watch.counting(now).map(|(_, left)| left.as_secs())
-    };
-    pane.terminal.vt_write(page.as_bytes());
-    assert_eq!(remaining(&mut pane, 0), Some(30));
-    pane.resize(80, 24, 8, 16).unwrap();
-    assert_eq!(remaining(&mut pane, 5), Some(25), "all lines still fit");
-    // The program wrote nothing. Only the destination is wider than the new grid.
-    pane.resize(56, 24, 8, 16).unwrap();
-    assert_eq!(remaining(&mut pane, 15), Some(15), "the same destination reflowed");
-    for (elapsed, change) in [(20, "orc\r\nhard"), (25, "orc hard"), (30, "gardens")] {
-        pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("orchard", change)).as_bytes());
-        assert_eq!(remaining(&mut pane, elapsed), Some(30), "a different path containing {change:?}");
-    }
-}
-
-#[test]
-fn a_reflowed_codex_edit_still_needs_the_same_files_at_the_final_check() {
-    let hub = RexHub::test_offline(|_| {});
-    let page = CODEX_EDIT;
-    for (case, revision, reply, expected) in [
-        ("same", 37, page.to_owned(), true),
-        ("folder", 37, page.replace("orchard", "gardens"), false),
-        ("literal", 37, page.replace("orchard", "orc\r\nhard"), false),
-        ("space", 37, page.replace("orchard", "orc hard"), false),
-        ("second", 37, page.replace("second", "third"), false),
-        ("old-same", 31, page.to_owned(), true),
-        ("old-folder", 31, page.replace("orchard", "gardens"), false),
-        ("old-space", 31, page.replace("orchard", "orc hard"), false),
-        ("old-list", 31, page.replace("2. No", "2. No, cancel"), false),
-        ("old-mark", 31, page.replace("› 1.", "  1.").replace("  2.", "› 2."), false),
-        ("late-file", 31, page.to_owned(), false),
-        ("late-mark", 31, page.to_owned(), false),
-        ("late-input", 31, page.to_owned(), false),
-        ("old-second", 31, page.replace("second", "third"), false),
-        ("old-line", 31, page.replace("orchard", "o\r\nrchard"), false),
-    ] {
-        hub.rt.block_on(async {
-            let (ctrl, mut wire) = hub.test_requests_at(Some(revision)).await;
-            let key = approval_pane(&hub, case, ctrl.clone());
-            let block = hub.state.lock().unwrap().blocks[&key].clone();
-            {
-                let mut pane = block.lock().unwrap();
-                pane.process = Some(demo_process("codex"));
-                pane.resize(96, 24, 8, 16).unwrap();
-                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{page}").as_bytes());
-            }
-            hub.inner.agent_look(&key);
-            let deadline = {
-                let mut pane = block.lock().unwrap();
-                let due = pane.watch.pending.as_ref().unwrap().due;
-                pane.resize(56, 24, 8, 16).unwrap();
-                due
-            };
-            hub.inner.agent_look(&key);
-            let (owner, pid, epoch) = {
-                let mut pane = block.lock().unwrap();
-                let pending = pane.watch.pending.as_mut().unwrap();
-                assert_eq!(pending.due, deadline, "{case}");
-                pending.due = Instant::now();
-                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
-            };
-            let mut remote = BlockRuntime::new(56, 24, &TerminalTheme::default());
-            remote.terminal.vt_write(reply.as_bytes());
-            if case == "literal" {
-                assert_eq!(block.lock().unwrap().screen_bottom(24), remote.screen_bottom(24), "the same physical rows");
-            }
-            let mut wrote = false;
-            let server = async {
-                let (request, answer) = wire.recv().await.unwrap();
-                assert_eq!(request["method"], "com.superlogical.terminal.format");
-                let args = &request["payload"]["args"];
-                let join = args["unwrap"] == true && args["area"]["from"]["tag"] == "active";
-                let content = remote.terminal.format(olo_rex_vt::FormatKind::Plain, join, true).unwrap();
-                match case {
-                    "late-file" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes()),
-                    "late-mark" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("› 1.", "  1.").replace("  2.", "› 2.")).as_bytes()),
-                    "late-input" => hub.typed(&key),
-                    _ => {}
-                }
-                answer.send(json!({"content":content})).unwrap();
-                if let Some((send, answer)) = wire.recv().await {
-                    assert_eq!(send["method"], "com.superlogical.terminal.write");
-                    assert_eq!(send["payload"]["args"]["data"], "\r");
-                    wrote = true;
-                    answer.send(json!({})).unwrap();
-                }
-                std::future::pending::<()>().await;
-            };
-            tokio::time::timeout(Duration::from_secs(3), async {
-                tokio::select! { _ = hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch) => (), _ = server => unreachable!() }
-            })
-            .await
-            .expect("the final screen check stalled");
-            assert_eq!(wrote, expected, "{case}");
-            if case == "old-list" {
-                hub.inner.agent_look(&key);
-                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
-                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes());
-                hub.inner.agent_look(&key);
-                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some(), "a new request kept the old menu's Stop");
-            }
-            HELP.lock().unwrap().remove(&key);
-        });
-    }
-}
-
 fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
     let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
     let mut live = HostRuntime::test_connected(host, HashMap::new());
@@ -4068,26 +3951,10 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
 
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
-        for case in [
-            "disabled",
-            "child",
-            "wrong-account",
-            "false-identity",
-            "unattached",
-            "lost",
-            "wrong-pane",
-            "old-question",
-            "old-process",
-            "replaced",
-            "revoked",
-            "expired",
-            "connected",
-            "stop",
-            "wrapped-stop",
-            "wrapped-connected",
-        ] {
-            let wrapped = case.starts_with("wrapped-");
-            let (ctrl, mut wire) = hub.test_requests_at(Some(if wrapped { 37 } else { 31 })).await;
+        for case in
+            ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected", "stop", "edit"]
+        {
+            let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
             let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
             let block = {
                 let mut st = hub.state.lock().unwrap();
@@ -4101,27 +3968,23 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 st.hosts.get_mut(&key.host_key).unwrap().sessions.insert("s".into(), session);
                 st.blocks[&key].clone()
             };
-            if wrapped {
-                let mut pane = block.lock().unwrap();
-                pane.process = Some(demo_process("codex"));
-                pane.resize(56, 24, 8, 16).unwrap();
-                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{CODEX_EDIT}").as_bytes());
-            } else {
-                block.lock().unwrap().process = Some(demo_process("claude"));
+            block.lock().unwrap().process = Some(demo_process(if case == "edit" { "codex" } else { "claude" }));
+            if case == "edit" {
+                let mut g = block.lock().unwrap();
+                g.terminal.resize(160, 40, 8, 16).unwrap();
+                let rows = agent_help::recorded("codex-0.180.0-edit-behind-a-link").trim_end().replace('\n', "\r\n");
+                g.terminal.vt_write(format!("\x1b[2J\x1b[H{rows}").as_bytes());
+                assert_eq!(g.recompute_activity(), AgentActivity::Blocked);
             }
             hub.inner.agent_look(&key);
             let (pid, question) = {
                 let g = block.lock().unwrap();
-                (g.agent_pid().unwrap(), g.watch.pending.as_ref().unwrap().key)
-            };
-            // An earlier desktop sends the key of the physical rows.
-            let wire_question = if wrapped {
-                let rows = block.lock().unwrap().screen_bottom(24);
-                let raw = olo_agent_screen::approvable_for(crate::agent::Agent::Codex, &rows).unwrap().key;
-                assert_ne!(raw, question);
-                raw
-            } else {
-                question
+                let question = match &g.watch.pending {
+                    Some(pending) => pending.key,
+                    None => olo_agent_screen::parse_approval(crate::agent::Agent::Codex, &g.agent_screen().1).unwrap().choice_key(),
+                };
+                assert_eq!(g.watch.pending.is_none(), case == "edit");
+                (g.agent_pid().unwrap(), question)
             };
             let client = |id: &str, uid: u32, pid: u32| {
                 json!({
@@ -4132,11 +3995,17 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
             };
             let ours = client("fixture", 12, 800);
             let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
-            if matches!(case, "stop" | "wrapped-stop") {
-                // A terminal with mouse reporting off gets no input on Stop.
-                // The peer with the same countdown still needs the notice.
-                hub.stop_auto_approve(&key);
-                assert_eq!(hub.help(&key).theirs, Some(question));
+            if matches!(case, "stop" | "edit") {
+                if case == "stop" {
+                    // A terminal with mouse reporting off gets no input on Stop.
+                    // The peer with the same countdown still needs the notice.
+                    hub.stop_auto_approve(&key);
+                    assert_eq!(hub.help(&key).theirs, Some(question));
+                } else {
+                    // The person types. Nothing counts down here, but an
+                    // earlier Olo on the other desktop approves edits.
+                    hub.inner.tell_input(&key);
+                }
                 tokio::time::timeout(Duration::from_secs(3), async {
                     let (request, reply) = wire.recv().await.unwrap();
                     assert_eq!(request["method"], "client.list");
@@ -4152,17 +4021,17 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                     assert_eq!(payload["action"], "olo.approval.input");
                     assert_eq!(payload["session_id"], "s");
                     assert_eq!(payload["block_id"], "b");
-                    assert_eq!(payload["args"], json!({"question":format!("{wire_question:016x}"), "pid":pid}));
+                    assert_eq!(payload["args"], json!({"question":format!("{question:016x}"), "pid":pid}));
                     reply.send(json!({})).unwrap();
                 })
                 .await
-                .expect("Stop did not reach the other desktop");
+                .unwrap_or_else(|_| panic!("{case} did not reach the other desktop"));
                 HELP.lock().unwrap().remove(&key);
                 continue;
             }
             let mut request = json!({
                 "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
-                "requester":theirs, "args":{"question":format!("{wire_question:016x}"),"pid":pid}
+                "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
             });
             match case {
                 "wrong-pane" => request["block_id"] = json!("another"),
@@ -4214,7 +4083,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 }
             };
             tokio::time::timeout(Duration::from_secs(3), serve).await.expect("peer request stalled");
-            let stopped = matches!(case, "connected" | "wrapped-connected");
+            let stopped = case == "connected";
             assert_eq!(hub.help(&key).theirs, stopped.then_some(question), "{case}");
             let g = block.lock().unwrap();
             assert_eq!(g.watch.counting(Instant::now()).is_none(), stopped, "{case}");
@@ -4328,57 +4197,6 @@ fn a_tall_question_at_the_foot_of_a_sixty_row_pane_gets_its_countdown_and_answer
             tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server)
         }).await.expect("the question at the end of the countdown was never answered");
         HELP.lock().unwrap().remove(&key);
-    });
-}
-
-#[test]
-fn keep_it_going_rechecks_the_same_agent_before_return() {
-    use crate::agent::Agent;
-
-    let hub = RexHub::test_offline(|_| {});
-    hub.rt.block_on(async {
-        let (ctrl, mut wire) = hub.test_requests().await;
-        let key = approval_pane(&hub, "delayed-continue", ctrl.clone());
-        let help = Help { keep_going: true, ..Help::default() };
-        HELP.lock().unwrap().insert(key.clone(), help.clone());
-        let block = hub.state.lock().unwrap().blocks[&key].clone();
-        let rule = "─".repeat(40);
-        let field = |text: &str| format!("{rule}\r\n❯ {text}\r\n{rule}\r\n  ? for shortcuts");
-        let says = going().says.trim().to_owned();
-        let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(&says));
-        let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
-        let mut outcomes = Vec::new();
-        for next in [draft, chooser, field("my new draft"), format!("Which project?\r\n{}", field("")), field(""), field(&says)] {
-            let (owner, pid, epoch) = {
-                let mut pane = block.lock().unwrap();
-                pane.process = Some(demo_process("claude"));
-                pane.terminal.resize(90, 40, 8, 16).unwrap();
-                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", field("")).as_bytes());
-                let past = Instant::now() - going().quiet - Duration::from_secs(1);
-                pane.watch = crate::agent::Watch::new(past);
-                pane.watch.looked(Some(Agent::Claude), &field(""), &help, auto_approve_after(), past);
-                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
-            };
-            let server = async {
-                let (request, answer) = wire.recv().await.unwrap();
-                assert_eq!(request["payload"]["args"]["data"], says);
-                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{next}").as_bytes());
-                answer.send(json!({})).unwrap();
-            };
-            tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch), server) })
-                .await
-                .expect("the idle prompt never got its message");
-            let sent = tokio::time::timeout(Duration::from_millis(400), wire.recv()).await;
-            if let Ok(Some((request, answer))) = sent {
-                assert_eq!(request["payload"]["args"]["data"], "\r");
-                answer.send(json!({})).unwrap();
-                outcomes.push(true);
-            } else {
-                outcomes.push(false);
-            }
-        }
-        HELP.lock().unwrap().remove(&key);
-        assert_eq!(outcomes, [false, false, false, false, true, true]);
     });
 }
 

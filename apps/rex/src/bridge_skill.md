@@ -68,9 +68,11 @@ agent can receive a message.
   that form only if you know the pane is here. A `rex-agent://`
   address needs a connected desktop to verify the host. When Rex
   refuses it, keep the host in the reference.
-- **Choose the desktop.** If several desktops are attached, set
-  `REX_CLIENT` to the client ID from `rex client ls --json` for the
-  desktop where the person copied the reference.
+- **Choose the desktop.** One desktop can have two Rex clients attached
+  here. `olo` counts them as one desktop and asks one of them. If several
+  desktops are attached, set `REX_CLIENT` to the client ID from
+  `rex client ls --json` for the desktop where the person copied the
+  reference.
 - **Check the result.** The receiving service checks the pane and
   coding agent before each write. If a question or draft blocks input,
   it waits up to `--wait SECS` (20 by default). Exit 3 means the input
@@ -352,7 +354,7 @@ model or reasoning effort is used.
 - **Launch a new or resumed subagent tab** (`olo agent start`):
   - New session:
     `olo agent start claude --model claude-opus-5-5 --effort max --name api-audit --title "API Audit" --trust --permission-mode acceptEdits --prompt "Review crates/api" --json`
-    `olo agent start codex --model gpt-5.4-codex --effort high --name tests --title "Tests" --approval on-request --sandbox workspace-write --prompt "Add unit tests" --json`
+    `olo agent start codex --model gpt-5.4-codex --effort high --name tests --title "Tests" --prompt "Add unit tests" --json`
     `olo agent start agy --model gemini-4-neon --effort xhigh --name ui-check --title "UI Check" --mode accept-edits --prompt "Inspect layout" --json`
   - Resume or fork an existing session (`--model` and `--effort` still required):
     `olo agent start claude --model claude-opus-5-5 --effort max --resume SESSION_ID` (or `--continue`, `--fork`, `--session-id UUID`)
@@ -360,16 +362,16 @@ model or reasoning effort is used.
     `olo agent start agy --model gemini-4-neon --effort xhigh --resume SESSION_ID` (or `--continue`, `--stream`)
   - Isolation & trust:
     - `--desktop none|screens=NAME,…|inherit` (default **`none`** for all children: server-side strict allow-list blocks `op`, `olo screen`, `olo open`, clipboard, catch-all actions, and privilege escalation by grandchildren; strips `DISPLAY`, `WAYLAND_DISPLAY`, `OLO_SOCKET`, `OLO_SESSION`, `REX_SESSION`, `SSH_AUTH_SOCK`, and `DBUS_SESSION_BUS_ADDRESS`; children may only act on their own strict descendants. Note: on the person's local desktop account, `--desktop none` is an environment/bridge guardrail, not a kernel sandbox. Use `--desktop screens=qa-1` for screen-only QA walkers).
-    - **Auto mode is the default.** A child is started in its agent's own automatic mode, so it asks leave rarely and gets on with its work: Claude Code's `--permission-mode auto`, Codex's `--approve-for-me` (its approvals reviewed automatically, in its `workspace-write` sandbox), and Antigravity's `--dangerously-skip-permissions` (its own `--mode auto` still asked leave for nearly everything, so an Antigravity child asks nothing: give it only work you would let it do unasked, or start it with `--no-auto` or `--mode …`). It is yours to turn off: `--no-auto` starts it as the agent starts by itself (it asks), and any word of your own about how leave is given (`--permission-mode …`, `--mode …`, `--approval …`, `--sandbox …`) is passed as you gave it, with no auto added. `--auto` asks for it by name (never combine `--auto` or `--approve-for-me` with `--sandbox` on Codex — see below). What it does ask is still answered by its minder, its list (`--approve-all-but`) or you.
+    - **Auto mode is the default.** A child is started in its agent's own automatic mode, so it asks leave rarely and gets on with its work: Claude Code's `--permission-mode auto`, Codex's automatic approval review with its sandbox off, and Antigravity's `--dangerously-skip-permissions` (its own `--mode auto` still asked leave for nearly everything, so an Antigravity child asks nothing: give it only work you would let it do unasked, or start it with `--no-auto` or `--mode …`). It is yours to turn off: `--no-auto` starts it as the agent starts by itself (it asks), and any word of your own about how leave is given (`--permission-mode …`, `--mode …`, `--approval …`, `--sandbox …`) is passed as you gave it, with no auto added. `--auto` asks for it by name (on Codex, never combine `--approve-for-me` with `--sandbox`; see below). What it does ask is still answered by its minder, its list (`--approve-all-but`) or you.
     - **Codex sandbox handling & requirements** (`codex` only):
-      - With default auto mode (no `--sandbox`, `--approval`, `--full-auto`, or `--no-auto`), `olo agent start codex` passes `--approve-for-me`, which runs inside Codex's `workspace-write` sandbox (`cwd`, `/tmp`, `/var/tmp` writable; restricted network) with automated approval review.
-      - Passing `--sandbox <read-only|workspace-write|danger-full-access>` (or `--approval …`, `--full-auto`, `--no-auto`) disables the implicit `--approve-for-me` default so only the flags you gave are passed.
-      - **Never combine `--sandbox` with `--approve-for-me` (or `--auto`)**: Codex rejects both flags together at startup (exit code 2).
+      - With default auto mode (no `--sandbox`, `--approval`, `--full-auto`, or `--no-auto`), `olo agent start codex` turns Codex's sandbox off and has Codex review its own approvals (`-c approvals_reviewer="auto_review" -c approval_policy="on-request" -c sandbox_mode="danger-full-access"`). The child can write anywhere your account can and use the network.
+      - Passing `--sandbox <read-only|workspace-write|danger-full-access>` (or `--approval …`, `--full-auto`, `--no-auto`) disables that default, so only the flags you gave are passed. Without a `--sandbox` of yours, Codex then uses its own default sandbox.
+      - **Never combine `--sandbox` with `--approve-for-me`**: Codex rejects both flags together at startup (exit code 2). `--sandbox … --auto` keeps the automatic review in the sandbox you name.
       - **`--add-dir DIR` requires a writable sandbox**: Codex rejects `--add-dir` at startup unless the effective sandbox is `workspace-write` or `danger-full-access`. Pass `--sandbox workspace-write` or `--sandbox danger-full-access` alongside `--add-dir` whenever `--no-auto` or `--approval …` is used without `--full-auto` (or when targeting a host whose `olo-rex-link` predates default auto mode).
-      - **Disabling Codex's sandbox**: pass `--sandbox danger-full-access` (or `--sandbox danger-full-access -c 'approvals_reviewer="auto_review"'` to disable the sandbox while keeping automated approval review; or `--dangerously-skip-permissions` to pass `--dangerously-bypass-approvals-and-sandbox` and disable both sandboxing and approval prompts).
+      - **Codex with no sandbox beside options of your own**: add `--sandbox danger-full-access` to `--no-auto` or `--approval …` (the default mode has none already; or `--dangerously-skip-permissions` to pass `--dangerously-bypass-approvals-and-sandbox` and disable both sandboxing and approval prompts).
     - `--trust`: the child's own folders (`--cwd`, every `--add-dir`) are trusted without anybody asked, whichever agent it is. For Claude Code they are written into `~/.claude.json` first (honoring `CLAUDE_CONFIG_DIR`); and where an agent asks all the same (Claude Code's "Is this a project you created or one you trust?", Codex's "Do you trust the contents of this directory?", Antigravity's "Do you trust the contents of this project?"), the question is answered with its yes, by where its mark is seen to stand, for those folders alone. A question about any other folder is left standing.
     - `--unset-env KEY` (repeatable): unsets additional environment variables before launch.
-    - `--approve-for-me`: **Codex-only** (rejected on `claude` and `agy`; passed implicitly when auto mode is active for `codex` with no explicit `--sandbox`/`--approval`/`--full-auto`/`--no-auto`, and incompatible with `--sandbox`). Passes Codex's own `--approve-for-me` flag to route Codex approvals through Codex's automated review in the `workspace-write` sandbox.
+    - `--approve-for-me`: **Codex-only** (rejected on `claude` and `agy`, never passed unless you ask for it, and incompatible with `--sandbox`). Passes Codex's own `--approve-for-me` flag to route Codex approvals through Codex's automated review in the `workspace-write` sandbox.
   - Full CLI options supported: `--name` (unique among live children under your parent; target as `NAME` or `PARENT/NAME`), `--title`, `--role`, `--cwd`, `--prompt` / `--prompt-file PATH` (for prompts > 128 KiB, pass a file path in the prompt or paste via `send --file` after launch), `--env K=V`, `--unset-env K`, `--parent WINDOW_ID`, `--focus`, `--close-on-exit`, `--permission-mode`, `--approval`/`-a`, `--sandbox`/`-s`, `--mode`, `--full-auto`, `--approve-for-me` (Codex-only), `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--allowed-tools`, `--disallowed-tools` (variadic), `--add-dir`, `--worktree` / `--worktree=NAME`, `--agent`, `--session-id UUID` (Claude-only), `--profile`, `--config/-c K=V`, `--settings JSON_OR_FILE`, `--strict-mcp-config`, `--system-prompt`, `--append-system-prompt`, `--mcp-config`, `--project`, `--new-project`, `--remote-agent`, `--remote-control`, `--search`, `--enable`, `--disable`, `--image`, `--no-alt-screen`, `--no-daemon`, `--print`, `--stream`, `--input-format`, `--output-format`, plus `-- EXTRA_CLI_ARGS…` verbatim passthrough.
 - **List your subagent tree**: `olo agent list [--all] [--parent WIN|NAME] [--fast] [--json]` (with `--all`, includes exited children and their persisted `cli_session_id` even after a Rex server restart; returns monotonic event `cursor`; timestamps are Unix milliseconds).
 - **Inspect rich live status**: `olo agent status <ID|NAME> [--json]` (returns `state`, `running`, `cli_session_id`, `resume_id`, `transcript_path`, `pid`, `exit_code`, `aborted`, `survey` [a feedback survey that wouldn't be set aside is drawn over its screen], full verbatim `last_message`, structured `approval` with screen-verified command & typed choices, `error`, `started_at`, `exited_at`, `last_output_at`, `last_state_change_at` [all Unix ms], `quiet_secs`, `state_age_secs`, `background_shells`, `waiting_on`, `usage`, `cursor`, and recent `tail`).
@@ -717,9 +719,14 @@ the desktop.
     person's desktop (returns `rex://local/…` URIs for each entry).
   - `olo open rex://local/PATH` (or `olo open rex://HOST/PATH`): opens or
     reveals that folder or file in Tracker on the person's desktop.
-  Requires the host's file sharing permission (Olo Rex Client ▸ Preferences… ▸
-  Hosts: the same leave as `olo send` / `olo sync`). For files larger than 32 MiB or whole
-  trees kept in step, use `olo sync --to-host`.
+  `olo get` and `olo ls` need the person's permission to read files on
+  their desktop, which is separate from permission to send files there
+  (Olo Rex Client ▸ Preferences… ▸ Hosts ▸ this host ▸ Permissions:
+  “Read any file on this computer”). Without it they end with status 69.
+  Ask the person to turn it on, or to put what you need in Downloads ▸
+  Rex ▸ HOST ▸ NAME on the desktop. Then run `olo sync NAME --to-host`,
+  which needs only permission to send files. Do the same for a file over
+  32 MiB.
 - **Files and folders of this host, saved on the desktop**: `olo send
   dist/app.tar.zst build/` puts each in the person's Downloads ▸ Rex ▸
   HOST (a folder as a folder of its name), where the person may look at
@@ -744,7 +751,11 @@ the desktop.
   wait dist`); `olo sync ls [--json]` lists this host's kept folders,
   directions, states and conflict counts; `olo sync conflicts [PATH]
   [--json]` lists any conflict copies to resolve; `olo sync stop dist`
-  lets it go (files stay on both sides). The same leave as `olo send`.
+  lets it go (files stay on both sides). It needs the same permission as
+  `olo send`. While the person has that off, kept folders stop and
+  `olo sync` ends with status 69. Rex saves nothing through a symlink at
+  HOST or HOST ▸ NAME in the desktop's Downloads ▸ Rex. `--to-host` reads
+  through one only while this host may also read any file there.
 - **A secret from Olo Passwords** (1Password's command line, answered
   on the desktop after the person approves there; no secret is kept on
   this host): `olo op read op://Vault/Item/field`. Changes too, as
@@ -934,10 +945,10 @@ desktop and checks for a delivery answer.
 '{}'`; an answer that says `pending` is
 waited for with `rex do olo.wait id=…`, and a picture an answer lists
 under `files` is fetched with `rex do olo.file id=… offset=…` (base64,
-in pieces). The `olo` command does all of that: it picks the Olo
-desktop among the server's clients (the connected one, passing over any
-the server still lists as lost), waits while an answer is pending, and
-saves pictures.
+in pieces). The `olo` command does all of that: it picks a connected
+client of the Olo desktop, waits while an answer is pending, and saves
+pictures. `rex do` picks none when several clients are attached. Name
+one with `rex -C CLIENT do …` (an ID from `rex client ls --json`).
 
 Rex itself is the `rex` command (`rex --help`; `rex skill setup`
 installs its own skill).

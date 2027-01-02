@@ -3585,7 +3585,7 @@ mod tests {
         assert_eq!(ask.question, "Do you want to proceed?");
         let shell = session.id;
         let mut tab = Tab::new(session);
-        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: None });
+        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: None, unseen: None });
         let mut terminal = terminal_for_undo(link);
         terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
         terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, agent::Approval::Question(ask)));
@@ -3594,13 +3594,105 @@ mod tests {
         assert!(sent.drain().is_empty(), "the question must wait its turn");
     }
 
+    /// An agent at the start of its session can leave the rest of a tall tab
+    /// blank. Those were the rows Terminal read, so it saw no question there.
     #[test]
-    fn keep_it_going_rechecks_the_same_agent_before_return() {
+    fn a_question_at_the_top_of_a_tall_tab_is_seen() {
+        use crate::agent::{self, Agent, State};
+
+        let (link, _sent) = Link::test_recording();
+        let size = Size { cols: 150, rows: 70 };
+        let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-command-tall-pane.txt");
+        let screen = std::fs::read_to_string(recorded).unwrap().trim_end().replace('\n', "\r\n");
+        crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+        let (screen, state) = agent::activity(Agent::Claude, &session.term.lock());
+        assert_eq!(state, State::Blocked);
+        assert!(matches!(agent::Approval::read(Agent::Claude, &screen, state), agent::Approval::Question(_)));
+    }
+
+    /// The top of a question taller than its tab is in the scrollback, and
+    /// Auto Approve reads on into it. Where it can't see the whole question,
+    /// the tab says that the answer is the person's, until they type. Both
+    /// show at once when Auto Approve is turned on under such a question.
+    #[test]
+    fn a_tab_counts_down_on_a_tall_question_and_says_when_it_cannot_see_all_of_one() {
+        use crate::agent::{self, Agent, State};
+        use alacritty_terminal::event::WindowSize;
+        use olo_kit::lint;
+        use std::time::Instant;
+
+        if !in_terminal_window_test() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let link = Link::test_offline();
+        let mut terminal = terminal_for_undo(link.clone());
+        terminal.remembering = true;
+        crate::ui::set_terminal(terminal);
+        let until = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = Instant::now() + lint::DRAWN_GUARD;
+            while !ready() {
+                assert!(Instant::now() < end, "hit the hang guard waiting for {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // Terminal knows an agent by the name of the program in front. This
+        // one only sleeps, and the test writes the screen.
+        let program = Path::new(&std::env::var_os("HOME").unwrap()).join("claude");
+        std::fs::write(&program, "/usr/bin/sleep 60\nread -r line\n").unwrap();
+        let command = ["/bin/sh".into(), "-c".into(), format!("set -m; /bin/sh '{}'; read -r line", program.display())];
+        let pty = crate::pty::Pty::spawn(Some(&command), None, None, WindowSize { num_cols: 100, num_lines: 40, cell_width: 8, cell_height: 16 }, &[]).unwrap();
+        let session = Session::start(olo_kit::proxy(), &link, Size { cols: 100, rows: 40 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let (shell, shared, term) = (session.id, session.shared.clone(), session.term.clone());
+        shared.pid.store(pty.pid, Ordering::Relaxed);
+        *shared.pty.lock().unwrap() = Some(pty.master);
+        until("the program to start", &|| shared.foreground().filter(|&p| p != pty.pid).and_then(agent::which) == Some(Agent::Claude));
+
+        let mut tab = Tab::new(session);
+        tab.agent = Some((Agent::Claude, State::Blocked));
+        let id = Cx.open_window(crate::ui::WindowOptions::new("Terminal", 1100, 700));
+        let window = Cx.test_window(id);
+        crate::ui::terminal().windows.insert(id, Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+        Cx.redraw(id);
+
+        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-command-main-screen.txt");
+        let tall = std::fs::read_to_string(recorded).unwrap();
+        let row = tall.lines().find(|row| row.starts_with(" │ ")).expect("a row of the command");
+        // (More rows than it reads.)
+        let longer = tall.replacen(row, &[row; 400].join("\n"), 1);
+        for (screen, says) in [(&tall, "Auto Approve answers Yes in "), (&longer, "Auto Approve can’t see all of this question, so it’s yours to answer.")] {
+            link.test_output(shell, "\x1b[2J\x1b[3J\x1b[H");
+            until("an empty screen", &|| agent::visible_text(&term.lock()).trim().is_empty());
+            link.test_output(shell, &screen.trim_end().replace('\n', "\r\n"));
+            until("the question", &|| agent::visible_text(&term.lock()).contains("tab to amend"));
+            let shown = |there: bool| {
+                lint::until_drawn(&window, says, move |_, cx| {
+                    let nodes = cx.agent_nodes();
+                    nodes.iter().any(|n| n.role == "Status" && n.name.as_ref().is_some_and(|name| name.as_str().starts_with(says))) == there
+                });
+            };
+            crate::ui::terminal().set_auto_approve(&mut Cx, shell, true);
+            shown(true);
+            crate::ui::terminal().typed_text(&mut Cx, id, "x");
+            shown(false);
+            crate::ui::terminal().set_auto_approve(&mut Cx, shell, false);
+        }
+        Cx.close_window(id);
+    }
+
+    /// A program can take more than a moment to draw what it is sent, and
+    /// something else can have the keyboard by then. The message still
+    /// gets its Return once it stands alone in the field, and none
+    /// before, nor after the person typed.
+    #[test]
+    fn keep_it_going_presses_return_once_its_message_shows() {
         use crate::agent::{Agent, State};
         use olo_kit::lint;
 
         let home = crate::test_dir::new("terminal-return-");
-        if lint::own_program_with("view::tests::keep_it_going_rechecks_the_same_agent_before_return", |cmd| {
+        if lint::own_program_with("view::tests::keep_it_going_presses_return_once_its_message_shows", |cmd| {
             cmd.env_clear().env("OLO_HEADLESS", "1");
             for var in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
                 cmd.env(var, home.path());
@@ -3627,8 +3719,7 @@ mod tests {
         let says = "2 checks remain";
         let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(says));
         let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
-        let mut outcomes = Vec::new();
-        for (next, typed) in [(draft, ""), (chooser, ""), (field("my new draft"), ""), (format!("Which project?\r\n{}", field("")), ""), (field(""), "my key"), (field(""), ""), (field(says), "")] {
+        for (next, typed) in [(draft, ""), (chooser, ""), (field("my new draft"), ""), (format!("Which project?\r\n{}", field("")), ""), (field(""), "my key"), (field(""), "")] {
             let (link, sent) = Link::test_recording();
             let size = Size { cols: 90, rows: 40 };
             let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
@@ -3644,19 +3735,31 @@ mod tests {
             terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
             terminal.keep_going_turn(&mut Cx, shell);
             assert_eq!(sent.drain(), says.as_bytes());
-            let mut timer = timers.recv_timeout(Duration::from_secs(3)).unwrap();
+            let look = |terminal: &mut Terminal| {
+                let mut timer = timers.recv_timeout(Duration::from_secs(3)).expect("another look");
+                (timer.then)(terminal, &mut Cx);
+                sent.drain()
+            };
             let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
             let session = &window.tabs[0].session;
-            feed.feed(&mut session.term.lock(), &session.shared, format!("\x1b[2J\x1b[H{next}").as_bytes(), &mut Vec::new());
+            let (term, shared) = (session.term.clone(), session.shared.clone());
+            let mut draw = |screen: &str| feed.feed(&mut term.lock(), &shared, format!("\x1b[2J\x1b[H{screen}").as_bytes(), &mut Vec::new());
+            draw(&next);
             // A key may be waiting at the terminal before any echo.
             text(session, typed);
             assert_eq!(sent.drain(), typed.as_bytes());
-            (timer.then)(&mut terminal, &mut Cx);
-            outcomes.push(sent.drain());
+            assert!(look(&mut terminal).is_empty(), "{next}");
+            if !typed.is_empty() {
+                continue;
+            }
+            draw(&field(says));
+            let drawing = term.lock();
+            assert!(look(&mut terminal).is_empty(), "the screen was being drawn");
+            drop(drawing);
+            assert_eq!(look(&mut terminal), b"\r", "after {next}");
         }
         olo_kit::quit();
         ended.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(outcomes, [vec![], vec![], vec![], vec![], vec![], b"\r".to_vec(), b"\r".to_vec()]);
     }
 
     #[test]

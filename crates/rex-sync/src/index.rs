@@ -3,13 +3,14 @@
 //! file bytes, and a compact binary encoding for the on-disk cache.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::chunk::{self, ChunkId, ChunkRef};
+use crate::folder::{Folder, Near, Stat};
 
 /// Legacy temporary suffix once used by `wire::receive` while building a file
 /// beside its destination; still recognized by [`is_part_name`] and skipped by
@@ -287,9 +288,10 @@ impl Index {
     /// Walk `root` with `filter`, reusing `hash` and `chunks` from `previous`
     /// whenever a file's size, mtime, ctime and inode are unchanged.
     ///
-    /// Symlinks are recorded with their target and never followed. Special
-    /// files (sockets, FIFOs, device nodes) and `.olo-sync-part` temp files
-    /// are skipped.
+    /// Symlinks are recorded with their target and never followed, not even
+    /// one put in place of a folder while the scan is in it. Special files
+    /// (sockets, FIFOs, device nodes) and `.olo-sync-part` temp files are
+    /// skipped.
     pub fn scan(root: &Path, filter: &Filter, previous: Option<&Index>) -> io::Result<Self> {
         Self::scan_with_progress(root, filter, previous, &mut |_, _| {})
     }
@@ -304,65 +306,35 @@ impl Index {
     /// [`io::ErrorKind::ConnectionAborted`] when `cancel` becomes true while
     /// preserving sparse hole hashing.
     pub fn scan_with_progress_cancel(root: &Path, filter: &Filter, previous: Option<&Index>, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Self> {
-        Self::scan_with_hasher(
-            root,
-            filter,
-            previous,
-            |p, size, buf| fs::File::open(p).and_then(|mut f| chunk::hash_and_chunk_file_in_cancel(buf, &mut f, size, cancel)),
-            |_, m| m.dev(),
-            on_entry,
-            cancel,
-        )
+        Self::scan_held(&Folder::open(root)?, filter, previous, on_entry, cancel)
     }
 
-    /// Like [`Index::scan`], opening files through `open` (useful in tests to
-    /// verify that re-scanning an unchanged tree opens and reads zero files).
-    pub fn scan_with<R: io::Read>(root: &Path, filter: &Filter, previous: Option<&Index>, open: impl FnMut(&Path) -> io::Result<R>) -> io::Result<Self> {
-        Self::scan_with_dev(root, filter, previous, open, |_, m| m.dev())
+    /// Like [`Index::scan_with_progress_cancel`], of a folder already open.
+    pub(crate) fn scan_held(root: &Folder, filter: &Filter, previous: Option<&Index>, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Self> {
+        let mut buf = Vec::new();
+        let mut hash = |_: &str, mut file: fs::File, size: u64| chunk::hash_and_chunk_file_in_cancel(&mut buf, &mut file, size, cancel);
+        Self::walk(root, filter, previous, Some(&mut hash), &mut |_, dev| dev, on_entry, cancel).map(|(index, _)| index)
     }
 
+    /// Like [`Index::scan`], reading each file through `open`, which is given
+    /// its path and the file (useful in tests to verify that re-scanning an
+    /// unchanged tree opens and reads zero files).
+    pub fn scan_with<R: io::Read>(root: &Path, filter: &Filter, previous: Option<&Index>, open: impl FnMut(&str, fs::File) -> io::Result<R>) -> io::Result<Self> {
+        Self::scan_with_dev(&Folder::open(root)?, filter, previous, open, |_, dev| dev)
+    }
+
+    /// Like [`Index::scan_with`], of a folder already open. `dev_of` is given
+    /// a path and the device it is on, and says which one to take it as on.
     pub(crate) fn scan_with_dev<R: io::Read>(
-        root: &Path,
+        root: &Folder,
         filter: &Filter,
         previous: Option<&Index>,
-        mut open: impl FnMut(&Path) -> io::Result<R>,
-        dev_of: impl FnMut(&Path, &fs::Metadata) -> u64,
+        mut open: impl FnMut(&str, fs::File) -> io::Result<R>,
+        mut dev_of: impl FnMut(&str, u64) -> u64,
     ) -> io::Result<Self> {
-        Self::scan_with_hasher(
-            root,
-            filter,
-            previous,
-            |p, size, buf| open(p).and_then(|r| if size >= chunk::CHUNK_MIN_SIZE { chunk::hash_and_chunk_in(buf, r) } else { chunk::hash_only_in(buf, r) }),
-            dev_of,
-            &mut |_, _| {},
-            None,
-        )
-    }
-
-    fn scan_with_hasher(
-        root: &Path,
-        filter: &Filter,
-        previous: Option<&Index>,
-        mut hash_file: impl FnMut(&Path, u64, &mut Vec<u8>) -> io::Result<chunk::FileDigest>,
-        mut dev_of: impl FnMut(&Path, &fs::Metadata) -> u64,
-        on_entry: &mut dyn FnMut(&str, u64),
-        cancel: Option<&AtomicBool>,
-    ) -> io::Result<Self> {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
-        }
-        let mut index = Self::default();
-        let mut chunk_buf = Vec::new();
-        let mut seen_inodes: HashMap<(u64, u64), String> = HashMap::new();
-        // (The root itself must be there: a folder gone isn't a folder
-        // emptied, which a mirror would make the other side.)
-        let root_meta = fs::symlink_metadata(root)?;
-        if !root_meta.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("{} isn't a folder", root.display())));
-        }
-        let root_dev = dev_of(root, &root_meta);
-        scan_dir(root, "", root_dev, filter, previous, &mut hash_file, &mut dev_of, on_entry, &mut chunk_buf, &mut seen_inodes, &mut index, cancel)?;
-        Ok(index)
+        let mut buf = Vec::new();
+        let mut hash = |path: &str, file: fs::File, size: u64| hash_through(&mut open, path, file, size, &mut buf);
+        Self::walk(root, filter, previous, Some(&mut hash), &mut dev_of, &mut |_, _| {}, None).map(|(index, _)| index)
     }
 
     /// Walk `root` by `stat` alone, reusing cached hashes and chunks from
@@ -372,29 +344,32 @@ impl Index {
     /// negotiation and stream brand-new files in a single read pass).
     #[cfg(test)]
     pub(crate) fn scan_stat_with_progress(root: &Path, filter: &Filter, previous: Option<&Index>, on_entry: &mut dyn FnMut(&str, u64)) -> io::Result<(Self, HashSet<String>)> {
-        Self::scan_stat_with_progress_cancel(root, filter, previous, on_entry, None)
+        Self::scan_stat_with_progress_cancel(&Folder::open(root)?, filter, previous, on_entry, None)
     }
 
     pub(crate) fn scan_stat_with_progress_cancel(
-        root: &Path,
+        root: &Folder,
         filter: &Filter,
         previous: Option<&Index>,
         on_entry: &mut dyn FnMut(&str, u64),
         cancel: Option<&AtomicBool>,
     ) -> io::Result<(Self, HashSet<String>)> {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
-        }
-        let mut index = Self::default();
-        let mut unhashed = HashSet::new();
-        let mut seen_inodes: HashMap<(u64, u64), String> = HashMap::new();
-        let root_meta = fs::symlink_metadata(root)?;
-        if !root_meta.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("{} isn't a folder", root.display())));
-        }
-        let root_dev = root_meta.dev();
-        scan_dir_stat(root, "", root_dev, filter, previous, on_entry, &mut seen_inodes, &mut index, &mut unhashed, cancel)?;
-        Ok((index, unhashed))
+        Self::walk(root, filter, previous, None, &mut |_, dev| dev, on_entry, cancel)
+    }
+
+    fn walk<'a>(
+        root: &'a Folder,
+        filter: &'a Filter,
+        previous: Option<&'a Index>,
+        hash: Option<HashFile<'a>>,
+        dev_of: &'a mut dyn FnMut(&str, u64) -> u64,
+        on_entry: &'a mut dyn FnMut(&str, u64),
+        cancel: Option<&'a AtomicBool>,
+    ) -> io::Result<(Self, HashSet<String>)> {
+        let root_dev = dev_of("", Stat::of(root)?.dev());
+        let mut scan = Scan { root, root_dev, filter, previous, hash, dev_of, on_entry, cancel, seen_inodes: HashMap::new(), unhashed: HashSet::new(), out: Self::default() };
+        scan.tree()?;
+        Ok((scan.out, scan.unhashed))
     }
 
     /// Summary of everything this scan passed over (counted, and up to
@@ -424,103 +399,49 @@ impl Index {
     /// a symlink left out (the receiver refuses to write there anyway), and
     /// anything that can't be read in `unread`.
     pub fn scan_paths(root: &Path, paths: &[String], previous: Option<&Index>) -> io::Result<Self> {
-        Self::scan_paths_with_hasher(root, paths, previous, |p, size, buf| fs::File::open(p).and_then(|mut f| chunk::hash_and_chunk_file_in(buf, &mut f, size)))
+        let mut buf = Vec::new();
+        let mut hash = |_: &str, mut file: fs::File, size: u64| chunk::hash_and_chunk_file_in(&mut buf, &mut file, size);
+        Self::scan_named(&Folder::open(root)?, paths, previous, &mut hash)
     }
 
-    pub(crate) fn scan_paths_with<R: io::Read>(root: &Path, paths: &[String], previous: Option<&Index>, mut open: impl FnMut(&Path) -> io::Result<R>) -> io::Result<Self> {
-        Self::scan_paths_with_hasher(root, paths, previous, |p, size, buf| {
-            open(p).and_then(|r| if size >= chunk::CHUNK_MIN_SIZE { chunk::hash_and_chunk_in(buf, r) } else { chunk::hash_only_in(buf, r) })
-        })
+    /// Like [`Index::scan_paths`], of a folder already open and reading each
+    /// file through `open`.
+    pub(crate) fn scan_paths_with<R: io::Read>(root: &Folder, paths: &[String], previous: Option<&Index>, mut open: impl FnMut(&str, fs::File) -> io::Result<R>) -> io::Result<Self> {
+        let mut buf = Vec::new();
+        let mut hash = |path: &str, file: fs::File, size: u64| hash_through(&mut open, path, file, size, &mut buf);
+        Self::scan_named(root, paths, previous, &mut hash)
     }
 
-    fn scan_paths_with_hasher(root: &Path, paths: &[String], previous: Option<&Index>, mut hash_file: impl FnMut(&Path, u64, &mut Vec<u8>) -> io::Result<chunk::FileDigest>) -> io::Result<Self> {
-        if !fs::symlink_metadata(root)?.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("{} isn't a folder", root.display())));
-        }
-        let mut index = Self::default();
-        let mut chunk_buf = Vec::new();
-        let mut seen_inodes: HashMap<(u64, u64), String> = HashMap::new();
-        'paths: for rel in paths {
+    fn scan_named(root: &Folder, paths: &[String], previous: Option<&Index>, hash: HashFile<'_>) -> io::Result<Self> {
+        let (filter, mut near) = (Filter::default(), Near::new(root.clone()));
+        let mut scan = Scan {
+            root,
+            root_dev: 0,
+            filter: &filter,
+            previous,
+            hash: Some(hash),
+            dev_of: &mut |_, dev| dev,
+            on_entry: &mut |_, _| {},
+            cancel: None,
+            seen_inodes: HashMap::new(),
+            unhashed: HashSet::new(),
+            out: Self::default(),
+        };
+        for rel in paths {
             if validate_rel_path(rel).is_err() {
                 continue;
             }
-            let mut at = root.to_path_buf();
-            let parts: Vec<&str> = rel.split('/').collect();
-            for part in &parts[..parts.len() - 1] {
-                at.push(part);
-                match fs::symlink_metadata(&at) {
-                    Ok(m) if m.is_dir() => {}
-                    _ => continue 'paths,
+            let Ok((here, name)) = near.parent_of(rel) else { continue };
+            match here.stat(name) {
+                Ok(st) if st.is_dir() => {
+                    scan.out.entries.insert(rel.clone(), entry_of(rel, EntryKind::Dir, &st));
                 }
-            }
-            at.push(parts[parts.len() - 1]);
-            let meta = match fs::symlink_metadata(&at) {
-                Ok(meta) => meta,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => {
-                    index.unread.insert(rel.clone(), e.to_string());
-                    continue;
-                }
-            };
-            let ft = meta.file_type();
-            let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-            let ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
-            let (dev, ino) = (meta.dev(), meta.ino());
-            if ft.is_dir() {
-                let mode = final_dir_mode(meta.permissions().mode());
-                index.entries.insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::Dir, size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-            } else if ft.is_symlink() {
-                let mode = meta.permissions().mode() & 0o777;
-                let target = match fs::read_link(&at).map(|t| t.into_os_string().into_string()) {
-                    Ok(Ok(target)) => target,
-                    Ok(Err(_)) => {
-                        index.unread.insert(rel.clone(), "its target isn't UTF-8".into());
-                        continue;
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    Err(e) => {
-                        index.unread.insert(rel.clone(), e.to_string());
-                        continue;
-                    }
-                };
-                let hash = *blake3::hash(target.as_bytes()).as_bytes();
-                let size = target.len() as u64;
-                index.entries.insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::Symlink(target), size, mtime_ns, ctime_ns, ino, mode, hash, chunks: Vec::new() });
-            } else if ft.is_file() {
-                let (mode, size) = (meta.permissions().mode() & 0o777, meta.len());
-                if meta.nlink() > 1
-                    && let Some(first) = seen_inodes.get(&(dev, ino))
-                {
-                    index
-                        .entries
-                        .insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::HardLink(first.clone()), size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-                    continue;
-                }
-                if let Some(prev) = previous.and_then(|idx| idx.entries.get(rel))
-                    && prev.kind == EntryKind::File
-                    && (prev.size, prev.mtime_ns, prev.ctime_ns, prev.ino) == (size, mtime_ns, ctime_ns, ino)
-                {
-                    if meta.nlink() > 1 {
-                        seen_inodes.insert((dev, ino), rel.clone());
-                    }
-                    index.entries.insert(rel.clone(), Entry { mode, ..prev.clone() });
-                    continue;
-                }
-                match hash_file(&at, size, &mut chunk_buf) {
-                    Ok(d) => {
-                        if meta.nlink() > 1 {
-                            seen_inodes.insert((dev, ino), rel.clone());
-                        }
-                        index.entries.insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::File, size: d.size, mtime_ns, ctime_ns, ino, mode, hash: d.hash, chunks: d.chunks });
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => {
-                        index.unread.insert(rel.clone(), e.to_string());
-                    }
-                }
+                Ok(st) if st.is_link() || st.is_file() => scan.take(&here, name, rel.clone(), &st)?,
+                Ok(_) => {}
+                Err(e) => scan.left_out(rel.clone(), &e),
             }
         }
-        Ok(index)
+        Ok(scan.out)
     }
 
     /// Deterministic 32-byte digest of the whole tree's synced state (paths,
@@ -742,334 +663,252 @@ impl Index {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn scan_dir(
-    root: &Path,
-    rel_prefix: &str,
+/// How many folders on the way down a scan keeps open. In a tree deeper than
+/// this, those nearest the root are let go and opened again when the scan
+/// comes back up to them, so no depth uses up the files this program may have
+/// open.
+const MOST_HELD: usize = 32;
+
+/// Gives the hash and chunks of a file, from its path, the file and its size.
+type HashFile<'a> = &'a mut dyn FnMut(&str, fs::File, u64) -> io::Result<chunk::FileDigest>;
+
+/// Hashes what `open` reads from `file`.
+fn hash_through<R: io::Read>(open: &mut impl FnMut(&str, fs::File) -> io::Result<R>, path: &str, file: fs::File, size: u64, buf: &mut Vec<u8>) -> io::Result<chunk::FileDigest> {
+    let read = open(path, file)?;
+    if size >= chunk::CHUNK_MIN_SIZE { chunk::hash_and_chunk_in(buf, read) } else { chunk::hash_only_in(buf, read) }
+}
+
+/// The path of `name` in the folder at `folder` (empty for the root).
+fn joined(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+/// The entry for what `st` says is at `path`, without what only reading it
+/// tells.
+pub(crate) fn entry_of(path: &str, kind: EntryKind, st: &Stat) -> Entry {
+    let mode = if kind == EntryKind::Dir { final_dir_mode(st.mode()) } else { st.mode() & 0o777 };
+    Entry { path: path.to_owned(), kind, size: 0, mtime_ns: st.mtime_ns(), ctime_ns: st.ctime_ns(), ino: st.ino(), mode, hash: [0u8; 32], chunks: Vec::new() }
+}
+
+/// One walk of a tree from its root, which is held open. Each folder is
+/// reached from the one before it and its files are read from it directly
+/// ([`Folder`]). A folder swapped for a link during the walk therefore leads
+/// nowhere else.
+struct Scan<'a> {
+    root: &'a Folder,
     root_dev: u64,
-    filter: &Filter,
-    previous: Option<&Index>,
-    hash_file: &mut impl FnMut(&Path, u64, &mut Vec<u8>) -> io::Result<chunk::FileDigest>,
-    dev_of: &mut impl FnMut(&Path, &fs::Metadata) -> u64,
-    on_entry: &mut dyn FnMut(&str, u64),
-    chunk_buf: &mut Vec<u8>,
-    seen_inodes: &mut HashMap<(u64, u64), String>,
-    out: &mut Index,
-    cancel: Option<&AtomicBool>,
-) -> io::Result<()> {
-    if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
-    }
-    let dir_path = if rel_prefix.is_empty() { root.to_path_buf() } else { root.join(rel_prefix) };
-    // (A tree is read while it changes: what goes as it is read was never
-    // there to send; what can't be read is said, and the rest goes on.)
-    let listing = match fs::read_dir(&dir_path) {
-        Ok(listing) => listing,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !rel_prefix.is_empty() => return Ok(()),
-        Err(e) if !rel_prefix.is_empty() => {
-            out.unread.insert(rel_prefix.to_owned(), e.to_string());
-            return Ok(());
-        }
-        Err(e) => return Err(e),
-    };
-    let mut names: Vec<String> = Vec::new();
-    let mut non_utf8_here: Vec<String> = Vec::new();
-    for entry in listing {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+    filter: &'a Filter,
+    previous: Option<&'a Index>,
+    /// `None` looks no further than `stat`, and puts the files that would
+    /// have been read in `unhashed`.
+    hash: Option<HashFile<'a>>,
+    dev_of: &'a mut dyn FnMut(&str, u64) -> u64,
+    on_entry: &'a mut dyn FnMut(&str, u64),
+    cancel: Option<&'a AtomicBool>,
+    seen_inodes: HashMap<(u64, u64), String>,
+    unhashed: HashSet<String>,
+    out: Index,
+}
+
+/// A folder a [`Scan`] is in.
+struct Level {
+    path: String,
+    /// The names in it that are still to be looked at.
+    names: std::vec::IntoIter<String>,
+    /// The folder, unless it was let go ([`MOST_HELD`]).
+    held: Option<Folder>,
+}
+
+impl Scan<'_> {
+    fn go_on(&self) -> io::Result<()> {
+        if self.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
             return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
         }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                let key = if rel_prefix.is_empty() { ".".to_owned() } else { rel_prefix.to_owned() };
-                out.unread.entry(key).or_insert_with(|| format!("reading folder: {e}"));
+        Ok(())
+    }
+
+    /// Notes why `rel` isn't in the index. (A tree is read while it changes.
+    /// What is gone by the time it is read was never there to send. What
+    /// can't be read is named, and the rest goes on.)
+    fn left_out(&mut self, rel: String, e: &io::Error) {
+        if e.kind() != io::ErrorKind::NotFound {
+            self.out.unread.insert(rel, e.to_string());
+        }
+    }
+
+    /// Takes in everything below the root, depth first and in order.
+    fn tree(&mut self) -> io::Result<()> {
+        self.go_on()?;
+        let root = self.root;
+        let names = self.names(root, "")?;
+        // (A folder that was deleted lists nothing. That isn't a folder
+        // emptied, which a mirror would make the other side.)
+        if names.is_empty() && Stat::of(root)?.is_gone() {
+            return Err(io::Error::from_raw_os_error(libc::ENOENT));
+        }
+        let mut levels = vec![Level { path: String::new(), names: names.into_iter(), held: Some(root.clone()) }];
+        while let Some(level) = levels.last_mut() {
+            self.go_on()?;
+            let Some(name) = level.names.next() else {
+                levels.pop();
+                continue;
+            };
+            let here = match level.held.take() {
+                Some(here) => here,
+                None => match root.below(&level.path) {
+                    Ok(here) => here,
+                    Err(e) => {
+                        self.left_out(std::mem::take(&mut level.path), &e);
+                        levels.pop();
+                        continue;
+                    }
+                },
+            };
+            let here = &*level.held.insert(here);
+            let rel = joined(&level.path, &name);
+            // (No program can open a path as long as this, and the wire
+            // carries none longer.)
+            if rel.len() >= libc::PATH_MAX as usize {
+                self.left_out(rel, &io::Error::from_raw_os_error(libc::ENAMETOOLONG));
                 continue;
             }
-        };
-        match entry.file_name().into_string() {
-            Ok(name) => {
-                if is_part_name(&name) {
-                    let rel = if rel_prefix.is_empty() { name } else { format!("{rel_prefix}/{name}") };
-                    if filter.matches_entry(&rel) {
-                        out.unread.insert(rel, "reserved partial-transfer name".into());
-                    }
+            let st = match here.stat(&name) {
+                Ok(st) => st,
+                Err(e) => {
+                    self.left_out(rel, &e);
                     continue;
                 }
-                names.push(name);
-            }
-            Err(os_name) => {
-                if filter.only.is_empty() {
-                    let lossy = os_name.to_string_lossy();
-                    let rel = if rel_prefix.is_empty() { lossy.into_owned() } else { format!("{rel_prefix}/{lossy}") };
-                    if !filter.is_excluded(&rel) {
-                        non_utf8_here.push(rel);
-                    }
+            };
+            if !st.is_dir() {
+                if !self.filter.matches_entry(&rel) {
+                    continue;
                 }
-            }
-        }
-    }
-    if !non_utf8_here.is_empty() {
-        non_utf8_here.sort();
-        out.non_utf8.extend(non_utf8_here);
-    }
-    names.sort();
-
-    for name in names {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
-        }
-        let rel = if rel_prefix.is_empty() { name } else { format!("{rel_prefix}/{name}") };
-        let full = root.join(&rel);
-        let meta = match fs::symlink_metadata(&full) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                out.unread.insert(rel, e.to_string());
+                if st.is_link() || st.is_file() {
+                    self.take(here, &name, rel, &st)?;
+                } else {
+                    // Special files (sockets, FIFOs, devices): recorded, never silently dropped.
+                    self.out.special.push(rel);
+                }
                 continue;
             }
-        };
-        let ft = meta.file_type();
-        let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-        let ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
-        let dev = dev_of(&full, &meta);
-        let ino = meta.ino();
-
-        if ft.is_dir() {
-            if !filter.allow_dir(&rel) {
+            if !self.filter.allow_dir(&rel) {
                 continue;
             }
             // One filesystem: never descend into a mount on another device.
-            if dev != root_dev {
-                out.mounts.push(rel);
+            if (self.dev_of)(&rel, st.dev()) != self.root_dev {
+                self.out.mounts.push(rel);
                 continue;
             }
-            let mode = final_dir_mode(meta.permissions().mode());
-            out.entries.insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::Dir, size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-            scan_dir(root, &rel, root_dev, filter, previous, hash_file, dev_of, on_entry, chunk_buf, seen_inodes, out, cancel)?;
-        } else if ft.is_symlink() {
-            if !filter.matches_entry(&rel) {
-                continue;
-            }
-            let mode = meta.permissions().mode() & 0o777;
-            let target = match fs::read_link(&full).map(|t| t.into_os_string().into_string()) {
-                Ok(Ok(target)) => target,
-                Ok(Err(_)) => {
-                    out.unread.insert(rel, "its target isn't UTF-8".into());
-                    continue;
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            self.out.entries.insert(rel.clone(), entry_of(&rel, EntryKind::Dir, &st));
+            let inner = match here.folder(&name) {
+                Ok(inner) => inner,
                 Err(e) => {
-                    out.unread.insert(rel, e.to_string());
+                    self.left_out(rel, &e);
                     continue;
                 }
             };
-            let hash = *blake3::hash(target.as_bytes()).as_bytes();
-            let size = target.len() as u64;
-            out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::Symlink(target), size, mtime_ns, ctime_ns, ino, mode, hash, chunks: Vec::new() });
-        } else if ft.is_file() {
-            if !filter.matches_entry(&rel) {
-                continue;
-            }
-            let mode = meta.permissions().mode() & 0o777;
-            if meta.nlink() > 1
-                && let Some(first) = seen_inodes.get(&(dev, ino))
+            let names = self.names(&inner, &rel)?;
+            levels.push(Level { path: rel, names: names.into_iter(), held: Some(inner) });
+            // (Never the root, which has no path to open it by. It is held
+            // for the whole walk anyway.)
+            if let Some(far) = levels.len().checked_sub(MOST_HELD + 1)
+                && far > 0
             {
-                out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::HardLink(first.clone()), size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-                continue;
+                levels[far].held = None;
             }
-            let size = meta.len();
-            if let Some(prev) = previous.and_then(|idx| idx.entries.get(&rel))
-                && prev.kind == EntryKind::File
-                && prev.size == size
-                && prev.mtime_ns == mtime_ns
-                && prev.ctime_ns == ctime_ns
-                && prev.ino == ino
-            {
-                if meta.nlink() > 1 {
-                    seen_inodes.insert((dev, ino), rel.clone());
-                }
-                on_entry(&rel, size);
-                out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::File, size, mtime_ns, ctime_ns, ino, mode, hash: prev.hash, chunks: prev.chunks.clone() });
-                continue;
-            }
-            let digest = match hash_file(&full, size, chunk_buf) {
-                Ok(digest) => digest,
-                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => return Err(e),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => {
-                    out.unread.insert(rel, e.to_string());
-                    continue;
-                }
-            };
-            if meta.nlink() > 1 {
-                seen_inodes.insert((dev, ino), rel.clone());
-            }
-            on_entry(&rel, digest.size);
-            out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::File, size: digest.size, mtime_ns, ctime_ns, ino, mode, hash: digest.hash, chunks: digest.chunks });
-        } else if filter.matches_entry(&rel) {
-            // Special files (sockets, FIFOs, devices): recorded, never silently dropped.
-            out.special.push(rel);
         }
+        Ok(())
     }
-    Ok(())
-}
 
-#[allow(clippy::too_many_arguments)]
-fn scan_dir_stat(
-    root: &Path,
-    rel_prefix: &str,
-    root_dev: u64,
-    filter: &Filter,
-    previous: Option<&Index>,
-    on_entry: &mut dyn FnMut(&str, u64),
-    seen_inodes: &mut HashMap<(u64, u64), String>,
-    out: &mut Index,
-    unhashed: &mut HashSet<String>,
-    cancel: Option<&AtomicBool>,
-) -> io::Result<()> {
-    if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
+    /// The names in `folder` (at `path`) in order. Those that can't be sent
+    /// are noted instead.
+    fn names(&mut self, folder: &Folder, path: &str) -> io::Result<Vec<String>> {
+        let listing = match folder.names() {
+            Ok(listing) => listing,
+            Err(e) if path.is_empty() => return Err(e),
+            Err(e) => {
+                self.left_out(path.to_owned(), &e);
+                return Ok(Vec::new());
+            }
+        };
+        let (mut names, mut non_utf8) = (Vec::new(), Vec::new());
+        for name in listing {
+            self.go_on()?;
+            match name.map(OsString::into_string) {
+                Ok(Ok(name)) if is_part_name(&name) => {
+                    let rel = joined(path, &name);
+                    if self.filter.matches_entry(&rel) {
+                        self.out.unread.insert(rel, "reserved partial-transfer name".into());
+                    }
+                }
+                Ok(Ok(name)) => names.push(name),
+                Ok(Err(name)) => {
+                    let rel = joined(path, &name.to_string_lossy());
+                    if self.filter.only.is_empty() && !self.filter.is_excluded(&rel) {
+                        non_utf8.push(rel);
+                    }
+                }
+                Err(e) => {
+                    let at = if path.is_empty() { "." } else { path };
+                    self.out.unread.entry(at.to_owned()).or_insert_with(|| format!("reading folder: {e}"));
+                }
+            }
+        }
+        non_utf8.sort();
+        self.out.non_utf8.append(&mut non_utf8);
+        names.sort();
+        Ok(names)
     }
-    let dir_path = if rel_prefix.is_empty() { root.to_path_buf() } else { root.join(rel_prefix) };
-    let listing = match fs::read_dir(&dir_path) {
-        Ok(listing) => listing,
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !rel_prefix.is_empty() => return Ok(()),
-        Err(e) if !rel_prefix.is_empty() => {
-            out.unread.insert(rel_prefix.to_owned(), e.to_string());
+
+    /// Takes in the link or file `name` of the folder `here`. Its path is
+    /// `rel`.
+    fn take(&mut self, here: &Folder, name: &str, rel: String, st: &Stat) -> io::Result<()> {
+        if st.is_link() {
+            match here.link(name).map(OsString::into_string) {
+                Ok(Ok(target)) => {
+                    let (size, hash) = (target.len() as u64, *blake3::hash(target.as_bytes()).as_bytes());
+                    let entry = Entry { size, hash, ..entry_of(&rel, EntryKind::Symlink(target), st) };
+                    self.out.entries.insert(rel, entry);
+                }
+                Ok(Err(_)) => {
+                    self.out.unread.insert(rel, "its target isn't UTF-8".into());
+                }
+                Err(e) => self.left_out(rel, &e),
+            }
             return Ok(());
         }
-        Err(e) => return Err(e),
-    };
-    let mut names: Vec<String> = Vec::new();
-    let mut non_utf8_here: Vec<String> = Vec::new();
-    for entry in listing {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
+        if st.has_twins()
+            && let Some(first) = self.seen_inodes.get(&st.id())
+        {
+            let entry = entry_of(&rel, EntryKind::HardLink(first.clone()), st);
+            self.out.entries.insert(rel, entry);
+            return Ok(());
         }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                let key = if rel_prefix.is_empty() { ".".to_owned() } else { rel_prefix.to_owned() };
-                out.unread.entry(key).or_insert_with(|| format!("reading folder: {e}"));
-                continue;
-            }
-        };
-        match entry.file_name().into_string() {
-            Ok(name) => {
-                if is_part_name(&name) {
-                    let rel = if rel_prefix.is_empty() { name } else { format!("{rel_prefix}/{name}") };
-                    if filter.matches_entry(&rel) {
-                        out.unread.insert(rel, "reserved partial-transfer name".into());
-                    }
-                    continue;
-                }
-                names.push(name);
-            }
-            Err(os_name) => {
-                if filter.only.is_empty() {
-                    let lossy = os_name.to_string_lossy();
-                    let rel = if rel_prefix.is_empty() { lossy.into_owned() } else { format!("{rel_prefix}/{lossy}") };
-                    if !filter.is_excluded(&rel) {
-                        non_utf8_here.push(rel);
-                    }
-                }
-            }
-        }
-    }
-    if !non_utf8_here.is_empty() {
-        non_utf8_here.sort();
-        out.non_utf8.extend(non_utf8_here);
-    }
-    names.sort();
-
-    for name in names {
-        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "stopped"));
-        }
-        let rel = if rel_prefix.is_empty() { name } else { format!("{rel_prefix}/{name}") };
-        let full = root.join(&rel);
-        let meta = match fs::symlink_metadata(&full) {
-            Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                out.unread.insert(rel, e.to_string());
-                continue;
-            }
-        };
-        let ft = meta.file_type();
-        let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-        let ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
-        let dev = meta.dev();
-        let ino = meta.ino();
-
-        if ft.is_dir() {
-            if !filter.allow_dir(&rel) {
-                continue;
-            }
-            if dev != root_dev {
-                out.mounts.push(rel);
-                continue;
-            }
-            let mode = final_dir_mode(meta.permissions().mode());
-            out.entries.insert(rel.clone(), Entry { path: rel.clone(), kind: EntryKind::Dir, size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-            scan_dir_stat(root, &rel, root_dev, filter, previous, on_entry, seen_inodes, out, unhashed, cancel)?;
-        } else if ft.is_symlink() {
-            if !filter.matches_entry(&rel) {
-                continue;
-            }
-            let mode = meta.permissions().mode() & 0o777;
-            let target = match fs::read_link(&full).map(|t| t.into_os_string().into_string()) {
-                Ok(Ok(target)) => target,
-                Ok(Err(_)) => {
-                    out.unread.insert(rel, "its target isn't UTF-8".into());
-                    continue;
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+        let stamp = (st.size(), st.mtime_ns(), st.ctime_ns(), st.ino());
+        let known = self.previous.and_then(|index| index.entries.get(&rel)).filter(|e| e.kind == EntryKind::File && (e.size, e.mtime_ns, e.ctime_ns, e.ino) == stamp);
+        let (size, hash, chunks) = if let Some(known) = known {
+            (known.size, known.hash, known.chunks.clone())
+        } else if let Some(hash) = &mut self.hash {
+            match here.file(name).and_then(|file| hash(&rel, file, st.size())) {
+                Ok(digest) => (digest.size, digest.hash, digest.chunks),
+                Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => return Err(e),
                 Err(e) => {
-                    out.unread.insert(rel, e.to_string());
-                    continue;
+                    self.left_out(rel, &e);
+                    return Ok(());
                 }
-            };
-            let hash = *blake3::hash(target.as_bytes()).as_bytes();
-            let size = target.len() as u64;
-            out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::Symlink(target), size, mtime_ns, ctime_ns, ino, mode, hash, chunks: Vec::new() });
-        } else if ft.is_file() {
-            if !filter.matches_entry(&rel) {
-                continue;
             }
-            let mode = meta.permissions().mode() & 0o777;
-            if meta.nlink() > 1
-                && let Some(first) = seen_inodes.get(&(dev, ino))
-            {
-                out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::HardLink(first.clone()), size: 0, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-                continue;
-            }
-            let size = meta.len();
-            if let Some(prev) = previous.and_then(|idx| idx.entries.get(&rel))
-                && prev.kind == EntryKind::File
-                && prev.size == size
-                && prev.mtime_ns == mtime_ns
-                && prev.ctime_ns == ctime_ns
-                && prev.ino == ino
-            {
-                if meta.nlink() > 1 {
-                    seen_inodes.insert((dev, ino), rel.clone());
-                }
-                on_entry(&rel, size);
-                out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::File, size, mtime_ns, ctime_ns, ino, mode, hash: prev.hash, chunks: prev.chunks.clone() });
-                continue;
-            }
-            if meta.nlink() > 1 {
-                seen_inodes.insert((dev, ino), rel.clone());
-            }
-            on_entry(&rel, size);
-            unhashed.insert(rel.clone());
-            out.entries.insert(rel.clone(), Entry { path: rel, kind: EntryKind::File, size, mtime_ns, ctime_ns, ino, mode, hash: [0u8; 32], chunks: Vec::new() });
-        } else if filter.matches_entry(&rel) {
-            out.special.push(rel);
+        } else {
+            self.unhashed.insert(rel.clone());
+            (st.size(), [0u8; 32], Vec::new())
+        };
+        if st.has_twins() {
+            self.seen_inodes.insert(st.id(), rel.clone());
         }
+        (self.on_entry)(&rel, size);
+        let entry = Entry { size, hash, chunks, ..entry_of(&rel, EntryKind::File, st) };
+        self.out.entries.insert(rel, entry);
+        Ok(())
     }
-    Ok(())
 }
 
 /// A folder's working mode while the receiver is writing into it: its owner
@@ -1209,9 +1048,9 @@ mod tests {
         symlink("a.txt", root.join("link")).unwrap();
 
         let first_reads = AtomicUsize::new(0);
-        let idx1 = Index::scan_with(&root, &Filter::all(), None, |p| {
+        let idx1 = Index::scan_with(&root, &Filter::all(), None, |_, file| {
             first_reads.fetch_add(1, Ordering::Relaxed);
-            fs::File::open(p)
+            Ok(file)
         })
         .unwrap();
         assert_eq!(first_reads.load(Ordering::Relaxed), 2);
@@ -1219,9 +1058,9 @@ mod tests {
         assert_eq!(idx1.entries["link"].kind, EntryKind::Symlink("a.txt".into()));
 
         let second_reads = AtomicUsize::new(0);
-        let idx2 = Index::scan_with(&root, &Filter::all(), Some(&idx1), |p| {
+        let idx2 = Index::scan_with(&root, &Filter::all(), Some(&idx1), |_, file| {
             second_reads.fetch_add(1, Ordering::Relaxed);
-            fs::File::open(p)
+            Ok(file)
         })
         .unwrap();
         assert_eq!(second_reads.load(Ordering::Relaxed), 0);
@@ -1241,6 +1080,24 @@ mod tests {
         assert_eq!(idx.entries.len(), 2);
         assert!(matches!(idx.entries["escape_dir"].kind, EntryKind::Symlink(_)));
         assert!(matches!(idx.entries["escape_file"].kind, EntryKind::Symlink(_)));
+    }
+
+    /// A scan keeps only some folders open at once. In a tree deeper than that
+    /// it still finds what comes after each folder in the one above it.
+    #[test]
+    fn a_tree_deeper_than_is_kept_open_is_read_whole() {
+        let scratch_dir = crate::scratch_dirs();
+        let root = scratch_dir("deep");
+        let deep = MOST_HELD + 8;
+        let mut at = root.clone();
+        for _ in 0..deep {
+            fs::write(at.join("z"), b"after the folder").unwrap();
+            at.push("d");
+            fs::create_dir(&at).unwrap();
+        }
+        let index = Index::scan(&root, &Filter::all(), None).unwrap();
+        assert!(index.unread.is_empty(), "{:?}", index.unread);
+        assert_eq!((index.file_count(), index.entries.len()), (deep as u64, 2 * deep));
     }
 
     #[test]

@@ -174,7 +174,7 @@ pub(super) async fn refresh(wrote_file: bool) -> Result<(), String> {
         (source, overrides("local", &state.settings.keymap_overrides))
     };
     let control = &source.control;
-    let actions = super::register_actions_for(control.api_revision());
+    let actions = crate::hub::desktop::declared(control.api_revision());
     let keymap = super::negotiate(control, "local", &actions, &layers);
     let (reply, desktop) = tokio::time::timeout(std::time::Duration::from_secs(6), keymap).await.map_err(|_| "Rex did not confirm the new shortcuts.")?.map_err(|e| e.to_string())?;
     {

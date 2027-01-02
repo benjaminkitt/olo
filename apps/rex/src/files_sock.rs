@@ -6,6 +6,11 @@
 //! through Rex's existing `SshSessionPool` and `olo-rex-link` helper on each
 //! host. Every connection is authenticated via `SO_PEERCRED` (same UID only)
 //! and bound with mode `0600` at [`olo_kit_base::tracker::rex_files_socket`].
+//!
+//! The client that serves the desktop has that socket
+//! (`olo_rex_manage::serving`), and every client has one of its own beside
+//! it. A request for a host that only another client is connected to is
+//! passed on to that client's own socket ([`elsewhere`]).
 
 use std::{
     collections::HashMap,
@@ -37,11 +42,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 
-use crate::hub::{HostConnState, HostHelper, HubState};
+use crate::hub::{HostConnState, HostHelper, HostRuntime, HubState};
+use olo_rex_manage::Profile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HelperPolicy {
@@ -225,15 +231,37 @@ fn conn_state_str(s: &HostConnState) -> (&'static str, Option<String>) {
     }
 }
 
-/// Connection counters start again with each Rex process. An older
-/// reveal cannot use the counters of a process started by an upgrade.
-pub(crate) fn reveal_host(host: &crate::hub::HostRuntime) -> Option<String> {
-    static SERVICE: OnceLock<u128> = OnceLock::new();
+/// What a link to a file holds on to, so that it never opens on another
+/// computer that has the host's name by then: the address, account and key
+/// that SSH verified. Any client can check those, also one started later.
+/// Without them it is this connection alone. Its counters start again with
+/// each Rex process, so they count only in the one that made the link.
+fn linked_to(host: &HostRuntime) -> Option<(u128, u64)> {
+    static PROCESS: OnceLock<u128> = OnceLock::new();
     if host.is_local || host.host_instance_id == 0 || host.screens_conn_id == 0 || host.control.is_none() || host.conn_state != HostConnState::Connected {
         return None;
     }
-    let service = *SERVICE.get_or_init(|| uuid::Uuid::new_v4().as_u128());
-    Some(olo_kit_base::tracker::reveal_host(service, host.host_instance_id, host.screens_conn_id, &host.key))
+    let (machine, connection) = match &host.verified_ssh {
+        Some(v) => (format!("{}\n{}\n{}\n{}", v.user, v.hostname, v.port, v.key), 0),
+        None => (format!("{:032x}\n{}", PROCESS.get_or_init(|| uuid::Uuid::new_v4().as_u128()), host.host_instance_id), host.screens_conn_id),
+    };
+    let digest = blake3::derive_key("Olo Rex file link to a host v1", machine.as_bytes());
+    Some((u128::from_be_bytes(digest[..16].try_into().unwrap()), connection))
+}
+
+/// The name a file link gives this host while it is connected.
+pub(crate) fn reveal_host(host: &HostRuntime) -> Option<String> {
+    let (machine, connection) = linked_to(host)?;
+    let client = match crate::alternate::own(&olo_kit_base::tracker::rex_files_socket()) {
+        Profile::Otalk(id) => id,
+        Profile::Desktop => 0,
+    };
+    Some(olo_kit_base::tracker::reveal_host(client, machine, connection, &host.key))
+}
+
+/// Whether a link still leads to this host, whichever client made it.
+fn link_holds(link: &str, host: &HostRuntime) -> bool {
+    olo_kit_base::tracker::reveal_parts(link).is_some_and(|(_, machine, connection)| linked_to(host) == Some((machine, connection)))
 }
 
 /// The host a `rex://HOST/…` names: the host of the key it names where
@@ -246,7 +274,7 @@ pub(crate) fn reveal_host(host: &crate::hub::HostRuntime) -> Option<String> {
 fn find_host_key(st: &HubState, host: &str) -> Option<String> {
     if let Some(name) = olo_kit_base::tracker::reveal_name(host) {
         let h = st.hosts.get(name.strip_prefix(crate::hub::KEY_AUTHORITY)?)?;
-        return (reveal_host(h)?.as_str() == host).then(|| h.key.clone());
+        return link_holds(host, h).then(|| h.key.clone());
     }
     if let Some(key) = host.strip_prefix(crate::hub::KEY_AUTHORITY) {
         return st.hosts.get(key).filter(|h| !h.is_local).map(|h| h.key.clone());
@@ -258,6 +286,13 @@ fn find_host_key(st: &HubState, host: &str) -> Option<String> {
         return Some(h.key.clone());
     }
     st.hosts.get(host).filter(|h| !h.is_local).map(|h| h.key.clone())
+}
+
+/// The host another program asked to see: the one `rex://HOST/…` names,
+/// or this computer.
+pub(crate) fn host_asked(st: &HubState, name: &str) -> Option<String> {
+    let key = name.strip_prefix(crate::hub::KEY_AUTHORITY).unwrap_or(name);
+    st.hosts.get(key).filter(|h| h.is_local).map(|h| h.key.clone()).or_else(|| find_host_key(st, name))
 }
 
 #[cfg(test)]
@@ -423,7 +458,7 @@ fn resolve_host(state: &Arc<Mutex<HubState>>, host: &str) -> Result<ResolvedHost
 
 fn host_same_endpoint(st: &HubState, host: &ResolvedHost) -> bool {
     st.hosts.get(&host.key).is_some_and(|hr| {
-        if olo_kit_base::tracker::reveal_name(&host.authority).is_some() && reveal_host(hr).as_ref() != Some(&host.authority) {
+        if olo_kit_base::tracker::reveal_name(&host.authority).is_some() && !link_holds(&host.authority, hr) {
             return false;
         }
         matches!(
@@ -1301,7 +1336,7 @@ fn peer_is_gone(write_half: &tokio::net::unix::OwnedWriteHalf) -> bool {
 /// Wait asynchronously (zero polling) until the peer completely closes the
 /// socket (`POLLHUP`/`POLLERR`). Does NOT fire when the peer only half-closes
 /// its write half (`shutdown(SHUT_WR)`) while waiting for our reply.
-async fn wait_for_hup(stream: &UnixStream) {
+async fn wait_for_hup<S: AsRawFd>(stream: &S) {
     use std::os::unix::io::{FromRawFd as _, OwnedFd};
     let sock_fd = stream.as_raw_fd();
     if fd_peer_hung_up(sock_fd) {
@@ -1362,7 +1397,7 @@ async fn wait_peer_cancel_or_disconnect(reader: &mut BufReader<tokio::net::unix:
             Ok(None) => {
                 // Write-half EOF: peer may still be reading our reply. Wait for
                 // full hangup (POLLHUP/POLLERR) before treating it as cancelled.
-                wait_for_hup(reader.get_ref().as_ref()).await;
+                wait_for_hup::<UnixStream>(reader.get_ref().as_ref()).await;
                 return;
             }
             Err(_) => return,
@@ -1422,20 +1457,101 @@ impl Drop for CancelMonitor {
     }
 }
 
-async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, inline_budget: Arc<Semaphore>, large_reader_gate: Arc<tokio::sync::Mutex<()>>, reply_budget: Arc<Semaphore>) {
-    // Fail closed: reject connections unless SO_PEERCRED confirms same UID.
-    let Ok(cred) = stream.peer_cred() else {
-        return;
-    };
+/// Whether the other end is this account's (`SO_PEERCRED`). Fails closed.
+fn same_account(stream: &UnixStream) -> bool {
     // SAFETY: geteuid is a pure read of the current process's effective UID.
-    let my_uid = unsafe { libc::geteuid() };
-    if cred.uid() != my_uid {
+    stream.peer_cred().is_ok_and(|peer| peer.uid() == unsafe { libc::geteuid() })
+}
+
+/// How long another client has to say whether it is connected to a host.
+const ELSEWHERE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// A connection to the client that can answer for `host` when this one
+/// isn't connected to it. That is the client that made the link, or for an
+/// ordinary name the desktop's other one: with both open, a person can
+/// have connected a host in either. Each has a socket of its own, which
+/// passes nothing on, so a request goes one step at most.
+async fn elsewhere(state: &Arc<Mutex<HubState>>, host: &str) -> Option<UnixStream> {
+    let here = {
+        let st = state.lock().unwrap_or_else(|e| e.into_inner());
+        find_host_key(&st, host).is_some_and(|key| st.hosts[&key].conn_state == HostConnState::Connected)
+    };
+    if here || host.is_empty() {
+        return None;
+    }
+    let base = olo_kit_base::tracker::rex_files_socket();
+    let other = match olo_kit_base::tracker::reveal_parts(host) {
+        Some((client, ..)) => Profile::Otalk(client),
+        None => crate::alternate::other_client(&base)?,
+    };
+    if other == crate::alternate::own(&base) {
+        return None;
+    }
+    let path = other.endpoint(&base);
+    let connected = async {
+        let stream = UnixStream::connect(&path).await.ok().filter(same_account)?;
+        let (answers, mut asks) = stream.into_split();
+        write_line(&mut asks, &json!({ "op": "host_state", "host": host })).await.ok()?;
+        let answer = read_request_line(&mut BufReader::new(answers), MAX_CONTROL_LINE_BYTES).await.ok()??;
+        (serde_json::from_str::<Value>(&answer).ok()?["state"] == "connected").then_some(())
+    };
+    tokio::time::timeout(ELSEWHERE_TIMEOUT, connected).await.ok()??;
+    UnixStream::connect(&path).await.ok().filter(same_account)
+}
+
+/// Gives a request to the client that can answer it, then carries what
+/// each side says to the other: progress, the answer, a cancel. When either
+/// one goes away the other is told by its connection closing.
+async fn pass_on(to: UnixStream, line: String, permits: Option<OwnedSemaphorePermit>, mut reader: BufReader<tokio::net::unix::OwnedReadHalf>, mut write_half: tokio::net::unix::OwnedWriteHalf) {
+    let (mut answers, mut asks) = to.into_split();
+    let caller = write_half.as_ref().as_raw_fd();
+    let forward = async {
+        if asks.write_all(line.as_bytes()).await.is_ok() {
+            drop((line, permits));
+            if tokio::io::copy_buf(&mut reader, &mut asks).await.is_ok() {
+                // (Tracker closes this half when it has asked, and still
+                // waits for the answer.)
+                let _ = asks.shutdown().await;
+            }
+        }
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        _ = tokio::io::copy(&mut answers, &mut write_half) => {}
+        () = forward => {}
+        () = wait_for_hup(&caller) => {}
+    }
+}
+
+/// What the files sockets take at once, all of this process's together.
+struct Limits {
+    clients: Arc<Semaphore>,
+    inline: Arc<Semaphore>,
+    large_reader: Arc<tokio::sync::Mutex<()>>,
+    replies: Arc<Semaphore>,
+}
+
+fn limits() -> &'static Limits {
+    static LIMITS: OnceLock<Limits> = OnceLock::new();
+    LIMITS.get_or_init(|| Limits {
+        clients: Arc::new(Semaphore::new(MAX_CONCURRENT_CLIENTS)),
+        inline: Arc::new(Semaphore::new(MAX_INFLIGHT_INLINE_BYTES / INLINE_SLAB_BYTES)),
+        large_reader: Arc::default(),
+        replies: Arc::new(Semaphore::new(MAX_CONCURRENT_LARGE_REPLIES)),
+    })
+}
+
+/// `desktop`: it came to the ordinary socket, where this client answers
+/// for the desktop's other one too.
+async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, desktop: bool) {
+    if !same_account(&stream) {
         return;
     }
+    let Limits { inline: inline_budget, large_reader: large_reader_gate, replies: reply_budget, .. } = limits();
     let request_started = Instant::now();
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
-    let (line, line_permits) = match tokio::time::timeout(FIRST_LINE_TIMEOUT, read_request_line_budgeted(&mut reader, MAX_REQUEST_LINE_BYTES, Some((&inline_budget, &large_reader_gate)))).await {
+    let (line, line_permits) = match tokio::time::timeout(FIRST_LINE_TIMEOUT, read_request_line_budgeted(&mut reader, MAX_REQUEST_LINE_BYTES, Some((inline_budget, large_reader_gate)))).await {
         Ok(Ok((Some(line), permits))) => (line, permits),
         Ok(Ok((None, _))) => return,
         Ok(Err(e)) => {
@@ -1456,6 +1572,10 @@ async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, inline_b
             return;
         }
     };
+    if desktop && let Some(other) = elsewhere(&state, &req.host).await {
+        drop(req);
+        return pass_on(other, line, line_permits, reader, write_half).await;
+    }
     // Release raw JSON line buffer immediately after parsing so it is never
     // held across remote SSH I/O.
     drop(line);
@@ -1510,7 +1630,7 @@ async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, inline_b
             drop(line_permits);
             let cancel_mon = CancelMonitor::spawn(reader, None, None);
             let sub = if hidden { format!("list {} --hidden", shell_word(&path)) } else { format!("list {}", shell_word(&path)) };
-            run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, true, Some(&reply_budget), None, &cancel_mon, &mut write_half).await;
+            run_one_shot_fs_op(&state, &host_name, &sub, OP_TIMEOUT, true, Some(reply_budget), None, &cancel_mon, &mut write_half).await;
         }
         "stat" => {
             let host_name = req.host;
@@ -2511,66 +2631,48 @@ async fn handle_upload(
     let _ = write_line(write_half, &resp).await;
 }
 
-/// Start listening on the Rex files Unix socket for Tracker (`rex://HOST/PATH`).
+/// Answer at this client's own socket, for as long as the app runs.
 pub fn spawn(rt: &tokio::runtime::Handle, state: Arc<Mutex<HubState>>) {
-    let sock = crate::alternate::endpoint(olo_kit_base::tracker::rex_files_socket());
-    rt.spawn(async move {
-        if let Some(parent) = sock.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::remove_file(&sock);
-        let listener = match UnixListener::bind(&sock) {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!("Rex files socket {} bind failed: {e}", sock.display());
-                return;
-            }
-        };
-        // Fail closed: never expose the socket if mode 0600 cannot be set.
-        if let Err(e) = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600)) {
-            tracing::error!("Rex files socket {} chmod 0600 failed: {e}; aborting listener", sock.display());
-            let _ = std::fs::remove_file(&sock);
-            return;
-        }
-        tracing::info!("Rex files socket listening at {}", sock.display());
-
+    let rt = rt.clone();
+    let answers = move || {
+        answer(&rt, state, &crate::alternate::endpoint(olo_kit_base::tracker::rex_files_socket()), false);
         // Bind and expose the socket FIRST so Tracker never sees "Rex isn't
         // running" while startup cache maintenance runs in the background.
-        let cache_root = cache_root_dir();
-        tokio::task::spawn_blocking(move || maintain_cache(&cache_root));
+        maintain_cache(&cache_root_dir());
+    };
+    // (A thread: this client's last process can still have the socket,
+    // while it quits.)
+    if let Err(e) = std::thread::Builder::new().name("rex-files".into()).spawn(answers) {
+        tracing::warn!("Rex files socket failed: {e}");
+    }
+}
 
-        let limiter = Arc::new(Semaphore::new(MAX_CONCURRENT_CLIENTS));
-        let inline_budget = Arc::new(Semaphore::new(MAX_INFLIGHT_INLINE_BYTES / INLINE_SLAB_BYTES));
-        let large_reader_gate = Arc::new(tokio::sync::Mutex::new(()));
-        let reply_budget = Arc::new(Semaphore::new(MAX_CONCURRENT_LARGE_REPLIES));
-        loop {
-            match listener.accept().await {
-                Ok((stream, _)) => {
-                    // Shed excess connections promptly rather than leaving
-                    // Tracker stalled in the kernel listen backlog with no timer.
-                    let Ok(permit) = limiter.clone().try_acquire_owned() else {
-                        tokio::spawn(async move {
-                            let (_, mut wh) = stream.into_split();
-                            let _ = write_line(&mut wh, &json!({ "ok": false, "error": "Rex files server is busy; try again" })).await;
-                        });
-                        continue;
-                    };
-                    let st = state.clone();
-                    let budget = inline_budget.clone();
-                    let gate = large_reader_gate.clone();
-                    let rbudget = reply_budget.clone();
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        handle_client(stream, st, budget, gate, rbudget).await;
-                    });
-                }
-                Err(e) => {
-                    tracing::warn!("Rex files socket accept error: {e}");
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-            }
-        }
-    });
+/// Answer Tracker for the desktop (`rex://HOST/PATH`), once an older
+/// client that still does has gone.
+pub(crate) fn serve_desktop(rt: &tokio::runtime::Handle, state: Arc<Mutex<HubState>>) {
+    answer(rt, state, &olo_kit_base::tracker::rex_files_socket(), true);
+}
+
+fn answer(rt: &tokio::runtime::Handle, state: Arc<Mutex<HubState>>, sock: &Path, desktop: bool) {
+    let serve = move |stream: UnixStream| {
+        // Shed excess connections promptly rather than leaving
+        // Tracker stalled in the kernel listen backlog with no timer.
+        let Ok(permit) = limits().clients.clone().try_acquire_owned() else {
+            tokio::spawn(async move {
+                let (_, mut wh) = stream.into_split();
+                let _ = write_line(&mut wh, &json!({ "ok": false, "error": "Rex files server is busy; try again" })).await;
+            });
+            return;
+        };
+        let st = state.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            handle_client(stream, st, desktop).await;
+        });
+    };
+    if let Err(e) = crate::alternate::answer(rt, sock, true, serve) {
+        tracing::warn!("Rex files socket {} failed: {e}", sock.display());
+    }
 }
 
 #[cfg(test)]

@@ -1385,7 +1385,7 @@ impl Desktop {
             "undo" => to_hub(FolderAsk::UndoRedo(false, Some(self.id))),
             "redo" => to_hub(FolderAsk::UndoRedo(true, Some(self.id))),
             "terminal" => fs::open_in_terminal(&desktop_dir()),
-            "rex" => fs::open_in_rex(&desktop_dir()),
+            "rex" => fs::open_in_rex([desktop_dir()]),
             // From the desktop: a window on Home.
             "new" => to_hub(FolderAsk::NewWindow(fs::home(), None)),
             "backgrounds" => {

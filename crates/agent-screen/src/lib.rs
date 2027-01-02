@@ -194,7 +194,8 @@ fn codex_at_work(lines: &[&str]) -> bool {
     // under it was a chooser.)
     let choice = numbered(lines[field].trim_start_matches(['›', '»']));
     let beside = |i: usize| lines.get(i).is_some_and(|l| !l.starts_with(['›', '»']) && numbered(l));
-    let foot = lines[field + 1..].iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_ascii_lowercase()).unwrap_or_default();
+    let last_row = lines[field + 1..].iter().rev().find(|l| !l.trim().is_empty()).map_or("", |l| l.trim());
+    let (foot, hints) = (last_row.to_ascii_lowercase(), without_codex_notes(last_row).to_ascii_lowercase());
     let asks = foot.contains("enter to confirm") || foot.contains("esc to cancel") || foot.contains("enter to select");
     if choice && asks && (beside(field + 1) || field.checked_sub(1).is_some_and(beside)) {
         return false;
@@ -203,8 +204,9 @@ fn codex_at_work(lines: &[&str]) -> bool {
     // to queue message" (its footer while something is typed there);
     // over it, "shift+← edit last queued message" under what was queued.
     // (Its footer: the screen's last line. Those words on a line of a
-    // message in the field are the person's.)
-    if foot == "tab to queue message" {
+    // message in the field are the person's. 0.180 says "esc to
+    // interrupt" there instead.)
+    if matches!(hints.as_str(), "tab to queue message" | "esc to interrupt") {
         return true;
     }
     // A tip above the field and two footer rows put the clock seven
@@ -217,7 +219,7 @@ fn codex_at_work(lines: &[&str]) -> bool {
         // Codex 0.177.4 can leave a blank row after the queue. During
         // a tool call the interrupt hint can be the only sign of work.
         let above = &lines[..top];
-        if without_codex_warning(&foot) == "← for agents · esc to interrupt"
+        if matches!(hints.as_str(), "← for agents · esc to interrupt" | "← for agents | esc to interrupt")
             || above.last().is_some_and(|l| l.trim() == EDIT_HINT)
             || matches!(above, [.., hint, gap] if gap.trim().is_empty() && hint.trim() == EDIT_HINT)
         {
@@ -450,7 +452,7 @@ pub fn foreground_rows(agent: Agent, screen: &str) -> Vec<&str> {
     if agent == Agent::Codex
         && let Some(last) = lines.iter_mut().rev().find(|line| !line.trim().is_empty())
     {
-        *last = without_codex_warning(last);
+        *last = without_codex_notes(last);
     }
     if agent == Agent::Antigravity
         && let Some((top, bottom)) = agy_trailing_task_box(&lines)
@@ -1259,11 +1261,12 @@ pub fn classify(agent: Agent, screen: &str) -> State {
     // working spinner line carrying `(…esc to interrupt)` or its own input
     // field above the `esc to interrupt` footer — never a bare footer or a
     // partial dialog repaint.)
+    let interrupts = bottom6.contains("esc to interrupt") || (live_field && claude_foot(&lines).is_some_and(|row| row.contains("esc to interrupt")));
     let at_work = match agent {
         Agent::Codex => non_empty.iter().rev().take(6).any(|l| codex_status(l)) || codex_at_work(&lines),
         _ => {
             !dialog_frag
-                && ((bottom6.contains("esc to interrupt")
+                && ((interrupts
                     && (live_field
                         || non_empty.iter().rev().take(6).any(|l| {
                             let t = l.trim_start();
@@ -1329,7 +1332,7 @@ fn codex_chooser_rows<'a, 'screen>(lines: &'a [&'screen str]) -> &'a [&'screen s
 /// back, the same words are part of the conversation.
 fn codex_model_menu(rows: &[&str]) -> Option<&'static str> {
     let mut lines = rows.iter().rev().map(|row| row.trim()).filter(|s| !s.is_empty());
-    let footer = without_codex_warning(lines.next()?);
+    let footer = without_codex_notes(lines.next()?);
     if !matches!(footer, "enter select · esc back" | "enter session · esc back") {
         return None;
     }
@@ -1417,20 +1420,34 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
         let t = l.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     };
+    let ruled = |mark: usize| {
+        let mark = claude_quoting_field(lines, mark).unwrap_or(mark);
+        let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
+        let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
+        let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
+        (ruled_above && footer_only).then_some(mark)
+    };
     let boxed = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with("│ >") || t.starts_with("│ ❯")
     });
-    let mark = boxed.or_else(|| lines.iter().rposition(|l| l.trim_start().starts_with('❯')))?;
-    let mark = match claude_quoting_field(lines, mark) {
-        Some(field) => field,
-        None if boxed.is_some() => return Some(mark),
-        None => mark,
-    };
-    let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
-    let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
-    let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
-    (ruled_above && footer_only).then_some(mark)
+    let marked = lines.iter().rposition(|l| l.trim_start().starts_with('❯'));
+    match boxed {
+        None => ruled(marked?),
+        Some(row) if claude_quoting_field(lines, row).is_some() => ruled(row),
+        // (A panel beside the conversation shows "│ >" where its text has a ">". The
+        // field between its rules is under it. 2.1.358.)
+        Some(row) => marked.filter(|&mark| mark > row).and_then(ruled).or(Some(row)),
+    }
+}
+
+/// The first row under Claude Code's field, where it says "esc to interrupt" during a turn.
+/// Its list of background agents follows, and five of them put this row out of the
+/// screen's last six (2.1.358).
+fn claude_foot<'a>(lines: &[&'a str]) -> Option<&'a str> {
+    let below = &lines[claude_field_row(lines)? + 1..];
+    let lower = below.iter().position(|l| l.contains("────"))?;
+    below[lower + 1..].iter().copied().find(|l| !l.trim().is_empty())
 }
 
 /// Claude Code at work, by its spinner's row over its field. It says "esc to interrupt"
@@ -1925,16 +1942,40 @@ fn codex_warnings_open(screen: &str) -> bool {
     tail.next().is_some_and(|line| line.contains("esc dismiss & close") && line.contains("keep & next")) && tail.take(20).any(|line| line.starts_with("Warnings · "))
 }
 
-/// Remove the passive warning count from the right side of a footer.
-fn without_codex_warning(line: &str) -> &str {
-    let Some((left, warning)) = line.rsplit_once('⚠') else { return line };
-    if !left.trim().is_empty() && !left.ends_with("  ") {
-        return line;
+/// Whether `text` is only what Codex notes at the right of its last row, such as
+/// "∞ Persistent · ⚠ 3 warnings · f2 to view". A narrow pane shortens it ("⚠ 3 · f2").
+/// During a turn 0.180 writes "|" between the parts and a clock after "Persistent".
+fn codex_notes(text: &str) -> bool {
+    const KNOWN: [&str; 7] = ["Persistent (", "Plan mode", "Pursuing goal (", "Goal achieved (", "Goal hit usage limits (", "Goal paused (", "Goal stalled ("];
+    let count = |n: &str| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit());
+    text.split(['·', '|']).map(str::trim).all(|note| {
+        matches!(note, "∞ Persistent" | "f2" | "f2 to view")
+            || KNOWN.iter().any(|known| note.starts_with(known))
+            || note.strip_suffix("% context left").is_some_and(count)
+            || note.strip_prefix("⚠ ").is_some_and(|n| count(n.strip_suffix(" warnings").or_else(|| n.strip_suffix(" warning")).unwrap_or(n)))
+    })
+}
+
+/// Remove Codex's notes from the right side of a footer.
+fn without_codex_notes(line: &str) -> &str {
+    let mut left = line.trim_end();
+    while let Some((rest, notes)) = left.rsplit_once("  ")
+        && codex_notes(notes)
+    {
+        left = rest.trim_end();
     }
-    let Some(count) = warning.trim().strip_suffix(" · f2 to view").and_then(|text| text.strip_suffix(" warning").or_else(|| text.strip_suffix(" warnings"))) else {
-        return line;
-    };
-    if !count.is_empty() && count.bytes().all(|c| c.is_ascii_digit()) { left.trim_end() } else { line }
+    if codex_notes(left) {
+        ""
+    } else if left.len() == line.trim_end().len() {
+        line
+    } else {
+        left
+    }
+}
+
+/// Whether `text` is only Codex's key hints, as they stand at the left of its last row.
+fn codex_hints(text: &str) -> bool {
+    text.split(['·', '|']).map(str::trim).all(|hint| matches!(hint, "← for agents" | "? for shortcuts" | "esc to interrupt" | "tab to queue message"))
 }
 
 /// Codex 0.174's field: the two rules it draws at its foot (rows of `─` alone), the first
@@ -1955,7 +1996,7 @@ pub fn codex_quota_footer(screen: &str) -> Option<(u8, u8)> {
     let rows = foreground_rows(Agent::Codex, screen);
     let (_, bottom) = codex_ruled_field(&rows)?;
     let (line, tail) = rows[bottom + 1..].split_first()?;
-    if tail.iter().any(|s| !matches!(s.trim(), "" | "← for agents · ? for shortcuts" | "? for shortcuts")) {
+    if tail.iter().any(|s| !s.trim().is_empty() && !codex_hints(s.trim())) {
         return None;
     }
     let mut parts = line.trim().split(" · ");
@@ -1989,28 +2030,49 @@ fn codex_ready_under(lines: &[&str], bottom: usize) -> bool {
     lines[bottom + 1..].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).take(3).any(|line| line.contains("← for agents") || line.split(" · ").any(|part| folder(part.trim())))
 }
 
-/// Where Codex's chat field ends, read down from its "›" row: its own status line ("…%
-/// left", "? for shortcuts"), or, from 0.174, the rule it draws under the field, with its
-/// model's line ("GPT-5.5 default · …") and then its status line below that. Read as the
-/// status line alone, 0.174's empty field had a rule and a line of words in it: a
-/// draft, so nothing that waits for an empty field typed into it.
+/// Wrapped rows as the line they were.
+fn one_line(rows: &[&str]) -> String {
+    rows.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `rows` are Codex's status line, by its model and folder or its context meter.
+/// A narrow pane wraps it.
+fn codex_status_line(rows: &[&str]) -> bool {
+    let line = one_line(rows);
+    line.contains("% left") || codex_footer_parts(&line, true).is_some()
+}
+
+/// Where Codex's footer starts among `rows`, what stands under its unruled field's "›"
+/// row. Codex leaves a blank row under the words typed. Its status line follows, and
+/// then one row with its key hints on the left and its notes on the right. The hints
+/// stand there only while the field is empty. Read by the hint alone, 0.180's footer
+/// under a typed message was part of the message, and Keep It Going never pressed Return
+/// on it (Ben, 2027-01-01).
+fn codex_footer(rows: &[&str]) -> Option<usize> {
+    let last = rows.iter().rposition(|l| !l.trim().is_empty())?;
+    let first = rows[..last].iter().rposition(|l| l.trim().is_empty())? + 1;
+    let foot = without_codex_notes(rows[last].trim());
+    (foot.is_empty() || codex_hints(foot) || foot.contains("for shortcuts") || codex_status_line(&rows[first..=last])).then_some(first)
+}
+
+/// Where Codex's chat field ends, read down from its "›" row: the rule 0.174 draws under
+/// the field, or with no rule its own footer ([`codex_footer`]), which an older Codex can
+/// draw right under the field.
 fn codex_field_len(rows: &[&str]) -> Option<usize> {
     // A draft can quote the model line. Use the lower rule when present.
-    // For an unruled field the model sits directly above the shortcut hint.
     if let Some(at) = rows.iter().position(|row| {
         let t = row.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     }) {
         return Some(at);
     }
-    let end = rows.iter().rposition(|l| l.contains("for shortcuts"));
-    if let Some(last) = rows[..end.unwrap_or(rows.len())].iter().rposition(|l| !l.trim().is_empty()) {
-        let line = rows[last].trim();
-        if line.contains("% left") || codex_footer_parts(line, true).is_some() {
-            return Some(last);
-        }
+    let end = codex_footer(rows).or_else(|| rows.iter().rposition(|l| l.contains("for shortcuts")));
+    if end.is_some_and(|at| !rows[at].contains("for shortcuts")) {
+        return end;
     }
-    end
+    // The model sits directly above the shortcut hint.
+    let above = rows[..end.unwrap_or(rows.len())].iter().rposition(|l| !l.trim().is_empty());
+    above.filter(|&last| codex_status_line(&rows[last..=last])).or(end)
 }
 
 fn codex_later_mark(lines: &[&str], bottom: usize) -> bool {
@@ -2050,18 +2112,14 @@ fn codex_field(lines: &[&str]) -> Option<CodexField> {
         // A redraw or a chooser below the old field can leave an incomplete
         // prompt. Never use the old hint as proof the new field is empty.
         let footer = end?;
-        let status = without_codex_warning(lines[footer].trim());
-        let hint = "← for agents · ? for shortcuts";
-        if status != hint && !status.contains("% left") && codex_footer_parts(status, true).is_none() {
+        let last = footer + lines[footer..].iter().rposition(|l| !l.trim().is_empty())?;
+        let foot = without_codex_notes(lines[last].trim());
+        let whole = last == footer || foot.is_empty() || codex_hints(foot);
+        if !foot.starts_with("← for agents") && !(whole && codex_status_line(&lines[footer..=last])) {
             return None;
         }
         let margin = lines[row].len() - lines[row].trim_start().len();
-        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin)
-            || lines[footer + 1..].iter().any(|line| {
-                let text = without_codex_warning(line.trim());
-                !text.is_empty() && text != hint && text != "? for shortcuts"
-            })
-        {
+        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin) {
             return None;
         }
     }
@@ -2208,37 +2266,61 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     plain(&typed) && below
 }
 
-/// Keep It Going sends Return after the message to avoid pasting a
-/// newline. In the meantime a chooser, a feedback box or another draft
-/// can take the keyboard without a change of foreground process.
-/// `before` is the screen whose empty field accepted the message.
-pub fn can_submit_continuation(agent: Agent, before: &str, screen: &str, message: &str) -> bool {
-    if message.trim().is_empty()
-        || classify(agent, screen) != State::Idle
-        || parse_question(agent, screen).is_some()
-        || has_survey_fragment(agent, screen)
-        || parse_survey(agent, screen).is_some()
-        || parse_full_permissions_warning(screen).is_some()
-        || (agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
-    {
+/// Whether nothing on `screen` would take a Return meant for `agent`'s field: no work, no
+/// question or chooser, no survey, no warning.
+fn return_reaches_field(agent: Agent, screen: &str) -> bool {
+    classify(agent, screen) == State::Idle
+        && parse_question(agent, screen).is_none()
+        && !has_survey_fragment(agent, screen)
+        && parse_survey(agent, screen).is_none()
+        && parse_full_permissions_warning(screen).is_none()
+        && !(agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
+}
+
+/// The words in Codex's field on `screen` where only `before`, the screen with the field
+/// empty, can tell its footer: a status line can show anything its person chose
+/// (`tui.status_line`), and its key hints leave once something is typed.
+fn codex_text_over_old_footer(before: &str, screen: &str) -> Option<String> {
+    let (was, lines): (Vec<&str>, Vec<&str>) = (before.lines().collect(), screen.lines().collect());
+    let (from, row) = (codex_input(&was)?.0, codex_input(&lines)?.0);
+    let below = &lines[row + 1..];
+    let last = below.iter().rposition(|l| !l.trim().is_empty())?;
+    let first = below[..last].iter().rposition(|l| l.trim().is_empty())? + 1;
+    // (A clock or a meter in it can have moved on.)
+    let same = |a: &str, b: &str| a.trim().split(|c: char| c.is_ascii_digit()).filter(|s| !s.is_empty()).eq(b.trim().split(|c: char| c.is_ascii_digit()).filter(|s| !s.is_empty()));
+    let old = below[first..=last].iter().all(|l| was[from + 1..].iter().any(|w| same(w, l)));
+    let mark = lines[row].trim_start().trim_start_matches(['›', '»']);
+    old.then(|| format!("{mark}\n{}", below[..first].join("\n")))
+}
+
+/// Whether `agent`'s field holds `message`, typed there for the person, and nothing else,
+/// with nothing on the screen that would take its Return. Two desktops can each have typed
+/// it, one copy after the other. `before` is the screen whose empty field took the
+/// message, where that is known. With it a long message counts as the agent folds it
+/// ("[Pasted Content 1248 chars]").
+pub fn field_holds(agent: Agent, before: Option<&str>, screen: &str, message: &str) -> bool {
+    // (The agent wraps the message at the field's edge. Codex can take the "@" off a file's name.)
+    let words = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace() && !(agent == Agent::Codex && *c == '@')).collect() };
+    let whole = words(message);
+    if whole.is_empty() || !return_reaches_field(agent, screen) {
         return false;
     }
-    let Some(echo) = field_text(agent, screen) else { return false };
-    // A remote pane may still show the original prompt. Once anything
-    // changes, the field must show the entire message, including any
-    // text that wrapped at the right edge.
-    if screen == before {
+    let same = |field: &str| {
+        let field = words(field);
+        !field.is_empty() && field.replace(&whole, "").is_empty()
+    };
+    let Some(field) = field_text(agent, screen) else { return false };
+    if same(&field) {
         return true;
     }
-    let mut rest = message.trim();
-    for row in echo.lines() {
-        if row.is_empty() {
-            return false;
-        }
-        let Some(tail) = rest.strip_prefix(row) else { return false };
-        rest = tail.trim_start();
+    let Some(before) = before else { return false };
+    let count = message.chars().count();
+    match agent {
+        Agent::Codex => field == format!("[Pasted Content {count} chars]") || codex_text_over_old_footer(before, screen).is_some_and(|field| same(&field)),
+        // (It folds what is longer than 800 characters.)
+        Agent::Claude => count > 800 && field.strip_prefix("[Pasted text #").and_then(|rest| rest.strip_suffix(']')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())),
+        Agent::Antigravity => false,
     }
-    rest.is_empty()
 }
 
 /// A question its agent asks that Auto Approve may answer Yes to: one
@@ -2402,8 +2484,9 @@ pub fn approvable(screen: &str) -> Option<Ask> {
 /// The permission question an agent asks, whatever its shape, as Auto
 /// Approve may answer it (Ben, 2026-11-26, of a read outside the working
 /// directories that never counted down: "when it's on it should auto
-/// approve everything after a 30s countdown"). Claude Code must
-/// finish drawing the command before the countdown starts. Of the
+/// approve everything after a 30s countdown"). All that it asks
+/// about must be on the screen before the countdown starts
+/// ([`ApprovalPrompt::seen_whole`]). Of the
 /// choices [`parse_approval`] reads, use the yes for this once,
 /// wherever it stands, or the one for this conversation alone if
 /// there is no one-time choice. Never a yes that is kept in settings or switches
@@ -2421,7 +2504,7 @@ pub fn approvable(screen: &str) -> Option<Ask> {
 pub fn approvable_for(agent: Agent, screen: &str) -> Option<Ask> {
     match countdown_reading(agent, screen)? {
         Countdown::Ready(ask) => Some(ask),
-        Countdown::DrawingChoice(_) => None,
+        Countdown::DrawingChoice(_) | Countdown::Unseen(_) => None,
     }
 }
 
@@ -2430,6 +2513,19 @@ pub fn approvable_for(agent: Agent, screen: &str) -> Option<Ask> {
 pub enum Countdown {
     Ready(Ask),
     DrawingChoice(usize),
+    /// A question Auto Approve would answer if all that it asks about
+    /// were on the screen ([`ApprovalPrompt::seen_whole`]). It is the
+    /// person's, and they are told so.
+    Unseen(Unseen),
+}
+
+/// What is missing from a question that Auto Approve leaves to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unseen {
+    /// A part of it, such as the top of a long command.
+    Part,
+    /// The edit that Codex asks about.
+    Edit,
 }
 
 pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
@@ -2447,19 +2543,22 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
-        let mut ask = trust_ask(agent, &trust)?;
+        let Some(mut ask) = trust_ask(agent, &trust) else {
+            return (!trust.whole).then_some(Countdown::Unseen(Unseen::Part));
+        };
         if !menu.inserted.is_empty() {
             ask.choices_key = approval_key((ask.choices_key, &menu.inserted));
             ask.key = approval_key((ask.key, &menu.inserted));
         }
         return Some(Countdown::Ready(ask));
     }
-    let asked = tool_choices(agent, &lines, true)?;
+    let Some(asked) = tool_choices(agent, &lines, true) else {
+        // (In a small pane Codex cuts its answers as well, its No the first of them.)
+        let cut = lines.windows(2).any(|rows| codex_rows_in_all(rows[0]).is_some() && rows[1].trim_start().starts_with("› 1. "));
+        return (agent == Agent::Codex && cut).then_some(Countdown::Unseen(Unseen::Part));
+    };
     if asked.drawing_choice {
         return Some(Countdown::DrawingChoice(asked.selected_index?));
-    }
-    if agent == Agent::Claude && !asked.command_whole {
-        return None;
     }
     let of_kind = |kind: ChoiceKind| -> Vec<usize> { asked.choices.iter().filter(|c| c.kind == kind).map(|c| c.index).collect() };
     let (once, session) = (of_kind(ChoiceKind::Once), of_kind(ChoiceKind::AllowSession));
@@ -2476,6 +2575,9 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         0 => yes,
         _ => return None,
     };
+    if !asked.seen_whole() {
+        return Some(Countdown::Unseen(if codex_edit(agent, &asked.question) { Unseen::Edit } else { Unseen::Part }));
+    }
     Some(Countdown::Ready(Ask { key: asked.key, request_key: asked.request_key(agent), choices_key: asked.choices_key(), was: asked.key_was, question: asked.question, down, selected: at_mark }))
 }
 
@@ -2489,8 +2591,12 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
 /// the screen goes): two wrapped answers put Claude Code's question 35
 /// rows over its footer in a 60-row pane, and the 30 rows read held its
 /// answers alone, so Auto Approve never saw it (a code review's 19,
-/// 2026-11-27). One pass over the rows and nothing parsed: asked of every
-/// reading, it costs that (`the_cost_of_reading_a_box`).
+/// 2026-11-27). For Claude Code, the rest of the box counts as well, up to
+/// the rule it begins with: a command of 28 lines put that rule and the
+/// command's first rows above the 30 read, and no countdown began for a
+/// command seen in part (v2027.01.01). One pass over the rows and nothing
+/// parsed: asked of every reading, it costs that
+/// (`the_cost_of_reading_a_box`).
 pub fn question_above(agent: Agent, bottom: &str) -> bool {
     let lines = foreground_rows(agent, bottom);
     let answer = |l: &str| {
@@ -2531,7 +2637,16 @@ pub fn question_above(agent: Agent, bottom: &str) -> bool {
             t.ends_with('?') && !t.starts_with("Reason:")
         });
     }
-    box_question_at(&lines[..first]).is_none()
+    let Some((asked, _)) = box_question_at(&lines[..first]) else { return true };
+    // (What a box quotes stands between dashed rows or behind a bar.)
+    let quotes = |l: &&str| l.trim_start().starts_with(['╌', '│']);
+    agent == Agent::Claude && lines[..asked].iter().any(quotes) && !lines[..asked].iter().any(|l| box_rule(l))
+}
+
+/// The solid rule a Claude Code box begins with.
+fn box_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with("────────") && t.chars().all(|c| c == '─')
 }
 
 /// A folder an agent asks to trust before it begins, as Auto Approve
@@ -2920,18 +3035,66 @@ pub struct ApprovalPrompt {
     /// shows part of is nobody's to allow unread (a code review's 3,
     /// 2026-11-27: `cargo test &&` on one row, `cargo fmt` on the next,
     /// once read as the first alone). A question that needs no command
-    /// can be complete. Empty command fences cannot.
+    /// can be complete. Empty command fences cannot. Nor can a box whose
+    /// top is out of sight, or one that leaves a part out, as Codex's
+    /// does with an edit.
     pub command_whole: bool,
+}
+
+impl ApprovalPrompt {
+    /// Whether Auto Approve may say yes to it: all that it asks about is on the screen. What
+    /// the person can't see could be what they would say no to. The rule stands here alone,
+    /// and is the same for every agent. (A taller pane shows all of a long command of Claude
+    /// Code's or Codex's. Antigravity folds one however tall its pane is, and Codex's question
+    /// about an edit never shows the change, so the person answers those.)
+    pub fn seen_whole(&self) -> bool {
+        self.command_whole
+    }
+}
+
+/// How many rows of its box Claude Code says are out of sight above the screen: "↑ 12 more
+/// lines", right under the last answer (2.1.358). On its full screen they are nowhere in the
+/// terminal. On the main screen they have gone into the scrollback.
+fn rows_out_of_sight(line: &str) -> Option<usize> {
+    let said = line.trim().strip_prefix("↑ ")?;
+    said.strip_suffix(" more lines").or_else(|| said.strip_suffix(" more line"))?.parse().ok()
+}
+
+/// Codex's word that its box has no room for all of a command: "[… 66 lines] ^a view all"
+/// (0.180). It counts every row the box would take, its question and its reason too.
+fn codex_rows_in_all(line: &str) -> Option<usize> {
+    let (count, rest) = line.trim().strip_prefix("[… ")?.split_once(' ')?;
+    (rest.starts_with("lines]") || rest.starts_with("line]")).then(|| count.parse().ok()).flatten()
+}
+
+/// Whether `question` is Codex's about an edit: "Would you like to make the following edits?"
+/// More can follow. Where its sandbox refused the edit, the row under that ends with "?" too
+/// ("Description: command failed; retry without sandbox?") and is read as a part of it.
+fn codex_edit(agent: Agent, question: &str) -> bool {
+    agent == Agent::Codex && question.contains(" edits?")
+}
+
+/// Whether Claude Code says among `rows` of its box that it leaves a part out. It writes "deny
+/// unless expected" beside an MCP argument, an edit or a file that it has no room to show, or
+/// that it "cannot be shown in full" (2.1.358). A narrow pane wraps the sentence, behind the bar
+/// of what the box quotes.
+fn leaves_part_out(rows: &[&str]) -> bool {
+    let said = rows.iter().flat_map(|l| l.trim().trim_start_matches('│').split_whitespace()).collect::<Vec<_>>().join(" ");
+    said.contains("deny unless expected") || said.contains("cannot be shown in full")
 }
 
 /// Whether `command`, as a box shows it, is all of it: not cut with an
 /// ellipsis and not hanging on an operator at its end ([`ApprovalPrompt::command_whole`]).
+/// The dots of `go test ./...` are its own: Go's word for a folder and all below it.
 fn shows_whole(command: Option<&str>, folded: Option<usize>) -> bool {
     if folded.is_some() {
         return false;
     }
     let Some(command) = command else { return true };
     let last = command.lines().rev().map(str::trim_end).find(|l| !l.trim().is_empty()).unwrap_or_default();
+    if last.split_whitespace().next_back().is_some_and(|word| word.starts_with("./") && word.ends_with("/...")) {
+        return true;
+    }
     !(last.ends_with('…') || last.ends_with("...") || last.ends_with("&&") || last.ends_with("||") || last.ends_with('|') || last.ends_with('\\'))
 }
 
@@ -3302,6 +3465,12 @@ pub fn classify_choice_kind(label: &str) -> ChoiceKind {
     }
     if whole.starts_with("yes, and always allow for commands that start with ") || (whole.starts_with("yes, and always allow access to ") && whole.ends_with(" from this project")) {
         return ChoiceKind::DontAskAgain;
+    }
+    // (Codex's answers before an MCP tool runs, each with what it does in a second column.)
+    match whole.as_str() {
+        "allow run the tool and continue" => return ChoiceKind::Once,
+        "allow for this session run the tool and remember this choice for this session" => return ChoiceKind::AllowSession,
+        _ => {}
     }
     let lower = own_words(&whole);
     if lower.contains("switch to auto")
@@ -3905,6 +4074,7 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
             || tl.starts_with("press enter to continue")
             || tl.starts_with("↑/↓ navigate")
             || tl.starts_with("enter to select")
+            || tl.starts_with("enter to submit")
             || tl.starts_with("tab to amend")
             || tl.starts_with("ctrl+")
     };
@@ -4048,8 +4218,18 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // continuation lines up with the label.
     let mut drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
     let mut disputed = None;
-    let is_rule_or_chrome =
-        |t: &str| t.starts_with('─') || t.starts_with('╌') || t.starts_with('═') || t.starts_with('━') || t.starts_with('❯') || t.starts_with('›') || t.starts_with("> ") || t.starts_with("? for ");
+    let out_of_sight = region[last_answer + 1..].iter().find_map(|l| rows_out_of_sight(l)).filter(|_| agent == Agent::Claude);
+    let is_rule_or_chrome = |t: &str| {
+        t.starts_with('─')
+            || t.starts_with('╌')
+            || t.starts_with('═')
+            || t.starts_with('━')
+            || t.starts_with('❯')
+            || t.starts_with('›')
+            || t.starts_with("> ")
+            || t.starts_with("? for ")
+            || (out_of_sight.is_some() && rows_out_of_sight(t).is_some())
+    };
     let mut choices: Vec<ApprovalChoice> = Vec::with_capacity(answers.len());
     for (index, a) in answers.iter().enumerate() {
         let mut label = a.3.clone();
@@ -4131,13 +4311,14 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
 
     // Extract tool name, full command/arguments, and folded-line indicator from the dialog body above `q_start_idx`
     // (and between `q_idx` and `first_choice_rel` for Codex).
-    let dialog_start = lines[..q_start_idx]
-        .iter()
-        .rposition(|l| {
-            let t = l.trim();
-            t.starts_with("────────") && t.chars().all(|c| c == '─')
-        })
-        .unwrap_or_else(|| q_start_idx.saturating_sub(24));
+    let rule = lines[..q_start_idx].iter().rposition(|l| box_rule(l));
+    // (A box taller than its screen has lost its rule, and every row
+    // above its question is its own.)
+    let dialog_start = rule.unwrap_or_else(|| if out_of_sight.is_some() { 0 } else { q_start_idx.saturating_sub(24) });
+    // With only its rule and the row under that out of sight ("Bash
+    // command", "Tool use"), what it asks about can still be read. A
+    // third row could be the name of the tool.
+    let top_seen = rule.is_some() || out_of_sight.is_none_or(|rows| rows <= 2);
     let header_slice = &lines[dialog_start..q_start_idx];
     let between_slice = &rest[..first_choice_rel];
 
@@ -4250,19 +4431,25 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
         }
     }
 
-    // Codex puts `$ command` between the question and `1. Yes`.
-    let reasons = reason_rows(between_slice);
-    for (l, in_reason) in between_slice.iter().zip(reasons) {
+    // Codex puts `$ command` between the question and `1. Yes`. Its
+    // environment and its reason stand above that row, so all below it is
+    // the command's. A line of the command can begin "Reason:" as well, in
+    // a commit's message, and Codex draws it at the same column as its own.
+    for (i, l) in between_slice.iter().enumerate() {
         let t = l.trim();
         if let Some(n) = parse_folded(t) {
             folded_lines = Some(n);
+        }
+        if let Some(all) = codex_rows_in_all(t).filter(|_| agent == Agent::Codex) {
+            folded_lines = Some(all.saturating_sub(q_idx - q_start_idx + 1 + i).max(1));
+            continue;
         }
         if let Some(c) = t.strip_prefix("$ ") {
             if tool.is_none() && names_tools {
                 tool = Some("Bash".into());
             }
             cmd_lines.push(c.trim().to_owned());
-        } else if !cmd_lines.is_empty() && !t.is_empty() && !t.starts_with("Environment:") && !in_reason {
+        } else if !cmd_lines.is_empty() && !t.is_empty() {
             cmd_lines.push(t.to_owned());
         }
     }
@@ -4342,11 +4529,21 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // `a_question_is_answered_when_its_time_comes` said so from the day
     // the key was made of the box's parts alone; found 2026-11-29.)
     let mut subject = Vec::new();
+    // Codex's question before an MCP tool runs. It shows three arguments
+    // at most, cuts each at 60 characters, and doesn't say that there are
+    // more (0.180). Only fewer than three are sure to be all of them.
+    let mcp = agent == Agent::Codex && question_text.contains(" to run tool ");
+    let mut part_left_out = agent == Agent::Claude && (leaves_part_out(header_slice) || leaves_part_out(between_slice));
+    if mcp {
+        let shown: Vec<&str> = between_slice.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        part_left_out = shown.len() >= 3 || shown.iter().any(|l| l.ends_with("...") || l.ends_with('…'));
+    }
+    // An edit of Codex's waits for the person, and this condition alone says so. Its
+    // question names the files and doesn't show the change. In its default sandbox Codex
+    // asks only about a file outside its folder, its own settings, a Git hook or a file
+    // behind a link (0.180), and nobody should approve those unseen.
+    part_left_out |= codex_edit(agent, &question_text);
     if command.is_none() || (agent == Agent::Claude && tool.is_none()) {
-        let ruled = |l: &str| {
-            let t = l.trim();
-            t.starts_with("────────") && t.chars().all(|c| c == '─')
-        };
         // (The mark before a call blinks while the agent waits, a dot and
         // then a space: no part of the call. A key that changed with it
         // never came to its time.)
@@ -4358,12 +4555,12 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
             }
         }
         let named = |t: &str| t.split_once('(').is_some_and(|(name, _)| !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-'));
-        let has_rule = header_slice.first().is_some_and(|l| ruled(l));
+        let has_rule = header_slice.first().is_some_and(|l| box_rule(l));
         if has_rule || claude_fences {
             // A short pane can clip the rule above an MCP call. Keep
             // the heading with its fenced arguments even then. With
             // no visible heading we cannot tell read from delete.
-            if claude_fences && !header_slice[..dash_positions[0]].iter().any(|l| !l.trim().is_empty() && !ruled(l)) {
+            if claude_fences && !header_slice[..dash_positions[0]].iter().any(|l| !l.trim().is_empty() && !box_rule(l)) {
                 complete_fences = false;
             }
             // (A warning left standing, where its countdown wasn't taken
@@ -4399,10 +4596,12 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
                 }
             }
         }
-        // Codex puts the destination below its edit question. Include
-        // every continuation row so a different file gets its own timer.
+        // Below its question Codex says what it is about: an edit's
+        // destination, the text for a terminal, an MCP tool's arguments.
+        // Include every continuation row so a different file or argument
+        // gets its own timer.
         if agent == Agent::Codex
-            && let Some(at) = between_slice.iter().position(|l| l.trim_start().starts_with("Destination:"))
+            && let Some(at) = between_slice.iter().position(|l| mcp || ["Destination:", "Input:"].iter().any(|said| l.trim_start().starts_with(said)))
         {
             for row in between_slice[at..].iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 subject.push(row);
@@ -4415,7 +4614,7 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // An older Claude Code can paint the Bash heading and choices
     // before the command. A complete Bash(...) call needs no heading.
     let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
-    let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
+    let command_whole = top_seen && complete_fences && !part_left_out && !missing_body && shows_whole(command.as_deref(), folded_lines);
     Some(ApprovalPrompt {
         key: h.finish(),
         key_was,
@@ -4432,24 +4631,27 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     })
 }
 
-/// Codex 0.177.1 may draw a folder and a title in place of a context meter.
-fn codex_footer_parts(line: &str, below_field: bool) -> Option<(&str, &str)> {
+/// The model and effort in Codex's status line, in lowercase. Codex 0.177.1 may draw a
+/// folder and a title in place of a context meter. 0.180 writes a space in a model's name
+/// ("GPT-6.3 Astra persistent"), given here with the hyphen its ID has. Only the effort
+/// begins with a lowercase letter.
+fn codex_footer_parts(line: &str, below_field: bool) -> Option<(String, String)> {
     let mut parts = line.split(" · ");
     let first = parts.next()?;
     let folder = |part: &str| part == "~" || part.starts_with("~/") || part.starts_with('/');
     let model_part = if below_field && folder(first) { parts.next()? } else { first };
-    let mut words = model_part.split_whitespace();
-    let model = words.next()?;
-    let effort = words.next().unwrap_or_default();
-    if words.next().is_some()
-        || !model.contains('-')
+    let mut words: Vec<&str> = model_part.split_whitespace().collect();
+    let effort = if words.len() > 1 && words[words.len() - 1].starts_with(|c: char| c.is_ascii_lowercase()) { words.pop()? } else { "" };
+    let model = words.join("-").to_ascii_lowercase();
+    if words.len() > 3
+        || !words.first()?.contains('-')
         || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
-        || !(model.bytes().any(|c| c.is_ascii_digit()) || model.starts_with("codex-"))
+        || !(model.bytes().any(|c| c.is_ascii_digit()) || model.starts_with("codex-") || model.starts_with("gpt-"))
     {
         return None;
     }
     let meter = |part: &str| part.contains("% left") || part.contains("% used");
-    (below_field && folder(first) || parts.any(|p| meter(p) || below_field && folder(p))).then_some((model, effort))
+    (below_field && folder(first) || parts.any(|p| meter(p) || below_field && folder(p))).then(|| (model, effort.to_ascii_lowercase()))
 }
 
 /// The display name in Claude Code's banner. It updates when a model
@@ -4476,15 +4678,15 @@ pub fn claude_model_now(screen: &str) -> Option<&str> {
 /// The effort is empty if the footer shows only the model.
 pub fn codex_model_now(screen: &str) -> Option<(String, String)> {
     let lines = foreground_rows(Agent::Codex, screen);
-    let field = codex_ruled_field(&lines).map(|(_, bottom)| bottom).or_else(|| lines.iter().rposition(|l| l.starts_with(['›', '»'])));
+    let ruled = codex_ruled_field(&lines).map(|(_, bottom)| bottom);
+    let field = ruled.or_else(|| lines.iter().rposition(|l| l.starts_with(['›', '»'])));
     let rows = field.map_or(&lines[..], |i| &lines[i + 1..]);
-    rows.iter()
-        .rev()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty())
-        .take(4)
-        .find_map(|line| codex_footer_parts(line, field.is_some()))
-        .map(|(model, effort)| (model.to_ascii_lowercase(), effort.to_ascii_lowercase()))
+    let mut below = rows.iter().rev().map(|line| line.trim()).filter(|line| !line.is_empty()).take(4);
+    below.find_map(|line| codex_footer_parts(line, field.is_some())).or_else(|| {
+        // A narrow pane wraps the status line.
+        let from = if ruled.is_some() { 0 } else { codex_footer(rows)? };
+        codex_footer_parts(&one_line(&rows[from..]), field.is_some())
+    })
 }
 
 /// Codex's menu over a response that is slow to come ("Giving this request
@@ -5072,13 +5274,15 @@ fn parse_usage_in<'a>(rows: impl Iterator<Item = &'a str>) -> Option<UsageInfo> 
 /// was taken for a second question in the box, so the box was no approval
 /// at all — `approve` refused it and nobody was told what stood there
 /// (ShiftUp's lead, 2026-12-01: four reviewers on one for seven minutes).
+/// An edit's "Description: …" is read the same way: it says "command
+/// failed; retry without sandbox?" where the sandbox refused the edit.
 fn reason_rows<S: AsRef<str>>(lines: &[S]) -> Vec<bool> {
     let mut within = false;
     lines
         .iter()
         .map(|l| {
             let t = l.as_ref().trim();
-            if t.starts_with("Reason:") {
+            if t.starts_with("Reason:") || t.starts_with("Description:") {
                 within = true;
             } else if t.is_empty() || t.starts_with("$ ") || t.starts_with("Environment:") {
                 within = false;
@@ -5557,16 +5761,19 @@ mod tests {
         assert_eq!(classify(Agent::Codex, codex), State::Blocked);
         // Codex 0.174's edit to approve, as it drew it against tools/dev/mock-openai
         // (2026-12-08; only the folder's name is another): no command of its own, the
-        // file under "Destination", and a choice that changes the mode.
+        // file under "Destination", and a choice that changes the mode. It doesn't show the
+        // edit, so it is the person's. A yes that someone gives for one file is still never
+        // taken for another.
         let edit = "› Write notes.txt.\n\n\n• Added notes.txt (+1 -0)\n    1 +A line written by the mock, once approved.\n    + Show details\n\n\n  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /home/sam/work/notes.txt\n\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for these files (a)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
-        let editing = |screen: &str| approvable_for(Agent::Codex, screen).expect("Codex's edit");
+        assert!(matches!(countdown_reading(Agent::Codex, edit), Some(Countdown::Unseen(Unseen::Edit))));
+        let editing = |screen: &str| parse_approval(Agent::Codex, screen).expect("Codex's edit");
         let first = editing(edit);
         assert_eq!(first.question, "Would you like to make the following edits?");
         assert_eq!(editing(&edit.replace("  Destination:", "\n    Destination:")), first, "the same edit redrawn");
         let changed = editing(&edit.replace("/work/notes.txt", "/other/notes.txt"));
-        assert_ne!(changed.key, first.key, "a different file kept the original countdown");
-        assert_ne!(changed.request_key, first.request_key);
-        assert_eq!(changed.choices_key, first.choices_key);
+        assert_ne!(changed.key, first.key, "a different file is the same question");
+        assert_ne!(changed.request_key(Agent::Codex), first.request_key(Agent::Codex));
+        assert_eq!(changed.choices_key(), first.choices_key());
         let wrapped = |dir: &str| editing(&edit.replace("/work/notes.txt", &format!("/\n    {dir}/notes.txt")));
         assert_ne!(wrapped("work").key, wrapped("other").key, "the destination wraps after its parent folder");
         assert_eq!(classify(Agent::Codex, edit), State::Blocked);
@@ -5911,6 +6118,8 @@ mod tests {
         }
         let cut = parse_approval(Agent::Claude, &older("   cargo test --workspace --all-features --no-fail-fast…")).unwrap();
         assert!(!cut.command_whole);
+        // (Go's own dots: this folder and all below it.)
+        assert!(parse_approval(Agent::Claude, &older("   go test ./...")).unwrap().command_whole);
         let dashed = "╌".repeat(40);
         let folded = format!(" Bash command\n Make it so\n{dashed}\n cargo test\n ⋯ 12 lines hidden\n{dashed}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n");
         let folded = parse_approval(Agent::Claude, &folded).unwrap();
@@ -6455,11 +6664,14 @@ mod tests {
         ));
         let ap = parse_approval(Agent::Antigravity, &whole).expect("a box of two");
         assert_eq!((ap.folded_lines, ap.command.as_deref()), (None, Some("python3 -c 'print(\"3 lines hidden\")'")));
+        assert!(approvable_for(Agent::Antigravity, &whole).is_some());
         for (said, n) in [("⋯ 28 lines hidden", 28), ("⋯ (19 lines hidden)", 19), ("⋯ (1 line hidden)", 1)] {
             let folded = agy(&format!(
                 "● Bash(cargo test)\nCommand\n{AGY_RULE}\nRequesting permission for:\n   cargo test --workspace\n   {said}\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n  ↑/↓ Navigate\nesc to cancel\n"
             ));
             assert_eq!(parse_approval(Agent::Antigravity, &folded).expect("a box of two").folded_lines, Some(n), "{said}");
+            // Nobody has seen the rest, so the person is asked, and told why.
+            assert!(matches!(countdown_reading(Agent::Antigravity, &folded), Some(Countdown::Unseen(Unseen::Part))), "{said}");
         }
     }
 
@@ -8134,6 +8346,152 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         assert!(!at_prompt(agent, &format!("› Previous request\n{warnings}")));
         let approval = "Would you like to run the following command?\n  $ printf hello\n› 1. Yes, proceed (y)\n  2. No (esc)\n  Press enter to confirm or esc to cancel     ⚠ 1 warning · f2 to view";
         assert!(parse_approval(agent, approval).is_some());
+    }
+
+    /// A recorded screen, read as the test runs.
+    fn recorded(name: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
+    }
+
+    /// Keep It Going's message, typed into Codex 0.180.0 on a private server. Once it is
+    /// there, Codex's key hints are gone and its notes stay. Its footer was read as more of
+    /// the message, so Return was never pressed (Ben, 2027-01-01).
+    #[test]
+    fn a_message_in_codex_0180s_field_is_read_without_the_footer_under_it() {
+        let agent = Agent::Codex;
+        const MESSAGE: &str = "If you have any remaining work please continue, otherwise stand by for further instructions.";
+        // (A pane 40 columns wide wraps the message and the status line. The last shows only
+        // Codex's version there, which nothing but the empty field's screen tells from a draft.)
+        for (pane, known) in [("", true), ("narrow-", true), ("version-only-", false)] {
+            let idle = recorded(&format!("codex-0.180.0-{pane}idle.txt"));
+            let typed = recorded(&format!("codex-0.180.0-{pane}typed.txt"));
+            assert!(field_empty(agent, &idle), "{idle}");
+            assert!(field_holds(agent, Some(&idle), &typed, MESSAGE), "{typed}");
+            assert_eq!(field_holds(agent, None, &typed, MESSAGE), known, "{typed}");
+            let then = |words: &str| typed.replace("instructions.", words);
+            assert!(field_holds(agent, Some(&idle), &then(&format!("instructions.{MESSAGE}")), MESSAGE), "typed by two desktops");
+            for (why, other) in [
+                ("no echo yet", idle.clone()),
+                ("half an echo", then("")),
+                ("a person typed on", then("instructions. Wait")),
+                ("a person quoted the model", then("instructions.\n\n  GPT-6.3 Astra high · ~/work")),
+                ("a person quoted the version", then("instructions.\n\n  0.180.0")),
+            ] {
+                assert!(!field_holds(agent, Some(&idle), &other, MESSAGE), "{why}:\n{other}");
+            }
+        }
+        for screen in ["idle", "typed", "narrow-idle", "narrow-typed"] {
+            assert_eq!(codex_model_now(&recorded(&format!("codex-0.180.0-{screen}.txt"))), Some(("gpt-6.3-astra".into(), "persistent".into())), "{screen}");
+        }
+        // (While an answer comes, its last row alone says that it works.)
+        assert_eq!(classify(agent, &recorded("codex-0.180.0-working-typed.txt")), State::Working);
+
+        let (idle, typed) = (recorded("codex-0.180.0-idle.txt"), recorded("codex-0.180.0-typed.txt"));
+        let long = "Go on with the plan, one step at a time. ".repeat(30);
+        let folded = typed.replace(MESSAGE, &format!("[Pasted Content {} chars]", long.chars().count()));
+        assert!(field_holds(agent, Some(&idle), &folded, &long));
+        assert!(!field_holds(agent, None, &folded, &long) && !field_holds(agent, Some(&idle), &folded, &long[1..]), "another paste");
+    }
+
+    /// Claude Code 2.1.358 draws a panel beside the conversation and lists its background
+    /// agents under its field. A ">" in the panel was taken for an older version's field,
+    /// and with five agents a turn was read as over.
+    #[test]
+    fn claude_codes_field_is_found_under_a_panel_and_its_turn_over_a_list_of_agents() {
+        let agent = Agent::Claude;
+        let rule = "─".repeat(100);
+        let agents = "  ◯ general-purpose  Counting the crates    12m 4s · ↓ 90.1k tokens\n".repeat(5);
+        let screen = |field: &str, turn: &str| {
+            format!(
+                "● The build is done.                    │ $ cargo build\n                                        │ > ready in 3s\n{rule}\n❯\u{a0}{field}\n{rule}\n  ⏵⏵ bypass permissions on · 6 background tasks{turn} · ↓ to manage\n\n  ● main\n{agents}"
+            )
+        };
+        let (idle, typed) = (screen("", ""), screen("Go on with\n  the plan.", ""));
+        assert!(field_empty(agent, &idle));
+        assert!(field_holds(agent, Some(&idle), &typed, "Go on with the plan."));
+        assert!(!field_holds(agent, Some(&idle), &typed, "Go on with the plan. Then stop."));
+        let folded = screen("[Pasted text #1]", "");
+        assert!(field_holds(agent, Some(&idle), &folded, &"Go on. ".repeat(150)));
+        assert!(!field_holds(agent, Some(&idle), &folded, "Go on."), "a person's own paste");
+        assert_eq!(classify(agent, &idle), State::Idle);
+        assert_eq!(classify(agent, &screen("", " · esc to interrupt")), State::Working);
+
+        let idle = include_str!("../tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt");
+        let typed = idle.replace("> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "> Go on with\n  the plan.");
+        assert!(field_empty(Agent::Antigravity, idle));
+        assert!(field_holds(Agent::Antigravity, Some(idle), &typed, "Go on with the plan."));
+        assert!(!field_holds(Agent::Antigravity, Some(idle), idle, "Go on with the plan."));
+    }
+
+    /// Long questions of Claude Code 2.1.358 and Codex 0.180.0, recorded on a private server.
+    /// Auto Approve never counted down for Claude Code's: the 30 rows it read from the bottom
+    /// stopped short of the command's top (Ben, 2027-01-01: "i didn't see any auto approve timer
+    /// appear"). It said yes to Codex's with half of the command out of sight, to commands and
+    /// files that Claude Code said it could not show, and to edits that Codex never shows.
+    #[test]
+    fn a_long_question_counts_down_only_when_all_of_it_is_there() {
+        // (The third has its rule and "Bash command" above its screen, the last one its top in
+        // the scrollback, which the recording has.)
+        let all_there = ["command-28-rows", "new-file-30-rows", "command-2-rows-above", "command-main-screen"].map(|what| recorded(&format!("claude-2.1.358-{what}.txt")));
+        for screen in &all_there {
+            let rows: Vec<&str> = screen.lines().collect();
+            let bottom = rows[rows.len() - 30..].join("\n");
+            assert!(question_above(Agent::Claude, &bottom), "nothing read above:\n{bottom}");
+            assert!(approvable_for(Agent::Claude, screen).is_some_and(|ask| ask.down == 0), "no countdown for:\n{screen}");
+        }
+        assert!(!question_above(Agent::Claude, &all_there[0]), "its rule is there, and all else above it is the conversation");
+
+        for (agent, name, what) in [
+            (Agent::Claude, "claude-2.1.358-command-34-rows-above.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-command-not-shown.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-new-file-not-shown.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-mcp-value-not-shown.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-command-cut.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-command-and-answers-cut.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-edit-cut.txt", Unseen::Edit),
+            // (All of this question is there, with a second "?" in it, which wraps in the narrow
+            // pane. Its file is behind a link that leads out of the folder.)
+            (Agent::Codex, "codex-0.180.0-edit-behind-a-link.txt", Unseen::Edit),
+            (Agent::Codex, "codex-0.180.0-edit-behind-a-link-narrow.txt", Unseen::Edit),
+        ] {
+            let screen = recorded(name);
+            assert!(matches!(countdown_reading(agent, &screen), Some(Countdown::Unseen(missing)) if missing == what), "{name}");
+            // (`olo agent`'s lists of what to allow go by this.)
+            assert!(parse_approval(agent, &screen).is_none_or(|asked| !asked.command_whole), "{name}");
+        }
+    }
+
+    /// All below the "$" of Codex's question is the command. A row that began "Reason:" or
+    /// "Environment:", as one in a commit's message can, was left out with the rows after it, so
+    /// a list that excepts `git push` allowed a command that ended in one (found 2027-01-01).
+    #[test]
+    fn a_row_of_codexs_command_is_never_taken_for_its_reason() {
+        for row in ["Reason: two were missing", "Environment: the orchard"] {
+            let command = format!("git commit -m \"Count the pears\n{row}\" && git push origin main");
+            let screen = format!(
+                "  Would you like to run the following command?\n\n  Environment: local\n\n  Reason: To keep the notes.\n\n  $ {}\n\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n",
+                command.replace('\n', "\n  ")
+            );
+            assert_eq!(parse_approval(Agent::Codex, &screen).expect("a command to approve").command, Some(command));
+        }
+    }
+
+    /// Codex 0.180.0 asks before an MCP tool runs with answers of its own, and Auto Approve knew
+    /// none of them. Codex shows three arguments at most, each cut at 60 characters, and doesn't
+    /// say that there are more. What the question is about stands under it, as the text for a
+    /// terminal does: another argument or another text is another question, with a whole
+    /// countdown of its own.
+    #[test]
+    fn codexs_questions_about_a_tool_or_a_terminal_are_told_apart_by_what_they_send() {
+        let (tool, terminal) = (recorded("codex-0.180.0-mcp.txt"), recorded("codex-0.180.0-terminal-input.txt"));
+        let about = |arguments: &str| tool.replace("  crate: north\n", arguments);
+        let key = |screen: &str| approvable_for(Agent::Codex, screen).unwrap_or_else(|| panic!("no countdown for:\n{screen}")).key;
+        assert_ne!(key(&tool), key(&about("  crate: south\n")));
+        assert_ne!(key(&tool), key(&about("  crate: north\n  row: two\n")));
+        assert_ne!(key(&terminal), key(&terminal.replace("one pear", "two pears")));
+        for more in ["  crate: north of the long wall by the river, where the last of th...\n", "  crate: north\n  row: two\n  shelf: three\n"] {
+            assert!(matches!(countdown_reading(Agent::Codex, &about(more)), Some(Countdown::Unseen(Unseen::Part))), "{more}");
+        }
     }
 
     /// Codex 0.174, as its screens were seen on the mock: at its prompt only once a sign

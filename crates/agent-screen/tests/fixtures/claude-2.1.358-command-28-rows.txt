@@ -1,0 +1,50 @@
+
+  Copying the notes
+  ⎿  $ cat > notes-copy.txt <<'END'
+     line 1 of the made-up notes
+     line 2 of the made-up notes
+     line 3 of the made-up notes
+     line 4 of the made-up notes…
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Copy the notes
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > notes-copy.txt <<'END'
+ │ line 1 of the made-up notes
+ │ line 2 of the made-up notes
+ │ line 3 of the made-up notes
+ │ line 4 of the made-up notes
+ │ line 5 of the made-up notes
+ │ line 6 of the made-up notes
+ │ line 7 of the made-up notes
+ │ line 8 of the made-up notes
+ │ line 9 of the made-up notes
+ │ line 10 of the made-up notes
+ │ line 11 of the made-up notes
+ │ line 12 of the made-up notes
+ │ line 13 of the made-up notes
+ │ line 14 of the made-up notes
+ │ line 15 of the made-up notes
+ │ line 16 of the made-up notes
+ │ line 17 of the made-up notes
+ │ line 18 of the made-up notes
+ │ line 19 of the made-up notes
+ │ line 20 of the made-up notes
+ │ line 21 of the made-up notes
+ │ line 22 of the made-up notes
+ │ line 23 of the made-up notes
+ │ line 24 of the made-up notes
+ │ line 25 of the made-up notes
+ │ END
+ │ wc -l notes-copy.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /home/kg/work from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

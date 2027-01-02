@@ -52,6 +52,10 @@ impl ClientIdentity {
     }
 }
 
+/// Which desktop a client is of, and the one a host asks when both of a
+/// desktop's clients are attached.
+pub use olo_rex_link::desktop;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WelcomeLimits {
     pub max_message_bytes: usize,

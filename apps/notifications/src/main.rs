@@ -41,6 +41,10 @@ mod waiting;
 mod web;
 
 #[cfg(test)]
+#[allow(dead_code)] // (Shared: each test uses some of it.)
+#[path = "../../../crates/rex-manage/src/open/stand_in.rs"]
+mod stand_in;
+#[cfg(test)]
 #[path = "../../../tools/dev/test_child.rs"]
 mod test_child;
 #[cfg(test)]
@@ -64,6 +68,7 @@ use std::{
 use olo_kit::{Bounds, LayerKeyboard, LayerShellLayer, Menu, Painter, Pixels, WindowCx, WindowHandle, WindowOptions};
 use olo_kit_base::{metrics as m, watch::Watch};
 use olo_protocol::{NotificationSettings, NotificationState};
+use olo_rex_manage::open as rex;
 use server::{Bus, Control, In, Note, Reason};
 use store::{Entry, History};
 
@@ -2021,6 +2026,13 @@ pub fn own_program(desktop_entry: Option<&str>) -> Option<&'static str> {
     olo_xdg::apps::OUR_APPS.iter().map(|(bin, ..)| *bin).chain(["olo-preferences"]).find(|bin| *bin == entry)
 }
 
+/// The Rex client a notification is from: `olo-rex`, or the Rex app that
+/// ships with OTalk. No other OTalk app is started for a note, nor a
+/// preview of that one or its copy in another profile.
+fn rex_client(desktop_entry: Option<&str>) -> Option<rex::Client> {
+    rex::entry_client(desktop_entry?)
+}
+
 /// What each of Olo's apps may be started again with for a notification
 /// (`x-olo-show`, `x-olo-runs`, a waiting thing's `shows`): the option it
 /// shows, or does, a note's thing with, and how many words follow it.
@@ -2035,6 +2047,7 @@ const RELAUNCHES: &[(&str, &str, usize)] = &[
     ("olo-terminal", "--show-shell", 1),
     // `--show updates`: what OS Updates' check in the background found.
     ("olo-updates", "--show", 1),
+    // OTalk's Rex client is opened with these as well, and no others.
     ("olo-rex", "--focus-block", 3),
     ("olo-rex", "--session", 2),
     ("olo-rex", "--focus-host", 1),
@@ -2145,8 +2158,8 @@ pub fn screenshot_label(key: &str) -> Option<&'static str> {
 /// Whether `args` are what `desktop_entry`'s program is started again
 /// with for a note ([`RELAUNCHES`]).
 pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
-    let Some(program) = own_program(desktop_entry) else { return false };
     let Some((first, rest)) = args.split_first() else { return false };
+    let Some(program) = own_program(desktop_entry).or_else(|| rex_client(desktop_entry).map(|_| "olo-rex")) else { return false };
     let value = |word: &str| !word.is_empty() && !word.starts_with('-') && !word.contains('\0');
     // Deskbar can reopen the Network finding. A notification cannot
     // request a repair, a reconnect or any other Doctor command.
@@ -2215,11 +2228,21 @@ pub fn act_what(desktop_entry: Option<&str>, key: &str, args: &[String]) -> bool
 /// What an action runs of its own (`x-olo-runs`, checked against its key,
 /// its note's file and receipt as it's found, `runs_of`): `desktop_entry`'s
 /// own program started with `args`, if they're what it's started with for
-/// a note.
+/// a note. On a worker: a Rex client is given a moment to take them.
 pub fn run_what(desktop_entry: Option<&str>, show: &[String]) -> bool {
     if !show.is_empty() && !relaunch_allowed(desktop_entry, show) {
         tracing::warn!("notifications: not starting {desktop_entry:?} with {show:?}: not what it's started with for a note");
         return false;
+    }
+    // The client that sent the note, because the other may not be connected
+    // to its host. While that client can't start, the other stands in. Both
+    // know a host by the same key.
+    if let Some((client, place)) = rex_client(desktop_entry).zip(rex::Request::from_args(show)) {
+        let opened = if rex::can_start(client) { rex::open_in(client, &place) } else { rex::open(&place).map(drop) };
+        if let Err(e) = &opened {
+            tracing::warn!("notifications: can't show what a note is about in Rex ({client:?}, {show:?}): {e}");
+        }
+        return opened.is_ok();
     }
     let Some(program) = own_program(desktop_entry).filter(|_| !show.is_empty()) else { return false };
     #[cfg(test)]
@@ -3129,6 +3152,8 @@ mod tests {
                 .env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"))
                 .env("OLO_LANGUAGE", language)
                 .env("HOME", dir.path())
+                // (A test finds the programs it puts there and no others.)
+                .env("PATH", dir.path().join("bin"))
                 .env("XDG_RUNTIME_DIR", dir.path())
                 .env("TMPDIR", dir.path())
                 .spawn()
@@ -3717,6 +3742,69 @@ mod tests {
                 assert!(!n.history.newest(1).unwrap().unread);
                 expire_replacement(n);
                 finish.send(()).expect("the replacement had to wait for the launch");
+            }
+        });
+    }
+
+    /// OTalk's Rex client quits with a note waiting. A click on its
+    /// banner opens that client again at the note's pane, and so does one
+    /// from History after this service has started again. While a note's
+    /// client can't start, the other one opens at that pane. A note opens
+    /// them with the words `olo-rex` takes and no others, and it starts no
+    /// other OTalk app.
+    #[test]
+    fn a_click_reopens_otalks_rex_client_at_the_pane_after_it_quit() {
+        use zbus::zvariant::{OwnedValue, Value};
+        with_banners(|n| {
+            stand_in::otalk_client();
+            stand_in::program("olo-rex", "");
+            // `olo-rex` was used last, so `rex::open` alone would pick it.
+            olo_rex_manage::serving::note_start(rex::Client::Standalone, false).unwrap();
+            let client = rex::entry(rex::Client::Otalk).unwrap();
+            let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+            let note = |id: u32, entry: &str, line: &str| {
+                let hints = HashMap::from([
+                    ("desktop-entry".to_owned(), OwnedValue::try_from(Value::from(entry.to_owned())).unwrap()),
+                    ("suppress-sound".to_owned(), OwnedValue::from(true)),
+                    ("x-olo-live-target".to_owned(), OwnedValue::from(true)),
+                    ("x-olo-show".to_owned(), OwnedValue::try_from(Value::from(words(line))).unwrap()),
+                ]);
+                let mut note = server::note(id, false, "Olo Rex Client".into(), String::new(), "Agent finished".into(), String::new(), vec!["default".into(), "Show Pane".into()], &hints, -1);
+                note.sender = Some(":1.41".into());
+                note
+            };
+            let pane = "--focus-block 3f2a session:1 block:7";
+            let in_otalk = "otalk|open|rex|rex://show?host=id%3A3f2a&session=session%3A1&block=block%3A7";
+            n.show(note(1, &client, pane));
+            assert!(n.open_at_app(1), "the client has the click while it runs");
+            n.sender_gone(":1.41");
+            n.invoke(None, 1, "default".into());
+            assert_eq!(stand_in::starts(), in_otalk);
+
+            store::flush_writes();
+            n.history = History::load(Some(History::path()));
+            let click = |n: &mut Notifications, id: u32| {
+                n.control(Control::Invoke(id, "default".into()));
+                stand_in::starts()
+            };
+            assert_eq!(click(n, 1), in_otalk);
+            olo_xdg::experimental::set_otalk_enabled(false);
+            assert_eq!(click(n, 1), "olo-rex|--focus-block|3f2a|session:1|block:7", "OTalk is off");
+
+            olo_xdg::experimental::set_otalk_enabled(true);
+            stand_in::remove("olo-rex");
+            n.show(note(2, "olo-rex", pane));
+            n.sender_gone(":1.41");
+            assert_eq!(click(n, 2), in_otalk, "`olo-rex` is gone");
+
+            for (entry, line) in [
+                ("olo.otalk.0123456789abcdef01234567", pane),
+                (client.as_str(), "--show"),
+                (client.as_str(), "--focus-block 3f2a session:1"),
+                (client.as_str(), "--focus-block 3f2a session:1 --quit"),
+                (client.as_str(), "open rex rex://show"),
+            ] {
+                assert!(note(3, entry, line).show.is_empty(), "{entry} {line}");
             }
         });
     }

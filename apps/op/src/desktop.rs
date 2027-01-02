@@ -4,7 +4,7 @@
 
 use super::{Fail, Result, text};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use olo_rex_client::{ClientIdentity, ControlClient};
+use olo_rex_client::{ClientIdentity, ControlClient, desktop};
 use serde_json::{Value, json};
 use std::{env, path::Path, time::Duration};
 use tokio::{net::UnixStream, time::timeout};
@@ -143,21 +143,20 @@ impl Desktop {
             }
         }
         let wanted = setting("REX_CLIENT")?;
-        let list = client.client_list().await.map_err(|_| "op: Rex couldn't list the connected desktops")?;
-        let mut choices = list.payload.into_iter().filter(|c| {
-            c.connection_state.as_deref() == Some("connected")
-                && !c.client_id.is_empty()
-                && c.info.as_ref().is_some_and(|i| {
-                    i.kind.as_deref() == Some("app")
-                        && i.name.as_deref() == Some("Olo Rex")
-                        && wanted.as_ref().is_none_or(|w| *w == c.client_id || !w.starts_with("client:") && i.label.as_ref() == Some(w))
-                })
-                && c.session_ids.as_ref().is_some_and(|ids| ids.iter().any(|s| !s.is_empty() && session.as_ref().is_none_or(|id| id == s)))
-        });
-        let id = choices.next().ok_or("op: no Olo desktop is attached to this Rex session")?.client_id;
-        if choices.next().is_some() {
-            return Err("op: multiple Olo desktops are connected. Set REX_CLIENT to a client ID from rex client ls --json.".into());
-        }
+        let list = client.call_raw("client.list", None).await.map_err(|_| "op: Rex couldn't list the connected desktops")?.payload;
+        let attached = desktop::attached(&list, session.as_deref(), wanted.as_deref());
+        let id = match attached[..] {
+            [] => return Err("op: no Olo desktop is attached to this Rex session".into()),
+            [only] => only.to_owned(),
+            _ => {
+                let several = || Fail::from("op: multiple Olo desktops are connected. Set REX_CLIENT to a client ID from rex client ls --json.");
+                let mut seen = Vec::new();
+                for id in &attached {
+                    seen.push(client.call_raw("client.inspect", Some(json!({"client_id":id}))).await.map_err(|_| several())?.payload);
+                }
+                desktop::choose(&seen).ok_or_else(several)?.to_owned()
+            }
+        };
         Ok(Self { client, id, block, session })
     }
 

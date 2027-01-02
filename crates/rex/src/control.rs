@@ -218,6 +218,8 @@ pub struct ControlClient {
     /// The number of the last thing typed ([`Self::last_typed`]): the
     /// two input methods, never any other request ([`Self::send_raw`]).
     typed: Arc<AtomicU64>,
+    /// [`Self::connection_id`].
+    connection: [u8; 16],
 }
 
 impl ControlClient {
@@ -334,7 +336,8 @@ impl ControlClient {
 
         tokio::spawn(run_control_loop(ws, cmd_rx, evt_tx, keepalive, asked, capabilities.clone()));
 
-        Ok((Self { cmd_tx, next_id: Arc::new(AtomicU64::new(next_id)), welcome: Arc::new(welcome), capabilities, max_message_bytes, link, typed: Arc::new(AtomicU64::new(0)) }, evt_rx))
+        let connection = *uuid::Uuid::new_v4().as_bytes();
+        Ok((Self { cmd_tx, next_id: Arc::new(AtomicU64::new(next_id)), welcome: Arc::new(welcome), capabilities, max_message_bytes, link, typed: Arc::new(AtomicU64::new(0)), connection }, evt_rx))
     }
 
     /// Send the common bootstrap and queries with hello. Revision-dependent
@@ -524,6 +527,14 @@ impl ControlClient {
     /// the server resumes the same client ID and reconnect token.
     pub fn same_connection(&self, other: &Self) -> bool {
         self.cmd_tx.same_channel(&other.cmd_tx)
+    }
+
+    /// This client's own name for the connection, which clones share and a
+    /// reconnect doesn't. It comes from the system's random source. Nothing
+    /// that the server sends goes into it, so an approval given for it ends
+    /// with the connection. Never log it or send it to the server.
+    pub fn connection_id(&self) -> [u8; 16] {
+        self.connection
     }
 
     /// Ask whether the server is still there, now: a ping is sent, and if
@@ -1287,35 +1298,17 @@ impl ControlClient {
     }
 
     pub async fn terminal_format_area(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>) -> Result<RpcResult<String>, RexError> {
-        self.terminal_capture(session_id, block_id, format, area, None, false).await
+        self.terminal_capture(session_id, block_id, format, area, None).await
     }
 
     /// Read the last rows for an input decision. Older servers include
     /// history in a capture. Skip it only if the end of the same capture
     /// contains every requested row, including the start of the first.
     pub async fn terminal_screen_tail(&self, session_id: &str, block_id: &str, rows: u16) -> Result<RpcResult<String>, RexError> {
-        self.terminal_capture(session_id, block_id, "text", None, Some(rows.max(1)), false).await
+        self.terminal_capture(session_id, block_id, "text", None, Some(rows.max(1))).await
     }
 
-    /// The server must support active-area captures before either side
-    /// can join wraps without including history in an approval check.
-    pub fn supports_active_capture(&self) -> bool {
-        self.api_revision() >= 37
-    }
-
-    /// Read the same screen as a pending decision. Only the server can
-    /// say which of its line endings are soft wraps. Limit the capture
-    /// to the active screen before joining rows so history stays out.
-    pub async fn terminal_approval_screen(&self, session_id: &str, block_id: &str, rows: u16, join_wraps: bool) -> Result<RpcResult<String>, RexError> {
-        if !join_wraps {
-            return self.terminal_screen_tail(session_id, block_id, rows).await;
-        }
-        let from = crate::CapturePoint::Cell { tag: crate::CaptureOrigin::Active, x: 0, y: 0 };
-        let area = crate::CaptureArea { from: Some(from), ..Default::default() };
-        self.terminal_capture(session_id, block_id, "text", Some(&area), Some(rows.max(1)), true).await
-    }
-
-    async fn terminal_capture(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>, rows: Option<u16>, join_wraps: bool) -> Result<RpcResult<String>, RexError> {
+    async fn terminal_capture(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>, rows: Option<u16>) -> Result<RpcResult<String>, RexError> {
         #[derive(serde::Deserialize)]
         struct Resp {
             content: String,
@@ -1329,9 +1322,6 @@ impl ControlClient {
         if let Some(area) = area {
             args["area"] = serde_json::to_value(area)?;
         }
-        if join_wraps {
-            args["unwrap"] = json!(true);
-        }
         let r: RpcResult<Resp> = self.call_block("com.superlogical.terminal.format", session_id, block_id, Some(args)).await?;
         let Resp { mut content, id, total, eof } = r.payload;
         let invalid = || RexError::Protocol("inconsistent terminal capture length or end marker".into());
@@ -1344,9 +1334,6 @@ impl ControlClient {
                 let id = id.ok_or_else(invalid)?;
                 let mut offset = content.len();
                 if rows.is_some() && total - offset > SCREEN / 4 {
-                    if join_wraps {
-                        return Err(invalid());
-                    }
                     skipped = true;
                     offset = total - SCREEN / 4;
                     content.clear();

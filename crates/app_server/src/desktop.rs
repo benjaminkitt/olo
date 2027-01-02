@@ -2103,6 +2103,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
         settings.rex.notify_minded_subagents = current.rex.notify_minded_subagents;
         settings.rex.notify_minded_subagents_omitted.0 = false;
     }
+    // Whether a host may save files here and read them, from a client
+    // built when one switch said both.
+    settings.rex.keep_file_choices(&current.rex);
 }
 
 /// `output` is set to mirror another.
@@ -7567,6 +7570,38 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.rex.notify_minded_subagents);
+    }
+
+    /// A client from when one switch let a host both save files here and
+    /// read them sends that switch with everything it saves, on only where
+    /// both are. Its save must not let a host do more, nor take away what
+    /// the person chose. Turned off there, both go off.
+    #[test]
+    fn an_older_clients_save_never_lets_a_host_read_files() {
+        let saved = |was: (bool, bool), turned: Option<bool>| {
+            let mut current = Settings::default();
+            current.rex.local = olo_protocol::RexGrants { save_files: was.0, read_files: was.1, ..Default::default() };
+            current.rex.hosts.push(olo_protocol::RexHost { id: "h1".into(), grants: current.rex.local, ..Default::default() });
+            let mut wire = serde_json::to_value(&current).unwrap();
+            for grants in ["/rex/local", "/rex/hosts/0/grants"] {
+                let grants = wire.pointer_mut(grants).unwrap().as_object_mut().unwrap();
+                grants.remove("save_files");
+                grants.remove("read_files");
+                if let Some(on) = turned {
+                    grants.insert("send_files".into(), on.into());
+                }
+            }
+            let olo_protocol::Request::SetSettings { settings: mut sent } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut sent, &current);
+            [sent.rex.local, sent.rex.hosts[0].grants].map(|g| (g.save_files, g.read_files))
+        };
+        for was in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(saved(was, None), [was; 2], "another setting changed there");
+            assert_eq!(saved(was, Some(true)), [was; 2], "turned on there");
+        }
+        assert_eq!(saved((true, true), Some(false)), [(false, false); 2], "turned off there");
     }
 
     #[test]

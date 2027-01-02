@@ -480,9 +480,10 @@ pub fn kept_stands(k: &crate::records::Kept) -> Stands {
         KeptState::Waiting => stands(Light::Off, "Waiting for the host"),
         KeptState::Gone => stands(Light::Off, "Gone from the host"),
         KeptState::Failed(why) => {
+            let why = olo_kit::words::of_said(why);
             let more = match ago {
                 Some(a) => format!("{why}  ·  {a}"),
-                None => why.clone(),
+                None => why,
             };
             Stands { more: Some(more), ..stands(Light::Down, "Failed") }
         }
@@ -1832,7 +1833,7 @@ pub fn render_host_panel<V: crate::Holds>(
             let leaf = leaf_of(&k.there);
             let mut line = div().w_full().flex().flex_col().gap(px(m::TIGHT));
             if let crate::records::KeptState::Failed(why) = &k.state {
-                line = line.child(StringView::new(why.clone()).wrap(true));
+                line = line.child(StringView::new(olo_kit::words::of_said(why)).wrap(true));
             } else if matches!(k.state, crate::records::KeptState::InStep) && !k.conflicts.is_empty() {
                 let count = olo_kit::words::count(k.conflicts.len() as u64, "1 conflict copy", "{n} conflict copies").to_string();
                 let on_conf = on_do.clone();

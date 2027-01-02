@@ -369,7 +369,12 @@ pub fn configure_terminal(cx: &mut WindowCx, active_terminal: bool) {
 
 /// Give explicit bindings first refusal. Only text reaching the terminal
 /// consumes the selected Alt key. Named keys such as Alt+Left retain it.
-pub fn terminal_key<'a>(event: &'a KeyDownEvent, cx: &WindowCx) -> Cow<'a, KeyDownEvent> {
+/// The OTalk host turns ⌘←, ⌘→ and ⌘⌫ into a shell's own keys here. The
+/// standalone client gets those from app_server.
+pub fn terminal_key<'a>(event: &'a KeyDownEvent, cx: &mut WindowCx) -> Cow<'a, KeyDownEvent> {
+    if let Some(key) = olo_kit::term_keys::mac_line_key(event, cx) {
+        return Cow::Owned(key);
+    }
     let k = &event.keystroke;
     let mut event = Cow::Borrowed(event);
     if k.modifiers.alt && !k.modifiers.control && !k.modifiers.platform && cx.alt_as_text() && k.key_char.as_ref().is_some_and(|s| !s.is_empty()) {

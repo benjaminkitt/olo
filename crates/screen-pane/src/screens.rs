@@ -386,16 +386,16 @@ fn parse_control_lock_meta(bytes: &[u8]) -> Option<(i32, Option<u64>)> {
     Some((pid, ticks))
 }
 
+/// Whether the process that took control still runs. The start time recorded
+/// with its PID identifies it, whichever program it is: the OTalk Rex client
+/// runs as `olo-otalk`, as every OTalk app does. Without a recorded time it
+/// has to be one of the programs in [`is_controller_exe`].
 fn is_controller_alive(pid: i32, expected_ticks: Option<u64>) -> bool {
-    if pid <= 0 {
+    if pid <= 0 || expected_ticks.is_some_and(|started| proc_start_ticks(pid) != Some(started)) {
         return false;
     }
-    if let Some(exp) = expected_ticks
-        && proc_start_ticks(pid) != Some(exp)
-    {
-        return false;
-    }
-    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_controller_exe(&exe))
+    // (A process that has ended has no `exe` while it waits to be reaped.)
+    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| expected_ticks.is_some() || is_controller_exe(&exe))
 }
 
 /// Exclusive advisory lock (`flock`) on a running screen's Take Control lease.
@@ -613,8 +613,10 @@ pub(crate) fn try_acquire_control_in(dir: &Path, name: &str) -> Result<ControlLo
 static HELPER_CONTROL_MARKERS: [u8; 50] = *b"olo-rex-link\0.control.lock\0.lifecycle.lock\0--part\0";
 
 /// Whether `exe` (resolved from `/proc/PID/exe`) is an Olo viewer or Rex
-/// helper permitted to hold a screen's `.control` lock (`olo-screen`,
-/// `olo-rex`, `olo-rex-link*`, or the current test executable).
+/// helper (`olo-screen`, `olo-rex`, `olo-rex-link*`, or the current test
+/// executable). A `.control` marker without a start time counts only for
+/// one of these, since its PID may have been reused. The OTalk client always
+/// records the time.
 fn is_controller_exe(exe: &Path) -> bool {
     let Some(raw) = exe.file_name().and_then(|n| n.to_str()) else { return false };
     let clean = raw.trim_end_matches(" (deleted)");
@@ -648,8 +650,8 @@ pub fn controlled(name: &str) -> bool {
 }
 
 /// Whether the person is controlling screen `name` inside runtime directory
-/// `dir` right now (verifies controller PID, executable identity, and
-/// optional start ticks from `NAME.control` / `NAME.control.lock`).
+/// `dir` right now (verifies the controller by the PID and start ticks in
+/// `NAME.control` / `NAME.control.lock`, or by its program without ticks).
 pub fn controlled_in(dir: &Path, name: &str) -> bool {
     if !valid_name(name) {
         return false;

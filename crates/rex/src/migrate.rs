@@ -310,7 +310,11 @@ pub fn excluded(from: &Facts, to: &Facts, bring_cache: bool) -> Vec<String> {
         "/.local/share/olo/rex-link",
         "/.local/state/olo-rex/move",
         "/.local/state/olo-rex/moved",
+        // (Links to the SSH agents that clients give this host now. Each
+        // OTalk app the person allows has a folder of its own.)
         "/.local/state/olo-rex/agent.sock",
+        "/.local/state/olo-rex/active.*",
+        "/.local/state/olo-otalk-*",
         "/.local/state/rex",
         // (Rex as each host's setup put it there, for its own machine; and
         // Claude Code's record of each process of it that ran here.)
@@ -1775,6 +1779,9 @@ mod tests {
             "/.ssh/authorized_keys",
             "/.local/share/olo/rex-link",
             "/.local/state/olo-rex/move",
+            "/.local/state/olo-rex/agent.sock",
+            "/.local/state/olo-rex/active.*",
+            "/.local/state/olo-otalk-*",
             "/.local/share/olo/pool",
             "/.config/olo/pool.*",
             "/.config/olo/pool-ca*",

@@ -14,7 +14,7 @@ use olo_kit::{
     widgets::{Button, ScrollView, StringView, button_row},
 };
 
-use crate::{app, store::Job};
+use crate::{app, store::Job, vault::Allowed};
 
 /// A row's height: the program's name, and the item under it.
 const ROW: f32 = 46.0;
@@ -61,9 +61,9 @@ impl View for AllowedView {
         };
         let mut rows = div().w_full().flex().flex_col();
         for allowed in &a.allowed {
-            let name = crate::program_name(&allowed.program).to_owned();
+            let name = crate::asker_name(allowed);
             let item = format!("{}, {}", a.reference_named(&allowed.reference), since(&allowed.since));
-            let (program, reference) = (allowed.program.clone(), allowed.reference.clone());
+            let allowed = allowed.clone();
             rows = rows.child(
                 div()
                     .w_full()
@@ -88,7 +88,7 @@ impl View for AllowedView {
                         .flex_1()
                         .h_full()
                     })
-                    .child(Button::new("Take Back").on_click(move |_: &ClickEvent, _| app().take_back(&program, &reference))),
+                    .child(Button::new("Take Back").on_click(move |_: &ClickEvent, _| app().take_back(&allowed))),
             );
         }
         // The old permission can still be here after an app is installed
@@ -163,10 +163,10 @@ impl crate::Passwords {
         self.allowed_window = Some(olo_kit::open_window(options, AllowedView::new));
     }
 
-    /// What `program` was allowed of `reference`, taken back.
-    pub fn take_back(&mut self, program: &str, reference: &str) {
-        self.allowed.retain(|a| (a.program.as_str(), a.reference.as_str()) != (program, reference));
-        self.store.send(Job::TakeBack { program: program.to_owned(), reference: reference.to_owned() });
+    /// An approval for good, taken back.
+    pub fn take_back(&mut self, allowed: &Allowed) {
+        self.allowed.retain(|a| !a.same(allowed));
+        self.store.send(Job::TakeBack(allowed.clone()));
         self.changed();
     }
 }
@@ -188,7 +188,7 @@ mod tests {
         let (sheet, worker) = {
             let mut a = app();
             let worker = a.store.hold(tx);
-            a.allowed.push(crate::vault::Allowed { program: "olo-weather".into(), reference: "op://Personal/Weather/key".into(), since: chrono::Utc::now() });
+            a.allowed.push(crate::vault::Allowed { program: "olo-weather".into(), app: None, reference: "op://Personal/Weather/key".into(), since: chrono::Utc::now() });
             a.app_login.grants = [1, 2]
                 .map(|number| {
                     let mut scope = crate::vault::app_login::tests::scope();

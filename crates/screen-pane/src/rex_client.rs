@@ -36,8 +36,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Result of asking Rex to bring forward a host window (`Show in Rex`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenHostError {
-    /// Rex's local screens socket is not listening / unreachable (caller may
-    /// fall back to launching `olo-rex --focus-host <key>` detached).
+    /// No Rex client answers on the screens socket. The caller can open the
+    /// right one at the host with `olo_rex_manage::open`.
     Unavailable(String),
     /// Rex answered and explicitly refused the request (surface its words; do
     /// not spawn a duplicate Rex process).
@@ -247,9 +247,9 @@ impl RexSockClient {
         expect_ok(self.rpc(&req, RPC_TIMEOUT)?)
     }
 
-    /// Ask Rex to bring forward its window for `host`, distinguishing an
-    /// unavailable Rex service (eligible for detached `olo-rex` fallback) from
-    /// an explicit Rex refusal.
+    /// Ask the Rex client on the socket to bring its window forward at
+    /// `host`. [`OpenHostError`] tells a client that isn't there, which the
+    /// caller can open, from one that refuses.
     pub fn open_host(&self, host: &str) -> Result<(), OpenHostError> {
         let req = RexSockRequest::OpenHost { host: host.to_owned() };
         rex_sock::validate_request(&req).map_err(OpenHostError::Refused)?;

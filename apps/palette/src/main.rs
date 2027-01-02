@@ -1247,6 +1247,7 @@ impl View for Palette {
         // The kit refreshes open windows when the switch changes. Remove
         // old results before painting, even if a worker is still listing apps.
         if self.shared.catalog.expire(generation()) {
+            self.context.retain(|i| i.action.available(false));
             self.menus.retain(|i| i.action.available(false));
             self.refresh();
             let proxy = olo_kit::proxy();

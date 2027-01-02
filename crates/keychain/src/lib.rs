@@ -30,6 +30,7 @@ use zeroize::Zeroize;
 
 pub mod app_login;
 pub mod app_ssh;
+pub mod carrier;
 pub mod rex;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -109,7 +110,15 @@ pub enum Request {
     /// allows that program that secret, asked once while Passwords runs
     /// (as `op` is per terminal session). `purpose` says what it's for, in
     /// the question. Answered `Secrets` with its value.
-    Reference { reference: String, purpose: String },
+    Reference {
+        reference: String,
+        purpose: String,
+        /// The OTalk app that asks. They all run one program, so its file
+        /// can't say which. Passwords goes by [`Incoming::app`], the
+        /// checked copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<app_login::Owner>,
+    },
     /// Like Secrets, but replies Locked without asking for an unlock.
     BackgroundSecrets { title: String },
     /// Like Reference, but returns Locked or Declined instead of opening a window.
@@ -128,6 +137,7 @@ pub enum Request {
     /// the asking program's terminal session is allowed.
     SshSign { key: String, data: String, flags: u32 },
     /// Rex or Armada requests the public keys and item titles for a host.
+    /// Rex is the standalone client or the shipped OTalk app.
     /// Passwords checks the same host permission as [`Request::SshSignFor`]
     /// and asks for approval on the first request if needed.
     SshKeysFor { origin: SshOrigin },
@@ -672,8 +682,8 @@ pub enum Response {
 /// Who, on another machine, asks for the SSH agent through an Olo
 /// program that carries its request here (Rex, for a host's terminals):
 /// the host as it is called here and its address ("you@build.example").
-/// It is said in Passwords' question, and what the person's leave is
-/// kept by (the address).
+/// It is said in Passwords' question. The person's leave is kept by the
+/// address and the key.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct SshOrigin {
     pub host: String,
@@ -682,6 +692,12 @@ pub struct SshOrigin {
     /// terminal's name): said in the question, never part of what is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<String>,
+    /// What tells the host from the next machine at its address: the public
+    /// key that it proved on this connection, as OpenSSH writes it and with
+    /// no comment, or "unix:" and the socket's path for Armada's daemon on
+    /// this computer. Without one, an answer covers one request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 /// An SSH key Passwords has: its public key (base64 of SSH's encoding) and
@@ -824,7 +840,7 @@ fn finish(s: UnixStream) -> Result<Response, CallError> {
 /// Allowed…), Approve Once, or Deny. Blocks while it asks (and while
 /// Passwords is unlocked for it): call it from a worker thread.
 pub fn read_reference(reference: &str, purpose: &str) -> Result<zeroize::Zeroizing<String>, ReferenceError> {
-    match call(&Request::Reference { reference: reference.to_owned(), purpose: purpose.to_owned() }) {
+    match call(&Request::Reference { reference: reference.to_owned(), purpose: purpose.to_owned(), app: None }) {
         Ok(Response::Secrets { ref values }) => match values.iter().find(|v| !v.trim().is_empty()) {
             Some(v) => Ok(zeroize::Zeroizing::new(v.trim().to_owned())),
             None => Err(ReferenceError::Empty),
@@ -891,6 +907,14 @@ pub struct Incoming {
     /// of another given its number since (None: a request of Passwords' own, or the kernel
     /// couldn't pin its process, `SO_PEERPIDFD`, so its file can't be known to be its).
     pub exe: Option<PathBuf>,
+    /// The asker is the shipped OTalk Rex app ([`carrier::shipped`]). The
+    /// service and Passwords' SSH agent set this. No request can.
+    pub shipped_rex: bool,
+    /// The host behind an `op` that Rex started ([`carrier::host_op`]).
+    pub host_op: Option<carrier::HostOp>,
+    /// The OTalk app that asks for a [`Request::Reference`]. The service
+    /// sets this once it knows that OTalk's own program sent the request.
+    pub app: Option<app_login::Owner>,
     stream: Arc<UnixStream>,
     forwarded: Option<Arc<UnixStream>>,
 }
@@ -920,6 +944,12 @@ impl Incoming {
         pid == self.pid && exe == self.exe && rex::sibling(exe.as_deref(), &["otalk", "olo-otalk"]) && !shared::on_a_screen(pid)
     }
 
+    /// The app that a request for a reference names, if OTalk sent it.
+    fn asking_app(&self) -> Option<app_login::Owner> {
+        let Request::Reference { app: Some(app), .. } = &self.request else { return None };
+        (app.valid() && self.otalk_peer()).then(|| app.clone())
+    }
+
     /// A local request on behalf of a socket client. The client's
     /// lifetime extends through the last write to that socket.
     pub fn forwarded(mut self, caller: Arc<UnixStream>) -> Self {
@@ -947,7 +977,7 @@ impl Incoming {
     /// line of JSON as over the socket ([`read_reply`]).
     pub fn local(request: Request, from: String, pid: i32) -> std::io::Result<(Incoming, UnixStream)> {
         let (ours, theirs) = UnixStream::pair()?;
-        Ok((Incoming { request, from, pid, exe: None, stream: Arc::new(ours), forwarded: None }, theirs))
+        Ok((Incoming { request, from, pid, exe: None, shipped_rex: false, host_op: None, app: None, stream: Arc::new(ours), forwarded: None }, theirs))
     }
 
     pub fn reply(self, response: Response) {
@@ -1070,15 +1100,19 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                     Err(e) => {
                         tracing::warn!("keychain: refused a caller: {e}");
                         let message = "Passwords answers only Olo’s own apps.".into();
-                        Incoming { request: Request::Unlock, from: String::new(), pid: 0, exe: None, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message });
+                        Incoming { request: Request::Unlock, from: String::new(), pid: 0, exe: None, shipped_rex: false, host_op: None, app: None, stream: Arc::new(stream), forwarded: None }
+                            .reply(Response::Error { message });
                         return;
                     }
                 };
                 let Ok((parsed, single_request)) = read_request(&stream, pid) else { return };
+                let shipped_rex = carrier::shipped(exe.as_deref(), pid);
                 match parsed {
-                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. } | Request::AppSsh { .. } | Request::AppLogin { .. }) => (),
+                    Ok(request) if from == "otalk" && !shipped_rex && !matches!(request, Request::Vault { .. } | Request::AppSsh { .. } | Request::AppLogin { .. }) => (),
                     Ok(request) => {
-                        let incoming = Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None };
+                        let host_op = if matches!(request, Request::Cli { .. }) { carrier::host_op(exe.as_deref(), pid) } else { None };
+                        let mut incoming = Incoming { request, from, pid, exe, shipped_rex, host_op, app: None, stream: Arc::new(stream), forwarded: None };
+                        incoming.app = incoming.asking_app();
                         let allowed = match &incoming.request {
                             Request::Vault { .. } => incoming.vault_peer(),
                             Request::AppLogin { .. } => single_request && incoming.app_login_peer(),
@@ -1092,7 +1126,7 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                     }
                     Err(e) => {
                         let message = if matches!(from.as_str(), "otalk" | "olo-otalk") { "Invalid request from OTalk.".into() } else { e.to_string() };
-                        Incoming { request: Request::Unlock, from, pid, exe, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message });
+                        Incoming { request: Request::Unlock, from, pid, exe, shipped_rex, host_op: None, app: None, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message });
                     }
                 }
             });
@@ -1150,7 +1184,8 @@ fn trusted(stream: &UnixStream) -> Result<(String, i32, Option<PathBuf>), String
         None => name.to_owned(),
     };
     // A development build of the installed olo-otalk binary is called
-    // otalk. Only the native vault, login and SSH forwarding requests accept this name.
+    // otalk. The native vault, login and SSH forwarding requests accept
+    // this name. Other requests accept it only from the shipped Rex app.
     if !name.starts_with("olo-") && !(name == "otalk" && pidfd.is_some() && rex::sibling(Some(&exe), &["otalk"])) {
         return Err(format!("{} isn’t an Olo program", exe.display()));
     }
@@ -1603,7 +1638,7 @@ pub mod agent {
         use super::*;
 
         fn origin() -> SshOrigin {
-            SshOrigin { host: "build".into(), address: "you@build.example".into(), terminal: None }
+            SshOrigin { host: "build".into(), address: "you@build.example".into(), terminal: None, key: None }
         }
 
         #[test]
