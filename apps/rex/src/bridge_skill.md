@@ -68,11 +68,11 @@ agent can receive a message.
   that form only if you know the pane is here. A `rex-agent://`
   address needs a connected desktop to verify the host. When Rex
   refuses it, keep the host in the reference.
-- **Choose the desktop.** One desktop can have two Rex clients attached
-  here. `olo` counts them as one desktop and asks one of them. If several
-  desktops are attached, set `REX_CLIENT` to the client ID from
-  `rex client ls --json` for the desktop where the person copied the
-  reference.
+- **Choose the desktop.** A personal OTalk app can be attached here
+  beside Olo Rex Client. `olo` counts them as one desktop and asks one of
+  them. If several desktops are attached, set `REX_CLIENT` to the client
+  ID from `rex client ls --json` for the desktop where the person copied
+  the reference.
 - **Check the result.** The receiving service checks the pane and
   coding agent before each write. If a question or draft blocks input,
   it waits up to `--wait SECS` (20 by default). Exit 3 means the input

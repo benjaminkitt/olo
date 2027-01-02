@@ -1,9 +1,11 @@
 //! Rex and Preferences agree on the socket by passing its opaque name.
 //! No launch argument supplies a path. A scoped request never searches
-//! for a different listener if its own client has gone away.
+//! for a different listener if its own client has gone away. Only a window
+//! of one of the desktop's two clients can find the other one
+//! ([`crate::open::endpoint`]).
 //!
 //! Every client answers at names of its own, made here, for the windows
-//! it opens itself. The one that serves the desktop answers at the
+//! it opens itself. The one that runs on the desktop answers at the
 //! ordinary names too ([`crate::serving`]).
 
 use std::{
@@ -53,10 +55,6 @@ impl Profile {
             Self::Desktop => base.to_owned(),
             Self::Otalk(id) => base.with_file_name(format!("rex-{id:016x}")),
         }
-    }
-
-    pub fn management_socket(self) -> PathBuf {
-        self.endpoint(&crate::socket_path())
     }
 
     pub fn preferences_id(self, desktop: &str) -> String {
@@ -132,6 +130,8 @@ mod tests {
                 let (arrived, panel) = Profile::preferences_request(&command).unwrap();
                 assert_eq!(panel, ["rex", "--tab", tab]);
                 assert_eq!(arrived.preferences_id("olo.preferences"), profile.preferences_id("olo.preferences"));
+                // (Deskbar and tab groups know an OTalk client's own by its ID.)
+                assert_eq!(olo_xdg::apps::is_rex_preferences(&arrived.preferences_id("olo.preferences")), i > 0);
                 let (send, receive) = mpsc::channel();
                 let client = Client::connect_at(
                     &arrived.endpoint(&base),

@@ -69,7 +69,7 @@ async fn serves(hub: &Arc<RexHub>) {
     };
     let this = timeout(Duration::from_secs(20), connected).await.expect("the host wasn't connected");
 
-    // The desktop's other client connects last. A host asks that one
+    // Another client of the desktop connects last. A host asks that one
     // whenever it hasn't heard that this one serves.
     let (other, _events) = server.connect().await.unwrap();
     other.client_keymap(&waiting, &[], &[]).await.unwrap();
@@ -101,7 +101,7 @@ async fn serves(hub: &Arc<RexHub>) {
 
     hub.serve_desktop(false);
     comes_to("this client no longer serves", &other).await;
-    // The thread that waits for the role is outside the hub's runtime.
+    // The thread that takes the desktop's names is outside the hub's runtime.
     std::thread::scope(|threads| threads.spawn(|| hub.serve_desktop(true)).join()).unwrap();
     comes_to("this client serves again", &this).await;
 }

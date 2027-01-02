@@ -22,11 +22,12 @@
 //! after Rex itself was closed. Go Back starts the source again as it was.
 //! One move at a time.
 //!
-//! The standalone client and the OTalk one share the journals. Neither
+//! Every client of this account shares the journals: the desktop's own, one
+//! of another OTalk profile, and a personal app with Rex in it. None of them
 //! connects to a source that a move has stopped until the move is gone on
-//! with or gone back from ([`held`]), whichever of them makes the move:
-//! connecting would start its Rex server again. Either one shows a move that
-//! was interrupted ([`show_interrupted`]), but not while the other is at
+//! with or gone back from ([`held`]), whichever one makes the move:
+//! connecting would start its Rex server again. A move that was interrupted
+//! is shown again ([`show_interrupted`]), but not while another client is at
 //! work on it ([`lock`]).
 
 use std::collections::HashMap;
@@ -361,7 +362,7 @@ fn new_id() -> String {
 }
 
 /// A move whose client ended in the middle of it, shown again in
-/// Preferences. For a thread other than a window's. While the other client
+/// Preferences. For a thread other than a window's. While another client
 /// is at work on a move, this one waits for it to end, on a thread of its
 /// own, and shows the move if it wasn't finished.
 pub(crate) fn show_interrupted() {
@@ -383,7 +384,7 @@ pub(crate) fn show_interrupted() {
     };
     if let Err(why) = std::thread::Builder::new().name("rex-move".into()).spawn(waits) {
         WAITS.store(false, Ordering::Release);
-        tracing::warn!("Couldn’t wait for the other client’s move: {why}");
+        tracing::warn!("Couldn’t wait for another client’s move: {why}");
     }
 }
 
@@ -606,12 +607,12 @@ fn look(hub: &Arc<RexHub>) {
     });
 }
 
-/// The source stopped, and left alone by every client of this desktop from
+/// The source stopped, and left alone by every client of this account from
 /// before that ([`held`]).
 async fn stop_source(hub: &RexHub, turn: u64, source: &mut impl Runner, plan: &Plan) -> Result<(), (String, String)> {
     let j = journal_of(turn).ok_or_else(|| (olo_kit::words::tr("The move was given up").to_owned(), String::new()))?;
-    // The desktop's other client can be connected to the source too. It
-    // lets go as it reads this, while the server there still runs. Its
+    // Another client can be connected to the source too. It lets go as it
+    // reads this, while the server there still runs. Its
     // terminals would start the server again if that ended first.
     if !j.has("stopping") {
         record_stop(turn).map_err(|e| (olo_kit::words::tr("Couldn’t move that account").to_owned(), olo_kit::tr!("Couldn’t save: {}", e).to_string()))?;

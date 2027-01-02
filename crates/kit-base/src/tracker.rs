@@ -319,8 +319,8 @@ pub fn reveal_parts(host: &str) -> Option<(u64, u128, u64)> {
 
 /// Where Olo Rex Client listens for Tracker's remote filesystem requests
 /// (one per Wayland display, or overridden with `OLO_REX_FILES_SOCKET` for
-/// tests). When both clients run, the one that serves the desktop answers
-/// here. It passes a request on if only the other one has the host.
+/// tests). The desktop's own client answers here. If a personal OTalk app
+/// made a file link, that client passes the request on to the app.
 pub fn rex_files_socket() -> PathBuf {
     if let Ok(path) = std::env::var("OLO_REX_FILES_SOCKET")
         && !path.is_empty()

@@ -92,8 +92,9 @@ local function perform(client, name, with, timeout)
   return rex.call("client.perform", { client_id = client, action = name, args = with, session_id = session, block_id = block, timeout_ms = timeout or 30000 })
 end
 
--- One desktop can have two clients attached here, the Rex app and the
--- OTalk one. Ask one of them, and neither when two desktops are attached.
+-- One desktop can have more than one client attached here, such as Olo Rex
+-- Client and a personal OTalk app. Ask one of them, and none when two
+-- desktops are attached.
 -- `olo agent` and olo-op do the same with crates/rex-link/src/desktop.rs,
 -- which has the reasons. crates/rex-link/tests/desktop.rs compares the two.
 local function attached(list)

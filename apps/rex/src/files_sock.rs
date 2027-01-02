@@ -7,10 +7,11 @@
 //! host. Every connection is authenticated via `SO_PEERCRED` (same UID only)
 //! and bound with mode `0600` at [`olo_kit_base::tracker::rex_files_socket`].
 //!
-//! The client that serves the desktop has that socket
-//! (`olo_rex_manage::serving`), and every client has one of its own beside
-//! it. A request for a host that only another client is connected to is
-//! passed on to that client's own socket ([`elsewhere`]).
+//! The desktop's client has that socket (`olo_rex_manage::serving`), and
+//! every client has one of its own beside it. A file link names the client
+//! that made it, which can be a personal OTalk app. A request for a host
+//! that only that client is connected to is passed on to its own socket
+//! ([`elsewhere`]).
 
 use std::{
     collections::HashMap,
@@ -1466,24 +1467,20 @@ fn same_account(stream: &UnixStream) -> bool {
 /// How long another client has to say whether it is connected to a host.
 const ELSEWHERE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// A connection to the client that can answer for `host` when this one
-/// isn't connected to it. That is the client that made the link, or for an
-/// ordinary name the desktop's other one: with both open, a person can
-/// have connected a host in either. Each has a socket of its own, which
-/// passes nothing on, so a request goes one step at most.
+/// A connection to the client that made the link `host`, if it can answer
+/// and this one isn't connected to that host. Each client has a socket of
+/// its own, which passes nothing on, so a request goes one step at most.
 async fn elsewhere(state: &Arc<Mutex<HubState>>, host: &str) -> Option<UnixStream> {
     let here = {
         let st = state.lock().unwrap_or_else(|e| e.into_inner());
         find_host_key(&st, host).is_some_and(|key| st.hosts[&key].conn_state == HostConnState::Connected)
     };
-    if here || host.is_empty() {
+    if here {
         return None;
     }
     let base = olo_kit_base::tracker::rex_files_socket();
-    let other = match olo_kit_base::tracker::reveal_parts(host) {
-        Some((client, ..)) => Profile::Otalk(client),
-        None => crate::alternate::other_client(&base)?,
-    };
+    let (client, ..) = olo_kit_base::tracker::reveal_parts(host)?;
+    let other = Profile::Otalk(client);
     if other == crate::alternate::own(&base) {
         return None;
     }
@@ -1542,7 +1539,7 @@ fn limits() -> &'static Limits {
 }
 
 /// `desktop`: it came to the ordinary socket, where this client answers
-/// for the desktop's other one too.
+/// for whichever one made a link.
 async fn handle_client(stream: UnixStream, state: Arc<Mutex<HubState>>, desktop: bool) {
     if !same_account(&stream) {
         return;

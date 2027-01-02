@@ -67,8 +67,8 @@ mod quick_terminal;
 pub mod status_parts;
 pub use embedded::{TerminalLayout, TerminalSheet, TerminalSurface};
 pub use pane_controls::{PaneControl, PaneHeader, WorkspaceArea};
-pub(crate) use quick_terminal::load_quick_terminal;
 pub use quick_terminal::{PinnedWorkspace, toggle_quick_terminal};
+pub(crate) use quick_terminal::{load_quick_terminal, open_requested, restore_quick_terminal};
 mod copy_history;
 mod files;
 mod hints;
@@ -1526,12 +1526,21 @@ pub fn open_workspace_window(restored: Option<SavedWorkspaceState>) {
 
 fn open_native_workspace(restored: Option<SavedWorkspaceState>) -> WinId {
     let id = next_win_id();
-    let mut opts = WindowOptions::new("Olo Rex Client", 1080.0, 700.0);
-    opts.min_size = Some((320.0, 220.0));
-    opts.keep_size = Some("rex-main".into());
-    opts.restore_key = Some(format!("rex-ws-{}", id.0));
+    let pinned = restored.as_ref().and_then(|state| state.pinned.clone());
+    let opts = pinned.as_ref().map_or_else(
+        || {
+            let mut opts = WindowOptions::new("Olo Rex Client", 1080.0, 700.0);
+            opts.min_size = Some((320.0, 220.0));
+            opts.keep_size = Some("rex-main".into());
+            opts.restore_key = Some(format!("rex-ws-{}", id.0));
+            opts
+        },
+        PinnedWorkspace::options,
+    );
     let handle = olo_kit::open_window(opts, move |cx| RexWindow::new_workspace(id, restored, cx));
-    wins().map.insert(id, WinSlot { role: WinRole::Workspace, handle, selection: Default::default() });
+    let selection = WorkspaceSelection { pinned, ..Default::default() };
+    wins().map.insert(id, WinSlot { role: WinRole::Workspace, handle: handle.clone(), selection });
+    handle.update(|view, cx| view.mount_presentation(cx));
     id
 }
 
@@ -3780,7 +3789,7 @@ impl RexWindow {
     /// Whether Back (`by` negative) or Forward has anywhere to go: a place
     /// before or after that is still there.
     fn can_go(&mut self, by: isize) -> bool {
-        if crate::alternate::profile().is_some() && self.presentation.pinned.is_some() {
+        if self.presentation.pinned.is_some() {
             return false;
         }
         let hub = the_hub().clone();
@@ -5363,6 +5372,9 @@ impl RexWindow {
         if crate::alternate::profile().is_some() {
             keymap::refresh_profile();
             self.report_navigation(cx);
+        } else if let Some(pin) = &self.presentation.pinned {
+            // (Its size and its edge follow the choices made while it shows.)
+            self.presentation.quick_layout.report(pin.quick(), cx);
         }
         let viewport = cx.viewport_size();
         self.observe_window_state(cx);

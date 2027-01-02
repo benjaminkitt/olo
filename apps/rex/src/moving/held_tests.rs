@@ -1,6 +1,7 @@
-//! A host that a move stops, as both of the desktop's clients see it. On a
-//! real host, connecting while its Rex server is stopped starts that again.
-//! Here the server keeps running behind a relay, which counts connections.
+//! A host that a move stops, as a client sees it that doesn't make the move.
+//! That can be a personal app's. On a real host, connecting while its Rex
+//! server is stopped starts that again. Here the server keeps running behind
+//! a relay, which counts connections.
 
 use std::sync::atomic::AtomicUsize;
 
@@ -96,7 +97,7 @@ impl Way {
     }
 }
 
-/// The desktop's other client, which moves the account on Build to Big Box.
+/// Another client, which moves the account on Build to Big Box.
 /// All that this one sees of it is on disk.
 struct Mover {
     lock: Arc<File>,

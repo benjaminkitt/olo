@@ -1,9 +1,9 @@
 //! Which client of this host's Rex server a command asks when it needs
-//! the Olo desktop. One desktop can have two clients attached here, the
-//! Rex app (`olo-rex`) and the OTalk one (`olo-otalk`). They do the same
-//! things, so the host asks one of them. It asks neither when two desktops
-//! are attached, because only the person knows which one they mean. They
-//! say it with `REX_CLIENT`.
+//! the Olo desktop. One desktop can have more than one client attached
+//! here: Olo Rex Client and a personal OTalk app with Rex in it, or both
+//! Rex clients of an older Olo. They do the same things, so the host asks
+//! one of them. It asks none when two desktops are attached, because only
+//! the person knows which one they mean. They say it with `REX_CLIENT`.
 //!
 //! `olo agent` and `olo-op` use this module. The other `olo` commands run
 //! in Rex's own Lua and have a copy of it, in `apps/rex/src/bridge_olo.lua`.

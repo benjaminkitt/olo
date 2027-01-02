@@ -5,7 +5,10 @@
 //! a program asks for Rex here and names neither. Each hands a second
 //! launch to the copy that already runs. One command line therefore
 //! starts a client or reaches it, and nothing here has to know which.
-//! Both can run at once, and each connects to the saved hosts on its own.
+//!
+//! Only one of the two runs at a time ([`crate::serving`]), and a request
+//! goes to that one. A client that another program starts beside it all the
+//! same passes the request on, and ends.
 //!
 //! No [`Request`] runs a command, types into a terminal or connects a
 //! host. The notification service relies on that.
@@ -14,7 +17,6 @@ use std::{
     ffi::OsString,
     fmt, fs, io,
     path::{Path, PathBuf},
-    sync::mpsc,
     time::Duration,
 };
 
@@ -22,9 +24,12 @@ use olo_xdg::experimental::{is_otalk_id, otalk_enabled, otalk_program};
 use serde::Deserialize;
 
 pub use crate::serving::Client;
-use crate::{Ask, HostRow, Light, Page, Profile, Tell, serving};
+use crate::{Profile, serving};
 
 const STANDALONE: &str = "olo-rex";
+
+/// Both clients take this.
+const QUICK_TERMINAL: &str = "--quick-terminal";
 
 /// Marks a host's name as its key (`KEY_AUTHORITY` in `apps/rex`).
 const KEY: &str = "id:";
@@ -32,12 +37,8 @@ const KEY: &str = "id:";
 /// A client that hasn't refused a request by now has taken it.
 const REFUSES_WITHIN: Duration = Duration::from_millis(1500);
 
-/// A client that hasn't said by now how its hosts stand is stuck. It has
-/// the answer in memory.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(1);
-
 /// What to open. A client can show a session or a pane only while it is
-/// connected to the host, and the other client may not be: see [`open_in`].
+/// connected to the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// The client itself, in front.
@@ -54,6 +55,8 @@ pub enum Request {
     /// A `rex://` link that the client takes itself. Tracker has those
     /// that name a file or a folder.
     Link(String),
+    /// Quick Terminal, shown or put away as its shortcut does.
+    QuickTerminal,
 }
 
 impl Request {
@@ -75,7 +78,16 @@ impl Request {
         })
     }
 
-    fn standalone(&self) -> Result<Vec<OsString>, Error> {
+    /// The arguments that `client` takes for this, from its own program or
+    /// at its launch socket. Other programs call [`open`], which knows them.
+    pub fn args(&self, client: Client) -> Result<Vec<String>, Error> {
+        match client {
+            Client::Standalone => self.standalone(),
+            Client::Otalk => self.otalk().map(|arg| vec![arg]),
+        }
+    }
+
+    fn standalone(&self) -> Result<Vec<String>, Error> {
         let words = match self {
             Self::Client => vec!["--show"],
             Self::Host { host } => vec!["--focus-host", host],
@@ -88,11 +100,13 @@ impl Request {
                 "rex://pairing" => vec!["--qr"],
                 _ => return Err(Error::Unsupported),
             },
+            Self::QuickTerminal => vec![QUICK_TERMINAL],
         };
-        Ok(words.into_iter().map(OsString::from).collect())
+        Ok(words.into_iter().map(str::to_owned).collect())
     }
 
-    /// The link or the folder that the OTalk client opens for this.
+    /// The link, the folder or the option that the OTalk client takes for
+    /// this.
     fn otalk(&self) -> Result<String, Error> {
         Ok(match self {
             Self::Client => "rex://show".to_owned(),
@@ -102,6 +116,7 @@ impl Request {
             Self::Folder(dir) => folder(dir)?.to_owned(),
             Self::Link(link) if link.starts_with("rex://") => link.clone(),
             Self::Link(_) => return Err(Error::Unsupported),
+            Self::QuickTerminal => QUICK_TERMINAL.to_owned(),
         })
     }
 }
@@ -137,10 +152,8 @@ fn place(fields: &[(&str, &String)]) -> String {
 /// Why nothing opened.
 #[derive(Debug)]
 pub enum Error {
-    /// The client can't start here. From [`open`], neither can.
+    /// Neither client can start here.
     Missing,
-    /// The request is the OTalk client's, and OTalk is off.
-    OtalkOff,
     /// The client has no way to take this link or folder.
     Unsupported,
     /// The system didn't run the program.
@@ -160,10 +173,6 @@ impl Error {
             Self::Missing => {
                 /* words */
                 "Olo Rex Client isn’t installed."
-            }
-            Self::OtalkOff => {
-                /* words */
-                "Enable OTalk in Preferences ▸ Experimental first."
             }
             Self::Start(_) => {
                 /* words */
@@ -190,84 +199,42 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Open `request` in a running client that is connected to its host, else
-/// in the one that [`available`] picks, and say which that was. On a
-/// worker, never on a window's thread: this waits until the client has
-/// taken the request, three and a half seconds at most.
+/// Open `request` in the client that [`available`] picks, and say which
+/// that was. On a worker, never on a window's thread: this waits until the
+/// client has taken the request, a second and a half at most.
 pub fn open(request: &Request) -> Result<Client, Error> {
-    let client = connected(request).or_else(available).ok_or(Error::Missing)?;
+    let client = available().ok_or(Error::Missing)?;
     send(client, request)?;
     Ok(client)
 }
 
-/// Open `request` in `client` and no other. The two clients share the
-/// desktop's saved hosts, but each connects to them on its own. A session
-/// or a pane that one client has shown goes back to that one: the other
-/// may not be connected to its host. On a worker, as [`open`].
-pub fn open_in(client: Client, request: &Request) -> Result<(), Error> {
-    if client == Client::Otalk && !otalk_enabled() {
-        return Err(Error::OtalkOff);
-    }
-    if !can_start(client) {
-        return Err(Error::Missing);
-    }
-    send(client, request)
-}
-
-/// Open `request` for a window with the names `names` ([`opened_by`]).
-/// A window that a client opened talks to that client alone, so no other
-/// one would do. On a worker, as [`open`].
+/// Open `request` for a window with the names `names`: in the client that
+/// [`open`] picks, whichever of the two opened the window. A window of
+/// another OTalk profile or a personal app talks to that client alone, so
+/// no other one would do. On a worker, as [`open`].
 pub fn open_for(names: Profile, base: &Path, request: &Request) -> Result<(), Error> {
-    match opened_by(names, base) {
-        Some(client) => open_in(client, request),
-        None if names == Profile::Desktop => open(request).map(drop),
-        None => Err(Error::OtherProfile),
+    if names != Profile::Desktop && opened_by(names, base).is_none() {
+        return Err(Error::OtherProfile);
     }
+    open(request).map(drop)
 }
 
-/// The client [`open`] uses if none is connected to the request's host:
-/// the one that serves the desktop, else the one used last, else the OTalk
-/// one, else the standalone one. One that can't start is passed over.
-/// None: neither can.
+/// Where the client of a window with the names `names` answers now, beside
+/// the ordinary name at `base`. A person can quit the client that opened
+/// the window and open the other one, and the window goes on with that one.
+/// This reads the disk.
+pub fn endpoint(names: Profile, base: &Path) -> PathBuf {
+    let running = || own(serving::current()?.client, base);
+    opened_by(names, base).and_then(|_| running()).unwrap_or(names).endpoint(base)
+}
+
+/// The client [`open`] uses: the one that runs, else the one used last,
+/// else the OTalk one, else the standalone one. One that can't start is
+/// passed over. None: neither can.
 pub fn available() -> Option<Client> {
     let order = [serving::current().map(|now| now.client), serving::last_used(), Some(Client::Otalk), Some(Client::Standalone)];
     // (With no other client here, OTalk's installs itself as it opens.)
     order.into_iter().flatten().find(|&client| can_start(client)).or_else(|| (otalk_enabled() && program(Client::Otalk).is_some() && app() == App::New).then_some(Client::Otalk))
-}
-
-/// The running client that is connected to the host `request` is on. If
-/// both are, the one that serves the desktop. None: neither is, no client
-/// runs, or the request is on no host.
-fn connected(request: &Request) -> Option<Client> {
-    let host = match request {
-        Request::Host { host } => host.clone(),
-        Request::Session { host, .. } | Request::Pane { host, .. } => keyed(host),
-        Request::Client | Request::Folder(_) | Request::Link(_) => return None,
-    };
-    let clients = match serving::current()?.client {
-        Client::Standalone => [Client::Standalone, Client::Otalk],
-        Client::Otalk => [Client::Otalk, Client::Standalone],
-    };
-    clients.into_iter().find(|&client| is_connected(client, &host) && can_start(client))
-}
-
-/// Whether `client` runs and is connected to `host`. It says how each of
-/// its hosts stands on its own manage socket as soon as it is asked.
-fn is_connected(client: Client, host: &str) -> bool {
-    let base = crate::socket_path();
-    let (tell, told) = mpsc::channel();
-    let heard = move |said: Tell| {
-        if let Tell::Hosts(hosts) = said {
-            let _ = tell.send(hosts);
-        }
-    };
-    let Some(asked) = own(client, &base).and_then(|names| crate::Client::connect_at(&names.endpoint(&base), heard, || {})) else { return false };
-    let named = |row: &HostRow| match host.strip_prefix(KEY) {
-        Some(key) => row.key == key,
-        // (An old bookmark has a key without the mark.)
-        None => row.name.eq_ignore_ascii_case(host) || row.key == host,
-    };
-    asked.say(&Ask::Show(vec![Page::Hosts])) && told.recv_timeout(ANSWERS_WITHIN).is_ok_and(|hosts| hosts.rows.iter().any(|row| row.light == Light::On && named(row)))
 }
 
 /// Whether `client` can open anything here. The OTalk one can't while
@@ -286,9 +253,8 @@ pub fn opened_by(names: Profile, base: &Path) -> Option<Client> {
     [Client::Standalone, Client::Otalk].into_iter().find(|&client| names != Profile::Desktop && own(client, base) == Some(names))
 }
 
-/// The names `client` answers at beside the ordinary one at `base`, also
-/// while the other client serves the desktop. None: OTalk has no profile
-/// here yet.
+/// The names `client` answers at beside the ordinary one at `base`. None:
+/// OTalk has no profile here yet.
 fn own(client: Client, base: &Path) -> Option<Profile> {
     let scope = match client {
         Client::Standalone => Profile::standalone().to_owned(),
@@ -306,13 +272,13 @@ fn program(client: Client) -> Option<PathBuf> {
 }
 
 fn send(client: Client, request: &Request) -> Result<(), Error> {
-    let args = match client {
-        Client::Standalone => request.standalone()?,
+    let mut args = request.args(client)?;
+    if client == Client::Otalk {
         // (`bundled` installs the app on the way.)
-        Client::Otalk => [if app() == App::New { "bundled" } else { "open" }, "rex", &request.otalk()?].map(OsString::from).into(),
-    };
+        args.splice(..0, [if app() == App::New { "bundled" } else { "open" }, "rex"].map(str::to_owned));
+    }
     let mut argv = vec![program(client).ok_or(Error::Missing)?.into_os_string()];
-    argv.extend(args);
+    argv.extend(args.into_iter().map(OsString::from));
     match olo_xdg::open::spawn_watched(&argv, REFUSES_WITHIN) {
         Ok(Some(status)) if !status.success() => Err(Error::Failed),
         Ok(_) => Ok(()),

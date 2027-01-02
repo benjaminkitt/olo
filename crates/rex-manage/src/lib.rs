@@ -12,9 +12,8 @@
 //!
 //! **The socket** ([`socket_path`]): a Unix socket of the account's own
 //! in its runtime folder, `olo-rex-manage.sock`, there while Olo Rex
-//! Client runs. A line of JSON each way. When both clients run (the
-//! standalone one and OTalk's), the one that serves the desktop answers
-//! it ([`serving`]).
+//! Client runs. A line of JSON each way. The standalone client answers it,
+//! or OTalk's, whichever runs ([`serving`]).
 //!
 //! **What a client says** ([`Ask`]):
 //!

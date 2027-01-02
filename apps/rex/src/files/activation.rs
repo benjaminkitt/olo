@@ -3,6 +3,7 @@
 //! Tracker owns other rex://HOST/PATH links.
 use super::*;
 use crate::ui::host_actions::saved::{self, HostAction};
+use olo_rex_manage::open::Request;
 use std::{
     collections::VecDeque,
     path::Component,
@@ -154,6 +155,20 @@ impl crate::HostedRex {
     /// forwarding a request to another workspace in this profile.
     pub fn accepts_link(raw: &str) -> Result<bool, String> {
         parse(raw).map(|target| target.is_some())
+    }
+
+    /// What a link asks for, as any program of the desktop can ask for it.
+    /// This is for a launch that goes to the standalone client, which takes
+    /// no links.
+    pub(crate) fn request(raw: &str) -> Request {
+        let Ok(Some(Activation::Show(place))) = parse(raw) else { return Request::Link(raw.to_owned()) };
+        let Some(Place { host, session, block }) = place else { return Request::Client };
+        let key = host.strip_prefix(crate::hub::KEY_AUTHORITY).map(str::to_owned);
+        match (key, session, block) {
+            (Some(host), Some(session), Some(block)) => Request::Pane { host, session, block },
+            (Some(host), Some(session), None) => Request::Session { host, session },
+            _ => Request::Host { host },
+        }
     }
 
     /// Queue an activation from the trusted launcher. False leaves the URI

@@ -180,8 +180,8 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
     let (id, tab) = host_section(name)?;
     st.connection_only = false;
     st.selected = if id.is_empty() || id == "local" { Selection::Local } else { Selection::Host(id.to_owned()) };
-    // (Its server is looked after from the page's Rex tab: shown behind
-    // the window. Its account, its agent settings and its move are
+    // (Its server is looked after from the page's Rex section, which shows
+    // behind the window. Its account, its agent settings and its move are
     // windows over its page too.)
     let (tab, server) = match tab {
         Some("server") => (Some("rex"), Some(false)),
@@ -670,7 +670,11 @@ fn results(hosts: &[RexHost], live: olo_rex_manage::Hosts, query: &str) -> Vec<H
                 });
                 (crate::rex_hosts::lit(row.light), row.state, row.sessions, summary)
             }
-            None => (olo_kit::widgets::Light::Off, words::tr("Not connected").to_owned(), None, String::new()),
+            None => {
+                // (As the host's own page says it.)
+                let why = if crate::rex_live::there() || !crate::rex_live::opens() { "" } else { words::tr("Olo Rex Client isn’t running") };
+                (olo_kit::widgets::Light::Off, words::tr("Not connected").to_owned(), None, why.to_owned())
+            }
         };
         rows.push(HostLine { id: Selection::at(hosts, i), name: name.to_owned(), address: address.trim_start_matches("ssh://").to_owned(), light, status, sessions, summary });
     }

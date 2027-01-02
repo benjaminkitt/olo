@@ -164,8 +164,8 @@ struct Live {
 }
 
 static LIVE: OnceLock<Mutex<Live>> = OnceLock::new();
-/// The client whose window this is, and whether [`open_the_app`] can
-/// bring it back.
+/// The names of the client that opened this window, and whether
+/// [`open_the_app`] can open one that the window can ask.
 static PROFILE: OnceLock<(Profile, bool)> = OnceLock::new();
 
 pub(crate) fn set_profile(profile: Profile) {
@@ -175,6 +175,12 @@ pub(crate) fn set_profile(profile: Profile) {
 
 fn profile() -> Profile {
     PROFILE.get().map_or_else(Profile::default, |(profile, _)| *profile)
+}
+
+/// Where the client answers that this window asks. The person can quit one
+/// client and open the other, so this is found again for each connection.
+fn socket() -> std::path::PathBuf {
+    open::endpoint(profile(), &olo_rex_manage::socket_path())
 }
 
 pub(crate) fn otalk() -> bool {
@@ -487,11 +493,10 @@ fn wait_for_the_app(live: &mut Live) {
     if live.watch.is_some() {
         return;
     }
-    let socket = profile().management_socket();
-    let Some(folder) = socket.parent().map(std::path::Path::to_path_buf) else { return };
+    let Some(folder) = socket().parent().map(std::path::Path::to_path_buf) else { return };
     live.watch = olo_kit::watch::watch(vec![folder], move |changed| {
         // (That folder is everybody's: only the socket's own coming is news.)
-        if changed.is_empty() || changed.contains(&socket) {
+        if changed.is_empty() || changed.contains(&socket()) {
             let mut live = self::live();
             if live.client.is_none() && (!live.shows.is_empty() || !live.windows.is_empty()) && connect(&mut live) {
                 drop(live);
@@ -510,7 +515,7 @@ fn wait_for_the_app(live: &mut Live) {
 fn connect(live: &mut Live) -> bool {
     live.epoch += 1;
     let epoch = live.epoch;
-    let Some(client) = Client::connect_at(&profile().management_socket(), move |tell| heard(epoch, tell), move || gone(epoch)) else { return false };
+    let Some(client) = Client::connect_at(&socket(), move |tell| heard(epoch, tell), move || gone(epoch)) else { return false };
     // (The pages every app has; a host's own once its hello has said it
     // has them.)
     live.protocol = 0;
@@ -1313,8 +1318,8 @@ pub fn forget(page: Page) {
     live().said.remove(&page);
 }
 
-/// Opens Olo Rex Client (the pages fill in when it is up): the one this
-/// window is of, else whichever the person uses.
+/// Opens Olo Rex Client, and the pages fill in when it is up. It is the
+/// one the person used last, whichever client opened this window.
 pub fn open_the_app() {
     std::thread::spawn(|| {
         if let Err(why) = open::open_for(profile(), &olo_rex_manage::socket_path(), &open::Request::Client) {
@@ -2006,10 +2011,10 @@ mod tests {
         }
     }
 
-    /// With no client running, the person chooses Open Olo Rex Client. The
-    /// OTalk one starts, and the page fills in once it answers. `its_own`:
-    /// the window is one that this client opened.
-    fn a_stopped_page_opens_the_otalk_client(its_own: bool) {
+    /// With no client running, the person chooses Open Olo Rex Client. One
+    /// starts, and the page fills in once it answers. `otalks`: OTalk's
+    /// client opened this window, and the person has used the other since.
+    fn a_stopped_page_opens_a_client(otalks: bool) {
         use super::*;
         use crate::{PanelMsg, PanelView, panel::Panel};
         use olo_kit::{WindowOptions, lint};
@@ -2037,13 +2042,16 @@ mod tests {
             return;
         }
         stand_in::otalk_client();
-        if its_own {
-            // The person used the other client last.
+        let base = olo_rex_manage::socket_path();
+        let (starts, client, at) = if otalks {
             stand_in::program("olo-rex", "");
             serving::note_start(serving::Client::Standalone, false).unwrap();
             let folder = olo_xdg::data_dir().join("otalk").canonicalize().unwrap().join("rex/terminal");
-            set_profile(Profile::for_endpoint(Some(&folder), &olo_rex_manage::socket_path()));
-        }
+            set_profile(Profile::for_endpoint(Some(&folder), &base));
+            ("olo-rex|--show", serving::Client::Standalone, Profile::for_endpoint(Some(Profile::standalone()), &base).endpoint(&base))
+        } else {
+            ("otalk|open|rex|rex://show", serving::Client::Otalk, base)
+        };
         // (Tests have made-up pages otherwise, and look for no client.)
         assert!(LIVE.set(Mutex::new(Live::default())).is_ok());
 
@@ -2066,10 +2074,11 @@ mod tests {
         }
         assert!(lint::drawn(&window, |cx| stopped(cx)));
         crate::lint::click(&window, "Button", "Open Olo Rex Client");
-        assert_eq!(stand_in::starts(), "otalk|open|rex|rex://show");
+        assert_eq!(stand_in::starts(), starts);
 
-        // The client takes its socket, as both of them do.
-        let (listener, _name) = serving::listen(&profile().management_socket(), false).unwrap().unwrap();
+        // The client takes the role and then its socket, as both of them do.
+        let _role = serving::Role::take(client).unwrap().unwrap();
+        let (listener, _name) = serving::listen(&at, false).unwrap().unwrap();
         let (answers, client) = mpsc::channel();
         std::thread::spawn(move || answers.send(listener.accept().unwrap().0));
         let mut client = client.recv_timeout(lint::HANG_GUARD).expect("the page never found the client");
@@ -2085,12 +2094,12 @@ mod tests {
 
     #[test]
     fn a_stopped_page_opens_the_persons_client_and_fills_in_once_it_answers() {
-        a_stopped_page_opens_the_otalk_client(false);
+        a_stopped_page_opens_a_client(false);
     }
 
     #[test]
-    fn a_window_of_the_otalk_client_brings_that_client_back() {
-        a_stopped_page_opens_the_otalk_client(true);
+    fn a_window_of_the_otalk_client_goes_on_with_the_client_used_since() {
+        a_stopped_page_opens_a_client(true);
     }
 
     #[test]

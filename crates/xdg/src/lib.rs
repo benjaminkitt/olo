@@ -772,6 +772,16 @@ pub fn spawn_detached_app_with(cmd: &str, app_id: &str, env: &[(&str, &str)]) ->
 /// then, and clears it, so what the copy starts isn't one too.
 pub const NEW_INSTANCE: &str = "OLO_NEW_INSTANCE";
 
+/// Set for a login item, to the process ID of the session that starts it.
+pub(crate) const LOGIN_ITEM: &str = "OLO_LOGIN_ITEM";
+
+/// Whether the session started this program as a login item. The person
+/// didn't ask for it now, so it has nobody to tell that it can't open.
+/// (What a login item starts has the variable too, but another parent.)
+pub fn started_at_login() -> bool {
+    std::env::var(LOGIN_ITEM).is_ok_and(|session| session == std::os::unix::process::parent_id().to_string())
+}
+
 /// Wait for a launched child on a worker and return its pid to the launcher.
 pub fn reap_child(mut child: std::process::Child) -> u32 {
     let pid = child.id();

@@ -2228,19 +2228,20 @@ pub fn act_what(desktop_entry: Option<&str>, key: &str, args: &[String]) -> bool
 /// What an action runs of its own (`x-olo-runs`, checked against its key,
 /// its note's file and receipt as it's found, `runs_of`): `desktop_entry`'s
 /// own program started with `args`, if they're what it's started with for
-/// a note. On a worker: a Rex client is given a moment to take them.
+/// a note. On a worker: a Rex client is given a moment to take them. If
+/// none does, an alert says why.
 pub fn run_what(desktop_entry: Option<&str>, show: &[String]) -> bool {
     if !show.is_empty() && !relaunch_allowed(desktop_entry, show) {
         tracing::warn!("notifications: not starting {desktop_entry:?} with {show:?}: not what it's started with for a note");
         return false;
     }
-    // The client that sent the note, because the other may not be connected
-    // to its host. While that client can't start, the other stands in. Both
-    // know a host by the same key.
+    // The client that runs now, whichever one sent the note. Only one of
+    // them runs at a time, and both know a host by the same key.
     if let Some((client, place)) = rex_client(desktop_entry).zip(rex::Request::from_args(show)) {
-        let opened = if rex::can_start(client) { rex::open_in(client, &place) } else { rex::open(&place).map(drop) };
+        let opened = rex::open(&place);
         if let Err(e) = &opened {
-            tracing::warn!("notifications: can't show what a note is about in Rex ({client:?}, {show:?}): {e}");
+            tracing::warn!("notifications: can't show what a note of {client:?} is about in Rex ({show:?}): {e}");
+            olo_kit::widgets::open_app_alert("Olo Rex Client", "warning", olo_kit::words::tr(e.message()), &["OK"], |_| {});
         }
         return opened.is_ok();
     }
@@ -3748,18 +3749,17 @@ mod tests {
 
     /// OTalk's Rex client quits with a note waiting. A click on its
     /// banner opens that client again at the note's pane, and so does one
-    /// from History after this service has started again. While a note's
-    /// client can't start, the other one opens at that pane. A note opens
-    /// them with the words `olo-rex` takes and no others, and it starts no
-    /// other OTalk app.
+    /// from History after this service has started again. If the other
+    /// client runs by then, the click goes to that one, because a second
+    /// client couldn't open. A note opens them with the words `olo-rex`
+    /// takes and no others, and it starts no other OTalk app.
     #[test]
-    fn a_click_reopens_otalks_rex_client_at_the_pane_after_it_quit() {
+    fn a_click_opens_the_notes_pane_in_the_client_that_runs() {
         use zbus::zvariant::{OwnedValue, Value};
         with_banners(|n| {
             stand_in::otalk_client();
             stand_in::program("olo-rex", "");
-            // `olo-rex` was used last, so `rex::open` alone would pick it.
-            olo_rex_manage::serving::note_start(rex::Client::Standalone, false).unwrap();
+            olo_rex_manage::serving::note_start(rex::Client::Otalk, false).unwrap();
             let client = rex::entry(rex::Client::Otalk).unwrap();
             let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
             let note = |id: u32, entry: &str, line: &str| {
@@ -3775,6 +3775,7 @@ mod tests {
             };
             let pane = "--focus-block 3f2a session:1 block:7";
             let in_otalk = "otalk|open|rex|rex://show?host=id%3A3f2a&session=session%3A1&block=block%3A7";
+            let in_standalone = "olo-rex|--focus-block|3f2a|session:1|block:7";
             n.show(note(1, &client, pane));
             assert!(n.open_at_app(1), "the client has the click while it runs");
             n.sender_gone(":1.41");
@@ -3788,8 +3789,11 @@ mod tests {
                 stand_in::starts()
             };
             assert_eq!(click(n, 1), in_otalk);
+            let runs = olo_rex_manage::serving::Role::take(rex::Client::Standalone).unwrap().unwrap();
+            assert_eq!(click(n, 1), in_standalone);
+            drop(runs);
             olo_xdg::experimental::set_otalk_enabled(false);
-            assert_eq!(click(n, 1), "olo-rex|--focus-block|3f2a|session:1|block:7", "OTalk is off");
+            assert_eq!(click(n, 1), in_standalone, "OTalk is off");
 
             olo_xdg::experimental::set_otalk_enabled(true);
             stand_in::remove("olo-rex");

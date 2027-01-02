@@ -1,14 +1,7 @@
 use super::*;
-use crate::{
-    Hosts,
-    serving::{Role, note_start},
-};
+use crate::serving::{Role, note_start};
 use olo_xdg::experimental::set_otalk_enabled;
-use std::{
-    fs::OpenOptions,
-    io::{BufRead as _, BufReader, Write as _},
-    process::Command,
-};
+use std::{fs::OpenOptions, process::Command, sync::mpsc};
 use test_invocation::Invocation;
 
 // (The tests of other programs use the rest of it.)
@@ -66,11 +59,11 @@ fn rex_opens_in_the_client_that_runs_else_the_one_used_last_else_one_that_can_st
 
     note_start(Client::Standalone, false).unwrap();
     opens(standalone, "it was used last");
-    let running = Role::take(Client::Otalk, false).unwrap().unwrap();
+    let running = Role::take(Client::Otalk).unwrap().unwrap();
     opens(otalk, "it runs");
     drop(running);
     note_start(Client::Otalk, false).unwrap();
-    let running = Role::take(Client::Standalone, false).unwrap().unwrap();
+    let running = Role::take(Client::Standalone).unwrap().unwrap();
     opens(standalone, "it runs");
     drop(running);
     opens(otalk, "it was used last");
@@ -86,61 +79,10 @@ fn rex_opens_in_the_client_that_runs_else_the_one_used_last_else_one_that_can_st
     assert_eq!(available(), None, "OTalk is off and there is no other client");
 }
 
-/// With both clients open, a person can have connected a host in either.
-/// A request for that host, or for something on it, goes to the client
-/// that shows its sessions.
-#[test]
-fn a_host_opens_in_the_client_that_is_connected_to_it() {
-    if !alone() {
-        return;
-    }
-    let socket = |client| own(client, &crate::socket_path()).unwrap().management_socket();
-    let answers = |client, hosts: [(&str, &str, Light); 3]| {
-        let rows = hosts.map(|(key, name, light)| HostRow { key: key.into(), name: name.into(), light, ..Default::default() }).into();
-        let said = [Tell::Hello { protocol: crate::PROTOCOL, version: String::new() }, Tell::Hosts(Hosts { rows })];
-        let said = said.map(|tell| serde_json::to_string(&tell).unwrap() + "\n").concat();
-        let (listener, lock) = serving::listen(&socket(client), false).unwrap().unwrap();
-        std::thread::spawn(move || {
-            let _lock = lock;
-            for asked in listener.incoming() {
-                let mut asked = asked.unwrap();
-                let mut line = String::new();
-                BufReader::new(&asked).read_line(&mut line).unwrap();
-                if serde_json::from_str::<Ask>(&line).unwrap() == Ask::Show(vec![Page::Hosts]) {
-                    asked.write_all(said.as_bytes()).unwrap();
-                }
-            }
-        });
-    };
-    let opens = |request: Request| {
-        open(&request).unwrap();
-        stand_in::started()
-    };
-    let host = |host: &str| Request::Host { host: host.into() };
-
-    stand_in::program("olo-rex", "");
-    stand_in::otalk_client();
-    let _serving = Role::take(Client::Standalone, false).unwrap().unwrap();
-    answers(Client::Standalone, [("work", "Studio", Light::Off), ("attic-key", "Attic", Light::On), ("barn", "Barn", Light::Off)]);
-    assert_eq!(opens(host("Studio")), "olo-rex|--focus-host|Studio", "no other client runs");
-    let stuck = serving::listen(&socket(Client::Otalk), false).unwrap().unwrap();
-    assert_eq!(opens(host("Studio")), "olo-rex|--focus-host|Studio", "the other client doesn’t answer");
-    drop(stuck);
-    answers(Client::Otalk, [("work", "Studio", Light::On), ("attic-key", "Attic", Light::On), ("barn", "Barn", Light::Waiting)]);
-
-    assert_eq!(opens(host("Studio")), "otalk|open|rex|rex://show?host=Studio");
-    assert_eq!(opens(host("id:work")), "otalk|open|rex|rex://show?host=id%3Awork");
-    assert_eq!(opens(host("work")), "otalk|open|rex|rex://show?host=work", "an old bookmark of Tracker’s");
-    assert_eq!(opens(Request::Session { host: "work".into(), session: "7".into() }), "otalk|open|rex|rex://show?host=id%3Awork&session=7");
-    assert_eq!(opens(host("Attic")), "olo-rex|--focus-host|Attic", "both are connected");
-    assert_eq!(opens(host("Barn")), "olo-rex|--focus-host|Barn", "neither is connected");
-    assert_eq!(opens(Request::Client), "olo-rex|--show");
-}
-
 /// The OTalk client reads these links in `apps/rex/src/files/activation.rs`,
 /// and the standalone one its arguments in `apps/rex/src/lib.rs`.
 #[test]
-fn each_client_is_asked_in_the_words_it_takes_and_never_for_the_other() {
+fn each_client_is_asked_in_the_words_it_takes() {
     if !alone() {
         return;
     }
@@ -152,6 +94,7 @@ fn each_client_is_asked_in_the_words_it_takes_and_never_for_the_other() {
         (Request::Pane { host: "work".into(), session: session(), block: "block:9".into() }, "--focus-block|work|session:7|block:9", "rex://show?host=id%3Awork&session=session%3A7&block=block%3A9"),
         (Request::Folder("/home/rae/Été 2026".into()), "--dir|/home/rae/Été 2026", "/home/rae/Été 2026"),
         (Request::Link("rex://settings".into()), "--settings", "rex://settings"),
+        (Request::QuickTerminal, "--quick-terminal", "--quick-terminal"),
     ];
     // Nobody has opened the OTalk app yet. The place isn't lost while it
     // installs itself.
@@ -164,27 +107,19 @@ fn each_client_is_asked_in_the_words_it_takes_and_never_for_the_other() {
 
     stand_in::program("olo-rex", "");
     stand_in::otalk_client();
-    for (request, standalone, otalk) in &asked {
-        open_in(Client::Standalone, request).unwrap();
-        assert_eq!(stand_in::started(), format!("olo-rex|{standalone}"));
-        open_in(Client::Otalk, request).unwrap();
-        assert_eq!(stand_in::started(), format!("otalk|open|rex|{otalk}"));
-    }
-
-    // Nothing starts for what a client can't take.
     for client in [Client::Standalone, Client::Otalk] {
-        for request in [Request::Link("https://example.com/".into()), Request::Folder("notes".into())] {
-            assert!(matches!(open_in(client, &request), Err(Error::Unsupported)), "{client:?} {request:?}");
+        let _running = Role::take(client).unwrap().unwrap();
+        for (request, standalone, otalk) in &asked {
+            open(request).unwrap();
+            let takes = if client == Client::Standalone { format!("olo-rex|{standalone}") } else { format!("otalk|open|rex|{otalk}") };
+            assert_eq!(stand_in::started(), takes);
         }
+        // Nothing starts for what a client can't take.
+        for request in [Request::Link("https://example.com/".into()), Request::Folder("notes".into())] {
+            assert!(matches!(open(&request), Err(Error::Unsupported)), "{client:?} {request:?}");
+        }
+        assert_eq!(stand_in::started(), "");
     }
-    // The other client never stands in for the one that was asked for.
-    let host = Request::Host { host: "id:work".into() };
-    set_otalk_enabled(false);
-    assert!(matches!(open_in(Client::Otalk, &host), Err(Error::OtalkOff)));
-    set_otalk_enabled(true);
-    stand_in::remove("olo-rex");
-    assert!(matches!(open_in(Client::Standalone, &host), Err(Error::Missing)));
-    assert_eq!(stand_in::started(), "");
 }
 
 #[test]
@@ -210,10 +145,11 @@ fn a_client_that_refuses_is_reported_and_one_that_starts_is_never_waited_for() {
     drop(running);
 }
 
-/// Preferences and Agent Screens keep a window to the client that opened
-/// it. They know that client by the names it gave the window.
+/// Preferences and Agent Screens can have a window with the names of the
+/// client that opened it. Since then the person can have quit that client
+/// and opened the other one.
 #[test]
-fn a_clients_own_window_brings_back_that_client_and_no_other() {
+fn a_clients_own_window_goes_on_with_whichever_client_runs() {
     if !alone() {
         return;
     }
@@ -221,15 +157,20 @@ fn a_clients_own_window_brings_back_that_client_and_no_other() {
     stand_in::otalk_client();
     let base = crate::socket_path();
     let named = |scope: &Path| Profile::for_endpoint(Some(scope), &base);
+    let (standalone, otalk) = (named(Profile::standalone()), named(&profile().canonicalize().unwrap().join("rex/terminal")));
+    // (A personal app, or OTalk in another profile.)
+    let personal = named(Path::new("/home/rae/games/rex/terminal"));
     let opens = |names| open_for(names, &base, &Request::Client).map(|()| stand_in::started());
-    let shipped = profile().canonicalize().unwrap().join("rex/terminal");
-    for last in [Client::Standalone, Client::Otalk] {
-        note_start(last, false).unwrap();
-        assert_eq!(opens(named(Profile::standalone())).unwrap(), "olo-rex|--show");
-        assert_eq!(opens(named(&shipped)).unwrap(), "otalk|open|rex|rex://show");
-        assert_eq!(opens(Profile::Desktop).unwrap().starts_with("otalk"), last == Client::Otalk, "the desktop’s own window has no client of its own");
-        // (A personal app, or OTalk in another profile.)
-        assert!(matches!(opens(named(Path::new("/home/rae/games/rex/terminal"))), Err(Error::OtherProfile)));
+    for (client, answers, started) in [(Client::Standalone, standalone, "olo-rex|--show"), (Client::Otalk, otalk, "otalk|open|rex|rex://show")] {
+        let running = Role::take(client).unwrap().unwrap();
+        for window in [standalone, otalk] {
+            assert_eq!(endpoint(window, &base), answers.endpoint(&base));
+            assert_eq!(opens(window).unwrap(), started);
+        }
+        assert_eq!(endpoint(personal, &base), personal.endpoint(&base));
+        assert!(matches!(opens(personal), Err(Error::OtherProfile)));
+        drop(running);
+        assert_eq!(endpoint(answers, &base), answers.endpoint(&base), "it can wait there for the client to start");
     }
     assert_eq!(stand_in::started(), "");
 }

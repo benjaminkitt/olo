@@ -348,8 +348,8 @@ impl Pane {
             if !self.on_server || !crate::files_sock::tracker_reaches(&st, &self.key.host_key) {
                 return Err(tracker_unreachable_reason(&st, &self.key.host_key).into());
             }
-            // (Tracker asks the client that serves the desktop, and that one
-            // may not know this host.)
+            // (Tracker asks the desktop's own client. This can be a personal
+            // app's, and the other one may not know the host.)
             let host = st.hosts.get(&self.key.host_key).and_then(crate::files_sock::reveal_host).ok_or(CHANGED)?;
             olo_kit_base::tracker::RexPath::new(host, path).to_uri()
         };

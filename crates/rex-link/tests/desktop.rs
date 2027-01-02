@@ -1,9 +1,9 @@
-//! Both clients of one Olo desktop can be attached to a host, the Rex app
-//! and the OTalk one. An `olo` command there asks one of them, and neither
-//! when two desktops are attached. Three programs make that choice: `olo` in
-//! Rex's own Lua (`apps/rex/src/bridge_olo.lua`), and `olo agent` and
-//! `olo-op` with `src/desktop.rs`. These tests run the first two on a private
-//! server. `apps/op/tests/rex.rs` runs `olo-op`.
+//! More than one client of an Olo desktop can be attached to a host, such as
+//! Olo Rex Client and a personal OTalk app. An `olo` command there asks one
+//! of them, and none when two desktops are attached. Three programs make
+//! that choice: `olo` in Rex's own Lua (`apps/rex/src/bridge_olo.lua`), and
+//! `olo agent` and `olo-op` with `src/desktop.rs`. These tests run the first
+//! two on a private server. `apps/op/tests/rex.rs` runs `olo-op`.
 
 use std::{
     fs,

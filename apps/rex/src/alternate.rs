@@ -1,8 +1,9 @@
 //! The OTalk client has its own profile and runs in its own process.
 //!
-//! Here too is which of the two clients this process is, and whether it
-//! serves the desktop ([`serve`]): Tracker, Preferences, Agent Screens
-//! and the palette work with either one alone.
+//! Here too is which of the two clients this process is. Either one serves
+//! the desktop while it runs ([`serve`]), and only one of them does at a
+//! time ([`one_client`]). Tracker, Preferences, Agent Screens and the
+//! palette work with whichever it is.
 
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -63,14 +64,13 @@ use tokio::{
     runtime::Handle,
 };
 
-use crate::{SavedAppState, Settings, hub::RexHub, manage, settings, shared, ui};
+use crate::{SavedAppState, Settings, hub::RexHub, manage, one_client, settings, shared, ui};
 use olo_deskbar_item::{Appearance, DeskbarItem, Placement};
 use olo_protocol::RexSettings;
 use olo_rex_manage::{
     Profile,
-    serving::{self, Client, Role},
+    serving::{self, Client},
 };
-use olo_sync::Mutex;
 
 static DESKBAR: OnceLock<DeskbarItem> = OnceLock::new();
 
@@ -220,7 +220,11 @@ impl HostedRex {
     }
 
     pub fn start(self, saved: &mut Vec<String>) {
-        starts(!saved.is_empty());
+        let again = !saved.is_empty() || olo_kit::restore::restarted();
+        starts(again);
+        if !again {
+            one_client::reopen(saved);
+        }
         let proxy = olo_kit::proxy();
         let initial = appearance(settings::otalk::current().launcher());
         if !personal()
@@ -285,6 +289,8 @@ impl HostedRex {
             && let Some(hub) = ui::app_hub()
         {
             asked.go(&hub);
+        } else if message.is::<one_client::Reopened>() {
+            one_client::windows_are_open();
         }
     }
 }
@@ -310,7 +316,7 @@ fn launcher_choices_name_distinct_icons_and_retain_an_activation_target() {
     assert_eq!(launch("spook", "menu_bar_only").placement, Placement::Tray);
 }
 
-const HANDOFF: &str = "rex-host-v1:";
+pub(crate) const HANDOFF: &str = "rex-host-v1:";
 
 /// Which of the desktop's two clients this is. None: a personal app, an
 /// OTalk client in another profile or a demo. They serve only themselves.
@@ -328,6 +334,7 @@ pub(crate) fn client() -> Option<Client> {
 /// opened from. `again`: Olo ran this one again, for an upgrade or a new
 /// session, and the person didn't.
 pub(crate) fn starts(again: bool) {
+    olo_kit::app_menu::on_settings(open_own_settings);
     let Some(client) = client() else { return };
     if let Err(why) = serving::note_start(client, again) {
         tracing::warn!("Couldn’t remember which Rex client was used last: {why}");
@@ -342,78 +349,42 @@ pub(crate) fn starts(again: bool) {
     olo_system::priority::raise_self_patiently(olo_protocol::performance::SHELL_NICE);
 }
 
-/// The role, until the app quits. Each socket answered at has a share of
-/// it, so another client can't have it while one is still open.
-struct Held {
-    role: Option<Arc<Role>>,
-    quit: bool,
-}
-
-static HELD: Mutex<Held> = Mutex::new(Held { role: None, quit: false });
 static SERVING: AtomicBool = AtomicBool::new(false);
 
-/// Whether this client serves the desktop: the other programs find it
-/// under the ordinary names.
+/// Whether the desktop's other programs find this client under the
+/// ordinary names.
 pub(crate) fn serving() -> bool {
     SERVING.load(Ordering::Acquire)
 }
 
-/// This client has the role, and no older client answers there any more.
+/// No older client answers there any more.
 pub(crate) fn began_serving() {
     SERVING.store(true, Ordering::Release);
 }
 
-fn held() -> olo_sync::MutexGuard<'static, Held> {
-    HELD.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn take_role(client: Client, wait: bool) -> bool {
-    let role = Role::take(client, wait).unwrap_or_else(|why| {
-        tracing::warn!("This client can’t serve the desktop: {why}");
-        None
-    });
-    let mut held = held();
-    // (The app can have quit while this waited.)
-    held.role = role.filter(|_| !held.quit).map(Arc::new);
-    held.role.is_some()
-}
-
-/// Become the client that serves the desktop, if there is none. This is
-/// for the start, before a host is connected to: it is told then which
-/// client of this desktop to ask.
-pub(crate) fn serve_if_free() -> bool {
-    client().is_some_and(|client| take_role(client, false))
-}
-
-/// Answer under the ordinary names: at once with the role, and else when
-/// the other client has quit or crashed.
+/// Answer under the ordinary names, if this is the desktop's client. This
+/// has a thread of its own, because an older client, or one on another
+/// display, can still have one of those names.
 pub(crate) fn serve(hub: &Arc<RexHub>) {
-    let Some(client) = client() else { return };
+    if one_client::role().is_none() {
+        return;
+    }
     let hub = hub.clone();
-    let waits = move || {
-        let has_role = held().role.is_some();
-        if !has_role {
-            crate::moving::show_interrupted();
-        }
-        if has_role || take_role(client, true) {
-            hub.serve_shared_names();
-        }
-    };
-    if let Err(why) = std::thread::Builder::new().name("rex-serving".into()).spawn(waits) {
+    if let Err(why) = std::thread::Builder::new().name("rex-serving".into()).spawn(move || hub.serve_shared_names()) {
         tracing::warn!("This client can’t serve the desktop: {why}");
     }
 }
 
 /// The app has quit, and its hub's runtime is ending. The process can run
-/// on without windows for hours, while the clipboard has what it copied, so
-/// the other client takes over now: the role goes with the last socket.
+/// on without windows for hours, while the clipboard has what it copied. The
+/// other client can open now: the role goes with the last socket.
 pub(crate) fn quits() {
     SERVING.store(false, Ordering::Release);
     if let Some(hub) = ui::app_hub() {
         hub.serve_desktop(false);
     }
     crate::moving::quits();
-    *held() = Held { role: None, quit: true };
+    one_client::let_go();
 }
 
 /// What this client's own names are made from. None: a demo of the
@@ -428,8 +399,9 @@ pub(crate) fn own(base: &Path) -> Profile {
 }
 
 /// This client's own name beside the ordinary one at `path`, in the same
-/// protected runtime folder. It answers there whether or not it serves the
-/// desktop, so the windows it opened stay with it.
+/// protected runtime folder. It always answers there. The ordinary name can
+/// be another client's: this one is a personal app's or another profile's,
+/// or the desktop's own client is on another display.
 pub(crate) fn endpoint(path: PathBuf) -> PathBuf {
     own(&path).endpoint(&path)
 }
@@ -449,9 +421,9 @@ pub(crate) fn answer(rt: &Handle, path: &Path, wait: bool, serve: impl Fn(UnixSt
     let Some((listener, lock)) = listen(rt, path, wait)? else { return Ok(false) };
     tracing::info!("Rex answers at {}", path.display());
     let path = path.to_owned();
-    // (Dropped in this order when the runtime ends. The client that waits has
-    // the role last, when nothing answers here any more.)
-    let open = (listener, lock, held().role.clone());
+    // (Dropped in this order when the runtime ends. The other client can
+    // start once the role has gone too, and by then nobody answers here.)
+    let open = (listener, lock, one_client::role());
     rt.spawn(async move {
         let open = open;
         loop {
@@ -467,26 +439,19 @@ pub(crate) fn answer(rt: &Handle, path: &Path, wait: bool, serve: impl Fn(UnixSt
     Ok(true)
 }
 
-/// The own names of the desktop's other client beside the one at `base`,
-/// whether or not it runs.
-pub(crate) fn other_client(base: &Path) -> Option<Profile> {
-    let other = match client()? {
-        Client::Standalone => olo_xdg::data_dir().join("otalk").canonicalize().ok()?.join("rex/terminal"),
-        Client::Otalk => Profile::standalone().to_owned(),
-    };
-    Some(Profile::for_endpoint(Some(&other), base))
-}
-
-/// The names for another program's window opened from here. None: the
+/// The names for a Preferences window opened from here. None: the
 /// desktop's ordinary ones, which the standalone client uses for as long
-/// as it answers there (`answers`).
+/// as it answers there (`answers`). The OTalk one's window has settings of
+/// its own, so it keeps that client's names.
 fn windows(answers: bool) -> Option<&'static Path> {
     scope().filter(|_| profile().is_some() || !answers)
 }
 
-/// [`windows`], for Agent Screens.
+/// The names for an Agent Screens window opened from here. None: the
+/// desktop's ordinary ones, so that the window goes on with the client
+/// that runs after this one.
 pub(crate) fn viewers() -> Option<&'static Path> {
-    windows(serving())
+    scope().filter(|_| !serving())
 }
 
 /// The management service and its Preferences windows share an identifier.
@@ -500,8 +465,15 @@ pub(crate) fn preferences(panel: &str, tab: Option<&str>) -> Result<(), String> 
 }
 
 pub(crate) fn open_settings(target: &str) {
+    if !open_own_settings(target) {
+        olo_kit::app_menu::open_settings(target);
+    }
+}
+
+/// False where the desktop's ordinary window is this client's.
+fn open_own_settings(target: &str) -> bool {
     if windows(manage::answers_desktop()).is_none() {
-        return olo_kit::app_menu::open_settings(target);
+        return false;
     }
     let target = target.to_owned();
     olo_kit::app_kit::pool::run(move || {
@@ -511,6 +483,7 @@ pub(crate) fn open_settings(target: &str) {
         }
     })
     .detach();
+    true
 }
 
 /// What a release from before the desktop's settings had Rex's hosts left

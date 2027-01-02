@@ -1,9 +1,10 @@
 //! What a client tells every host about the desktop it is on. A host can
-//! have two clients of one desktop attached, the Rex app (`olo-rex`) and the
-//! OTalk one (`olo-otalk`). Both name the same desktop here, so the host
-//! asks one of them for what an `olo` command needs. It prefers the one that
-//! serves the names the desktop's programs look for, and that client says
-//! so here. `olo_rex_link::desktop` is how a host reads this.
+//! have more than one client of a desktop attached: Olo Rex Client, one of
+//! another OTalk profile, and a personal app with Rex in it. They name the
+//! same desktop here, so the host asks one of them for what an `olo` command
+//! needs. It prefers the one that serves the names the desktop's programs
+//! look for, and that client says so here. `olo_rex_link::desktop` is how a
+//! host reads this.
 
 use std::{
     sync::{
@@ -63,8 +64,8 @@ pub(crate) fn declared(revision: u32) -> Vec<KeymapAction> {
 
 impl RexHub {
     /// Says whether this client serves the desktop's shared names (the
-    /// files, manage and screens sockets). A host that has both of the
-    /// desktop's clients attached asks the one that does.
+    /// files, manage and screens sockets). A host that has more than one of
+    /// the desktop's clients attached asks the one that does.
     ///
     /// Any thread can call this, also outside a runtime and before a host is
     /// connected, but not while it holds the hub's state. It doesn't wait

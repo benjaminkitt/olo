@@ -15,8 +15,8 @@
       A word handed to a widget through a helper of the file's own (a
       closure's or a function's first parameter: `button("Undo Move", …)`)
       is gathered as the widget's. For messages from protocol, armada-core,
-      armada-proto, pool, otalk-runtime, rex or rex-panels, put /* words */
-      immediately before a string the receiving app translates.
+      armada-proto, pool, otalk-runtime, rex, rex-manage or rex-panels, put
+      /* words */ immediately before a string the receiving app translates.
 
   words self-test
       The gatherer on a tree of its own: a helper's words gathered, an
@@ -241,7 +241,7 @@ MARKER = "/* words */"
 def producer_keys():
     """English sent to an app that translates it. The wire keeps Rust's original text."""
     keys = set()
-    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-panels"):
+    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-manage", "rex-panels"):
         for path in glob.glob(os.path.join(ROOT, "crates", crate, "src/**/*.rs"), recursive=True):
             src = open(path).read()
             if MARKER not in src:

@@ -36,6 +36,7 @@ mod keymap;
 mod link;
 mod manage;
 mod moving;
+pub mod one_client;
 mod otalk;
 mod otalk_delivery;
 mod otalk_tabs;
@@ -61,6 +62,7 @@ use std::path::Path;
 // (The terminal as it is drawn and typed into is `olo-rex-term`'s, shared with Olo Agent
 // Armada: here under the names its modules had as this app's own.)
 use olo_kit::instance::{self, Launch};
+use olo_rex_manage::open::Request;
 use olo_rex_term::{copy_mode, frame, links, predict, terminal_pane, themes};
 
 use crate::{
@@ -68,9 +70,11 @@ use crate::{
     ui::{APP_ID, LaunchTarget, SavedAppState, SavedWorkspaceState},
 };
 
+#[derive(Default)]
 struct CliArgs {
     new_window: bool,
     show: bool,
+    quick_terminal: bool,
     open_settings: bool,
     open_hosts: bool,
     open_diagnostics: bool,
@@ -81,6 +85,33 @@ struct CliArgs {
     focus_block: Option<(String, String, String)>,
 }
 
+impl CliArgs {
+    /// What they ask to see, in the order [`follow_launch`] has. None: the
+    /// person opened this client and asked for nothing else.
+    fn place(&self) -> Option<Request> {
+        let link = |link: &str| Some(Request::Link(link.to_owned()));
+        if let Some((host, session, block)) = self.focus_block.clone() {
+            Some(Request::Pane { host, session, block })
+        } else if let Some(host) = self.focus_host.clone() {
+            Some(Request::Host { host })
+        } else if let Some((host, session)) = self.session.clone() {
+            Some(Request::Session { host, session })
+        } else if self.show {
+            Some(Request::Client)
+        } else if self.quick_terminal {
+            Some(Request::QuickTerminal)
+        } else if self.open_settings || self.open_hosts {
+            link("rex://settings")
+        } else if self.open_diagnostics {
+            link("rex://diagnostics")
+        } else if self.open_qr {
+            link("rex://pairing")
+        } else {
+            self.dir.as_ref().map(|dir| Request::Folder(dir.into()))
+        }
+    }
+}
+
 /// `cwd` is where the launch came from. A client that is running already
 /// has a working directory of its own.
 fn parse_args(args: &[String], cwd: Option<&Path>) -> CliArgs {
@@ -88,13 +119,13 @@ fn parse_args(args: &[String], cwd: Option<&Path>) -> CliArgs {
         let dir = cwd.unwrap_or(Path::new("")).join(dir);
         std::path::absolute(&dir).unwrap_or(dir).to_string_lossy().into_owned()
     };
-    let mut out =
-        CliArgs { new_window: false, show: false, open_settings: false, open_hosts: false, open_diagnostics: false, open_qr: false, dir: None, session: None, focus_host: None, focus_block: None };
+    let mut out = CliArgs::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--new-window" => out.new_window = true,
             "--show" => out.show = true,
+            "--quick-terminal" => out.quick_terminal = true,
             "--settings" => out.open_settings = true,
             "--hosts" => out.open_hosts = true,
             "--diagnostics" => out.open_diagnostics = true,
@@ -147,6 +178,8 @@ fn follow_launch(asked: CliArgs, launch: LaunchTarget) {
         // (Another program's way here. A plain launch opens another
         // window.)
         ui::RexWindow::come_forward();
+    } else if asked.quick_terminal {
+        ui::toggle_quick_terminal();
     } else if asked.open_settings {
         ui::open_settings_from_cli();
     } else if asked.open_hosts {
@@ -207,14 +240,24 @@ pub fn run() {
     olo_kit::log_to_stderr();
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    if instance::forward(APP_ID, &raw_args) {
+    if one_client::forward(APP_ID, &raw_args) {
         return;
     }
+    let cli = parse_args(&raw_args, std::env::current_dir().ok().as_deref());
+    let _only = match one_client::standalone(&raw_args, cli.place()) {
+        Ok(only) => only,
+        Err(other) => {
+            if let Err(why) = other.finish() {
+                tracing::error!("{why}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    };
     // Clear any desktop Agent Screen `.control` leases left behind by our own
     // PID across an in-place upgrade `exec` so agents are never locked out (Astra #5).
     olo_screen_pane::screens::clear_controlled_by_me();
 
-    let cli = parse_args(&raw_args, std::env::current_dir().ok().as_deref());
     let restored_raw = olo_kit::restored_state();
     let restored: Option<SavedAppState> = restored_raw.as_deref().and_then(|s| serde_json::from_str::<SavedAppState>(s).ok());
     restore_connections(restored.as_ref());
@@ -245,10 +288,15 @@ pub fn run() {
     }
 
     alternate::starts(restored_raw.is_some());
+    ui::restore_quick_terminal();
     olo_kit::run(APP_ID, move |app_cx| {
         instance::listen(APP_ID, olo_kit::proxy());
 
         olo_kit::message_handler(app_cx, |msg, _| {
+            let msg = match msg.downcast::<NewWorkspace>() {
+                Ok(request) => return ui::open_requested(*request),
+                Err(msg) => msg,
+            };
             // (The kit has taken the launch, or it wouldn't be here: not
             // asked again. Asked a second time it could be told "no"
             // after the launcher had been told "yes", and the launch
@@ -273,18 +321,24 @@ pub fn run() {
         // stops the next request.
         olo_kit_base::settings::watch(|s| ui::follow_desktop_settings(&s.rex));
 
-        if !restored_workspaces.is_empty() {
-            for ws in restored_workspaces {
-                ui::open_workspace_window(Some(ws));
-            }
-        } else {
+        let fresh = restored_raw.is_none() && !olo_kit::restore::restarted();
+        let kept = if fresh { one_client::windows() } else { Vec::new() };
+        let mut workspaces = restored_workspaces;
+        workspaces.extend(kept.iter().filter_map(|window| serde_json::from_str::<SavedWorkspaceState>(window).ok()));
+        if workspaces.is_empty() {
             ui::open_workspace_window(None);
+        }
+        for ws in workspaces {
+            ui::open_workspace_window(Some(ws));
+        }
+        if !kept.is_empty() {
+            one_client::windows_are_open();
         }
 
         // (An upgraded client is given the arguments it was first started
         // with. Its windows come back where they were, and a folder it
         // opened then isn't opened again.)
-        if restored_raw.is_none() && !olo_kit::restore::restarted() {
+        if fresh {
             follow_launch(cli, LaunchTarget::Opening);
         }
         if let Ok(mode) = std::env::var("OLO_REX_DEMO_RUN")

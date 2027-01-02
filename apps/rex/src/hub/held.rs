@@ -1,6 +1,6 @@
 //! A host that a move has stopped ([`crate::moving`]). Connecting to it
 //! would start its Rex server again, so its loop waits here until the move is
-//! over. Every client of the desktop does, not only the one that makes the
+//! over. Every client of this account does, not only the one that makes the
 //! move, and the host's state says why.
 
 use std::sync::Arc;

@@ -1,17 +1,20 @@
-//! Which Rex client serves the desktop, and how it takes its sockets.
+//! Which Rex client runs on this desktop, and how it takes its sockets.
 //!
-//! Two clients can run: the standalone one (`olo-rex`) and the Rex app
-//! that ships with OTalk. Other programs look for Rex under one set of
-//! names, whichever client answers: the files, manage and screens
-//! sockets, and the palette's index. The client that holds [`Role`] has
-//! those names. Another client answers under names of its own and waits.
-//! It takes the shared names over when the first one's process ends,
-//! also when that one crashes or runs itself again after an upgrade.
+//! There are two clients: the standalone one (`olo-rex`) and the Rex app
+//! that ships with OTalk. Only one of them runs at a time on a display.
+//! Each takes the [`Role`] as it starts, before it reads or changes
+//! anything else, and ends if the other one has it. Other programs look
+//! for Rex under one set of names, whichever client runs: the files,
+//! manage and screens sockets, and the palette's index.
 //!
 //! The role is an exclusive lock on a file in the runtime folder, one for
 //! each display. The file says who holds it ([`current`]). It stays
 //! behind when the holder ends, so its text means nothing without the
-//! lock.
+//! lock. A crash frees the lock.
+//!
+//! A client from before this lock can still answer at one of those names,
+//! and the manage socket is the whole account's, so a client on another
+//! display can have that one. [`listen`] waits for either.
 
 use std::{
     fs::{self, File, OpenOptions, Permissions, TryLockError},
@@ -22,7 +25,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -51,15 +54,15 @@ impl Client {
     }
 }
 
-/// The client that serves the desktop, and its process.
+/// The client that runs on this desktop, and its process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Serving {
     pub client: Client,
     pub pid: u32,
 }
 
-/// The client that serves this desktop now. None while no client does,
-/// which includes the moment between two holders.
+/// The client that runs on this desktop now. None while none does, which
+/// includes the moment between two holders.
 pub fn current() -> Option<Serving> {
     current_at(&role_path())
 }
@@ -105,33 +108,52 @@ fn note_start_at(path: &Path, client: Client, again: bool) -> io::Result<()> {
     fs::write(&making, client.word()).and_then(|()| fs::rename(&making, path)).inspect_err(|_| drop(fs::remove_file(&making)))
 }
 
-/// The role of serving the desktop. It ends with this value, or with the
-/// process.
+/// The role of the one Rex client on this display. It ends with this value,
+/// or with the process.
 #[derive(Debug)]
 pub struct Role {
-    _lock: File,
+    lock: File,
 }
 
+/// A holder whose line can't be read after this long has none.
+const NAMED_WITHIN: Duration = Duration::from_secs(1);
+
 impl Role {
-    /// The role, for `client`. None: another client has it, and `wait` is
-    /// false. With `wait` this blocks for as long as the other one runs,
-    /// so it is for a thread of its own.
-    ///
-    /// (A program in the middle of [`current`] can refuse the role for
-    /// that moment too. Whoever waits after a None has it at once then.)
-    pub fn take(client: Client, wait: bool) -> io::Result<Option<Self>> {
-        Self::take_at(&role_path(), client, wait)
+    /// The role for `client`, or who has it now. `Err(None)`: that process
+    /// doesn't say who it is. This never waits for the holder to end.
+    pub fn take(client: Client) -> io::Result<Result<Self, Option<Serving>>> {
+        Self::take_at(&role_path(), client)
     }
 
-    fn take_at(path: &Path, client: Client, wait: bool) -> io::Result<Option<Self>> {
-        let Some(mut lock) = lock_file(path, wait)? else { return Ok(None) };
+    fn take_at(path: &Path, client: Client) -> io::Result<Result<Self, Option<Serving>>> {
+        let mut lock = open_lock(path)?;
+        let gives_up = Instant::now() + NAMED_WITHIN;
+        while !try_lock(&lock)? {
+            // A program in the middle of [`current`] refuses this lock too,
+            // and a new holder writes its line only once it has the lock. Both
+            // take a moment. (Until then the line can be this process's own,
+            // from before it ran itself again.)
+            let holder = current_at(path).filter(|other| other.pid != std::process::id());
+            if holder.is_some() || Instant::now() >= gives_up {
+                return Ok(Err(holder));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let mut line = serde_json::to_vec(&Serving { client, pid: std::process::id() })?;
         line.push(b'\n');
-        // Written over the last holder's line before the file is cut, so
-        // that a reader never finds it empty. If the disk is full the
-        // client serves all the same, and only its name isn't known.
+        // If the disk is full the client runs all the same, and only its name
+        // isn't known.
         let _ = lock.write_all(&line).and_then(|()| lock.set_len(line.len() as u64));
-        Ok(Some(Self { _lock: lock }))
+        Ok(Ok(Self { lock }))
+    }
+}
+
+impl Drop for Role {
+    /// The process can run on for hours, while the clipboard has what it
+    /// copied. The next holder isn't to be taken for this one until it has
+    /// written its own line.
+    fn drop(&mut self) {
+        let _ = self.lock.set_len(0);
     }
 }
 
@@ -183,12 +205,11 @@ fn answering(path: &Path) -> io::Result<Option<UnixStream>> {
 /// Never follow a link to another file, or wait for a pipe's other end.
 const PLAIN: i32 = OFlags::NOFOLLOW.union(OFlags::NONBLOCK).bits() as i32;
 
-/// The file at `path`, made if it isn't there, and locked for as long as
-/// it is open. None: another process has the lock, and `wait` is false.
+/// The file at `path` to lock, made if it isn't there.
 ///
-/// The file stays when the lock goes. If it were deleted, the next two
-/// processes could each lock a file of their own.
-fn lock_file(path: &Path, wait: bool) -> io::Result<Option<File>> {
+/// It stays when the lock goes. If it were deleted, the next two processes
+/// could each lock a file of their own.
+fn open_lock(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -197,21 +218,37 @@ fn lock_file(path: &Path, wait: bool) -> io::Result<Option<File>> {
     if !info.is_file() || info.uid() != geteuid().as_raw() {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} isn’t this account’s lock file", path.display())));
     }
+    Ok(file)
+}
+
+/// Locks `file` for as long as it is open. False: another process has the
+/// lock.
+fn try_lock(file: &File) -> io::Result<bool> {
     loop {
-        let locked = if wait {
-            file.lock()
-        } else {
-            match file.try_lock() {
-                Err(TryLockError::WouldBlock) => return Ok(None),
-                Err(TryLockError::Error(e)) => Err(e),
-                Ok(()) => Ok(()),
-            }
-        };
-        match locked {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            locked => return locked.map(|()| Some(file)),
+        match file.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(e)) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(TryLockError::Error(e)) => return Err(e),
         }
     }
+}
+
+/// The file at `path`, locked. None: another process has the lock, and
+/// `wait` is false.
+fn lock_file(path: &Path, wait: bool) -> io::Result<Option<File>> {
+    let file = open_lock(path)?;
+    while !try_lock(&file)? {
+        if !wait {
+            return Ok(None);
+        }
+        match file.lock() {
+            Ok(()) => break,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(Some(file))
 }
 
 /// A name for a file of this process that is renamed once it is whole.

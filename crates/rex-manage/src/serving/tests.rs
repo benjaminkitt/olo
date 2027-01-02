@@ -18,11 +18,11 @@ fn folder() -> tempfile::TempDir {
 /// Two clients on one desktop, as two processes. The first is killed, so
 /// nothing of its own gives the role back.
 #[test]
-fn a_second_client_waits_and_takes_over_when_the_first_one_is_killed() {
-    const TEST: &str = "serving::tests::a_second_client_waits_and_takes_over_when_the_first_one_is_killed";
+fn a_second_client_is_refused_until_the_first_one_has_crashed() {
+    const TEST: &str = "serving::tests::a_second_client_is_refused_until_the_first_one_has_crashed";
     let first = Invocation { marker: "OLO_REX_SERVING_TEST", test: TEST, args: &["--exact", TEST, "--nocapture"] };
     if first.is_child() {
-        let _role = Role::take(Client::Standalone, false).unwrap().expect("nobody else has the role");
+        let _role = Role::take(Client::Standalone).unwrap().expect("nobody else has the role");
         println!("\nserving");
         let _ = io::stdin().read(&mut [0]);
         return;
@@ -37,20 +37,28 @@ fn a_second_client_waits_and_takes_over_when_the_first_one_is_killed() {
 
     let standalone = Serving { client: Client::Standalone, pid: child.id() };
     assert_eq!(current_at(&path), Some(standalone));
-    assert!(Role::take_at(&path, Client::Otalk, false).unwrap().is_none(), "two clients would serve");
-    let (took, taken) = mpsc::channel();
-    let waiting = path.clone();
-    std::thread::spawn(move || took.send(Role::take_at(&waiting, Client::Otalk, true)));
-    assert!(taken.recv_timeout(Duration::from_millis(200)).is_err(), "the second client didn’t wait");
-    assert_eq!(current_at(&path), Some(standalone));
+    assert_eq!(Role::take_at(&path, Client::Otalk).unwrap().unwrap_err(), Some(standalone), "two clients would run");
 
     child.kill().unwrap();
     child.wait().unwrap();
-    let role = taken.recv_timeout(GUARD).expect("the second client should take over").unwrap();
-    assert!(role.is_some());
+    let role = Role::take_at(&path, Client::Otalk).unwrap().expect("a crash should free the role at once");
     assert_eq!(current_at(&path), Some(Serving { client: Client::Otalk, pid: std::process::id() }));
     drop(role);
-    assert_eq!(current_at(&path), None, "the file names a client that serves no longer");
+    assert_eq!(current_at(&path), None, "the file names a client that runs no longer");
+}
+
+/// Deskbar or the palette can ask which client runs just as one starts.
+#[test]
+fn a_program_that_only_looks_doesnt_keep_a_client_from_starting() {
+    let dir = folder();
+    let path = dir.path().join("olo-rex-serving-wayland-5.lock");
+    let looks = open_lock(&path).unwrap();
+    looks.lock_shared().unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(looks);
+    });
+    assert!(Role::take_at(&path, Client::Otalk).unwrap().is_ok());
 }
 
 #[test]

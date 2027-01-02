@@ -4758,9 +4758,8 @@ impl HubState {
 
 /// An app that quits can run on without windows, for what it copied. Its
 /// runtime ends with its looper all the same, and so do its connections,
-/// its sockets and its turn to serve the desktop (`alternate::serve`). The
-/// client that starts next, or the one that waits for the turn, has them
-/// then. A test without an app owns the runtime itself.
+/// its sockets and its role (`alternate::quits`). The client that starts
+/// next has them then. A test without an app owns the runtime itself.
 pub(crate) enum HubRuntime {
     #[cfg(test)]
     Owned(tokio::runtime::Runtime),
@@ -6554,7 +6553,7 @@ impl RexHub {
 
         // (Before a host is connected to: it is told then which of this
         // desktop's clients to ask.)
-        if crate::alternate::serve_if_free() {
+        if crate::one_client::role().is_some() {
             hub.serve_desktop(true);
         }
 
@@ -7675,8 +7674,8 @@ impl RexHub {
         crate::alternate::serve(self);
     }
 
-    /// Answers the desktop's other programs, as the client that serves it:
-    /// at the ordinary names of the three sockets and in the palette's index.
+    /// Answers the desktop's other programs, as its one client: at the
+    /// ordinary names of the three sockets and in the palette's index.
     /// This waits for an older client that still has those names, so it is
     /// for a thread of its own.
     pub(crate) fn serve_shared_names(self: &Arc<Self>) {
@@ -10004,7 +10003,7 @@ impl RexHub {
                     match (ran, error, held) {
                         (Err(e), ..) => Err(e.to_string()),
                         (Ok(ran), ..) if ran.status == Some(5) => Err(desktop()),
-                        (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper on the Rex tab before installing Agent Screens.").to_string()),
+                        (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper in the Rex section before installing Agent Screens.").to_string()),
                         (Ok(_), _, Some(names)) => Err(olo_kit::tr!("Stop the running screens ({}) before updating.", names.join(", ")).to_string()),
                         (Ok(_), Some(said), None) => Err(crate::host_screens::why_not_installed(&said)),
                         // (3: Olo is there, and the host lacks something
@@ -17435,9 +17434,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     /// Rex's own Go to Anything listed these in a window of its own;
     /// Olo's palette is where a person looks for a thing.
     fn write_palette_index(&self) {
-        // (One file for the desktop. Each row names the client that opens
-        // it, as the two can be connected to different hosts.)
-        let Some(client) = crate::alternate::client().filter(|_| crate::alternate::serving()) else { return };
+        // (One file for the desktop, from whichever client ran last.)
+        if !crate::alternate::serving() {
+            return;
+        }
         let entries: Vec<PaletteEntry> = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let mut out = Vec::new();
@@ -17460,7 +17460,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         .unwrap_or_default();
                     let session = if s.label.is_empty() { s.session_id.clone() } else { s.label.clone() };
                     out.push(PaletteEntry {
-                        client,
                         host_key: hk.clone(),
                         host_label: h.label.clone(),
                         session_id: s.session_id.clone(),
@@ -17476,7 +17475,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         for b in w.all_blocks() {
                             let Some((title, pwd)) = pane(&b.block_id) else { continue };
                             out.push(PaletteEntry {
-                                client,
                                 host_key: hk.clone(),
                                 host_label: h.label.clone(),
                                 session_id: s.session_id.clone(),
@@ -17512,7 +17510,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
 /// `block_id`) a pane of one.
 #[derive(serde::Serialize)]
 struct PaletteEntry {
-    client: olo_rex_manage::serving::Client,
     host_key: String,
     host_label: String,
     session_id: String,

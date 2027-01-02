@@ -368,9 +368,22 @@ pub fn run(command: &str, cx: &mut WindowCx) -> bool {
     }
 }
 
+static OWN_SETTINGS: std::sync::OnceLock<fn(&str) -> bool> = std::sync::OnceLock::new();
+
+/// An app whose settings are in a Preferences window of its own opens it
+/// with `open`, which says whether it did. It is asked for the menu item,
+/// its keys, an agent's command and [`open_settings`]. (The OTalk Rex
+/// client has one. Its Preferences… opened the desktop's beside it.)
+pub fn on_settings(open: fn(&str) -> bool) {
+    let _ = OWN_SETTINGS.set(open);
+}
+
 /// Opens Preferences at `target`: a panel ("sound"), or a panel and its
 /// tab ("network/Wi-Fi"), as a `pref:` item names them.
 pub fn open_settings(target: &str) {
+    if OWN_SETTINGS.get().is_some_and(|open| open(target)) {
+        return;
+    }
     let (panel, tab) = target.split_once('/').map_or((target, None), |(p, t)| (p, Some(t)));
     let tab = tab.map(|t| format!(" --tab '{}'", t.replace('\'', "'\\''"))).unwrap_or_default();
     spawn(&format!("olo-preferences '{}'{tab}", panel.replace('\'', "'\\''")));

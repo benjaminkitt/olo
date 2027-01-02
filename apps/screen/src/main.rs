@@ -3651,7 +3651,7 @@ fn list_screens_cli(rest: &[String]) -> Result<(), String> {
     let rex_state = read_live_rex_state();
     if let Some(target_host) = parsed.host_filter.as_deref() {
         let Some(state) = rex_state else {
-            return Err("Rex isn’t running or has no hosts published.".into());
+            return Err("Olo Rex Client isn’t running or didn’t answer.".into());
         };
         let host = resolve_rex_host(&state.hosts, target_host)?;
         if parsed.as_json {
@@ -3770,7 +3770,14 @@ fn main() {
         args.push("--rex-key".into());
     }
     // The kit keeps the original arguments on re-exec, including the profile.
-    let (profile, show) = viewer::Watch::from_launch(&args).unwrap_or_else(|e| std::process::exit(fail(e)));
+    let (mut profile, show) = viewer::Watch::from_launch(&args).unwrap_or_else(|e| std::process::exit(fail(e)));
+    // Before an upgrade both Rex clients could be open. The one that opened
+    // this window may have ended since, and the one that runs now has the
+    // desktop's ordinary name.
+    let restored = std::env::var_os(olo_kit::restore::ENV).is_some();
+    if restored && olo_rex_manage::open::opened_by(profile, &olo_screen_pane::paths::rex_screens_socket()).is_some() {
+        profile = Profile::Desktop;
+    }
     let instance_id = viewer_id(profile);
     if instance::forward(&instance_id, &args) {
         return;
