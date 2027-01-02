@@ -15529,15 +15529,16 @@ in `tick`, not while switching), so ⌘Tab goes back and forth between the
 last two apps wherever they are and ⌥Tab between the last two here (the
 apps on the workspaces showing, every display's); ←/→
 walk the chosen row and ↑/↓ go to the row above or below (its most
-recent first). In the app switcher, Down on the bottom row opens App
-Overview for the selected app. Twitcher restores the original workspace
-and focus first, so Escape returns there. A minimized window visible
-only for the preview does not count. If no window would remain, or
-Rescue prevents opening App Overview, Twitcher keeps the selection.
-On success the keymap ends switching but keeps any keys still held.
-Releasing Command leaves App Overview open. After Escape, Command
-with Left works in the original window again. In the window switcher
-(Command with Grave), Down only moves between rows.
+recent first). A row too wide for the display goes on in lines below
+(`twitcher::layout`), which ←/→ walk in turn. In the app switcher, Down
+on the bottom row opens App Overview for the selected app. Twitcher
+restores the original workspace and focus first, so Escape returns
+there. A minimized window visible only for the preview does not count.
+If no window would remain, or Rescue prevents opening App Overview,
+Twitcher keeps the selection. On success the keymap ends switching but
+keeps any keys still held. Releasing Command leaves App Overview open.
+After Escape, Command with Left works in the original window again. In
+the window switcher (Command with Grave), Down only moves between rows.
 
 Twitcher's keys are shortcuts of the profile (Switch
 Applications ⌘Tab, Alt+Tab on Windows, Ctrl+Tab on BeOS; Switch
@@ -37776,8 +37777,11 @@ deferred so the Tracker can update the window back):
     the host is disconnected or no Rex client runs, the content pane
     shows a designed empty state (Rex icon with red `×` badge, bold
     title, explanation, Try Again and Open Olo Rex Client buttons) and
-    the status bar reads `Not connected` instead of `0 items`. A
-    disconnected Armada host has Armada's icon and Try Again alone.
+    the status bar reads `Not connected` instead of `0 items`. Open Olo
+    Rex Client also follows that client for ten minutes at its manage
+    socket (`fs::follow_client`), and the folder windows read again as
+    the host's connection changes. A disconnected Armada host has
+    Armada's icon and Try Again alone.
     Rex keeps each `..` after a directory name until the host follows
     links. Armada checks those steps under the account's home directory.
     `RexPath::local(path)` returns `Some` for an absolute desktop path
@@ -40820,9 +40824,11 @@ Wayland doesn't say what's held: it asks app_server at the click
 each started a second olo-terminal with its own window; plain, a
 window in the one running. Its row's menu says so too: New Instance,
 under New Window, for one of Olo's own (not Chrome's: one program to a
-profile). An application chosen in the menu with no window on the
-person's displays is first looked for on the agent screens
-(`launch_unless_on_a_screen`, off the UI thread: each screen's
+profile; nor a service's, such as Performance's alerts: the session runs
+one copy of each; nor Preferences as an OTalk Rex client opens it, which
+only that client can start, `runs_once`). An application chosen in the menu with
+no window on the person's displays is first looked for on the agent
+screens (`launch_unless_on_a_screen`, off the UI thread: each screen's
 app_server asked for its windows, a second at most each,
 `Client::answers_within`): its program taken to one opens every window
 there, whoever asks, until a program can be on two compositors at once
@@ -41035,9 +41041,10 @@ icon in the app's manifest, and when the person chooses another icon for
 Rex. A registered launcher whose digest still matches gets the
 manifest's name and the same icon. One that someone edited stays as it
 is. Removing an app or closing a comparison removes its entry. With
-OTalk off the entries stay on disk and lookups pass over them. OTalk's
-own windows (New App, otalk Packages, Inspector, OTalk Access, OTalk
-Apps) are named in `olo_xdg::apps::our_app`.
+OTalk off the entries stay on disk and lookups pass over them. ⌘Tab
+calls an app that has no entry by its window's title, as Deskbar does.
+OTalk's own windows (New App, OTalk Packages, Inspector, OTalk Access,
+OTalk Apps) are named in `olo_xdg::apps::our_app`.
 
 An OTalk app's icon can be a PNG or SVG in its own package
 (`assets/icon.svg`), up to `olo_xdg::ICON_LIMIT`. OTalk copies it beside
@@ -45469,7 +45476,9 @@ this installation's Rex started (`carrier::host_op`).
 
 One approval covers one host, for reads and changes apart
 (`cli::Session::of_op`). It lasts as long as a local one and is never
-stored. Another account, port or host key is another host. Both Rex
+stored. Another account, port or host key is another host. If the
+person allowed that hostname and port with another key before, the
+question says so (`op_keys`, kept while Passwords runs). Both Rex
 clients share the approval for a host with a key. A personal OTalk app
 needs its own, which ends with that process.
 
