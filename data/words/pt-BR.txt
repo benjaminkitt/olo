@@ -1541,14 +1541,14 @@ Permitir este terminal
 Allow it on the phone
 Permita no celular
 
-Allow one op command on “{}” to use your passwords? It asks through {}.
-Permitir que um único comando op em “{}” use suas senhas? A solicitação foi feita pelo {}.
+Allow one op command on “{}” to use your passwords?
+Permitir que um único comando op em “{}” use suas senhas?
 
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Permitir que programas em “{}” entrem usando suas chaves SSH? Um terminal de lá solicitou isso pelo {}.
 
-Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
-Permitir que programas em “{}” usem suas senhas? Um programa de lá solicitou isso com op, pelo {}.
+Allow programs on “{}” to use your passwords?
+Permitir que programas em “{}” usem suas senhas?
 
 Allow rule
 Regra de permissão
@@ -4354,6 +4354,12 @@ O menu de limite de uso do Codex mudou. Escolha uma opção no terminal.
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 O menu de limite de uso do Codex continuou aberto. Escolha uma opção no terminal.
 
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+A pergunta do Codex não mostra a edição. Para ver a edição, pressione Ctrl+A no terminal.
+
+Codex’s question may not show everything the tool is given.
+A pergunta do Codex pode não mostrar tudo o que a ferramenta recebe.
+
 Coding Agents
 Agentes de programação
 
@@ -5171,6 +5177,9 @@ Couldn’t move that account
 Não foi possível mover essa conta
 
 Couldn’t open folder
+Não foi possível abrir a pasta
+
+Couldn’t open the folder
 Não foi possível abrir a pasta
 
 Couldn’t open folder on {}
@@ -8268,6 +8277,9 @@ De {} e {}
 From {} to {}
 De {} a {}
 
+From day {}
+De {}
+
 From:
 De:
 
@@ -9715,8 +9727,8 @@ Instalando o auxiliar de digitação
 Checking for Olo releases
 Procurando versões do Olo
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-Atualize o auxiliar de digitação na aba Rex antes de instalar Telas de agente.
+Update the typing helper in the Rex section before installing Agent Screens.
+Atualize o auxiliar de digitação na seção Rex antes de instalar Telas de agente.
 
 Stop the running screens ({}) before updating.
 Pare as telas em execução ({}) antes de atualizar.
@@ -9861,8 +9873,8 @@ Pedir uma alteração…
 Review Access…
 Revisar acesso…
 
-otalk Packages
-Pacotes do otalk
+OTalk Packages
+Pacotes do OTalk
 
 Open Package
 Abrir pacote
@@ -9929,12 +9941,6 @@ Uma sessão em {} quer executar este comando.
 
 Run Command
 Executar comando
-
-Or look at the camera.
-Ou olhe para a câmera.
-
-You can also use Touch ID or look at the camera.
-Você também pode usar o Touch ID ou olhar para a câmera.
 
 You can also use Touch ID to approve the command.
 Você também pode usar o Touch ID para aprovar o comando.
@@ -21409,6 +21415,12 @@ Etapa {} de 4
 Step {} of {}
 Etapa {} de {}
 
+Your turn
+Sua vez
+
+Waiting for you
+Aguardando você
+
 Step {} of {} · {} of {} changed files copied
 Etapa {} de {} · {} de {} arquivos alterados copiados
 
@@ -21882,6 +21894,28 @@ Alternar automaticamente entre este computador e o iPhone
 
 Switch the running daemon to the new build
 Passar o daemon em execução para a nova versão
+
+Restart the daemon on {}?
+Reiniciar o daemon em {}?
+
+Restart the daemon on this computer?
+Reiniciar o daemon neste computador?
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+A nova versão está instalada, mas o daemon em execução não consegue passar para ela sem reiniciar, por causa de uma falha no Account Pool da versão antiga.
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+one: Reiniciar interrompe o agente ou terminal em execução neste host e todos os jobs.
+other: Reiniciar interrompe os {n} agentes e terminais em execução neste host e todos os jobs.
+
+You can start the agents again afterward, and they continue their conversations.
+Depois, você pode iniciar os agentes de novo, e eles continuam as conversas.
+
+A restart ends the jobs still running on this host.
+Reiniciar encerra os jobs ainda em execução neste host.
+
+Restart Daemon
+Reiniciar daemon
 
 Switch to Battery Saver:
 Mudar para Economia de bateria:
@@ -23620,8 +23654,8 @@ Ainda não há pasta {} em {}. Ela é criada, com as pastas acima dela, e o proj
 There’s no infrared camera.
 Não há câmera infravermelha.
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-Estes apps têm acesso aos itens listados sempre que pedem. Revogue uma autorização para que o próximo acesso exija confirmação.
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+Estes apps têm acesso aos itens listados sempre que pedem. Revogue uma autorização e o Passwords perguntará de novo na próxima vez.
 
 These didn’t start on {}: {}.
 Estes não iniciaram em {}: {}.
@@ -23745,6 +23779,9 @@ Esta autorização também vale para outros comandos neste terminal.
 
 This approval covers that host only.
 Esta autorização vale apenas para esse host.
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+A chave SSH neste endereço não é a que você permitiu antes. O host pode ter sido reinstalado ou outro computador pode estar respondendo no lugar dele.
 
 This backup was made by a newer Olo.
 Este backup foi feito em uma versão mais recente do Olo.
@@ -24238,6 +24275,18 @@ A fazer
 To allow it, you can also {}.
 Para permitir, você também pode {}.
 
+use Touch ID
+usar o Touch ID
+
+touch your security key
+tocar na chave de segurança
+
+look at the camera
+olhar para a câmera
+
+{} or {}
+{} ou {}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 Para trazer o resto, configure o cofre deste host com “Configurar…” e importe de novo. Isso adiciona itens novos; por isso, remova os incompletos.
 
@@ -24272,6 +24321,9 @@ To watch this screen live on “{}”, choose {}.
 Para ver esta tela ao vivo em “{}”, escolha “{}”.
 
 To {}
+Para {}
+
+Backup to {}
 Para {}
 
 To {}.
@@ -28928,6 +28980,9 @@ a tela
 
 the secret at {}
 o segredo em {}
+
+the “{}” of “{}” in {}
+o campo “{}” de “{}” em {}
 
 the server answered {}
 o servidor respondeu {}
@@ -34615,6 +34670,78 @@ O Passwords não conseguiu reabrir o cofre após a atualização.
 This version cannot run Account Pool. Install the matching Olo version.
 Esta versão não é compatível com o Account Pool. Instale a versão correspondente do Olo.
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+O Account Pool não tem nenhuma conta ativa do {} neste host. Adicione uma em Provedores e tente de novo.
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
+O Account Pool executa um agente do {} por vez em cada host. Pare `{}` antes de iniciar este.
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+O Account Pool executa um agente do {} por vez em cada host. Pare `{}` no projeto “{}” antes de iniciar este.
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+O Account Pool executa um agente do {} por vez em cada host. Pare o que está em execução antes de iniciar este.
+
+The last run with this account is still ending. Try again in a moment.
+A última execução com esta conta ainda está terminando. Tente de novo em instantes.
+
+`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+`{}` (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
+
+Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+O Linux não deixa o Armada verificar se `{}` (processo {}) ainda usa a pasta de login desta conta. Encerre-o e tente de novo.
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} está mudando a forma de login ou a conta que usa. Veja o progresso em Provedores e tente de novo.
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+Uma troca de conta em outra parte deste projeto ainda não terminou. Veja o progresso em Provedores e tente de novo.
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+Uma troca de conta não foi concluída. Veja em Provedores o que falta e inicie o agente de novo.
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+Alguém está entrando em uma conta do {} neste host. Conclua ou cancele esse login e tente de novo.
+
+Armada is updating itself on this host. Try again in a moment.
+O Armada está se atualizando neste host. Tente de novo em instantes.
+
+`{}` is starting. Try again when it has started.
+`{}` está iniciando. Tente de novo depois que ele iniciar.
+
+`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+`{}` ainda não recebeu o primeiro prompt, e a nova versão não consegue assumir uma execução assim. Envie um prompt ou pare o agente e atualize de novo.
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+O Token Manager no host não respondeu. Tente de novo em instantes. Se ele ainda não responder, reinicie-o.
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+O Token Manager está usando esta conta para um login ou uma verificação de cota. Tente de novo quando ele terminar.
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+O Armada não conseguiu ler ou salvar os dados de contas neste host. Veja lá o registro do daemon e tente de novo.
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+O Armada não conseguiu verificar se algum programa ainda usa esta conta. Veja o registro do daemon no host e tente de novo.
+
+This agent or its account changed while it was starting. Start it again.
+Este agente ou a conta dele mudou enquanto ele iniciava. Inicie-o de novo.
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+Uma opção deste agente ou uma configuração na pasta da conta substituiria o login do Account Pool. Remova-a e tente de novo.
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+O login da conta ativa neste host está incompleto ou não é o último que o Token Manager salvou. Nada foi sobrescrito. Entre nessa conta de novo em Provedores.
+
+The managed start was canceled.
+O início com o Account Pool foi cancelado.
+
+Remove the HOME override before starting this managed program.
+Remova a redefinição de HOME antes de iniciar este programa gerenciado pelo Account Pool.
+
+Antigravity must start with an empty conversation store.
+O Antigravity precisa iniciar com um armazenamento de conversas vazio.
+
 Host Port
 Porta do host
 
@@ -34930,6 +35057,9 @@ Nenhuma conta adicionada
 Account added
 Conta adicionada
 
+Saved sign-in replaced
+Login salvo substituído
+
 This account is already active.
 Esta conta já está ativa.
 
@@ -34938,6 +35068,9 @@ Um programa em execução usa esta conta.
 
 Replace the sign-in for this standby account?
 Substituir o login desta conta reserva?
+
+Replace the sign-in for the active account?
+Substituir o login da conta ativa?
 
 The sign-in terminal disconnected.
 O terminal de login foi desconectado.
@@ -34963,8 +35096,14 @@ Se você cancelar, o login não salvo será descartado.
 Account Pool will discard the old sign-in. The account will stay on standby.
 O Account Pool descartará o login anterior. A conta continuará em espera.
 
+Account Pool will discard the old sign-in. The account will stay active.
+O Account Pool descartará o login anterior. A conta continuará ativa.
+
 Account Pool kept the existing sign-in.
 O Account Pool manteve o login atual.
+
+Account Pool discarded the old sign-in.
+O Account Pool descartou o login anterior.
 
 The program keeps its account and continues working.
 O programa continua trabalhando com a mesma conta.
@@ -34974,6 +35113,78 @@ Os programas em execução mantêm as contas atuais.
 
 Try Again opens a new sign-in terminal.
 “Tentar de novo” abre um novo terminal de login.
+
+The sign-in terminal couldn’t open.
+Não foi possível abrir o terminal de login.
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+Verifique se o host está conectado e se não há outro login do {} aberto nele, e tente de novo.
+
+Check that {} is installed on the host, then try again.
+Verifique se o {} está instalado no host e tente de novo.
+
+Account Pool isn’t ready on the host.
+O Account Pool não está pronto no host.
+
+Check that Token Manager is running there and the disk has free space, then try again.
+Verifique se o Token Manager está em execução lá e se há espaço livre no disco, e tente de novo.
+
+Another change to {} accounts is in progress.
+Há outra alteração em andamento nas contas do {}.
+
+{} didn’t finish signing in.
+O {} não concluiu o login.
+
+Account Pool found no {} sign-in to save.
+O Account Pool não encontrou nenhum login do {} para salvar.
+
+Try again. If {} says it signed in, update Olo on the host.
+Tente de novo. Se o {} disser que entrou, atualize o Olo no host.
+
+Account Pool can’t read this {} sign-in.
+O Account Pool não consegue ler este login do {}.
+
+Update Olo and {} on the host, then try again.
+Atualize o Olo e o {} no host e tente de novo.
+
+{} didn’t say which account signed in.
+O {} não informou qual conta entrou.
+
+This sign-in names two different accounts or organizations.
+Este login indica duas contas ou organizações diferentes.
+
+Account Pool doesn’t take this kind of {} account.
+O Account Pool não aceita este tipo de conta do {}.
+
+Try again with a personal Google account.
+Tente de novo com uma conta pessoal do Google.
+
+Try again with a subscription account, not an API key.
+Tente de novo com uma conta com assinatura, não com uma chave de API.
+
+Token Manager already has this sign-in.
+O Token Manager já tem este login.
+
+Remove it from Token Manager, then try again.
+Remova-o do Token Manager e tente de novo.
+
+The host’s {} accounts changed during sign-in.
+As contas do {} no host mudaram durante o login.
+
+Check them in Providers, then try again.
+Confira-as em Provedores e tente de novo.
+
+Account Pool stopped answering.
+O Account Pool parou de responder.
+
+It may have saved the account. Check Providers before you try again.
+Ele pode ter salvado a conta. Verifique Provedores antes de tentar de novo.
+
+The host didn’t say why. Update Olo on the host, then try again.
+O host não informou o motivo. Atualize o Olo no host e tente de novo.
+
+Update Olo on this computer to see the host’s reason, then try again.
+Atualize o Olo neste computador para ver o motivo informado pelo host e tente de novo.
 
 Incorrect password
 Senha incorreta
@@ -35312,7 +35523,7 @@ Another Olo installation is running.
 Outra instalação do Olo está em andamento.
 
 Wait for it to finish, then try again.
-Aguarde o término da instalação e tente novamente.
+Aguarde o término e tente novamente.
 
 Make some room in your home folder, then try again.
 Libere espaço na pasta pessoal e tente novamente.
@@ -39476,7 +39687,7 @@ Replace Shortcut
 Substituir atalho
 
 Account Pool
-Grupo de contas
+Account Pool
 
 Stopping
 Parando
@@ -39592,6 +39803,9 @@ Adicione uma conta para entrar neste host.
 Close other clients to let the change finish.
 Feche os outros clientes para concluir a alteração.
 
+Sign in to the active account again to let the change finish.
+Entre de novo na conta ativa para concluir a alteração.
+
 Armada will resume work when quota returns.
 O Armada retomará o trabalho quando houver cota disponível.
 
@@ -39666,6 +39880,12 @@ Alterar como {} faz login?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} usará {} em todos os projetos deste host. Os agentes em execução vão pausar e iniciar novas sessões.
+
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} usará {} em todos os projetos deste host. Os agentes em execução vão registrar a transferência e parar. Quando uma conta estiver pronta, um deles iniciará uma nova sessão. O Account Pool executa um agente do {} por vez.
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+O Token Manager não tem nenhuma conta do {} neste host. Até você adicionar uma, os agentes usam o login próprio do {}.
 
 {} with {} ({}-bit key).
 {} com {} (chave de {} bits).
@@ -39742,6 +39962,9 @@ O Armada não conseguiu concluir a alteração de modo. Verifique Provedores.
 Account added.
 Conta adicionada.
 
+Saved sign-in replaced.
+Login salvo substituído.
+
 No account added.
 Nenhuma conta adicionada.
 
@@ -39763,8 +39986,8 @@ O Armada salvou o login e a transcrição de {}.
 {} stopped without a handoff. The next session will use the saved transcript.
 {} parou sem registrar a transferência. A próxima sessão usará a transcrição salva.
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-Restaure a transcrição de {} no espaço de trabalho original e tente trocar de conta de novo.
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+O Armada não conseguiu salvar a transcrição de {0}. Escolha outra conversa para {0} antes de iniciá-lo de novo.
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 O Armada não conseguiu confirmar se os dados de {} foram salvos. Os arquivos originais ainda estão neste host.
@@ -39793,12 +40016,15 @@ O Armada trocou a conta ativa.
 {} couldn’t resume. Check Providers.
 {} não conseguiu retomar o trabalho. Verifique Provedores.
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} continua parado. O Account Pool executa um agente do {} por vez em cada host.
+
 Armada finished the account handoff.
 O Armada concluiu a transferência de conta.
 
 {n} Account Pool faults
-one: {n} falha no grupo de contas
-other: {n} falhas no grupo de contas
+one: {n} falha no Account Pool
+other: {n} falhas no Account Pool
 
 {} of {} paused
 {} de {} em pausa
@@ -41709,8 +41935,8 @@ Exibe a tela ao vivo no Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
 Encerra tudo que está em execução na tela. A tela parada continua na lista.
 
-Install puts the typing helper there first (the Rex tab’s).
-A instalação adiciona primeiro o auxiliar de digitação da aba Rex.
+Install adds the typing helper first (in the Rex section).
+A instalação adiciona primeiro o auxiliar de digitação (na seção Rex).
 
 needs the typing helper first
 requer primeiro o auxiliar de digitação
@@ -47247,6 +47473,9 @@ Os programas ou as conexões não correspondem à solicitação de fechamento. A
 This Rex link is incomplete or invalid.
 Este link do Rex está incompleto ou é inválido.
 
+Couldn’t open the Rex link
+Não foi possível abrir o link do Rex
+
 This Rex session link is incomplete or invalid.
 Este link para a sessão do Rex está incompleto ou é inválido.
 
@@ -47346,9 +47575,6 @@ Verificando a aba selecionada…
 Checking the tab before placing your prompt…
 Verificando a aba antes de inserir o prompt…
 
-Choose Agent…
-Escolher agente…
-
 Choose Settings
 Escolher configurações
 
@@ -47378,9 +47604,6 @@ Escolha um arquivo TOML do {}. O Rex lê valores literais e ignora comandos.
 
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 Escolha um arquivo de configuração do {}. O Rex lê valores literais e ignora comandos.
-
-Choose an Agent
-Escolher agente
 
 Choose an SSH agent socket before connecting.
 Escolha um socket para o agente SSH antes de se conectar.
@@ -47421,9 +47644,6 @@ Instalar habilidade
 Install {} before starting it in Olo Rex Client.
 Instale {} antes de iniciá-lo no Olo Rex Client.
 
-Install {} to start it here.
-Instale {} para iniciá-lo aqui.
-
 Installing the skill…
 Instalando a habilidade…
 
@@ -47433,11 +47653,8 @@ Buscando pastas de agentes de programação…
 Looking for local agents…
 Buscando agentes locais…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-Mais de uma sessão do Rex se chama “otalk”. Renomeie uma delas antes de iniciar um agente.
-
-No local agents are running.
-Nenhum agente local em execução.
+More than one Rex session is named “otalk”. Rename one, then ask again.
+Mais de uma sessão do Rex se chama “otalk”. Renomeie uma delas e peça de novo.
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 O Olo Rex Client não confirmou se o campo do agente está vazio. Você pode copiar a solicitação.
@@ -47499,14 +47716,8 @@ O Rex removeu a habilidade.
 Rex restored your earlier preferences.
 O Rex restaurou suas preferências anteriores.
 
-Running here
-Em execução aqui
-
 Saving preferences…
 Salvando preferências…
-
-Session and folder
-Sessão e pasta
 
 Set Up Coding Agents
 Configurar agentes de programação
@@ -47516,9 +47727,6 @@ Defina o caminho do socket antes de escolher o agente SSH personalizado.
 
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Mostre o painel selecionado e desative “Digitar em todos os painéis” ou copie a solicitação.
-
-Start in a new “otalk” tab
-Iniciar em uma nova aba de “otalk”
 
 That SSH agent is not available on this desktop.
 Esse agente SSH não está disponível nesta área de trabalho.
@@ -47574,9 +47782,6 @@ Desfazer importação
 Undo Setup
 Desfazer configuração
 
-Use Tab
-Usar aba
-
 Use a nonempty prompt of up to 24 KiB without control characters.
 Digite um prompt de até 24 KiB sem caracteres de controle. O texto não pode ficar vazio.
 
@@ -47604,17 +47809,8 @@ Outra janela está salvando um rascunho. Tente novamente.
 App created.
 Aplicativo criado.
 
-Check for Preview
-Buscar prévia
-
-Checked. Choose Create App to add it.
-Verificação concluída. Escolha “Criar aplicativo” para adicioná-lo.
-
 Checked. Review the preview before creating the app.
 Verificação concluída. Confira a prévia antes de criar o aplicativo.
-
-Checking the agent’s prompt…
-Verificando o prompt do agente…
 
 Choose Preview to try the app.
 Escolha “Prévia” para testar o aplicativo.
@@ -47625,41 +47821,17 @@ Escolha “Reiniciar” para buscar alterações.
 Choose an absolute folder path without control characters or “..” components.
 Escolha um caminho absoluto para a pasta, sem caracteres de controle nem componentes “..”.
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-Escolha outro agente. Pressione Ctrl+Shift+F6 para tirar o foco do terminal.
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-Não foi possível salvar a aba para “Retomar”. Reconecte-se pela lista de agentes ativos.
-
 Create App
 Criar aplicativo
 
 Creating app…
 Criando aplicativo…
 
-Detach
-Desanexar
-
-Edit the prompt before you insert it.
-Edite o prompt antes de inseri-lo.
-
 Enter a month and year in “{}”, such as 08/2029.
 Digite o mês e o ano em “{}”, por exemplo, 08/2029.
 
 Enter a name and describe what the app should do.
 Digite um nome e descreva o que o aplicativo deve fazer.
-
-Hide Prompt
-Ocultar prompt
-
-Insert Prompt
-Inserir prompt
-
-Install an agent or choose a running tab.
-Instale um agente ou escolha uma aba ativa.
-
-Looking for agents…
-Buscando agentes…
 
 New App
 Novo aplicativo
@@ -47673,9 +47845,6 @@ Abrir aplicativo
 Open in Rex
 Abrir no Rex
 
-Opening Rex…
-Abrindo Rex…
-
 Opening app…
 Abrindo aplicativo…
 
@@ -47688,20 +47857,8 @@ Abrindo prévia…
 Opening request…
 Abrindo solicitação…
 
-Opening the tab in Rex…
-Abrindo a aba no Rex…
-
 Preparing the request…
 Preparando a solicitação…
-
-Prompt inserted. Press Return in the terminal to send it.
-Prompt inserido. Pressione Enter no terminal para enviá-lo.
-
-Prompt…
-Prompt…
-
-Reopen this request’s {} terminal.
-Reabrir o terminal de {} desta solicitação.
 
 Resume Draft
 Retomar rascunho
@@ -47715,17 +47872,11 @@ Falha na revisão
 Saving canceled.
 Salvamento cancelado.
 
-Switch…
-Trocar…
-
 Terminal width
 Largura do terminal
 
-The local Rex server did not answer.
-O servidor Rex local não respondeu.
-
-The original request is saved. Choose an agent for this draft.
-A solicitação original foi salva. Escolha um agente para este rascunho.
+The original request is saved. Ask Claude Code to work on this draft.
+A solicitação original foi salva. Peça ao Claude Code que trabalhe neste rascunho.
 
 The preview belongs to a different request.
 A prévia pertence a outra solicitação.
@@ -47742,17 +47893,17 @@ Use um título de uma linha com 1 a 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 Use até 24 KiB de texto simples com quebras de linha na solicitação do otalk.
 
-Waiting for the agent to submit this app.
-Aguardando o agente enviar o aplicativo…
+Waiting for Claude Code to submit this app.
+Aguardando o Claude Code enviar o aplicativo.
 
-Waiting for the agent’s prompt…
-Aguardando o prompt do agente…
+Wait for Claude Code to submit a checked app.
+Aguarde o Claude Code enviar um aplicativo verificado.
+
+This request changed. Reopen the current draft.
+Esta solicitação mudou. Reabra o rascunho atual.
 
 What should it do?
 O que o aplicativo deve fazer?
-
-You last used {}. Start it in a new tab.
-Você usou {} por último. Inicie esse agente em uma nova aba.
 
 Choose a tab.
 Escolha uma aba.
@@ -52791,6 +52942,18 @@ Renomear faixa
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 Reabra o Olo Rex Client (otalk) com o mesmo perfil para reconectar esta janela.
 
+Only one Olo Rex Client can be open at a time
+Só um Olo Rex Client pode ficar aberto por vez
+
+The one from Applications is open. Quit it first, then open this one.
+O de “Aplicativos” está aberto. Encerre-o primeiro e depois abra este.
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+O de “Aplicativos do OTalk” está aberto. Encerre-o primeiro e depois abra este.
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+Ele já está aberto. Se não voltar a responder, use “Forçar encerramento” no Monitor de Atividade e abra-o de novo. Suas sessões continuam em execução.
+
 Repeat columns
 Repetir colunas
 
@@ -54135,9 +54298,6 @@ Código-fonte combinado
 Comparison closed.
 Comparação fechada.
 
-Current version
-Versão atual
-
 Discard Combined Source?
 Descartar o código-fonte combinado?
 
@@ -54180,8 +54340,8 @@ Preparando as duas versões…
 Previous version
 Versão anterior
 
-Proposed version
-Versão proposta
+With the Update
+Com a atualização
 
 Removed in this version.
 Removido nesta versão.
@@ -54318,38 +54478,59 @@ Digite um peso de fonte de 1 a 1000.
 Paste as Image
 Colar como imagem
 
-Agent’s proposal
-Proposta do agente
+Start Move
+Iniciar movimento
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-Responda às perguntas do agente no terminal. Para retomar esta revisão, clique com o botão direito no título da janela do app e escolha “{}”.
+Drop Here
+Soltar aqui
+
+Cancel Move
+Cancelar movimento
+
+Choose a drop target.
+Escolha um destino.
+
+Claude Code’s draft
+Rascunho do Claude Code
 
 Ask an Agent…
 Consultar um agente…
 
-Ask for a Revision…
+Ask for Changes…
 Pedir alterações…
 
 Cancel Request
 Cancelar solicitação
 
-Cancel the update request?
-Cancelar a solicitação de atualização?
+Stop this request?
+Parar esta solicitação?
+
+Claude Code stops working on it. Your words are kept.
+O Claude Code para de trabalhar nela. Seu texto é mantido.
+
+Claude Code stops working on it. {} stays as it is.
+O Claude Code para de trabalhar nela. {} continua como está.
+
+Stop Request
+Parar solicitação
 
 Changes to this app
 Alterações neste app
 
-Check for Reply
-Verificar se há resposta
+What should be different?
+O que deve ser diferente?
 
-Describe what you’d like the agent to change.
-Descreva o que você quer que o agente altere.
+For example: Use smaller letters.
+Por exemplo: Use letras menores.
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+O Claude Code altera o rascunho e envia um novo para você. {} continua como está.
 
 Hide Code
 Ocultar código
 
-Keep Waiting
-Continuar aguardando
+Keep Working
+Deixar continuar
 
 Olo can keep your changes with this update.
 O Olo pode manter suas alterações nesta atualização.
@@ -54360,38 +54541,29 @@ Só você pode aprovar a atualização.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 Compare minhas alterações com a nova versão. Se houver conflitos, fale comigo antes de decidir o que manter, adaptar ou descartar. Explique o resultado em linguagem simples.
 
-Preparing the update for an agent…
-Preparando a atualização para um agente…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-Revise a proposta e compare as duas versões. Nada mudou ainda.
-
-Review with an agent
-Revisar com um agente
+Review the draft and compare the two versions. Nothing has changed yet.
+Revise o rascunho e compare as duas versões. Nada mudou ainda.
 
 Show Code
 Mostrar código
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-Você precisa decidir o que fazer com algumas das suas alterações. Um agente pode ajudar a mantê-las, adaptá-las ou deixá-las de fora desta atualização.
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+Você precisa decidir o que fazer com algumas das suas alterações. O Claude Code pode ajudar a mantê-las, adaptá-las ou deixá-las de fora desta atualização.
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-O agente não pode mais responder a esta solicitação. Seu app vai continuar como está.
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+Se houver conflitos, o Claude Code pergunta o que fazer e envia um rascunho. Você decide se quer usá-lo.
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-Se houver conflitos, o agente vai perguntar o que fazer e propor uma atualização. Você decide se quer aplicá-la.
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-A proposta do agente não passou nas verificações. Peça alterações ou mantenha a versão atual.
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+O rascunho não passou nas verificações. Peça alterações ou mantenha a versão atual.
 
 The update needs your input.
 A atualização precisa da sua decisão.
 
-This proposal is out of date. Refresh the review before continuing.
-Esta proposta está desatualizada. Atualize a revisão antes de continuar.
+The draft changed. Refresh the review before continuing.
+O rascunho mudou. Atualize a revisão antes de continuar.
 
-Waiting for your agent
-Aguardando seu agente
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Ele foi alterado ou excluído depois que o Claude Code o enviou. Peça um novo.
 
 Your changes
 Suas alterações
@@ -54851,6 +55023,36 @@ Remover camada…
 Copy Safe Start Command
 Copiar comando de inicialização segura
 
+Undo Code Change
+Desfazer alteração de código
+
+Redo Code Change
+Refazer alteração de código
+
+Show Rule for Selection
+Mostrar regra da seleção
+
+Show Specification
+Mostrar especificação
+
+Show Check
+Mostrar verificação
+
+Show Problem
+Mostrar problema
+
+Confirm Expected Failures
+Confirmar falhas esperadas
+
+otalk Guide
+Guia do otalk
+
+Discard Draft
+Descartar rascunho
+
+Discard your edits since the last revision?
+Descartar suas edições desde a última revisão?
+
 Check first.
 Primeiro, “Verificar”.
 
@@ -54875,8 +55077,8 @@ O OTalk testou as mesmas etapas nas duas versões com dados de exemplo.
 OTalk tried extra steps in the proposed version using sample data.
 O OTalk testou etapas adicionais na versão proposta com dados de exemplo.
 
-Base app
-App base
+With the Change
+Com a alteração
 
 Current app
 App atual
@@ -54893,56 +55095,305 @@ Solicitação para {}
 Requested change
 Alteração solicitada
 
-Describe what should change and how to check it.
-Descreva o que deve mudar e como verificar o resultado.
+For example: Show each button’s keyboard shortcut.
+Por exemplo: Mostre o atalho de teclado de cada botão.
 
-Ask with Rex
-Pedir pelo Rex
+Ask Claude Code
+Pedir ao Claude Code
 
-Save here for later
-Salvar aqui para depois
+Ask Claude Code…
+Pedir ao Claude Code…
 
-Your records and notes stay out of the prompt.
-Seus registros e notas ficam fora do prompt.
+Ask Claude Code Again
+Pedir de novo
 
-No reply yet. Your request is saved here.
-Ainda não há resposta. Sua solicitação foi salva aqui.
+Save Without Asking
+Salvar sem pedir
 
-Edit canceled.
-Edição cancelada.
+Your records and notes stay out of the request.
+Seus registros e notas ficam fora da solicitação.
 
-Request cleared.
-Solicitação apagada.
+Describe the change
+Descreva a alteração
 
-Request saved.
-Solicitação salva.
+Claude Code writes a draft
+O Claude Code escreve um rascunho
 
-Request saved here.
-Solicitação salva aqui.
+Review the draft
+Revise o rascunho
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+O Claude Code escreve um rascunho para você testar. {} continua como está até você aceitar o rascunho.
+
+Edit Request…
+Editar solicitação…
+
+Show Request…
+Mostrar solicitação…
+
+Hide Request
+Ocultar solicitação
+
+Install Claude Code…
+Instalar o Claude Code…
+
+Hide Terminal
+Ocultar terminal
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+Pressione Ctrl+Shift+F6 para tirar o foco do terminal.
 
 Write a request of up to 16 KiB.
 Escreva uma solicitação de até 16 KiB.
 
-Checking for a reply…
-Verificando se há resposta…
+Your draft has arrived
+Seu rascunho chegou
 
-Saving the request…
-Salvando a solicitação…
+OTalk is checking it before you try it.
+O OTalk está verificando o rascunho antes de você testá-lo.
 
-The app changed since you asked. Review your request before asking again.
-O app mudou desde a sua solicitação. Confira o pedido antes de enviá-lo de novo.
+Checking the draft
+Verificando o rascunho
 
-Opening the agent picker…
-Abrindo a seleção de agentes…
+Checked the draft
+Rascunho verificado
 
-Choose an agent in Rex.
-Escolha um agente no Rex.
+Reading the app
+Lendo o app
 
-Choose an agent in Rex. Your request is saved here.
-Escolha um agente no Rex. Sua solicitação foi salva aqui.
+Wrote a draft
+Rascunho escrito
 
-Rex couldn’t open. Your request is saved here.
-Não foi possível abrir o Rex. Sua solicitação foi salva aqui.
+Correcting the draft
+Corrigindo o rascunho
+
+Corrected the draft
+Rascunho corrigido
+
+Looking at a preview
+Conferindo uma prévia
+
+Looked at a preview
+Prévia conferida
+
+Working on the draft
+Trabalhando no rascunho
+
+Sending the draft
+Enviando o rascunho
+
+{} changed after this draft was written
+{} mudou depois que este rascunho foi escrito
+
+Ask again for a draft that fits {} as it is now.
+Peça um novo rascunho compatível com a versão atual de {}.
+
+Claude Code couldn’t start
+Não foi possível iniciar o Claude Code
+
+This request couldn’t be stopped
+Não foi possível parar esta solicitação
+
+A draft is being saved. Try again.
+Um rascunho está sendo salvo. Tente novamente.
+
+The app is being updated. Try again.
+O app está sendo atualizado. Tente novamente.
+
+This request changed. Ask again.
+Esta solicitação mudou. Peça de novo.
+
+This request was stopped. Ask again.
+Esta solicitação foi parada. Peça de novo.
+
+The app changed. Ask again.
+O app mudou. Peça de novo.
+
+Claude Code needs a UTF-8 path.
+O Claude Code precisa de um caminho em UTF-8.
+
+It ended with status {}.
+Ele terminou com status {}.
+
+Couldn’t connect to the Rex server on this computer.
+Não foi possível conectar ao servidor Rex deste computador.
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+A aba pode ter sido aberta. Confira a sessão “otalk” no Rex antes de tentar novamente.
+
+Use a Rex server running under your account.
+Use um servidor Rex executado na sua conta.
+
+Check the permissions of OTalk’s own folder.
+Verifique as permissões da pasta do OTalk.
+
+Another app is opening the “otalk” session. Try again.
+Outro app está abrindo a sessão “otalk”. Tente novamente.
+
+The terminal disconnected.
+O terminal se desconectou.
+
+The terminal is catching up. Wait a moment before you type again.
+O terminal está atrasado. Aguarde um momento antes de digitar de novo.
+
+The terminal takes up to 64 KiB of text at once.
+O terminal aceita até 64 KiB de texto por vez.
+
+The text has a control character. The terminal doesn’t take it.
+O texto contém um caractere de controle. O terminal não o aceita.
+
+The terminal can’t take this text as it is.
+O terminal não pode aceitar este texto como está.
+
+The terminal takes one line of text here.
+Aqui, o terminal aceita só uma linha de texto.
+
+The terminal didn’t open in time.
+O terminal não abriu a tempo.
+
+Couldn’t draw the terminal.
+Não foi possível exibir o terminal.
+
+The clipboard didn’t answer. Paste the text again.
+A área de transferência não respondeu. Cole o texto de novo.
+
+Claude Code needs your answer.
+O Claude Code aguarda sua resposta.
+
+Claude Code stopped without a draft.
+O Claude Code parou sem enviar um rascunho.
+
+Claude Code stopped without a draft
+O Claude Code parou sem enviar um rascunho
+
+Read its last message below. You can answer it there or ask again.
+Leia a última mensagem abaixo. Você pode responder ali ou pedir de novo.
+
+Claude Code closed before it sent a draft
+O Claude Code fechou antes de enviar um rascunho
+
+Ask again and it goes on from where it was.
+Peça de novo e ele continua de onde parou.
+
+Claude Code can’t send its draft
+O Claude Code não consegue enviar o rascunho
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+A configuração de sandbox impede o envio. Digite /sandbox abaixo, escolha “No sandbox” e peça de novo.
+
+Claude Code’s terminal isn’t connected
+O terminal do Claude Code não está conectado
+
+It may still be working. Show the terminal to connect again.
+Talvez ele ainda esteja trabalhando. Mostre o terminal para conectar de novo.
+
+{} changed after you asked
+{} mudou depois da sua solicitação
+
+Your request is saved
+Sua solicitação está salva
+
+Ask Claude Code to work on this draft.
+Peça ao Claude Code que trabalhe neste rascunho.
+
+Ask Claude Code when you’re ready.
+Peça ao Claude Code quando quiser.
+
+Claude Code is working on your change
+O Claude Code está trabalhando na sua alteração
+
+Claude Code is working on the update
+O Claude Code está trabalhando na atualização
+
+Claude Code is working on your app
+O Claude Code está trabalhando no seu aplicativo
+
+You can close this window. Resume Latest in New App brings it back.
+Você pode fechar esta janela. Para voltar ao rascunho, escolha “Retomar último” em “Novo aplicativo”.
+
+You can close this window. The draft will be here when you come back.
+Você pode fechar esta janela. O rascunho estará aqui quando você voltar.
+
+Claude Code is working in another window
+O Claude Code está trabalhando em outra janela
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Você pode acompanhar e responder no Olo Rex Client. O rascunho estará aqui quando ficar pronto.
+
+Claude Code needs your answer
+O Claude Code aguarda sua resposta
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Responda no Olo Rex Client ou escolha “Mostrar terminal”.
+
+Choose an answer below with the arrow keys, then press Return.
+Escolha uma resposta abaixo com as setas e pressione Enter.
+
+Type your answer below, then press Return.
+Digite sua resposta abaixo e pressione Enter.
+
+Sign in to Claude Code
+Entre no Claude Code
+
+Finish in your browser. Claude Code then starts on your request.
+Conclua no navegador. Depois, o Claude Code começa a trabalhar na sua solicitação.
+
+Tell Claude Code if something should be different.
+Se algo precisar mudar, diga ao Claude Code.
+
+Claude Code reached its usage limit
+O Claude Code atingiu o limite de uso
+
+Claude Code isn’t installed
+O Claude Code não está instalado
+
+Install it on this computer, then ask again. Your request is kept.
+Instale-o neste computador e peça de novo. Sua solicitação é mantida.
+
+Claude Code isn’t signed in
+Você não entrou no Claude Code
+
+Sign in once. Claude Code then starts on your request.
+Entre uma vez. Depois, o Claude Code começa a trabalhar na sua solicitação.
+
+Choose below what Claude Code does until the limit resets.
+Escolha abaixo o que o Claude Code fará até o limite ser redefinido.
+
+The limit resets at {}. Ask again then.
+O limite será redefinido às {}. Peça de novo depois disso.
+
+The limit resets on {} at {}. Ask again then.
+O limite será redefinido em {} às {}. Peça de novo depois disso.
+
+Ask again when the limit resets.
+Peça de novo quando o limite for redefinido.
+
+The limit resets at {}. Claude Code then goes on by itself.
+O limite será redefinido às {}. Depois, o Claude Code continua sozinho.
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+O limite será redefinido em {} às {}. Depois, o Claude Code continua sozinho.
+
+Claude Code goes on by itself when the limit resets.
+O Claude Code continuará sozinho quando o limite for redefinido.
+
+Claude Code can’t use Opus 5.6
+O Claude Code não pode usar o Opus 5.6
+
+Ask again to use the model you chose in Claude Code.
+Peça de novo para usar o modelo que você escolheu no Claude Code.
+
+Claude Code can’t connect
+O Claude Code não consegue se conectar
+
+Check the network, then ask again.
+Verifique a rede e peça de novo.
+
+Claude Code’s service is busy
+O serviço do Claude Code está sobrecarregado
+
+Wait a moment, then ask again.
+Aguarde um momento e peça de novo.
 
 Request not saved. {}
 A solicitação não foi salva. {}
@@ -54950,26 +55401,122 @@ A solicitação não foi salva. {}
 Check canceled.
 Verificação cancelada.
 
-The review is still open.
-A revisão continua aberta.
+Your draft is ready
+Seu rascunho está pronto
 
-Review the reply before accepting it.
-Confira a resposta antes de aceitá-la.
+Your draft is ready.
+Seu rascunho está pronto.
 
-The reply failed its checks. The app is unchanged.
-A resposta não passou nas verificações. O app não mudou.
+Try it below with example data. {} stays as it is until you accept the draft.
+Teste-o abaixo com dados de exemplo. {} continua como está até você aceitar o rascunho.
 
-The reply changed. Refresh the review.
-A resposta mudou. Atualize a revisão.
+{} stays as it is until you accept the draft.
+{} continua como está até você aceitar o rascunho.
 
-Refresh Review
-Atualizar revisão
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+O Claude Code enviou um rascunho mais recente. {} continua como está até você aceitá-lo.
 
-Applying the reply…
-Aplicando a resposta…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+Não é possível executar {} aqui com dados de exemplo. O app continua como está até você aceitar o rascunho.
 
-The reply is no longer available.
-A resposta não está mais disponível.
+Make this window taller to try the draft. {} stays as it is until you accept it.
+Aumente a altura desta janela para testar o rascunho. {} continua como está até você aceitá-lo.
+
+The draft changes how {} saves its data.
+O rascunho muda a forma como {} salva os dados.
+
+Checks
+Verificações
+
+Copy Details
+Copiar detalhes
+
+Compare Windows
+Comparar janelas
+
+Review Draft…
+Revisar rascunho…
+
+Decline…
+Recusar…
+
+Decline this draft?
+Recusar este rascunho?
+
+The draft is deleted. {} stays as it is.
+O rascunho será excluído. {} continua como está.
+
+Decline Draft
+Recusar rascunho
+
+Keep Draft
+Manter rascunho
+
+The draft didn’t pass its checks
+O rascunho não passou nas verificações
+
+Ask again for a draft that passes. {} stays as it is.
+Peça um novo rascunho que passe nelas. {} continua como está.
+
+Your draft couldn’t be opened
+Não foi possível abrir seu rascunho
+
+The draft changed. Look at it again before you accept it.
+O rascunho mudou. Veja-o de novo antes de aceitá-lo.
+
+Turning on your change…
+Ativando sua alteração…
+
+Your change couldn’t be turned on
+Não foi possível ativar sua alteração
+
+The draft couldn’t be turned on. {}
+Não foi possível ativar o rascunho. {}
+
+{} couldn’t run the draft. It stays as it is.
+{} não conseguiu executar o rascunho. O app continua como está.
+
+Your change is on
+Sua alteração está ativada
+
+{} asks for access to its records again, because its code changed.
+{} pede acesso aos registros de novo porque o código mudou.
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+Para desativá-la depois, clique com o botão direito no título da janela do app e escolha “{}”.
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+Para voltar atrás depois, clique com o botão direito no título da janela do app e escolha “{}”. Em seguida, escolha “{}” no menu {}.
+
+Undo Change
+Desfazer alteração
+
+Turning off your change…
+Desativando sua alteração…
+
+Your change is off
+Sua alteração está desativada
+
+{} is as it was before.
+{} voltou a ser como antes.
+
+Your change couldn’t be turned off
+Não foi possível desativar sua alteração
+
+The draft is no longer available.
+O rascunho não está mais disponível.
+
+The draft was edited after Claude Code sent it. Ask again.
+O rascunho foi editado depois que o Claude Code o enviou. Peça de novo.
+
+The draft was edited after Claude Code sent it. Ask for changes.
+O rascunho foi editado depois que o Claude Code o enviou. Peça alterações.
+
+Reopen the original request.
+Reabra a solicitação original.
+
+The app’s window cannot show this draft. {}
+A janela do app não pode mostrar este rascunho. {}
 
 Apply canceled.
 Aplicação das alterações cancelada.
@@ -55049,20 +55596,17 @@ Barra lateral do Rex
 Olo’s bridge
 Ponte do Olo
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-A camada “{}” foi criada para a versão {}. Peça ao agente que a teste com a versão {}.
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+A camada “{}” foi criada para a versão {}. Peça ao Claude Code que a teste com a versão {}.
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-A camada “{}” foi criada para as versões de {} a {}. Peça ao agente que a teste com a versão {}.
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+A camada “{}” foi criada para as versões de {} a {}. Peça ao Claude Code que a teste com a versão {}.
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-O agente pode adaptar suas alterações, manter as partes que você quiser ou deixá-las de fora. Você decide se aprova o resultado.
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+O Claude Code pode adaptar suas alterações, manter as partes que você quiser ou deixá-las de fora. Você decide se aprova o resultado.
 
 The app changed. Copy your edits before discarding this draft.
 O app mudou. Copie suas alterações antes de descartar este rascunho.
-
-Resume Request…
-Retomar solicitação…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 Ajude-me a reativar “{}” na versão {}. Faça os ajustes necessários e confira se minhas outras alterações continuam funcionando.
@@ -55897,9 +56441,6 @@ O Olo não pode salvar esta alteração sem perder o rótulo de um endereço IPv
 
 Olo can’t change the address or router without losing other saved addresses.
 O Olo não pode alterar o endereço IP ou o roteador sem perder outros endereços salvos.
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-Com “{}”, você mantém sua versão e a solicitação continua aberta. Para parar de receber respostas, escolha “{}” e depois “{}”.
 
 To request a change to this layer, choose “{}”, then “{}”.
 Para pedir uma alteração nesta camada, escolha “{}” e depois “{}”.

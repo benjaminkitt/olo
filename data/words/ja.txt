@@ -1534,14 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 電話で許可
 
-Allow one op command on “{}” to use your passwords? It asks through {}.
-「{}」上のopコマンド1回に限り、パスワードの使用を許可しますか？ {}経由で要求しています。
+Allow one op command on “{}” to use your passwords?
+「{}」上のopコマンド1回に限り、パスワードの使用を許可しますか？
 
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 「{}」上のプログラムにSSH鍵でのサインインを許可しますか？ リモートの端末が{}経由で要求しています。
 
-Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
-「{}」上のプログラムにパスワードの使用を許可しますか？ リモートのプログラムがopを使い、{}経由で要求しています。
+Allow programs on “{}” to use your passwords?
+「{}」上のプログラムにパスワードの使用を許可しますか？
 
 Allow rule
 許可ルール
@@ -4318,6 +4318,12 @@ Codex の利用上限メニューが変わりました。ターミナルで項�
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Codex の利用上限メニューが開いたままです。ターミナルで項目を選択してください。
 
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex の質問には編集の内容が表示されていません。表示するには、ターミナルで Ctrl+A を押してください。
+
+Codex’s question may not show everything the tool is given.
+Codex の質問には、ツールに渡される内容の一部が表示されていない可能性があります。
+
 Coding Agents
 コーディングエージェント
 
@@ -5129,6 +5135,9 @@ Couldn’t move that account
 そのアカウントを移動できませんでした
 
 Couldn’t open folder
+フォルダーを開けませんでした
+
+Couldn’t open the folder
 フォルダーを開けませんでした
 
 Couldn’t open folder on {}
@@ -8200,6 +8209,9 @@ From {} and {}
 From {} to {}
 {}から{}まで
 
+From day {}
+{}から
+
 From:
 開始:
 
@@ -9640,8 +9652,8 @@ Installing the typing helper
 Checking for Olo releases
 Olo のリリースを確認中
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-エージェント画面をインストールする前に、「Rex」タブで入力ヘルパーを更新してください。
+Update the typing helper in the Rex section before installing Agent Screens.
+エージェント画面をインストールする前に、「Rex」セクションで入力ヘルパーを更新してください。
 
 Stop the running screens ({}) before updating.
 更新する前に実行中の画面（{}）を停止してください。
@@ -9781,8 +9793,8 @@ Ask for a Change…
 Review Access…
 アクセスを確認…
 
-otalk Packages
-otalk パッケージ
+OTalk Packages
+OTalk パッケージ
 
 Open Package
 パッケージを開く
@@ -9849,12 +9861,6 @@ A session on {} wants to run this command.
 
 Run Command
 コマンドを実行
-
-Or look at the camera.
-またはカメラを見てください。
-
-You can also use Touch ID or look at the camera.
-Touch ID を使うか、カメラを見ることもできます。
 
 You can also use Touch ID to approve the command.
 Touch ID でコマンドを承認することもできます。
@@ -21268,6 +21274,12 @@ Step {} of 4
 Step {} of {}
 手順 {} / {}
 
+Your turn
+あなたの番です
+
+Waiting for you
+応答待ち
+
 Step {} of {} · {} of {} changed files copied
 手順 {} / {} · 変更されたファイル {} / {} をコピー済み
 
@@ -21735,6 +21747,27 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 実行中のデーモンを新しいビルドに切り替える
+
+Restart the daemon on {}?
+{} のデーモンを再起動しますか？
+
+Restart the daemon on this computer?
+このコンピューターのデーモンを再起動しますか？
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+新しいビルドはインストール済みですが、古いビルドの Account Pool に不具合があるため、実行中のデーモンは再起動しないと切り替えられません。
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+other: 再起動すると、このホストで実行中のエージェントとターミナル（計 {n}個）、およびすべてのジョブが停止します。
+
+You can start the agents again afterward, and they continue their conversations.
+その後エージェントをもう一度起動すると、会話の続きを再開します。
+
+A restart ends the jobs still running on this host.
+再起動すると、このホストでまだ実行中のジョブが終了します。
+
+Restart Daemon
+デーモンを再起動
 
 Switch to Battery Saver:
 バッテリー節約に切り替え:
@@ -23467,8 +23500,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 赤外線カメラがありません。
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-これらのアプリは一覧の項目にいつでもアクセスできます。許可を取り消すと、次回の要求時に再び確認します。
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+これらのアプリは一覧の項目にいつでもアクセスできます。許可を取り消すと、次回は Passwords が再び確認します。
 
 These didn’t start on {}: {}.
 {}で起動しなかったもの：{}。
@@ -23592,6 +23625,9 @@ This approval also covers other commands in this terminal.
 
 This approval covers that host only.
 この許可はそのホストにのみ適用されます。
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+このアドレスの SSH 鍵は、以前許可したものと異なります。ホストが再インストールされたか、別のコンピューターが代わりに応答している可能性があります。
 
 This backup was made by a newer Olo.
 このバックアップは新しいバージョンのOloで作成されています。
@@ -24073,6 +24109,18 @@ To Do
 To allow it, you can also {}.
 {}でも許可できます。
 
+use Touch ID
+Touch ID
+
+touch your security key
+セキュリティキーへのタッチ
+
+look at the camera
+カメラを見ること
+
+{} or {}
+{}または{}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 残りも取り込むには、「設定する…」でこのホストの保管庫を設定し、もう一度読み込んでください。新しい項目として追加されるため、不完全な項目は削除してください。
 
@@ -24107,6 +24155,9 @@ To watch this screen live on “{}”, choose {}.
 「{}」のこの画面をライブで見るには、「{}」を選んでください。
 
 To {}
+{}へ
+
+Backup to {}
 {}へ
 
 To {}.
@@ -28740,6 +28791,9 @@ the screen
 
 the secret at {}
 {}にある秘密情報
+
+the “{}” of “{}” in {}
+{2}の「{1}」の「{0}」フィールド
 
 the server answered {}
 サーバーの応答：{}
@@ -34225,6 +34279,78 @@ Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 このバージョンでは Account Pool を実行できません。対応するバージョンの Olo をインストールしてください。
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+このホストの Account Pool には、有効な {} アカウントがありません。「プロバイダー」で追加してから、もう一度お試しください。
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
+Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。これを起動する前に `{}` を停止してください。
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+Account Pool が 1つのホストで同時に実行する {0} エージェントは 1つだけです。これを起動する前に、プロジェクト「{2}」の `{1}` を停止してください。
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。これを起動する前に、実行中のエージェントを停止してください。
+
+The last run with this account is still ending. Try again in a moment.
+このアカウントでの前回の実行がまだ終了処理中です。少し待ってからもう一度お試しください。
+
+`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+`{}`（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っています。終了してから、もう一度お試しください。
+
+Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+`{}`（プロセス {}）がこのアカウントのサインイン用フォルダーをまだ使っているかどうかは、Linux の制限により Armada から確認できません。終了してから、もう一度お試しください。
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} はサインイン方法または使うアカウントを切り替えています。「プロバイダー」で進行状況を確認してから、もう一度お試しください。
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+このプロジェクトの別の場所で、アカウントの切り替えがまだ終わっていません。「プロバイダー」で進行状況を確認してから、もう一度お試しください。
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+アカウントの切り替えが完了していません。必要な操作を「プロバイダー」で確認してから、エージェントをもう一度起動してください。
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+このホストで {} アカウントへのサインインが進行中です。そのサインインを完了またはキャンセルしてから、もう一度お試しください。
+
+Armada is updating itself on this host. Try again in a moment.
+Armada はこのホストでアップデート中です。少し待ってからもう一度お試しください。
+
+`{}` is starting. Try again when it has started.
+`{}` は起動中です。起動してからもう一度お試しください。
+
+`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+`{}` はまだ最初のプロンプトを受け取っておらず、新しいビルドはその状態の実行を引き継げません。プロンプトを送るか停止してから、もう一度アップデートしてください。
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+ホストの Token Manager から応答がありませんでした。少し待ってからもう一度お試しください。それでも応答がない場合は、再起動してください。
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager がサインインまたは使用枠の確認のために、このアカウントを使っています。終わってからもう一度お試しください。
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada はこのホストで、アカウントの記録を読み込めないか保存できませんでした。ホストでデーモンのログを確認してから、もう一度お試しください。
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+このアカウントをまだ使っているプログラムがあるかどうか、Armada は確認できませんでした。ホストでデーモンのログを確認してから、もう一度お試しください。
+
+This agent or its account changed while it was starting. Start it again.
+起動中に、このエージェントまたはそのアカウントが変更されました。もう一度起動してください。
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+このエージェントのオプション、またはアカウントのフォルダーにある設定が、Account Pool のサインイン情報を置き換えてしまいます。それを削除してから、もう一度お試しください。
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+このホストにある有効なアカウントのサインイン情報が不完全か、Token Manager が最後に保存したものと異なります。何も上書きしていません。「プロバイダー」でそのアカウントにもう一度サインインしてください。
+
+The managed start was canceled.
+Account Pool での起動がキャンセルされました。
+
+Remove the HOME override before starting this managed program.
+Account Pool が管理するこのプログラムを起動する前に、HOME の上書き設定を削除してください。
+
+Antigravity must start with an empty conversation store.
+Antigravity は、会話の保存場所が空の状態で起動する必要があります。
+
 Host Port
 ホストのポート
 
@@ -34540,6 +34666,9 @@ No account added
 Account added
 アカウントを追加しました
 
+Saved sign-in replaced
+保存済みのサインイン情報を置き換えました
+
 This account is already active.
 このアカウントはすでに有効です。
 
@@ -34548,6 +34677,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 この待機中のアカウントのサインイン情報を置き換えますか？
+
+Replace the sign-in for the active account?
+有効なアカウントのサインイン情報を置き換えますか？
 
 The sign-in terminal disconnected.
 サインイン端末の接続が切れました。
@@ -34573,8 +34705,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool は以前のサインイン情報を破棄します。アカウントは待機中のままです。
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool は以前のサインイン情報を破棄します。アカウントは有効なままです。
+
 Account Pool kept the existing sign-in.
 Account Pool は既存のサインイン情報を保持しました。
+
+Account Pool discarded the old sign-in.
+Account Pool は以前のサインイン情報を破棄しました。
 
 The program keeps its account and continues working.
 プログラムは同じアカウントで作業を続けます。
@@ -34584,6 +34722,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 「再試行」を選ぶと、新しいサインイン用の端末が開きます。
+
+The sign-in terminal couldn’t open.
+サインイン用ターミナルを開けませんでした。
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+ホストが接続されていて、ほかに {} のサインインが開いていないことを確認してから、もう一度お試しください。
+
+Check that {} is installed on the host, then try again.
+ホストに {} がインストールされていることを確認してから、もう一度お試しください。
+
+Account Pool isn’t ready on the host.
+ホストの Account Pool の準備ができていません。
+
+Check that Token Manager is running there and the disk has free space, then try again.
+ホストで Token Manager が動作していて、ディスクに空き容量があることを確認してから、もう一度お試しください。
+
+Another change to {} accounts is in progress.
+{} アカウントの別の変更が進行中です。
+
+{} didn’t finish signing in.
+{} のサインインが完了しませんでした。
+
+Account Pool found no {} sign-in to save.
+Account Pool は、保存する {} のサインイン情報を見つけられませんでした。
+
+Try again. If {} says it signed in, update Olo on the host.
+もう一度お試しください。{} にサインイン済みと表示される場合は、ホストの Olo をアップデートしてください。
+
+Account Pool can’t read this {} sign-in.
+Account Pool はこの {} のサインイン情報を読み取れません。
+
+Update Olo and {} on the host, then try again.
+ホストの Olo と {} をアップデートしてから、もう一度お試しください。
+
+{} didn’t say which account signed in.
+{} は、どのアカウントでサインインしたかを示しませんでした。
+
+This sign-in names two different accounts or organizations.
+このサインイン情報には、異なる 2つのアカウントまたは組織が含まれています。
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool はこの種類の {} アカウントに対応していません。
+
+Try again with a personal Google account.
+個人の Google アカウントでもう一度お試しください。
+
+Try again with a subscription account, not an API key.
+API キーではなく、サブスクリプションのアカウントでもう一度お試しください。
+
+Token Manager already has this sign-in.
+このサインイン情報はすでに Token Manager にあります。
+
+Remove it from Token Manager, then try again.
+Token Manager から削除してから、もう一度お試しください。
+
+The host’s {} accounts changed during sign-in.
+サインイン中に、ホストの {} アカウントが変更されました。
+
+Check them in Providers, then try again.
+「プロバイダー」で確認してから、もう一度お試しください。
+
+Account Pool stopped answering.
+Account Pool から応答がなくなりました。
+
+It may have saved the account. Check Providers before you try again.
+アカウントが保存されている可能性があります。もう一度試す前に「プロバイダー」を確認してください。
+
+The host didn’t say why. Update Olo on the host, then try again.
+ホストは理由を示しませんでした。ホストの Olo をアップデートしてから、もう一度お試しください。
+
+Update Olo on this computer to see the host’s reason, then try again.
+ホストが示した理由を見るには、このコンピューターの Olo をアップデートしてください。その後、もう一度お試しください。
 
 Incorrect password
 パスワードが違います
@@ -39059,7 +39269,7 @@ Replace Shortcut
 ショートカットを置き換える
 
 Account Pool
-アカウントプール
+Account Pool
 
 Stopping
 停止中
@@ -39175,6 +39385,9 @@ Add an account to sign in on this host.
 Close other clients to let the change finish.
 変更を完了するには他のクライアントを閉じてください。
 
+Sign in to the active account again to let the change finish.
+変更を完了するには、有効なアカウントにもう一度サインインしてください。
+
 Armada will resume work when quota returns.
 利用枠が回復すると Armada が作業を再開します。
 
@@ -39249,6 +39462,12 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} はこのホストの全プロジェクトで {} を使います。実行中のエージェントは一時停止し、新しいセッションを開始します。
+
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} はこのホストの全プロジェクトで {} を使います。実行中のエージェントは引き継ぎを書いて停止します。アカウントの準備ができると、そのうちの 1つが新しいセッションを開始します。Account Pool が同時に実行する {} エージェントは 1つだけです。
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+このホストの Token Manager には {} のアカウントがありません。追加するまで、エージェントは {} 独自のサインインを使います。
 
 {} with {} ({}-bit key).
 {}、{}（{} ビット鍵）。
@@ -39325,6 +39544,9 @@ Armada はサインイン方法を変更できませんでした。「プロバ�
 Account added.
 アカウントを追加しました。
 
+Saved sign-in replaced.
+保存済みのサインイン情報を置き換えました。
+
 No account added.
 アカウントは追加されませんでした。
 
@@ -39346,8 +39568,8 @@ Armada が {} のサインイン情報と会話記録を保存しました。
 {} stopped without a handoff. The next session will use the saved transcript.
 {} は引き継ぎなしで停止しました。次のセッションでは保存済みの会話記録を使います。
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-{} の会話記録を元のワークスペースに復元し、アカウントの切り替えをやり直してください。
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada は {0} の会話記録を保存できませんでした。もう一度起動する前に、{0} の別の会話を選んでください。
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada は {} の保存を確認できませんでした。元のファイルはこのホストに残っています。
@@ -39376,11 +39598,14 @@ Armada が使用中のアカウントを切り替えました。
 {} couldn’t resume. Check Providers.
 {} は作業を再開できませんでした。「プロバイダー」を確認してください。
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} は停止したままです。Account Pool が 1つのホストで同時に実行する {} エージェントは 1つだけです。
+
 Armada finished the account handoff.
 Armada がアカウントの引き継ぎを完了しました。
 
 {n} Account Pool faults
-other: アカウントプールのエラー {n}件
+other: Account Pool のエラー {n}件
 
 {} of {} paused
 {1}件中 {0}件が一時停止中
@@ -41284,8 +41509,8 @@ Olo Rex Client で画面をライブ表示します。
 Quits everything running on the screen. The screen stays in the list, stopped.
 画面上のすべてのプログラムを終了します。停止した画面はリストに残ります。
 
-Install puts the typing helper there first (the Rex tab’s).
-最初に「Rex」タブの入力ヘルパーをインストールします。
+Install adds the typing helper first (in the Rex section).
+最初に入力ヘルパーをインストールします（「Rex」セクション）。
 
 needs the typing helper first
 先に入力ヘルパーが必要です
@@ -46774,6 +46999,9 @@ The programs or connections don’t match the close request. Review the session�
 This Rex link is incomplete or invalid.
 この Rex リンクは不完全か、無効です。
 
+Couldn’t open the Rex link
+Rex リンクを開けませんでした
+
 This Rex session link is incomplete or invalid.
 Rex セッションへのリンクが不完全か、無効です。
 
@@ -46873,9 +47101,6 @@ Checking the selected tab…
 Checking the tab before placing your prompt…
 プロンプトの挿入先のタブを確認中…
 
-Choose Agent…
-エージェントを選択…
-
 Choose Settings
 設定を選択
 
@@ -46905,9 +47130,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 {} の設定ファイルを選んでください。Rex は直接指定された値だけを読み取り、コマンドは無視します。
-
-Choose an Agent
-エージェントを選択
 
 Choose an SSH agent socket before connecting.
 接続前に SSH エージェントのソケットを選んでください。
@@ -46948,9 +47170,6 @@ Install Skill
 Install {} before starting it in Olo Rex Client.
 Olo Rex Client で起動する前に {} をインストールしてください。
 
-Install {} to start it here.
-ここで起動するには {} をインストールしてください。
-
 Installing the skill…
 スキルをインストール中…
 
@@ -46960,11 +47179,8 @@ Looking for coding agent folders…
 Looking for local agents…
 ローカルエージェントを検索中…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-「otalk」という Rex セッションが複数あります。エージェントを起動する前に 1つの名前を変更してください。
-
-No local agents are running.
-実行中のローカルエージェントはありません。
+More than one Rex session is named “otalk”. Rename one, then ask again.
+「otalk」という Rex セッションが複数あります。1つの名前を変更してから、もう一度依頼してください。
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client はエージェントの入力欄が空かどうか確認できませんでした。リクエストはコピーできます。
@@ -47026,14 +47242,8 @@ Rex がスキルを削除しました。
 Rex restored your earlier preferences.
 Rex が以前の環境設定に戻しました。
 
-Running here
-ここで実行中
-
 Saving preferences…
 環境設定を保存中…
-
-Session and folder
-セッションとフォルダー
 
 Set Up Coding Agents
 コーディングエージェントを設定
@@ -47043,9 +47253,6 @@ Set the custom socket path before choosing the custom SSH agent.
 
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 選択したペインを表示して「すべてのペインに入力」をオフにするか、リクエストをコピーしてください。
-
-Start in a new “otalk” tab
-「otalk」の新しいタブで開始
 
 That SSH agent is not available on this desktop.
 このデスクトップではその SSH エージェントを使用できません。
@@ -47101,9 +47308,6 @@ Undo Import
 Undo Setup
 設定を取り消す
 
-Use Tab
-タブを使用
-
 Use a nonempty prompt of up to 24 KiB without control characters.
 制御文字を含まない 24 KiB 以下のプロンプトを入力してください。空欄にはできません。
 
@@ -47131,17 +47335,8 @@ Another window is saving a draft. Try again.
 App created.
 アプリを作成しました。
 
-Check for Preview
-プレビューを確認
-
-Checked. Choose Create App to add it.
-確認しました。「アプリを作成」で追加できます。
-
 Checked. Review the preview before creating the app.
 確認しました。作成前にアプリのプレビューを確認してください。
-
-Checking the agent’s prompt…
-エージェントの入力欄を確認中…
 
 Choose Preview to try the app.
 「プレビュー」でアプリを試してください。
@@ -47152,41 +47347,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 制御文字や「..」をパス要素に含まないフォルダーの絶対パスを選んでください。
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-別のエージェントを選びます。Ctrl+Shift+F6 でターミナルの外にフォーカスを移動できます。
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-再開用にタブを保存できませんでした。実行中の一覧から再接続してください。
-
 Create App
 アプリを作成
 
 Creating app…
 アプリを作成中…
 
-Detach
-切り離す
-
-Edit the prompt before you insert it.
-挿入前にプロンプトを編集してください。
-
 Enter a month and year in “{}”, such as 08/2029.
 「{}」に 08/2029 のように月と年を入力してください。
 
 Enter a name and describe what the app should do.
 アプリの名前と、何をするアプリかを入力してください。
-
-Hide Prompt
-プロンプトを隠す
-
-Insert Prompt
-プロンプトを挿入
-
-Install an agent or choose a running tab.
-エージェントをインストールするか、実行中のタブを選んでください。
-
-Looking for agents…
-エージェントを検索中…
 
 New App
 新規アプリ
@@ -47200,9 +47371,6 @@ Open App
 Open in Rex
 Rex で開く
 
-Opening Rex…
-Rex を開いています…
-
 Opening app…
 アプリを開いています…
 
@@ -47215,20 +47383,8 @@ Opening preview…
 Opening request…
 リクエストを開いています…
 
-Opening the tab in Rex…
-Rex でタブを開いています…
-
 Preparing the request…
 リクエストを準備中…
-
-Prompt inserted. Press Return in the terminal to send it.
-プロンプトを挿入しました。ターミナルで Return キーを押して送信してください。
-
-Prompt…
-プロンプト…
-
-Reopen this request’s {} terminal.
-このリクエストの {} ターミナルを開き直します。
 
 Resume Draft
 下書きを再開
@@ -47242,17 +47398,11 @@ Review failed
 Saving canceled.
 保存をキャンセルしました。
 
-Switch…
-切り替え…
-
 Terminal width
 ターミナルの幅
 
-The local Rex server did not answer.
-ローカル Rex サーバーから応答がありませんでした。
-
-The original request is saved. Choose an agent for this draft.
-元のリクエストは保存済みです。この下書きのエージェントを選んでください。
+The original request is saved. Ask Claude Code to work on this draft.
+元の依頼は保存済みです。この下書きの作業を Claude Code に依頼してください。
 
 The preview belongs to a different request.
 このプレビューは別のリクエストのものです。
@@ -47269,17 +47419,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk のリクエストは改行を含む 24 KiB 以下のプレーンテキストで入力してください。
 
-Waiting for the agent to submit this app.
-エージェントがアプリを提出するのを待っています…
+Waiting for Claude Code to submit this app.
+Claude Code がアプリを提出するのを待っています。
 
-Waiting for the agent’s prompt…
-エージェントの入力欄が開くのを待っています…
+Wait for Claude Code to submit a checked app.
+Claude Code がチェック済みのアプリを提出するまでお待ちください。
+
+This request changed. Reopen the current draft.
+この依頼は変更されました。現在の下書きを開き直してください。
 
 What should it do?
 何をするアプリですか？
-
-You last used {}. Start it in a new tab.
-前回は {} を使用しました。新しいタブで起動します。
 
 Choose a tab.
 タブを選択してください。
@@ -52318,6 +52468,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 このウインドウを再接続するには、同じプロファイルで Olo Rex Client (otalk) を開き直してください。
 
+Only one Olo Rex Client can be open at a time
+Olo Rex Client は同時に1つしか開けません
+
+The one from Applications is open. Quit it first, then open this one.
+「アプリ」メニューのほうが開いています。先にそちらを終了してから、こちらを開いてください。
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+「OTalk アプリ」メニューのほうが開いています。先にそちらを終了してから、こちらを開いてください。
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+すでに開いています。応答が戻らない場合は、アクティビティモニタで「強制終了」を選び、もう一度開いてください。セッションはそのまま動き続けます。
+
 Repeat columns
 繰り返す列
 
@@ -53659,9 +53821,6 @@ Combined source
 Comparison closed.
 比較を閉じました。
 
-Current version
-現在のバージョン
-
 Discard Combined Source?
 統合したソースを破棄しますか？
 
@@ -53704,8 +53863,8 @@ Preparing both versions…
 Previous version
 以前のバージョン
 
-Proposed version
-提案されたバージョン
+With the Update
+アップデート後
 
 Removed in this version.
 このバージョンで削除されました。
@@ -53842,38 +54001,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 画像としてペースト
 
-Agent’s proposal
-エージェントの提案
+Start Move
+移動を開始
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-ターミナルでエージェントの質問に答えてください。この画面を再度開くには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+Drop Here
+ここにドロップ
+
+Cancel Move
+移動をキャンセル
+
+Choose a drop target.
+ドロップ先を選んでください。
+
+Claude Code’s draft
+Claude Code の下書き
 
 Ask an Agent…
 エージェントに相談…
 
-Ask for a Revision…
+Ask for Changes…
 修正を依頼…
 
 Cancel Request
 依頼をキャンセル
 
-Cancel the update request?
-更新の依頼をキャンセルしますか？
+Stop this request?
+この依頼を停止しますか？
+
+Claude Code stops working on it. Your words are kept.
+Claude Code は作業をやめます。入力した内容は残ります。
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code は作業をやめます。{}は今のままです。
+
+Stop Request
+依頼を停止
 
 Changes to this app
 このアプリの変更点
 
-Check for Reply
-返信を確認
+What should be different?
+どこを修正しますか？
 
-Describe what you’d like the agent to change.
-エージェントに変更してほしい内容を入力してください。
+For example: Use smaller letters.
+例：文字をもっと小さくする。
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code が下書きを修正し、新しい下書きを送ります。{}は今のままです。
 
 Hide Code
 コードを隠す
 
-Keep Waiting
-引き続き待つ
+Keep Working
+作業を続行
 
 Olo can keep your changes with this update.
 今回の更新では、Olo はあなたの変更をそのまま残せます。
@@ -53884,38 +54064,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 私の変更内容と新しいバージョンを比較してください。競合があれば、どの変更をそのまま残すか、手を加えるか、取り除くかを決める前に私に確認してください。結果はわかりやすい言葉で説明してください。
 
-Preparing the update for an agent…
-エージェントに渡す更新内容を準備しています…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-提案を確認し、2つのバージョンを比較してください。まだ何も変更されていません。
-
-Review with an agent
-エージェントと確認
+Review the draft and compare the two versions. Nothing has changed yet.
+下書きを確認し、2つのバージョンを比較してください。まだ何も変更されていません。
 
 Show Code
 コードを表示
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-一部の変更について判断が必要です。今回のアップデートにそのまま反映するか、調整して反映するか、含めないかをエージェントに相談できます。
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+一部の変更について判断が必要です。今回のアップデートにそのまま反映するか、調整して反映するか、含めないかを Claude Code に相談できます。
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-エージェントはこの依頼にもう返信できません。アプリは今のままです。
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+変更が競合すると、Claude Code が対処方法を尋ね、下書きを送ります。使うかどうかはご自身で決められます。
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-変更が競合すると、エージェントが対処方法を尋ね、更新案を提示します。適用するかどうかはご自身で決められます。
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-エージェントの提案はチェックに合格しませんでした。修正を依頼するか、現在のバージョンをお使いください。
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+下書きがチェックに合格しませんでした。修正を依頼するか、現在のバージョンをお使いください。
 
 The update needs your input.
 アップデートを続けるには、あなたの判断が必要です。
 
-This proposal is out of date. Refresh the review before continuing.
-この提案は古くなっています。先に確認画面を再読み込みしてください。
+The draft changed. Refresh the review before continuing.
+下書きが変更されました。先に確認画面を再読み込みしてください。
 
-Waiting for your agent
-エージェントの応答待ち
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Claude Code が送った後に変更または削除されました。新しい下書きを依頼してください。
 
 Your changes
 自分の変更
@@ -54373,6 +54544,36 @@ Remove Layer…
 Copy Safe Start Command
 セーフモードで起動するコマンドをコピー
 
+Undo Code Change
+コードの変更を元に戻す
+
+Redo Code Change
+コードの変更をやり直す
+
+Show Rule for Selection
+選択範囲のルールを表示
+
+Show Specification
+仕様を表示
+
+Show Check
+チェックを表示
+
+Show Problem
+問題を表示
+
+Confirm Expected Failures
+想定された失敗を確認
+
+otalk Guide
+otalk ガイド
+
+Discard Draft
+下書きを破棄
+
+Discard your edits since the last revision?
+前回のリビジョン以降の編集内容を破棄しますか？
+
 Check first.
 まず「確認」を選択。
 
@@ -54397,8 +54598,8 @@ OTalk はサンプルデータを使って両方のバージョンで同じ操�
 OTalk tried extra steps in the proposed version using sample data.
 OTalk はサンプルデータを使って、提案されたバージョンで追加の操作を試しました。
 
-Base app
-元のアプリ
+With the Change
+変更後
 
 Current app
 現在のアプリ
@@ -54415,56 +54616,305 @@ Request for {}
 Requested change
 変更の依頼内容
 
-Describe what should change and how to check it.
-変更したい内容と確認方法を入力してください。
+For example: Show each button’s keyboard shortcut.
+例：各ボタンのキーボードショートカットを表示する。
 
-Ask with Rex
-Rex で依頼
+Ask Claude Code
+Claude Code に依頼
 
-Save here for later
-後で使えるようにここに保存
+Ask Claude Code…
+Claude Code に依頼…
 
-Your records and notes stay out of the prompt.
-レコードとメモはプロンプトに含まれません。
+Ask Claude Code Again
+もう一度依頼
 
-No reply yet. Your request is saved here.
-まだ返信はありません。依頼はここに保存されています。
+Save Without Asking
+依頼せずに保存
 
-Edit canceled.
-編集をキャンセルしました。
+Your records and notes stay out of the request.
+レコードとメモは依頼に含まれません。
 
-Request cleared.
-依頼内容を消去しました。
+Describe the change
+変更内容を入力
 
-Request saved.
-依頼を保存しました。
+Claude Code writes a draft
+Claude Code が下書きを作成
 
-Request saved here.
-依頼をここに保存しました。
+Review the draft
+下書きを確認
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code が試用できる下書きを作成します。下書きを承認するまで、{}は今のままです。
+
+Edit Request…
+依頼を編集…
+
+Show Request…
+依頼を表示…
+
+Hide Request
+依頼を隠す
+
+Install Claude Code…
+Claude Code をインストール…
+
+Hide Terminal
+ターミナルを隠す
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+Ctrl+Shift+F6 でターミナルの外にフォーカスを移動できます。
 
 Write a request of up to 16 KiB.
 依頼は 16 KiB 以内で入力してください。
 
-Checking for a reply…
-返信を確認中…
+Your draft has arrived
+下書きが届きました
 
-Saving the request…
-依頼を保存中…
+OTalk is checking it before you try it.
+お試しいただく前に、OTalk がチェックしています。
 
-The app changed since you asked. Review your request before asking again.
-依頼後にアプリが変更されました。もう一度依頼する前に内容を確認してください。
+Checking the draft
+下書きをチェック中
 
-Opening the agent picker…
-エージェントの選択画面を開いています…
+Checked the draft
+下書きをチェック済み
 
-Choose an agent in Rex.
-Rex でエージェントを選択してください。
+Reading the app
+アプリの内容を確認中
 
-Choose an agent in Rex. Your request is saved here.
-Rex でエージェントを選択してください。依頼はここに保存されています。
+Wrote a draft
+下書きを作成済み
 
-Rex couldn’t open. Your request is saved here.
-Rex を開けませんでした。依頼はここに保存されています。
+Correcting the draft
+下書きを修正中
+
+Corrected the draft
+下書きを修正済み
+
+Looking at a preview
+プレビューを確認中
+
+Looked at a preview
+プレビューを確認済み
+
+Working on the draft
+下書きの作業中
+
+Sending the draft
+下書きを送信中
+
+{} changed after this draft was written
+この下書きの作成後に{}が変更されました
+
+Ask again for a draft that fits {} as it is now.
+現在の{}に合う下書きをもう一度依頼してください。
+
+Claude Code couldn’t start
+Claude Code を起動できませんでした
+
+This request couldn’t be stopped
+この依頼を停止できませんでした
+
+A draft is being saved. Try again.
+下書きを保存中です。もう一度お試しください。
+
+The app is being updated. Try again.
+アプリをアップデート中です。もう一度お試しください。
+
+This request changed. Ask again.
+この依頼は変更されました。もう一度依頼してください。
+
+This request was stopped. Ask again.
+この依頼は停止されました。もう一度依頼してください。
+
+The app changed. Ask again.
+アプリが変更されました。もう一度依頼してください。
+
+Claude Code needs a UTF-8 path.
+Claude Code には UTF-8 のパスが必要です。
+
+It ended with status {}.
+終了ステータス {} で終了しました。
+
+Couldn’t connect to the Rex server on this computer.
+このコンピューターの Rex サーバーに接続できませんでした。
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+タブが開いている可能性があります。もう一度試す前に、Rex の「otalk」セッションを確認してください。
+
+Use a Rex server running under your account.
+自分のアカウントで動作している Rex サーバーを使ってください。
+
+Check the permissions of OTalk’s own folder.
+OTalk 専用フォルダーのアクセス権を確認してください。
+
+Another app is opening the “otalk” session. Try again.
+別のアプリが「otalk」セッションを開いています。もう一度お試しください。
+
+The terminal disconnected.
+ターミナルとの接続が切れました。
+
+The terminal is catching up. Wait a moment before you type again.
+ターミナルの処理が追いついていません。少し待ってから入力してください。
+
+The terminal takes up to 64 KiB of text at once.
+ターミナルが一度に受け付けるテキストは 64 KiB までです。
+
+The text has a control character. The terminal doesn’t take it.
+テキストに制御文字が含まれています。ターミナルでは受け付けられません。
+
+The terminal can’t take this text as it is.
+ターミナルはこのテキストをこのままでは受け付けられません。
+
+The terminal takes one line of text here.
+ここでは、ターミナルは 1行のテキストだけを受け付けます。
+
+The terminal didn’t open in time.
+時間内にターミナルが開きませんでした。
+
+Couldn’t draw the terminal.
+ターミナルを表示できませんでした。
+
+The clipboard didn’t answer. Paste the text again.
+クリップボードから応答がありませんでした。テキストをもう一度貼り付けてください。
+
+Claude Code needs your answer.
+Claude Code が回答を待っています。
+
+Claude Code stopped without a draft.
+Claude Code は下書きを作らずに停止しました。
+
+Claude Code stopped without a draft
+Claude Code は下書きを作らずに停止しました
+
+Read its last message below. You can answer it there or ask again.
+下の最後のメッセージをお読みください。そこで回答するか、もう一度依頼できます。
+
+Claude Code closed before it sent a draft
+Claude Code が下書きを送る前に終了しました
+
+Ask again and it goes on from where it was.
+もう一度依頼すると、中断したところから再開します。
+
+Claude Code can’t send its draft
+Claude Code が下書きを送信できません
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+サンドボックスの設定により送信できません。下に /sandbox と入力し、「No sandbox」を選んでから、もう一度依頼してください。
+
+Claude Code’s terminal isn’t connected
+Claude Code のターミナルが接続されていません
+
+It may still be working. Show the terminal to connect again.
+まだ作業中かもしれません。ターミナルを表示すると、もう一度接続します。
+
+{} changed after you asked
+依頼した後に{}が変更されました
+
+Your request is saved
+依頼は保存済みです
+
+Ask Claude Code to work on this draft.
+この下書きの作業を Claude Code に依頼してください。
+
+Ask Claude Code when you’re ready.
+準備ができたら、Claude Code に依頼してください。
+
+Claude Code is working on your change
+Claude Code が変更の作業をしています
+
+Claude Code is working on the update
+Claude Code がアップデートの作業をしています
+
+Claude Code is working on your app
+Claude Code がアプリを作成しています
+
+You can close this window. Resume Latest in New App brings it back.
+このウインドウは閉じてもかまいません。「新規アプリ」の「最新の下書きを再開」で戻れます。
+
+You can close this window. The draft will be here when you come back.
+このウインドウは閉じてもかまいません。次に開いたとき、下書きはここにあります。
+
+Claude Code is working in another window
+Claude Code は別のウインドウで作業しています
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Olo Rex Client で作業を見ながら回答できます。下書きができると、ここに表示されます。
+
+Claude Code needs your answer
+Claude Code が回答を待っています
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Olo Rex Client で回答するか、「ターミナルを表示」を選んでください。
+
+Choose an answer below with the arrow keys, then press Return.
+下で矢印キーを使って回答を選び、Return キーを押してください。
+
+Type your answer below, then press Return.
+下に回答を入力し、Return キーを押してください。
+
+Sign in to Claude Code
+Claude Code にサインインしてください
+
+Finish in your browser. Claude Code then starts on your request.
+ブラウザーで完了してください。その後、Claude Code が依頼の作業を始めます。
+
+Tell Claude Code if something should be different.
+変えたいところがあれば、Claude Code に伝えてください。
+
+Claude Code reached its usage limit
+Claude Code が利用上限に達しました
+
+Claude Code isn’t installed
+Claude Code がインストールされていません
+
+Install it on this computer, then ask again. Your request is kept.
+このコンピューターにインストールしてから、もう一度依頼してください。依頼の内容は残ります。
+
+Claude Code isn’t signed in
+Claude Code にサインインしていません
+
+Sign in once. Claude Code then starts on your request.
+一度サインインしてください。その後、Claude Code が依頼の作業を始めます。
+
+Choose below what Claude Code does until the limit resets.
+上限がリセットされるまで Claude Code が何をするかを、下で選んでください。
+
+The limit resets at {}. Ask again then.
+上限は {} にリセットされます。その後、もう一度依頼してください。
+
+The limit resets on {} at {}. Ask again then.
+上限は {} {} にリセットされます。その後、もう一度依頼してください。
+
+Ask again when the limit resets.
+上限がリセットされたら、もう一度依頼してください。
+
+The limit resets at {}. Claude Code then goes on by itself.
+上限は {} にリセットされます。その後、Claude Code は自動的に再開します。
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+上限は {} {} にリセットされます。その後、Claude Code は自動的に再開します。
+
+Claude Code goes on by itself when the limit resets.
+上限がリセットされると、Claude Code は自動的に再開します。
+
+Claude Code can’t use Opus 5.6
+Claude Code で Opus 5.6 を使えません
+
+Ask again to use the model you chose in Claude Code.
+Claude Code で選んだモデルを使うには、もう一度依頼してください。
+
+Claude Code can’t connect
+Claude Code が接続できません
+
+Check the network, then ask again.
+ネットワークを確認してから、もう一度依頼してください。
+
+Claude Code’s service is busy
+Claude Code のサービスが混み合っています
+
+Wait a moment, then ask again.
+少し待ってから、もう一度依頼してください。
 
 Request not saved. {}
 依頼を保存できませんでした。{}
@@ -54472,26 +54922,122 @@ Request not saved. {}
 Check canceled.
 確認をキャンセルしました。
 
-The review is still open.
-確認画面は開いたままです。
+Your draft is ready
+下書きができました
 
-Review the reply before accepting it.
-承認する前に返信を確認してください。
+Your draft is ready.
+下書きができました。
 
-The reply failed its checks. The app is unchanged.
-返信はチェックに合格しませんでした。アプリは変更されていません。
+Try it below with example data. {} stays as it is until you accept the draft.
+下のサンプルデータでお試しください。下書きを承認するまで、{}は今のままです。
 
-The reply changed. Refresh the review.
-返信が変更されました。確認画面を更新してください。
+{} stays as it is until you accept the draft.
+下書きを承認するまで、{}は今のままです。
 
-Refresh Review
-確認画面を更新
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code から新しい下書きが届きました。承認するまで、{}は今のままです。
 
-Applying the reply…
-返信を適用中…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{}はここではサンプルデータで実行できません。下書きを承認するまで、アプリは今のままです。
 
-The reply is no longer available.
-この返信はもう利用できません。
+Make this window taller to try the draft. {} stays as it is until you accept it.
+下書きを試すには、このウインドウを縦に広げてください。承認するまで、{}は今のままです。
+
+The draft changes how {} saves its data.
+この下書きは、{}がデータを保存する方法を変更します。
+
+Checks
+チェック
+
+Copy Details
+詳細をコピー
+
+Compare Windows
+ウインドウを比較
+
+Review Draft…
+下書きを確認…
+
+Decline…
+拒否…
+
+Decline this draft?
+この下書きを拒否しますか？
+
+The draft is deleted. {} stays as it is.
+下書きは削除されます。{}は今のままです。
+
+Decline Draft
+下書きを拒否
+
+Keep Draft
+下書きを残す
+
+The draft didn’t pass its checks
+下書きがチェックに合格しませんでした
+
+Ask again for a draft that passes. {} stays as it is.
+チェックに合格する下書きをもう一度依頼してください。{}は今のままです。
+
+Your draft couldn’t be opened
+下書きを開けませんでした
+
+The draft changed. Look at it again before you accept it.
+下書きが変更されました。承認する前にもう一度確認してください。
+
+Turning on your change…
+変更をオンにしています…
+
+Your change couldn’t be turned on
+変更をオンにできませんでした
+
+The draft couldn’t be turned on. {}
+下書きをオンにできませんでした。{}
+
+{} couldn’t run the draft. It stays as it is.
+{}は下書きを実行できませんでした。アプリは今のままです。
+
+Your change is on
+変更はオンです
+
+{} asks for access to its records again, because its code changed.
+コードが変更されたため、{}はレコードへのアクセス許可をもう一度求めます。
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+後でオフにするには、アプリのウインドウのタイトルを右クリックして「{}」を選んでください。
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+後で元に戻すには、アプリのウインドウのタイトルを右クリックして「{0}」を選びます。次に「{2}」メニューで「{1}」を選んでください。
+
+Undo Change
+変更を元に戻す
+
+Turning off your change…
+変更をオフにしています…
+
+Your change is off
+変更はオフです
+
+{} is as it was before.
+{}は元の状態に戻りました。
+
+Your change couldn’t be turned off
+変更をオフにできませんでした
+
+The draft is no longer available.
+この下書きはもう利用できません。
+
+The draft was edited after Claude Code sent it. Ask again.
+Claude Code が送った後に下書きが編集されました。もう一度依頼してください。
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Claude Code が送った後に下書きが編集されました。修正を依頼してください。
+
+Reopen the original request.
+元の依頼を開き直してください。
+
+The app’s window cannot show this draft. {}
+アプリのウインドウでこの下書きを表示できません。{}
 
 Apply canceled.
 適用をキャンセルしました。
@@ -54571,20 +55117,17 @@ Rexのサイドバー
 Olo’s bridge
 Oloブリッジ
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-「{}」はバージョン {} 用に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+「{}」はバージョン {} 用に作成されました。バージョン {} での動作確認を Claude Code に依頼してください。
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-「{}」はバージョン {} から {} までを対象に作成されました。バージョン {} での動作確認をエージェントに依頼してください。
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+「{}」はバージョン {} から {} までを対象に作成されました。バージョン {} での動作確認を Claude Code に依頼してください。
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-エージェントは変更内容を調整したり、必要な部分を残したり、更新から除いたりできます。結果を承認するかどうかはあなたが決めます。
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code は変更内容を調整したり、必要な部分を残したり、更新から除いたりできます。結果を承認するかどうかはあなたが決めます。
 
 The app changed. Copy your edits before discarding this draft.
 アプリが変更されました。この下書きを破棄する前に、編集内容をコピーしてください。
-
-Resume Request…
-リクエストを再開…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 「{}」をバージョン {} でもう一度有効にしたいです。必要に応じて調整し、ほかの変更が引き続き機能することを確認してください。
@@ -55410,9 +55953,6 @@ Olo can’t save this change without losing an IPv4 address label.
 
 Olo can’t change the address or router without losing other saved addresses.
 IP アドレスやルーターを変更すると、保存済みのほかのアドレスが失われるため、Olo は変更できません。
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-「{}」を選ぶと、現在のバージョンが維持され、依頼も有効なままです。返信を止めるには、「{}」、次に「{}」を選んでください。
 
 To request a change to this layer, choose “{}”, then “{}”.
 このレイヤーの変更を依頼するには、「{}」、次に「{}」を選んでください。

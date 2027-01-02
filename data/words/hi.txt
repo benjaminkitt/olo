@@ -1541,14 +1541,14 @@ Allow This Terminal
 Allow it on the phone
 फ़ोन पर अनुमति दें
 
-Allow one op command on “{}” to use your passwords? It asks through {}.
-“{}” पर सिर्फ़ एक op कमांड को आपके पासवर्ड इस्तेमाल करने दें? यह अनुरोध {} के ज़रिए आया है।
+Allow one op command on “{}” to use your passwords?
+“{}” पर सिर्फ़ एक op कमांड को आपके पासवर्ड इस्तेमाल करने दें?
 
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 “{}” के प्रोग्राम को अपनी SSH कुंजियों से लॉगिन की अनुमति दें? वहाँ के एक टर्मिनल ने {} के ज़रिए यह अनुरोध किया है।
 
-Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
-“{}” के प्रोग्राम को आपके पासवर्ड इस्तेमाल करने दें? वहाँ के एक प्रोग्राम ने op से {} के ज़रिए यह अनुरोध किया है।
+Allow programs on “{}” to use your passwords?
+“{}” के प्रोग्राम को आपके पासवर्ड इस्तेमाल करने दें?
 
 Allow rule
 अनुमति नियम
@@ -1596,10 +1596,10 @@ Allow “{}” to use your passwords?
 “{}” को आपके पासवर्ड इस्तेमाल करने दें?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
-“{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
+“{0}” को {1}{2} इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
 
 Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
-“{0}” को {1}{2} का इस्तेमाल करने दें? Passwords यह नहीं जान सकता कि कौन-सा OTalk ऐप माँग रहा है, इसलिए वह हर बार पूछता है।
+“{0}” को {1}{2} इस्तेमाल करने दें? Passwords यह नहीं जान सकता कि कौन-सा OTalk ऐप माँग रहा है, इसलिए वह हर बार पूछता है।
 
 Allowed with {}
 {} से अनुमति मिली
@@ -4354,6 +4354,12 @@ Codex का उपयोग सीमा मेनू बदल गया ह�
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Codex का उपयोग सीमा मेनू खुला रहा। टर्मिनल में कोई विकल्प चुनें।
 
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex के सवाल में बदलाव नहीं दिखता। बदलाव देखने के लिए टर्मिनल में Ctrl+A दबाएँ।
+
+Codex’s question may not show everything the tool is given.
+हो सकता है कि Codex के सवाल में वह सब न दिखे जो टूल को दिया जाता है।
+
 Coding Agents
 कोडिंग एजेंट
 
@@ -5172,6 +5178,9 @@ Couldn’t move that account
 
 Couldn’t open folder
 फ़ोल्डर नहीं खोला जा सका
+
+Couldn’t open the folder
+फ़ोल्डर नहीं खोल सके
 
 Couldn’t open folder on {}
 {} पर फ़ोल्डर नहीं खोला जा सका
@@ -8268,6 +8277,9 @@ From {} and {}
 From {} to {}
 {} से {} तक
 
+From day {}
+{} से
+
 From:
 से:
 
@@ -9715,8 +9727,8 @@ Installing the typing helper
 Checking for Olo releases
 Olo के रिलीज़ खोजे जा रहे हैं
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-एजेंट स्क्रीन इंस्टॉल करने से पहले Rex टैब में टाइपिंग सहायक अपडेट करें।
+Update the typing helper in the Rex section before installing Agent Screens.
+एजेंट स्क्रीन इंस्टॉल करने से पहले Rex खंड में टाइपिंग सहायक अपडेट करें।
 
 Stop the running screens ({}) before updating.
 अपडेट करने से पहले चल रही स्क्रीन ({}) रोकें।
@@ -9861,8 +9873,8 @@ Ask for a Change…
 Review Access…
 ऐक्सेस की समीक्षा करें…
 
-otalk Packages
-otalk पैकेज
+OTalk Packages
+OTalk पैकेज
 
 Open Package
 पैकेज खोलें
@@ -9929,12 +9941,6 @@ A session on {} wants to run this command.
 
 Run Command
 कमांड चलाएँ
-
-Or look at the camera.
-या कैमरे की ओर देखें।
-
-You can also use Touch ID or look at the camera.
-आप Touch ID का इस्तेमाल भी कर सकते हैं या कैमरे की ओर देख सकते हैं।
 
 You can also use Touch ID to approve the command.
 कमांड की अनुमति देने के लिए आप Touch ID का इस्तेमाल भी कर सकते हैं।
@@ -21409,6 +21415,12 @@ Step {} of 4
 Step {} of {}
 चरण {} / {}
 
+Your turn
+आपकी बारी
+
+Waiting for you
+आपकी प्रतीक्षा में
+
 Step {} of {} · {} of {} changed files copied
 चरण {} / {} · बदली हुई {} / {} फ़ाइलें कॉपी हुईं
 
@@ -21882,6 +21894,28 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 चल रहे डेमन को नए बिल्ड पर स्विच करें
+
+Restart the daemon on {}?
+{} पर डेमन रीस्टार्ट करें?
+
+Restart the daemon on this computer?
+इस कंप्यूटर पर डेमन रीस्टार्ट करें?
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+नया बिल्ड इंस्टॉल हो गया है, लेकिन पुराने बिल्ड के Account Pool की एक गड़बड़ी के कारण चल रहा डेमन रीस्टार्ट के बिना उस पर स्विच नहीं कर सकता।
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+one: रीस्टार्ट करने पर इस होस्ट पर चल रहा एजेंट या टर्मिनल और सभी जॉब रुक जाएँगे।
+other: रीस्टार्ट करने पर इस होस्ट पर चल रहे {n} एजेंट और टर्मिनल तथा सभी जॉब रुक जाएँगे।
+
+You can start the agents again afterward, and they continue their conversations.
+इसके बाद आप एजेंट फिर से शुरू कर सकते हैं, और वे अपनी बातचीत जारी रखेंगे।
+
+A restart ends the jobs still running on this host.
+रीस्टार्ट करने पर इस होस्ट पर अब भी चल रहे जॉब बंद हो जाएँगे।
+
+Restart Daemon
+डेमन रीस्टार्ट करें
 
 Switch to Battery Saver:
 बैटरी बचत पर जाएँ:
@@ -23620,8 +23654,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 इन्फ़्रारेड कैमरा नहीं है।
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-ये ऐप जब चाहें इन आइटम की पहुँच पा सकते हैं। अनुमति वापस लेने पर अगली बार फिर पूछा जाएगा।
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+ये ऐप जब चाहें इन आइटम की पहुँच पा सकते हैं। अनुमति वापस लेने पर अगली बार Passwords आपसे फिर पूछेगा।
 
 These didn’t start on {}: {}.
 ये {} पर शुरू नहीं हुए: {}।
@@ -23745,6 +23779,9 @@ This approval also covers other commands in this terminal.
 
 This approval covers that host only.
 यह अनुमति सिर्फ़ उसी होस्ट पर लागू होती है।
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+इस पते की SSH कुंजी वह नहीं है जिसे आपने पहले अनुमति दी थी। हो सकता है होस्ट फिर से इंस्टॉल किया गया हो, या उसकी जगह कोई दूसरा कंप्यूटर जवाब दे रहा हो।
 
 This backup was made by a newer Olo.
 यह बैकअप Olo के नए संस्करण में बनाया गया था।
@@ -24236,7 +24273,19 @@ To Do
 करना है
 
 To allow it, you can also {}.
-अनुमति देने के लिए {} भी कर सकते हैं।
+अनुमति इस तरह भी दी जा सकती है: {}।
+
+use Touch ID
+Touch ID इस्तेमाल करके
+
+touch your security key
+अपनी सुरक्षा कुंजी छूकर
+
+look at the camera
+कैमरे की ओर देखकर
+
+{} or {}
+{} या {}
 
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 बाकी लाने के लिए, इस होस्ट की तिजोरी को “सेट अप करें…” से सेट अप करें और फिर से आयात करें। इससे नए आइटम जुड़ते हैं, इसलिए अधूरे आइटम हटा दें।
@@ -24272,6 +24321,9 @@ To watch this screen live on “{}”, choose {}.
 “{}” पर इस स्क्रीन को लाइव देखने के लिए “{}” चुनें।
 
 To {}
+{} को
+
+Backup to {}
 {} को
 
 To {}.
@@ -28928,6 +28980,9 @@ the screen
 
 the secret at {}
 {} पर रखा गोपनीय मान
+
+the “{}” of “{}” in {}
+{2} में “{1}” का “{0}” फ़ील्ड
 
 the server answered {}
 सर्वर का जवाब: {}
@@ -34615,6 +34670,78 @@ Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 इस संस्करण में Account Pool नहीं चल सकता। Olo का संगत संस्करण इंस्टॉल करें।
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+इस होस्ट पर Account Pool में {} का कोई सक्रिय खाता नहीं है। प्रदाता में एक खाता जोड़ें, फिर कोशिश करें।
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
+Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है। इसे शुरू करने से पहले `{}` को रोकें।
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {0} एजेंट चलाता है। इसे शुरू करने से पहले प्रोजेक्ट “{2}” में `{1}` को रोकें।
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है। इसे शुरू करने से पहले चल रहे एजेंट को रोकें।
+
+The last run with this account is still ending. Try again in a moment.
+इस खाते से पिछली बार चलाया गया एजेंट अभी बंद हो रहा है। थोड़ी देर में फिर कोशिश करें।
+
+`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+`{}` (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है। इसे बंद करें, फिर कोशिश करें।
+
+Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux, Armada को यह जाँचने नहीं देता कि `{}` (प्रक्रिया {}) अब भी इस खाते का साइन इन फ़ोल्डर इस्तेमाल कर रहा है या नहीं। इसे बंद करें, फिर कोशिश करें।
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} साइन इन का तरीका या अपना खाता बदल रहा है। प्रदाता में इसकी प्रगति देखें, फिर कोशिश करें।
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+इस प्रोजेक्ट में कहीं और खाता बदलने का काम अभी पूरा नहीं हुआ है। प्रदाता में उसकी प्रगति देखें, फिर कोशिश करें।
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+खाता बदलने का काम पूरा नहीं हुआ। प्रदाता में देखें कि इसके लिए क्या चाहिए, फिर एजेंट दोबारा शुरू करें।
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+इस होस्ट पर कोई {} के खाते में साइन इन कर रहा है। उस साइन इन को पूरा या रद्द करें, फिर कोशिश करें।
+
+Armada is updating itself on this host. Try again in a moment.
+Armada इस होस्ट पर ख़ुद को अपडेट कर रहा है। थोड़ी देर में फिर कोशिश करें।
+
+`{}` is starting. Try again when it has started.
+`{}` शुरू हो रहा है। इसके शुरू होने के बाद फिर कोशिश करें।
+
+`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+`{}` को अभी पहला प्रॉम्प्ट नहीं मिला है, और नया बिल्ड ऐसे एजेंट को सँभाल नहीं सकता। उसे प्रॉम्प्ट भेजें या रोकें, फिर दोबारा अपडेट करें।
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+होस्ट पर Token Manager ने जवाब नहीं दिया। थोड़ी देर में फिर कोशिश करें। अगर तब भी जवाब न मिले, तो इसे रीस्टार्ट करें।
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager साइन इन या कोटा जाँच के लिए यह खाता इस्तेमाल कर रहा है। इसके पूरा होने पर फिर कोशिश करें।
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada इस होस्ट पर खातों का अपना रिकॉर्ड पढ़ या सहेज नहीं सका। वहाँ डेमन का लॉग देखें, फिर कोशिश करें।
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada यह नहीं जाँच सका कि कोई प्रोग्राम अब भी यह खाता इस्तेमाल कर रहा है या नहीं। होस्ट पर डेमन का लॉग देखें, फिर कोशिश करें।
+
+This agent or its account changed while it was starting. Start it again.
+शुरू होते समय यह एजेंट या इसका खाता बदल गया। इसे फिर से शुरू करें।
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+इस एजेंट का कोई विकल्प या खाते के फ़ोल्डर की कोई सेटिंग Account Pool के साइन इन की जगह ले लेगी। उसे हटाएँ, फिर कोशिश करें।
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+इस होस्ट पर सक्रिय खाते का साइन इन अधूरा है, या वह नहीं है जिसे Token Manager ने आख़िरी बार सहेजा था। किसी चीज़ को बदला नहीं गया। प्रदाता में उस खाते में फिर से साइन इन करें।
+
+The managed start was canceled.
+Account Pool के साथ शुरू करना रद्द किया गया।
+
+Remove the HOME override before starting this managed program.
+Account Pool से प्रबंधित इस प्रोग्राम को शुरू करने से पहले HOME का बदला हुआ मान हटाएँ।
+
+Antigravity must start with an empty conversation store.
+Antigravity को बातचीत के ख़ाली भंडार के साथ ही शुरू होना चाहिए।
+
 Host Port
 होस्ट पोर्ट
 
@@ -34930,6 +35057,9 @@ No account added
 Account added
 खाता जोड़ा गया
 
+Saved sign-in replaced
+सहेजा गया साइन इन बदला गया
+
 This account is already active.
 यह खाता पहले से सक्रिय है।
 
@@ -34938,6 +35068,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 इस आरक्षित खाते का साइन इन बदलें?
+
+Replace the sign-in for the active account?
+सक्रिय खाते का साइन इन बदलें?
 
 The sign-in terminal disconnected.
 साइन इन टर्मिनल का कनेक्शन टूट गया।
@@ -34963,8 +35096,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool पुराने साइन इन को हटा देगा। खाता आरक्षित रहेगा।
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool पुराने साइन इन को हटा देगा। खाता सक्रिय रहेगा।
+
 Account Pool kept the existing sign-in.
 Account Pool ने मौजूदा साइन इन को बनाए रखा।
+
+Account Pool discarded the old sign-in.
+Account Pool ने पुराना साइन इन हटा दिया।
 
 The program keeps its account and continues working.
 प्रोग्राम उसी खाते से काम करता रहेगा।
@@ -34974,6 +35113,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 “फिर कोशिश करें” से साइन इन के लिए नया टर्मिनल खुलता है।
+
+The sign-in terminal couldn’t open.
+साइन इन टर्मिनल नहीं खुल सका।
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+जाँचें कि होस्ट कनेक्ट है और उस पर {} का कोई दूसरा साइन इन खुला नहीं है, फिर कोशिश करें।
+
+Check that {} is installed on the host, then try again.
+जाँचें कि होस्ट पर {} इंस्टॉल है, फिर कोशिश करें।
+
+Account Pool isn’t ready on the host.
+होस्ट पर Account Pool तैयार नहीं है।
+
+Check that Token Manager is running there and the disk has free space, then try again.
+जाँचें कि वहाँ Token Manager चल रहा है और डिस्क में ख़ाली जगह है, फिर कोशिश करें।
+
+Another change to {} accounts is in progress.
+{} के खातों में एक और बदलाव चल रहा है।
+
+{} didn’t finish signing in.
+{} ने साइन इन पूरा नहीं किया।
+
+Account Pool found no {} sign-in to save.
+Account Pool को सहेजने के लिए {} का कोई साइन इन नहीं मिला।
+
+Try again. If {} says it signed in, update Olo on the host.
+फिर कोशिश करें। अगर {} बताए कि साइन इन हो गया है, तो होस्ट पर Olo अपडेट करें।
+
+Account Pool can’t read this {} sign-in.
+Account Pool {} का यह साइन इन नहीं पढ़ सकता।
+
+Update Olo and {} on the host, then try again.
+होस्ट पर Olo और {} अपडेट करें, फिर कोशिश करें।
+
+{} didn’t say which account signed in.
+{} ने नहीं बताया कि किस खाते से साइन इन हुआ।
+
+This sign-in names two different accounts or organizations.
+इस साइन इन में दो अलग-अलग खातों या संगठनों के नाम हैं।
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool इस तरह का {} खाता नहीं लेता।
+
+Try again with a personal Google account.
+निजी Google खाते से फिर कोशिश करें।
+
+Try again with a subscription account, not an API key.
+API कुंजी से नहीं, सदस्यता वाले खाते से फिर कोशिश करें।
+
+Token Manager already has this sign-in.
+Token Manager में यह साइन इन पहले से है।
+
+Remove it from Token Manager, then try again.
+इसे Token Manager से हटाएँ, फिर कोशिश करें।
+
+The host’s {} accounts changed during sign-in.
+साइन इन के दौरान होस्ट के {} खाते बदल गए।
+
+Check them in Providers, then try again.
+प्रदाता में इन्हें जाँचें, फिर कोशिश करें।
+
+Account Pool stopped answering.
+Account Pool ने जवाब देना बंद कर दिया।
+
+It may have saved the account. Check Providers before you try again.
+हो सकता है इसने खाता सहेज लिया हो। फिर कोशिश करने से पहले प्रदाता देखें।
+
+The host didn’t say why. Update Olo on the host, then try again.
+होस्ट ने कारण नहीं बताया। होस्ट पर Olo अपडेट करें, फिर कोशिश करें।
+
+Update Olo on this computer to see the host’s reason, then try again.
+होस्ट का बताया कारण देखने के लिए इस कंप्यूटर पर Olo अपडेट करें, फिर कोशिश करें।
 
 Incorrect password
 गलत पासवर्ड
@@ -39476,7 +39687,7 @@ Replace Shortcut
 शॉर्टकट बदलें
 
 Account Pool
-खाता पूल
+Account Pool
 
 Stopping
 रोका जा रहा है
@@ -39592,6 +39803,9 @@ Add an account to sign in on this host.
 Close other clients to let the change finish.
 बदलाव पूरा करने के लिए दूसरे क्लाइंट बंद करें।
 
+Sign in to the active account again to let the change finish.
+बदलाव पूरा करने के लिए सक्रिय खाते में फिर से साइन इन करें।
+
 Armada will resume work when quota returns.
 कोटा मिलते ही Armada काम फिर शुरू करेगा।
 
@@ -39666,6 +39880,12 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} इस होस्ट के सभी प्रोजेक्ट में {} का इस्तेमाल करेगा। चल रहे एजेंट कुछ देर रुककर नए सत्र शुरू करेंगे।
+
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} इस होस्ट के सभी प्रोजेक्ट में {} का इस्तेमाल करेगा। चल रहे एजेंट हैंडऑफ़ लिखकर रुक जाएँगे। कोई खाता तैयार होने पर उनमें से एक नया सत्र शुरू करेगा। Account Pool एक बार में सिर्फ़ एक {} एजेंट चलाता है।
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+इस होस्ट पर Token Manager में {} का कोई खाता नहीं है। जब तक आप खाता नहीं जोड़ते, एजेंट {} का अपना साइन इन इस्तेमाल करते हैं।
 
 {} with {} ({}-bit key).
 {}, {} ({}-बिट कुंजी)।
@@ -39742,6 +39962,9 @@ Armada साइन इन का तरीका नहीं बदल सक�
 Account added.
 खाता जोड़ा गया।
 
+Saved sign-in replaced.
+सहेजा गया साइन इन बदला गया।
+
 No account added.
 कोई खाता नहीं जोड़ा गया।
 
@@ -39763,8 +39986,8 @@ Armada ने {} के साइन इन की जानकारी और 
 {} stopped without a handoff. The next session will use the saved transcript.
 {} बिना हैंडऑफ़ के रुक गया। अगले सत्र में बातचीत के सहेजे गए रिकॉर्ड का इस्तेमाल होगा।
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-{} की बातचीत का रिकॉर्ड मूल कार्यक्षेत्र में बहाल करें और फिर खाता बदलने की कोशिश करें।
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada {0} की बातचीत का रिकॉर्ड सहेज नहीं सका। इसे फिर से शुरू करने से पहले {0} के लिए दूसरी बातचीत चुनें।
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada पुष्टि नहीं कर सका कि {} का डेटा सहेजा गया है। मूल फ़ाइलें अब भी इसी होस्ट पर हैं।
@@ -39793,12 +40016,15 @@ Armada ने सक्रिय खाता बदल दिया।
 {} couldn’t resume. Check Providers.
 {} काम फिर शुरू नहीं कर सका। प्रदाता टैब देखें।
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} रुका रहेगा। Account Pool एक होस्ट पर एक बार में सिर्फ़ एक {} एजेंट चलाता है।
+
 Armada finished the account handoff.
 Armada ने खाते का हैंडऑफ़ पूरा किया।
 
 {n} Account Pool faults
-one: खाता पूल में {n} गड़बड़ी
-other: खाता पूल में {n} गड़बड़ियाँ
+one: Account Pool में {n} गड़बड़ी
+other: Account Pool में {n} गड़बड़ियाँ
 
 {} of {} paused
 {1} में से {0} रुके हैं
@@ -41709,8 +41935,8 @@ Olo Rex Client में स्क्रीन लाइव दिखाता �
 Quits everything running on the screen. The screen stays in the list, stopped.
 स्क्रीन पर चल रहे सभी प्रोग्राम बंद हो जाते हैं। रुकी हुई स्क्रीन सूची में रहती है।
 
-Install puts the typing helper there first (the Rex tab’s).
-इंस्टॉलेशन पहले Rex टैब वाला टाइपिंग सहायक जोड़ता है।
+Install adds the typing helper first (in the Rex section).
+इंस्टॉलेशन पहले टाइपिंग सहायक जोड़ता है (Rex खंड में)।
 
 needs the typing helper first
 पहले टाइपिंग सहायक चाहिए
@@ -47247,6 +47473,9 @@ The programs or connections don’t match the close request. Review the session�
 This Rex link is incomplete or invalid.
 Rex का यह लिंक अधूरा या अमान्य है।
 
+Couldn’t open the Rex link
+Rex का लिंक नहीं खोल सके
+
 This Rex session link is incomplete or invalid.
 Rex सत्र का यह लिंक अधूरा या अमान्य है।
 
@@ -47346,9 +47575,6 @@ Checking the selected tab…
 Checking the tab before placing your prompt…
 प्रॉम्प्ट डालने से पहले टैब जाँचा जा रहा है…
 
-Choose Agent…
-एजेंट चुनें…
-
 Choose Settings
 सेटिंग चुनें
 
@@ -47378,9 +47604,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 {} की कॉन्फ़िगरेशन फ़ाइल चुनें। Rex सीधे दिए गए मान पढ़ता है और कमांड छोड़ देता है।
-
-Choose an Agent
-एजेंट चुनें
 
 Choose an SSH agent socket before connecting.
 कनेक्ट करने से पहले SSH एजेंट का सॉकेट चुनें।
@@ -47421,9 +47644,6 @@ Install Skill
 Install {} before starting it in Olo Rex Client.
 Olo Rex Client में शुरू करने से पहले {} इंस्टॉल करें।
 
-Install {} to start it here.
-यहाँ शुरू करने के लिए {} इंस्टॉल करें।
-
 Installing the skill…
 कौशल इंस्टॉल हो रहा है…
 
@@ -47433,11 +47653,8 @@ Looking for coding agent folders…
 Looking for local agents…
 स्थानीय एजेंट खोजे जा रहे हैं…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-एक से ज़्यादा Rex सत्र का नाम “otalk” है। एजेंट शुरू करने से पहले किसी एक का नाम बदलें।
-
-No local agents are running.
-कोई स्थानीय एजेंट नहीं चल रहा है।
+More than one Rex session is named “otalk”. Rename one, then ask again.
+एक से ज़्यादा Rex सत्र का नाम “otalk” है। किसी एक का नाम बदलें, फिर दोबारा अनुरोध करें।
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client यह जाँच नहीं सका कि एजेंट का प्रॉम्प्ट खाली है या नहीं। आप अनुरोध कॉपी कर सकते हैं।
@@ -47499,14 +47716,8 @@ Rex ने कौशल हटा दिया।
 Rex restored your earlier preferences.
 Rex ने आपकी पिछली वरीयताएँ बहाल कीं।
 
-Running here
-यहाँ चल रहे हैं
-
 Saving preferences…
 वरीयताएँ सहेजी जा रही हैं…
-
-Session and folder
-सत्र और फ़ोल्डर
 
 Set Up Coding Agents
 कोडिंग एजेंट सेट अप करें
@@ -47516,9 +47727,6 @@ Set the custom socket path before choosing the custom SSH agent.
 
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 चुना हुआ पैनल दिखाएँ और “सभी पैनल में टाइप करें” बंद करें या अनुरोध कॉपी करें।
-
-Start in a new “otalk” tab
-“otalk” के नए टैब में शुरू करें
 
 That SSH agent is not available on this desktop.
 यह SSH एजेंट इस डेस्कटॉप पर उपलब्ध नहीं है।
@@ -47574,9 +47782,6 @@ Undo Import
 Undo Setup
 सेटअप पूर्ववत करें
 
-Use Tab
-टैब चुनें
-
 Use a nonempty prompt of up to 24 KiB without control characters.
 अधिकतम 24 KiB का प्रॉम्प्ट लिखें। इसे खाली न छोड़ें और इसमें नियंत्रण वर्ण न डालें।
 
@@ -47604,17 +47809,8 @@ Another window is saving a draft. Try again.
 App created.
 ऐप बन गया।
 
-Check for Preview
-पूर्वावलोकन जाँचें
-
-Checked. Choose Create App to add it.
-जाँच पूरी हुई। ऐप जोड़ने के लिए “ऐप बनाएँ” चुनें।
-
 Checked. Review the preview before creating the app.
 जाँच पूरी हुई। ऐप बनाने से पहले पूर्वावलोकन देखें।
-
-Checking the agent’s prompt…
-एजेंट का प्रॉम्प्ट जाँचा जा रहा है…
 
 Choose Preview to try the app.
 ऐप आज़माने के लिए “पूर्वावलोकन” चुनें।
@@ -47625,41 +47821,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 फ़ोल्डर का पूरा पथ चुनें जिसमें नियंत्रण वर्ण या “..” वाले हिस्से न हों।
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-दूसरा एजेंट चुनें। फ़ोकस टर्मिनल से बाहर ले जाने के लिए Ctrl+Shift+F6 दबाएँ।
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-जारी रखने के लिए यह टैब सहेजा नहीं जा सका। चल रहे एजेंट की सूची से फिर कनेक्ट करें।
-
 Create App
 ऐप बनाएँ
 
 Creating app…
 ऐप बन रहा है…
 
-Detach
-अलग करें
-
-Edit the prompt before you insert it.
-प्रॉम्प्ट डालने से पहले उसमें बदलाव करें।
-
 Enter a month and year in “{}”, such as 08/2029.
 “{}” में महीना और साल डालें, जैसे 08/2029।
 
 Enter a name and describe what the app should do.
 नाम डालें और बताएँ कि ऐप क्या करे।
-
-Hide Prompt
-प्रॉम्प्ट छिपाएँ
-
-Insert Prompt
-प्रॉम्प्ट डालें
-
-Install an agent or choose a running tab.
-एजेंट इंस्टॉल करें या सक्रिय टैब चुनें।
-
-Looking for agents…
-एजेंट खोजे जा रहे हैं…
 
 New App
 नया ऐप
@@ -47673,9 +47845,6 @@ Open App
 Open in Rex
 Rex में खोलें
 
-Opening Rex…
-Rex खुल रहा है…
-
 Opening app…
 ऐप खुल रहा है…
 
@@ -47688,20 +47857,8 @@ Opening preview…
 Opening request…
 अनुरोध खुल रहा है…
 
-Opening the tab in Rex…
-Rex में टैब खुल रहा है…
-
 Preparing the request…
 अनुरोध तैयार हो रहा है…
-
-Prompt inserted. Press Return in the terminal to send it.
-प्रॉम्प्ट डाला गया। भेजने के लिए टर्मिनल में Enter दबाएँ।
-
-Prompt…
-प्रॉम्प्ट…
-
-Reopen this request’s {} terminal.
-इस अनुरोध के लिए {} का टर्मिनल फिर से खोलें।
 
 Resume Draft
 ड्राफ़्ट जारी रखें
@@ -47715,17 +47872,11 @@ Review failed
 Saving canceled.
 सहेजना रद्द किया गया।
 
-Switch…
-बदलें…
-
 Terminal width
 टर्मिनल की चौड़ाई
 
-The local Rex server did not answer.
-स्थानीय Rex सर्वर ने जवाब नहीं दिया।
-
-The original request is saved. Choose an agent for this draft.
-मूल अनुरोध सहेजा गया है। इस ड्राफ़्ट के लिए एजेंट चुनें।
+The original request is saved. Ask Claude Code to work on this draft.
+मूल अनुरोध सहेजा गया है। Claude Code से इस ड्राफ़्ट पर काम करने को कहें।
 
 The preview belongs to a different request.
 यह पूर्वावलोकन दूसरे अनुरोध का है।
@@ -47742,17 +47893,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk अनुरोध में पंक्ति विराम सहित अधिकतम 24 KiB सादा पाठ दें।
 
-Waiting for the agent to submit this app.
-एजेंट के ऐप भेजने की प्रतीक्षा है…
+Waiting for Claude Code to submit this app.
+Claude Code के ऐप भेजने की प्रतीक्षा है।
 
-Waiting for the agent’s prompt…
-एजेंट के प्रॉम्प्ट की प्रतीक्षा है…
+Wait for Claude Code to submit a checked app.
+Claude Code के जाँचा हुआ ऐप भेजने तक रुकें।
+
+This request changed. Reopen the current draft.
+यह अनुरोध बदल गया है। मौजूदा ड्राफ़्ट फिर से खोलें।
 
 What should it do?
 ऐप क्या करे?
-
-You last used {}. Start it in a new tab.
-पिछली बार आपने {} इस्तेमाल किया था। इसे नए टैब में शुरू करें।
 
 Choose a tab.
 कोई टैब चुनें।
@@ -52791,6 +52942,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 इस विंडो को फिर जोड़ने के लिए उसी प्रोफ़ाइल से Olo Rex Client (otalk) दोबारा खोलें।
 
+Only one Olo Rex Client can be open at a time
+एक समय में केवल एक Olo Rex Client खुला रह सकता है
+
+The one from Applications is open. Quit it first, then open this one.
+“ऐप्लिकेशन” वाला क्लाइंट खुला है। पहले उसे बंद करें, फिर इसे खोलें।
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+“OTalk ऐप” वाला क्लाइंट खुला है। पहले उसे बंद करें, फिर इसे खोलें।
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+यह पहले से खुला है। अगर यह फिर से जवाब न दे, तो गतिविधि मॉनिटर में “जबरन बंद करें” चुनें और इसे दोबारा खोलें। आपके सत्र चलते रहेंगे।
+
 Repeat columns
 स्तंभ दोहराएँ
 
@@ -54135,9 +54298,6 @@ Combined source
 Comparison closed.
 तुलना बंद कर दी गई।
 
-Current version
-मौजूदा संस्करण
-
 Discard Combined Source?
 मिलाया गया सोर्स कोड त्यागें?
 
@@ -54180,8 +54340,8 @@ Preparing both versions…
 Previous version
 पिछला संस्करण
 
-Proposed version
-प्रस्तावित संस्करण
+With the Update
+अपडेट के साथ
 
 Removed in this version.
 इस संस्करण में हटा दिया गया।
@@ -54318,38 +54478,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 चित्र के रूप में चिपकाएँ
 
-Agent’s proposal
-एजेंट का प्रस्ताव
+Start Move
+ले जाना शुरू करें
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-टर्मिनल में एजेंट के सवालों के जवाब दें। इस समीक्षा को फिर से खोलने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
+Drop Here
+यहाँ छोड़ें
+
+Cancel Move
+ले जाना रद्द करें
+
+Choose a drop target.
+छोड़ने की जगह चुनें।
+
+Claude Code’s draft
+Claude Code का ड्राफ़्ट
 
 Ask an Agent…
 एजेंट से पूछें…
 
-Ask for a Revision…
-बदलाव का अनुरोध करें…
+Ask for Changes…
+और बदलाव माँगें…
 
 Cancel Request
 अनुरोध रद्द करें
 
-Cancel the update request?
-अपडेट का अनुरोध रद्द करें?
+Stop this request?
+यह अनुरोध रोकें?
+
+Claude Code stops working on it. Your words are kept.
+Claude Code इस पर काम करना बंद कर देगा। आपका लिखा हुआ टेक्स्ट बना रहेगा।
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code इस पर काम करना बंद कर देगा। {} जैसा है वैसा ही रहेगा।
+
+Stop Request
+अनुरोध रोकें
 
 Changes to this app
 इस ऐप में बदलाव
 
-Check for Reply
-जवाब जाँचें
+What should be different?
+क्या अलग होना चाहिए?
 
-Describe what you’d like the agent to change.
-बताएँ कि आप एजेंट से क्या बदलवाना चाहते हैं।
+For example: Use smaller letters.
+जैसे: छोटे अक्षर इस्तेमाल करें।
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code अपना ड्राफ़्ट बदलकर आपको नया भेजता है। {} जैसा है वैसा ही रहेगा।
 
 Hide Code
 कोड छिपाएँ
 
-Keep Waiting
-इंतज़ार जारी रखें
+Keep Working
+काम जारी रहने दें
 
 Olo can keep your changes with this update.
 इस अपडेट में Olo आपके बदलाव बनाए रख सकता है।
@@ -54360,38 +54541,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 कृपया मेरे बदलावों की तुलना नए संस्करण से करें। अगर कोई टकराव हो, तो क्या रखना, बदलना या हटाना है, यह तय करने से पहले मुझसे पूछें। नतीजा आसान भाषा में समझाएँ।
 
-Preparing the update for an agent…
-एजेंट के लिए अपडेट तैयार किया जा रहा है…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-प्रस्ताव देखें और दोनों संस्करणों की तुलना करें। अभी कुछ भी नहीं बदला है।
-
-Review with an agent
-एजेंट के साथ समीक्षा करें
+Review the draft and compare the two versions. Nothing has changed yet.
+ड्राफ़्ट देखें और दोनों संस्करणों की तुलना करें। अभी कुछ भी नहीं बदला है।
 
 Show Code
 कोड दिखाएँ
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-आपको अपने कुछ बदलावों के बारे में फ़ैसला करना है। एजेंट उन्हें इस अपडेट में रखने, ज़रूरत के मुताबिक ढालने या छोड़ने में आपकी मदद कर सकता है।
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+आपको अपने कुछ बदलावों के बारे में फ़ैसला करना है। Claude Code उन्हें इस अपडेट में रखने, ज़रूरत के मुताबिक ढालने या छोड़ने में आपकी मदद कर सकता है।
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-एजेंट अब इस अनुरोध का जवाब नहीं दे सकता। आपका ऐप जैसा है वैसा ही रहेगा।
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+अगर बदलाव आपस में टकराते हैं, तो Claude Code आपसे पूछता है और आपको ड्राफ़्ट भेजता है। आप तय करते हैं कि इसे इस्तेमाल करना है या नहीं।
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-अगर बदलाव आपस में टकराते हैं, तो एजेंट आपसे पूछेगा और अपडेट सुझाएगा। आप तय करेंगे कि इसे लागू करना है या नहीं।
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-एजेंट का प्रस्ताव जाँच में विफल रहा। बदलाव का अनुरोध करें या अपना मौजूदा संस्करण रखें।
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+ड्राफ़्ट जाँच में विफल रहा। बदलाव माँगें या अपना मौजूदा संस्करण रखें।
 
 The update needs your input.
 अपडेट के लिए आपका फ़ैसला ज़रूरी है।
 
-This proposal is out of date. Refresh the review before continuing.
-यह प्रस्ताव पुराना हो गया है। आगे बढ़ने से पहले समीक्षा रीफ़्रेश करें।
+The draft changed. Refresh the review before continuing.
+ड्राफ़्ट बदल गया है। आगे बढ़ने से पहले समीक्षा रीफ़्रेश करें।
 
-Waiting for your agent
-आपके एजेंट के जवाब का इंतज़ार है
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Claude Code के भेजने के बाद इसे बदला या मिटाया गया। नए ड्राफ़्ट के लिए फिर से अनुरोध करें।
 
 Your changes
 आपके बदलाव
@@ -54851,6 +55023,36 @@ Remove Layer…
 Copy Safe Start Command
 सुरक्षित शुरुआत की कमांड कॉपी करें
 
+Undo Code Change
+कोड का बदलाव पूर्ववत करें
+
+Redo Code Change
+कोड का बदलाव फिर करें
+
+Show Rule for Selection
+चयन का नियम दिखाएँ
+
+Show Specification
+विनिर्देश दिखाएँ
+
+Show Check
+जाँच दिखाएँ
+
+Show Problem
+समस्या दिखाएँ
+
+Confirm Expected Failures
+अपेक्षित विफलताओं की पुष्टि करें
+
+otalk Guide
+otalk गाइड
+
+Discard Draft
+ड्राफ़्ट त्यागें
+
+Discard your edits since the last revision?
+पिछले संशोधन के बाद के अपने बदलाव त्यागें?
+
 Check first.
 पहले “जाँचें” चुनें।
 
@@ -54875,8 +55077,8 @@ OTalk ने नमूना डेटा के साथ दोनों स�
 OTalk tried extra steps in the proposed version using sample data.
 OTalk ने नमूना डेटा के साथ प्रस्तावित संस्करण में कुछ अतिरिक्त चरण आज़माए।
 
-Base app
-मूल ऐप
+With the Change
+बदलाव के साथ
 
 Current app
 मौजूदा ऐप
@@ -54893,56 +55095,305 @@ Request for {}
 Requested change
 अनुरोधित बदलाव
 
-Describe what should change and how to check it.
-बताएँ कि क्या बदलना चाहिए और उसे कैसे जाँचें।
+For example: Show each button’s keyboard shortcut.
+जैसे: हर बटन का कीबोर्ड शॉर्टकट दिखाएँ।
 
-Ask with Rex
-Rex से पूछें
+Ask Claude Code
+Claude Code से अनुरोध करें
 
-Save here for later
-बाद के लिए यहाँ सहेजें
+Ask Claude Code…
+Claude Code से अनुरोध करें…
 
-Your records and notes stay out of the prompt.
-आपके रिकॉर्ड और नोट प्रॉम्प्ट में शामिल नहीं होते।
+Ask Claude Code Again
+फिर से अनुरोध करें
 
-No reply yet. Your request is saved here.
-अभी कोई जवाब नहीं आया। आपका अनुरोध यहाँ सहेजा गया है।
+Save Without Asking
+बिना अनुरोध सहेजें
 
-Edit canceled.
-संपादन रद्द किया गया।
+Your records and notes stay out of the request.
+आपके रिकॉर्ड और नोट अनुरोध में शामिल नहीं होते।
 
-Request cleared.
-अनुरोध हटाया गया।
+Describe the change
+बदलाव बताएँ
 
-Request saved.
-अनुरोध सहेजा गया।
+Claude Code writes a draft
+Claude Code ड्राफ़्ट लिखता है
 
-Request saved here.
-अनुरोध यहाँ सहेजा गया।
+Review the draft
+ड्राफ़्ट की समीक्षा करें
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code आपके आज़माने के लिए ड्राफ़्ट लिखता है। जब तक आप ड्राफ़्ट स्वीकार नहीं करते, {} जैसा है वैसा ही रहेगा।
+
+Edit Request…
+अनुरोध संपादित करें…
+
+Show Request…
+अनुरोध दिखाएँ…
+
+Hide Request
+अनुरोध छिपाएँ
+
+Install Claude Code…
+Claude Code इंस्टॉल करें…
+
+Hide Terminal
+टर्मिनल छिपाएँ
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+फ़ोकस टर्मिनल से बाहर ले जाने के लिए Ctrl+Shift+F6 दबाएँ।
 
 Write a request of up to 16 KiB.
 अधिकतम 16 KiB का अनुरोध लिखें।
 
-Checking for a reply…
-जवाब की जाँच हो रही है…
+Your draft has arrived
+आपका ड्राफ़्ट आ गया है
 
-Saving the request…
-अनुरोध सहेजा जा रहा है…
+OTalk is checking it before you try it.
+आपके आज़माने से पहले OTalk इसकी जाँच कर रहा है।
 
-The app changed since you asked. Review your request before asking again.
-आपके अनुरोध के बाद ऐप बदल गया है। दोबारा भेजने से पहले अनुरोध की समीक्षा करें।
+Checking the draft
+ड्राफ़्ट की जाँच हो रही है
 
-Opening the agent picker…
-एजेंट चुनने की विंडो खुल रही है…
+Checked the draft
+ड्राफ़्ट जाँचा गया
 
-Choose an agent in Rex.
-Rex में कोई एजेंट चुनें।
+Reading the app
+ऐप पढ़ा जा रहा है
 
-Choose an agent in Rex. Your request is saved here.
-Rex में कोई एजेंट चुनें। आपका अनुरोध यहाँ सहेजा गया है।
+Wrote a draft
+ड्राफ़्ट लिखा गया
 
-Rex couldn’t open. Your request is saved here.
-Rex नहीं खुल सका। आपका अनुरोध यहाँ सहेजा गया है।
+Correcting the draft
+ड्राफ़्ट ठीक किया जा रहा है
+
+Corrected the draft
+ड्राफ़्ट ठीक किया गया
+
+Looking at a preview
+पूर्वावलोकन देखा जा रहा है
+
+Looked at a preview
+पूर्वावलोकन देखा गया
+
+Working on the draft
+ड्राफ़्ट पर काम हो रहा है
+
+Sending the draft
+ड्राफ़्ट भेजा जा रहा है
+
+{} changed after this draft was written
+यह ड्राफ़्ट लिखे जाने के बाद {} बदल गया
+
+Ask again for a draft that fits {} as it is now.
+ऐसे ड्राफ़्ट का फिर से अनुरोध करें जो {} के मौजूदा रूप के अनुकूल हो।
+
+Claude Code couldn’t start
+Claude Code शुरू नहीं हो सका
+
+This request couldn’t be stopped
+यह अनुरोध रोका नहीं जा सका
+
+A draft is being saved. Try again.
+एक ड्राफ़्ट सहेजा जा रहा है। फिर कोशिश करें।
+
+The app is being updated. Try again.
+ऐप अपडेट हो रहा है। फिर कोशिश करें।
+
+This request changed. Ask again.
+यह अनुरोध बदल गया है। फिर से अनुरोध करें।
+
+This request was stopped. Ask again.
+यह अनुरोध रोक दिया गया। फिर से अनुरोध करें।
+
+The app changed. Ask again.
+ऐप बदल गया है। फिर से अनुरोध करें।
+
+Claude Code needs a UTF-8 path.
+Claude Code को UTF-8 पथ चाहिए।
+
+It ended with status {}.
+यह स्थिति {} के साथ बंद हुआ।
+
+Couldn’t connect to the Rex server on this computer.
+इस कंप्यूटर के Rex सर्वर से कनेक्शन नहीं हो सका।
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+हो सकता है टैब खुल गया हो। फिर कोशिश करने से पहले Rex में “otalk” सत्र देखें।
+
+Use a Rex server running under your account.
+ऐसा Rex सर्वर इस्तेमाल करें जो आपके खाते से चल रहा हो।
+
+Check the permissions of OTalk’s own folder.
+OTalk के अपने फ़ोल्डर की अनुमतियाँ जाँचें।
+
+Another app is opening the “otalk” session. Try again.
+कोई दूसरा ऐप “otalk” सत्र खोल रहा है। फिर कोशिश करें।
+
+The terminal disconnected.
+टर्मिनल डिस्कनेक्ट हो गया।
+
+The terminal is catching up. Wait a moment before you type again.
+टर्मिनल अभी पीछे चल रहा है। फिर से टाइप करने से पहले थोड़ी देर रुकें।
+
+The terminal takes up to 64 KiB of text at once.
+टर्मिनल एक बार में अधिकतम 64 KiB टेक्स्ट लेता है।
+
+The text has a control character. The terminal doesn’t take it.
+टेक्स्ट में एक कंट्रोल कैरेक्टर है। टर्मिनल इसे नहीं लेता।
+
+The terminal can’t take this text as it is.
+टर्मिनल इस टेक्स्ट को इसी रूप में नहीं ले सकता।
+
+The terminal takes one line of text here.
+यहाँ टर्मिनल टेक्स्ट की सिर्फ़ एक लाइन लेता है।
+
+The terminal didn’t open in time.
+टर्मिनल समय पर नहीं खुला।
+
+Couldn’t draw the terminal.
+टर्मिनल दिखाया नहीं जा सका।
+
+The clipboard didn’t answer. Paste the text again.
+क्लिपबोर्ड ने जवाब नहीं दिया। टेक्स्ट फिर से पेस्ट करें।
+
+Claude Code needs your answer.
+Claude Code को आपका जवाब चाहिए।
+
+Claude Code stopped without a draft.
+Claude Code बिना ड्राफ़्ट के रुक गया।
+
+Claude Code stopped without a draft
+Claude Code बिना ड्राफ़्ट के रुक गया
+
+Read its last message below. You can answer it there or ask again.
+नीचे इसका आख़िरी संदेश पढ़ें। आप वहीं जवाब दे सकते हैं या फिर से अनुरोध कर सकते हैं।
+
+Claude Code closed before it sent a draft
+ड्राफ़्ट भेजने से पहले Claude Code बंद हो गया
+
+Ask again and it goes on from where it was.
+फिर से अनुरोध करें, यह वहीं से आगे बढ़ेगा जहाँ रुका था।
+
+Claude Code can’t send its draft
+Claude Code अपना ड्राफ़्ट नहीं भेज सकता
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+इसकी सैंडबॉक्स सेटिंग इसे रोक रही है। नीचे /sandbox लिखें, “No sandbox” चुनें, फिर दोबारा अनुरोध करें।
+
+Claude Code’s terminal isn’t connected
+Claude Code का टर्मिनल कनेक्ट नहीं है
+
+It may still be working. Show the terminal to connect again.
+हो सकता है यह अब भी काम कर रहा हो। फिर से कनेक्ट करने के लिए टर्मिनल दिखाएँ।
+
+{} changed after you asked
+आपके अनुरोध के बाद {} बदल गया
+
+Your request is saved
+आपका अनुरोध सहेज लिया गया है
+
+Ask Claude Code to work on this draft.
+Claude Code से इस ड्राफ़्ट पर काम करने को कहें।
+
+Ask Claude Code when you’re ready.
+जब आप तैयार हों, Claude Code से अनुरोध करें।
+
+Claude Code is working on your change
+Claude Code आपके बदलाव पर काम कर रहा है
+
+Claude Code is working on the update
+Claude Code अपडेट पर काम कर रहा है
+
+Claude Code is working on your app
+Claude Code आपके ऐप पर काम कर रहा है
+
+You can close this window. Resume Latest in New App brings it back.
+आप यह विंडो बंद कर सकते हैं। ड्राफ़्ट पर लौटने के लिए “नया ऐप” में “पिछला जारी रखें” चुनें।
+
+You can close this window. The draft will be here when you come back.
+आप यह विंडो बंद कर सकते हैं। लौटने पर ड्राफ़्ट यहीं मिलेगा।
+
+Claude Code is working in another window
+Claude Code दूसरी विंडो में काम कर रहा है
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+आप Olo Rex Client में इसे देख सकते हैं और जवाब दे सकते हैं। तैयार होने पर ड्राफ़्ट यहाँ मिलेगा।
+
+Claude Code needs your answer
+Claude Code को आपका जवाब चाहिए
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Olo Rex Client में जवाब दें या “टर्मिनल दिखाएँ” चुनें।
+
+Choose an answer below with the arrow keys, then press Return.
+नीचे तीर कुंजियों से जवाब चुनें, फिर Enter दबाएँ।
+
+Type your answer below, then press Return.
+नीचे अपना जवाब लिखें, फिर Enter दबाएँ।
+
+Sign in to Claude Code
+Claude Code में साइन इन करें
+
+Finish in your browser. Claude Code then starts on your request.
+अपने ब्राउज़र में साइन इन पूरा करें। इसके बाद Claude Code आपके अनुरोध पर काम शुरू करेगा।
+
+Tell Claude Code if something should be different.
+अगर कुछ अलग होना चाहिए, तो Claude Code को बताएँ।
+
+Claude Code reached its usage limit
+Claude Code की उपयोग सीमा पूरी हो गई
+
+Claude Code isn’t installed
+Claude Code इंस्टॉल नहीं है
+
+Install it on this computer, then ask again. Your request is kept.
+इसे इस कंप्यूटर पर इंस्टॉल करें, फिर दोबारा अनुरोध करें। आपका अनुरोध बना रहेगा।
+
+Claude Code isn’t signed in
+Claude Code में साइन इन नहीं है
+
+Sign in once. Claude Code then starts on your request.
+एक बार साइन इन करें। इसके बाद Claude Code आपके अनुरोध पर काम शुरू करेगा।
+
+Choose below what Claude Code does until the limit resets.
+नीचे चुनें कि सीमा रीसेट होने तक Claude Code क्या करे।
+
+The limit resets at {}. Ask again then.
+सीमा {} पर रीसेट होगी। तब फिर से अनुरोध करें।
+
+The limit resets on {} at {}. Ask again then.
+सीमा {} को {} पर रीसेट होगी। तब फिर से अनुरोध करें।
+
+Ask again when the limit resets.
+सीमा रीसेट होने पर फिर से अनुरोध करें।
+
+The limit resets at {}. Claude Code then goes on by itself.
+सीमा {} पर रीसेट होगी। इसके बाद Claude Code अपने आप आगे बढ़ेगा।
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+सीमा {} को {} पर रीसेट होगी। इसके बाद Claude Code अपने आप आगे बढ़ेगा।
+
+Claude Code goes on by itself when the limit resets.
+सीमा रीसेट होने पर Claude Code अपने आप आगे बढ़ेगा।
+
+Claude Code can’t use Opus 5.6
+Claude Code में Opus 5.6 का इस्तेमाल नहीं हो सकता
+
+Ask again to use the model you chose in Claude Code.
+Claude Code में चुना हुआ मॉडल इस्तेमाल करने के लिए फिर से अनुरोध करें।
+
+Claude Code can’t connect
+Claude Code कनेक्ट नहीं हो पा रहा है
+
+Check the network, then ask again.
+नेटवर्क जाँचें, फिर दोबारा अनुरोध करें।
+
+Claude Code’s service is busy
+Claude Code की सेवा व्यस्त है
+
+Wait a moment, then ask again.
+थोड़ी देर रुकें, फिर दोबारा अनुरोध करें।
 
 Request not saved. {}
 अनुरोध नहीं सहेजा गया। {}
@@ -54950,26 +55401,122 @@ Request not saved. {}
 Check canceled.
 जाँच रद्द की गई।
 
-The review is still open.
-समीक्षा अब भी खुली है।
+Your draft is ready
+आपका ड्राफ़्ट तैयार है
 
-Review the reply before accepting it.
-जवाब स्वीकार करने से पहले उसकी समीक्षा करें।
+Your draft is ready.
+आपका ड्राफ़्ट तैयार है।
 
-The reply failed its checks. The app is unchanged.
-जवाब जाँच में विफल रहा। ऐप में कोई बदलाव नहीं हुआ।
+Try it below with example data. {} stays as it is until you accept the draft.
+इसे नीचे नमूना डेटा के साथ आज़माएँ। जब तक आप ड्राफ़्ट स्वीकार नहीं करते, {} जैसा है वैसा ही रहेगा।
 
-The reply changed. Refresh the review.
-जवाब बदल गया है। समीक्षा रीफ़्रेश करें।
+{} stays as it is until you accept the draft.
+जब तक आप ड्राफ़्ट स्वीकार नहीं करते, {} जैसा है वैसा ही रहेगा।
 
-Refresh Review
-समीक्षा रीफ़्रेश करें
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code ने नया ड्राफ़्ट भेजा है। जब तक आप इसे स्वीकार नहीं करते, {} जैसा है वैसा ही रहेगा।
 
-Applying the reply…
-जवाब लागू हो रहा है…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{} यहाँ नमूना डेटा के साथ नहीं चल सकता। जब तक आप ड्राफ़्ट स्वीकार नहीं करते, यह जैसा है वैसा ही रहेगा।
 
-The reply is no longer available.
-जवाब अब उपलब्ध नहीं है।
+Make this window taller to try the draft. {} stays as it is until you accept it.
+ड्राफ़्ट आज़माने के लिए इस विंडो को और ऊँचा करें। जब तक आप इसे स्वीकार नहीं करते, {} जैसा है वैसा ही रहेगा।
+
+The draft changes how {} saves its data.
+यह ड्राफ़्ट {} के डेटा सहेजने का तरीका बदलता है।
+
+Checks
+जाँचें
+
+Copy Details
+विवरण कॉपी करें
+
+Compare Windows
+विंडो की तुलना करें
+
+Review Draft…
+ड्राफ़्ट की समीक्षा करें…
+
+Decline…
+अस्वीकार करें…
+
+Decline this draft?
+यह ड्राफ़्ट अस्वीकार करें?
+
+The draft is deleted. {} stays as it is.
+ड्राफ़्ट मिटा दिया जाएगा। {} जैसा है वैसा ही रहेगा।
+
+Decline Draft
+ड्राफ़्ट अस्वीकार करें
+
+Keep Draft
+ड्राफ़्ट रखें
+
+The draft didn’t pass its checks
+ड्राफ़्ट जाँच में विफल रहा
+
+Ask again for a draft that passes. {} stays as it is.
+ऐसे ड्राफ़्ट का फिर से अनुरोध करें जो जाँच में सफल हो। {} जैसा है वैसा ही रहेगा।
+
+Your draft couldn’t be opened
+आपका ड्राफ़्ट खोला नहीं जा सका
+
+The draft changed. Look at it again before you accept it.
+ड्राफ़्ट बदल गया है। स्वीकार करने से पहले इसे फिर से देखें।
+
+Turning on your change…
+आपका बदलाव चालू हो रहा है…
+
+Your change couldn’t be turned on
+आपका बदलाव चालू नहीं हो सका
+
+The draft couldn’t be turned on. {}
+ड्राफ़्ट चालू नहीं हो सका। {}
+
+{} couldn’t run the draft. It stays as it is.
+{} ड्राफ़्ट को नहीं चला सका। यह जैसा है वैसा ही रहेगा।
+
+Your change is on
+आपका बदलाव चालू है
+
+{} asks for access to its records again, because its code changed.
+{} अपने रिकॉर्ड तक पहुँच फिर से माँगेगा, क्योंकि इसका कोड बदल गया है।
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+इसे बाद में बंद करने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{}” चुनें।
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+बाद में वापस जाने के लिए ऐप की विंडो के शीर्षक पर राइट-क्लिक करें और “{0}” चुनें। फिर {2} मेनू में “{1}” चुनें।
+
+Undo Change
+बदलाव पूर्ववत करें
+
+Turning off your change…
+आपका बदलाव बंद हो रहा है…
+
+Your change is off
+आपका बदलाव बंद है
+
+{} is as it was before.
+{} अब पहले जैसा है।
+
+Your change couldn’t be turned off
+आपका बदलाव बंद नहीं हो सका
+
+The draft is no longer available.
+ड्राफ़्ट अब उपलब्ध नहीं है।
+
+The draft was edited after Claude Code sent it. Ask again.
+Claude Code के भेजने के बाद ड्राफ़्ट में बदलाव किया गया। फिर से अनुरोध करें।
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Claude Code के भेजने के बाद ड्राफ़्ट में बदलाव किया गया। और बदलाव माँगें।
+
+Reopen the original request.
+मूल अनुरोध फिर से खोलें।
+
+The app’s window cannot show this draft. {}
+ऐप की विंडो यह ड्राफ़्ट नहीं दिखा सकती। {}
 
 Apply canceled.
 बदलाव लागू करना रद्द किया गया।
@@ -55049,20 +55596,17 @@ Rex का साइडबार
 Olo’s bridge
 Olo का ब्रिज
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-“{}” परत संस्करण {} के लिए बनाई गई थी। एजेंट से इसे संस्करण {} के साथ जाँचने को कहें।
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+“{}” परत संस्करण {} के लिए बनाई गई थी। Claude Code से इसे संस्करण {} के साथ जाँचने को कहें।
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-“{}” परत संस्करण {} से {} तक के लिए बनाई गई थी। एजेंट से इसे संस्करण {} के साथ जाँचने को कहें।
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+“{}” परत संस्करण {} से {} तक के लिए बनाई गई थी। Claude Code से इसे संस्करण {} के साथ जाँचने को कहें।
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-एजेंट आपके बदलावों को ढाल सकता है, आपकी पसंद के हिस्से रख सकता है या उन्हें छोड़ सकता है। नतीजे को मंज़ूरी आप देते हैं।
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code आपके बदलावों को ढाल सकता है, आपकी पसंद के हिस्से रख सकता है या उन्हें छोड़ सकता है। नतीजे को मंज़ूरी आप देते हैं।
 
 The app changed. Copy your edits before discarding this draft.
 ऐप बदल गया है। इस ड्राफ़्ट को हटाने से पहले अपने बदलाव कॉपी कर लें।
-
-Resume Request…
-अनुरोध जारी रखें…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 “{}” को संस्करण {} में फिर से चालू करने में मेरी मदद करें। ज़रूरत हो तो इसे बदलें और जाँचें कि मेरे बाकी बदलाव अब भी काम करते हैं।
@@ -55897,9 +56441,6 @@ Olo इस बदलाव को सहेज नहीं सकता, क्
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo दूसरे सहेजे गए पते खोए बिना IP पता या राउटर नहीं बदल सकता।
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-“{}” चुनने पर आपका संस्करण वही रहेगा और अनुरोध खुला रहेगा। जवाब रोकने के लिए पहले “{}” और फिर “{}” चुनें।
 
 To request a change to this layer, choose “{}”, then “{}”.
 इस परत में बदलाव का अनुरोध करने के लिए पहले “{}” और फिर “{}” चुनें।

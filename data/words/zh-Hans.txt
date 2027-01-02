@@ -1534,14 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 在手机上允许
 
-Allow one op command on “{}” to use your passwords? It asks through {}.
-允许“{}”上的一个 op 命令使用您的密码吗？该命令正通过 {} 发出此请求。
+Allow one op command on “{}” to use your passwords?
+允许“{}”上的一个 op 命令使用您的密码吗？
 
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 允许“{}”上的程序使用您的 SSH 密钥登录吗？该主机上的终端正通过 {} 发出此请求。
 
-Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
-允许“{}”上的程序使用您的密码吗？该主机上的程序正使用 op 通过 {} 发出此请求。
+Allow programs on “{}” to use your passwords?
+允许“{}”上的程序使用您的密码吗？
 
 Allow rule
 允许规则
@@ -4318,6 +4318,12 @@ Codex 的用量限制菜单已更改。请在终端中选择一个选项。
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Codex 的用量限制菜单仍然打开。请在终端中选择一个选项。
 
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex 的问题未显示编辑内容。在终端中按 Ctrl+A 可查看。
+
+Codex’s question may not show everything the tool is given.
+Codex 的问题可能未显示传给工具的全部内容。
+
 Coding Agents
 编程智能体
 
@@ -5129,6 +5135,9 @@ Couldn’t move that account
 无法迁移该账户
 
 Couldn’t open folder
+无法打开文件夹
+
+Couldn’t open the folder
 无法打开文件夹
 
 Couldn’t open folder on {}
@@ -8192,13 +8201,16 @@ From your next login, Passwords can be ssh’s agent here too.
 从下次登录起，Passwords 也可在这里充当 SSH 代理。
 
 From {}
-从 {} 起
+来自 {}
 
 From {} and {}
 来自 {} 和 {}
 
 From {} to {}
 从 {} 到 {}
+
+From day {}
+从 {} 起
 
 From:
 从：
@@ -9640,8 +9652,8 @@ Installing the typing helper
 Checking for Olo releases
 正在检查 Olo 版本
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-请先在 Rex 标签页更新输入助手，再安装智能体屏幕。
+Update the typing helper in the Rex section before installing Agent Screens.
+请先在“Rex”部分更新输入助手，再安装智能体屏幕。
 
 Stop the running screens ({}) before updating.
 更新前请停止正在运行的屏幕（{}）。
@@ -9781,8 +9793,8 @@ Ask for a Change…
 Review Access…
 检查访问权限…
 
-otalk Packages
-otalk 软件包
+OTalk Packages
+OTalk 软件包
 
 Open Package
 打开软件包
@@ -9849,12 +9861,6 @@ A session on {} wants to run this command.
 
 Run Command
 运行命令
-
-Or look at the camera.
-或看向摄像头。
-
-You can also use Touch ID or look at the camera.
-也可用 Touch ID 或看向摄像头。
 
 You can also use Touch ID to approve the command.
 也可以用 Touch ID 批准此命令。
@@ -21268,6 +21274,12 @@ Step {} of 4
 Step {} of {}
 第 {} 步，共 {} 步
 
+Your turn
+轮到你了
+
+Waiting for you
+正在等你
+
 Step {} of {} · {} of {} changed files copied
 第 {} 步，共 {} 步 · 已复制 {} / {} 个更改的文件
 
@@ -21735,6 +21747,27 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 将正在运行的守护进程切换到新版本
+
+Restart the daemon on {}?
+要重启 {} 上的守护进程吗？
+
+Restart the daemon on this computer?
+要重启这台电脑上的守护进程吗？
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+新版本已安装，但由于旧版本的 Account Pool 存在故障，正在运行的守护进程必须重启才能切换到新版本。
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+other: 重启会停止此主机上正在运行的智能体和终端（共 {n} 个）以及所有作业。
+
+You can start the agents again afterward, and they continue their conversations.
+之后您可以重新启动智能体，它们会继续原来的对话。
+
+A restart ends the jobs still running on this host.
+重启会结束此主机上仍在运行的作业。
+
+Restart Daemon
+重启守护进程
 
 Switch to Battery Saver:
 切换到省电模式：
@@ -23467,8 +23500,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 没有红外摄像头。
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-这些应用每次请求时都可以访问列出的项目。撤销授权后，下次请求时会重新询问。
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+这些应用每次请求时都可以访问列出的项目。撤销授权后，Passwords 下次会重新询问您。
 
 These didn’t start on {}: {}.
 以下项目未在 {} 上启动：{}。
@@ -23592,6 +23625,9 @@ This approval also covers other commands in this terminal.
 
 This approval covers that host only.
 此授权仅适用于该主机。
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+此地址的 SSH 密钥与您之前允许的不同。主机可能已重新安装，也可能是另一台电脑在代为应答。
 
 This backup was made by a newer Olo.
 此备份由更新版本的 Olo 创建。
@@ -24073,6 +24109,18 @@ To Do
 To allow it, you can also {}.
 也可以通过{}来授权。
 
+use Touch ID
+使用 Touch ID 验证
+
+touch your security key
+触摸安全密钥
+
+look at the camera
+看向摄像头
+
+{} or {}
+{}或{}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 如需导入其余内容，请用“设置…”设置此主机的保险库，然后重新导入。这会添加新项目，因此请移除不完整的项目。
 
@@ -24107,6 +24155,9 @@ To watch this screen live on “{}”, choose {}.
 要实时查看“{}”上的这个屏幕，请选择“{}”。
 
 To {}
+到 {}
+
+Backup to {}
 到 {}
 
 To {}.
@@ -28740,6 +28791,9 @@ the screen
 
 the secret at {}
 {} 处的机密值
+
+the “{}” of “{}” in {}
+{2} 中“{1}”的“{0}”字段
 
 the server answered {}
 服务器响应：{}
@@ -34225,6 +34279,78 @@ Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 此版本不支持 Account Pool。请安装匹配的 Olo 版本。
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+此主机上的 Account Pool 没有已启用的 {} 账号。请在“提供商”中添加一个，然后重试。
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
+Account Pool 在一台主机上一次只运行一个 {} 智能体。请先停止 `{}`，再启动此智能体。
+
+Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+Account Pool 在一台主机上一次只运行一个 {0} 智能体。请先停止项目“{2}”中的 `{1}`，再启动此智能体。
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool 在一台主机上一次只运行一个 {} 智能体。请先停止正在运行的智能体，再启动此智能体。
+
+The last run with this account is still ending. Try again in a moment.
+使用此账号的上一次运行仍在结束中。请稍后重试。
+
+`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+`{}`（进程 {}）仍在使用此账号的登录文件夹。请结束该进程，然后重试。
+
+Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux 不允许 Armada 检查 `{}`（进程 {}）是否仍在使用此账号的登录文件夹。请结束该进程，然后重试。
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} 正在更改登录方式或使用的账号。请在“提供商”中查看进度，然后重试。
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+此项目中另一处的账号切换尚未完成。请在“提供商”中查看进度，然后重试。
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+有一次账号切换未完成。请在“提供商”中查看所需操作，然后重新启动智能体。
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+有人正在此主机上登录 {} 账号。请完成或取消该登录，然后重试。
+
+Armada is updating itself on this host. Try again in a moment.
+Armada 正在此主机上更新。请稍后重试。
+
+`{}` is starting. Try again when it has started.
+`{}` 正在启动。请在启动完成后重试。
+
+`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+`{}` 尚未收到第一条提示词，新版本无法接管这样的运行。请向它发送提示词或将其停止，然后再次更新。
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+主机上的 Token Manager 未响应。请稍后重试。如果仍无响应，请将其重启。
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager 正在使用此账号进行登录或配额检查。请在完成后重试。
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada 无法在此主机上读取或保存账号记录。请查看该主机上的守护进程日志，然后重试。
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada 无法检查是否仍有程序在使用此账号。请查看主机上的守护进程日志，然后重试。
+
+This agent or its account changed while it was starting. Start it again.
+此智能体或其账号在启动期间发生了更改。请重新启动。
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+此智能体的某个选项或账号文件夹中的某项设置会取代 Account Pool 的登录信息。请将其移除，然后重试。
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+此主机上已启用账号的登录信息不完整，或不是 Token Manager 最后保存的那份。未覆盖任何内容。请在“提供商”中重新登录该账号。
+
+The managed start was canceled.
+已取消通过 Account Pool 启动。
+
+Remove the HOME override before starting this managed program.
+启动由 Account Pool 管理的此程序前，请先移除对 HOME 的覆盖设置。
+
+Antigravity must start with an empty conversation store.
+Antigravity 启动时，其对话存储必须为空。
+
 Host Port
 主机端口
 
@@ -34540,6 +34666,9 @@ No account added
 Account added
 已添加账号
 
+Saved sign-in replaced
+已替换保存的登录信息
+
 This account is already active.
 此账号已启用。
 
@@ -34548,6 +34677,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 要替换此备用账号的登录信息吗？
+
+Replace the sign-in for the active account?
+要替换已启用账号的登录信息吗？
 
 The sign-in terminal disconnected.
 登录终端已断开连接。
@@ -34573,8 +34705,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool 将丢弃原来的登录信息。此账号仍为备用账号。
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool 将丢弃原来的登录信息。此账号仍会保持启用。
+
 Account Pool kept the existing sign-in.
 Account Pool 保留了现有的登录信息。
+
+Account Pool discarded the old sign-in.
+Account Pool 已丢弃原来的登录信息。
 
 The program keeps its account and continues working.
 该程序将继续使用原账号工作。
@@ -34584,6 +34722,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 选择“重试”会打开新的登录终端。
+
+The sign-in terminal couldn’t open.
+无法打开登录终端。
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+请确认主机已连接且没有打开其他 {} 登录，然后重试。
+
+Check that {} is installed on the host, then try again.
+请确认主机上已安装 {}，然后重试。
+
+Account Pool isn’t ready on the host.
+主机上的 Account Pool 尚未就绪。
+
+Check that Token Manager is running there and the disk has free space, then try again.
+请确认 Token Manager 正在主机上运行且磁盘有可用空间，然后重试。
+
+Another change to {} accounts is in progress.
+另一项 {} 账号更改正在进行。
+
+{} didn’t finish signing in.
+{} 未完成登录。
+
+Account Pool found no {} sign-in to save.
+Account Pool 未找到可保存的 {} 登录信息。
+
+Try again. If {} says it signed in, update Olo on the host.
+请重试。如果 {} 显示已登录，请在主机上更新 Olo。
+
+Account Pool can’t read this {} sign-in.
+Account Pool 无法读取此 {} 登录信息。
+
+Update Olo and {} on the host, then try again.
+请在主机上更新 Olo 和 {}，然后重试。
+
+{} didn’t say which account signed in.
+{} 未说明登录的是哪个账号。
+
+This sign-in names two different accounts or organizations.
+此登录信息包含两个不同的账号或组织。
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool 不支持这种 {} 账号。
+
+Try again with a personal Google account.
+请使用个人 Google 账号重试。
+
+Try again with a subscription account, not an API key.
+请使用订阅账号重试，不要使用 API 密钥。
+
+Token Manager already has this sign-in.
+Token Manager 已有此登录信息。
+
+Remove it from Token Manager, then try again.
+请将其从 Token Manager 中移除，然后重试。
+
+The host’s {} accounts changed during sign-in.
+登录期间，主机上的 {} 账号发生了更改。
+
+Check them in Providers, then try again.
+请在“提供商”中检查这些账号，然后重试。
+
+Account Pool stopped answering.
+Account Pool 已停止响应。
+
+It may have saved the account. Check Providers before you try again.
+账号可能已保存。重试前，请先查看“提供商”。
+
+The host didn’t say why. Update Olo on the host, then try again.
+主机未说明原因。请在主机上更新 Olo，然后重试。
+
+Update Olo on this computer to see the host’s reason, then try again.
+如要查看主机给出的原因，请在这台电脑上更新 Olo，然后重试。
 
 Incorrect password
 密码错误
@@ -34922,7 +35132,7 @@ Another Olo installation is running.
 另一个 Olo 安装程序正在运行。
 
 Wait for it to finish, then try again.
-请等它完成安装后再试。
+请等它完成后再试。
 
 Make some room in your home folder, then try again.
 请释放主文件夹中的空间后重试。
@@ -39059,7 +39269,7 @@ Replace Shortcut
 替换快捷键
 
 Account Pool
-账户池
+Account Pool
 
 Stopping
 正在停止
@@ -39175,6 +39385,9 @@ Add an account to sign in on this host.
 Close other clients to let the change finish.
 请关闭其他客户端以完成更改。
 
+Sign in to the active account again to let the change finish.
+请重新登录已启用的账户以完成更改。
+
 Armada will resume work when quota returns.
 额度恢复后，Armada 将继续工作。
 
@@ -39249,6 +39462,12 @@ Change how {} signs in?
 
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} 将在此主机的所有项目中使用 {}。运行中的智能体将暂停并启动新会话。
+
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} 将在此主机的所有项目中使用 {}。运行中的智能体会写好交接说明，然后停止。有账户就绪后，其中一个会启动新会话。Account Pool 一次只运行一个 {} 智能体。
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+此主机上的 Token Manager 没有 {} 账户。在您添加之前，智能体会使用 {} 自己的登录。
 
 {} with {} ({}-bit key).
 {}，{}（{} 位密钥）。
@@ -39325,6 +39544,9 @@ Armada 无法完成登录方式的更改。请查看“提供商”。
 Account added.
 已添加账户。
 
+Saved sign-in replaced.
+已替换保存的登录信息。
+
 No account added.
 未添加账户。
 
@@ -39346,8 +39568,8 @@ Armada 已保存 {} 的登录信息和会话记录。
 {} stopped without a handoff. The next session will use the saved transcript.
 {} 已停止，未留下交接说明。下次会话将使用已保存的会话记录。
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-请在原工作区恢复 {} 的会话记录，然后重试切换账户。
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada 无法保存 {0} 的会话记录。重新启动前，请为 {0} 选择另一个对话。
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada 无法确认是否已保存 {} 的数据。原始文件仍在此主机上。
@@ -39376,11 +39598,14 @@ Armada 已切换当前账户。
 {} couldn’t resume. Check Providers.
 {} 无法继续工作。请查看“提供商”。
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} 保持停止状态。Account Pool 在一台主机上一次只运行一个 {} 智能体。
+
 Armada finished the account handoff.
 Armada 已完成账户交接。
 
 {n} Account Pool faults
-other: 账户池有 {n} 个故障
+other: Account Pool 有 {n} 个故障
 
 {} of {} paused
 已暂停 {}/{}
@@ -41284,8 +41509,8 @@ Opens the screen live in Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
 退出屏幕上运行的所有程序。已停止的屏幕会保留在列表中。
 
-Install puts the typing helper there first (the Rex tab’s).
-安装时会先添加“Rex”标签页中的输入助手。
+Install adds the typing helper first (in the Rex section).
+安装时会先添加输入助手（位于“Rex”部分）。
 
 needs the typing helper first
 需要先安装输入助手
@@ -46774,6 +46999,9 @@ The programs or connections don’t match the close request. Review the session�
 This Rex link is incomplete or invalid.
 此 Rex 链接不完整或无效。
 
+Couldn’t open the Rex link
+无法打开 Rex 链接
+
 This Rex session link is incomplete or invalid.
 指向 Rex 会话的链接不完整或无效。
 
@@ -46873,9 +47101,6 @@ Checking the selected tab…
 Checking the tab before placing your prompt…
 正在检查要插入提示词的标签页…
 
-Choose Agent…
-选择智能体…
-
 Choose Settings
 选择设置
 
@@ -46905,9 +47130,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 选择 {} 的配置文件。Rex 只读取直接指定的值，跳过命令。
-
-Choose an Agent
-选择智能体
 
 Choose an SSH agent socket before connecting.
 请先选择 SSH 代理套接字，再连接。
@@ -46948,9 +47170,6 @@ Install Skill
 Install {} before starting it in Olo Rex Client.
 请先安装 {}，再从 Olo Rex Client 启动。
 
-Install {} to start it here.
-请安装 {} 以在此启动。
-
 Installing the skill…
 正在安装技能…
 
@@ -46960,11 +47179,8 @@ Looking for coding agent folders…
 Looking for local agents…
 正在查找本地智能体…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-多个 Rex 会话都叫“otalk”。请先重命名其中一个，再启动智能体。
-
-No local agents are running.
-没有正在运行的本地智能体。
+More than one Rex session is named “otalk”. Rename one, then ask again.
+多个 Rex 会话都叫“otalk”。请先重命名其中一个，然后再次请求。
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client 无法确认智能体的输入框是否为空。您可以复制请求。
@@ -47026,14 +47242,8 @@ Rex 已移除技能。
 Rex restored your earlier preferences.
 Rex 已恢复之前的偏好设置。
 
-Running here
-正在此处运行
-
 Saving preferences…
 正在保存偏好设置…
-
-Session and folder
-会话和文件夹
 
 Set Up Coding Agents
 设置编程智能体
@@ -47043,9 +47253,6 @@ Set the custom socket path before choosing the custom SSH agent.
 
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 请显示选中的窗格并关闭“在所有窗格中输入”，或复制请求。
-
-Start in a new “otalk” tab
-在新的“otalk”标签页中启动
 
 That SSH agent is not available on this desktop.
 此桌面上无法使用该 SSH 代理。
@@ -47101,9 +47308,6 @@ Undo Import
 Undo Setup
 撤销设置
 
-Use Tab
-使用标签页
-
 Use a nonempty prompt of up to 24 KiB without control characters.
 请输入不超过 24 KiB 的非空提示词，不要包含控制字符。
 
@@ -47131,17 +47335,8 @@ Another window is saving a draft. Try again.
 App created.
 应用已创建。
 
-Check for Preview
-检查预览
-
-Checked. Choose Create App to add it.
-已检查。选择“创建应用”以添加此应用。
-
 Checked. Review the preview before creating the app.
 已检查。创建应用前请先查看预览。
-
-Checking the agent’s prompt…
-正在检查智能体的输入框…
 
 Choose Preview to try the app.
 选择“预览”以试用应用。
@@ -47152,41 +47347,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 请选择绝对文件夹路径，不得包含控制字符或“..”路径段。
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-选择其他智能体。按 Ctrl+Shift+F6 将焦点移出终端。
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-无法保存此标签页以供继续使用。请从运行列表中重新连接。
-
 Create App
 创建应用
 
 Creating app…
 正在创建应用…
 
-Detach
-分离
-
-Edit the prompt before you insert it.
-插入前可编辑提示词。
-
 Enter a month and year in “{}”, such as 08/2029.
 请在“{}”中输入月份和年份，例如 08/2029。
 
 Enter a name and describe what the app should do.
 请输入名称并描述应用需要做什么。
-
-Hide Prompt
-隐藏提示词
-
-Insert Prompt
-插入提示词
-
-Install an agent or choose a running tab.
-请安装智能体或选择正在运行的标签页。
-
-Looking for agents…
-正在查找智能体…
 
 New App
 新建应用
@@ -47200,9 +47371,6 @@ Open App
 Open in Rex
 在 Rex 中打开
 
-Opening Rex…
-正在打开 Rex…
-
 Opening app…
 正在打开应用…
 
@@ -47215,20 +47383,8 @@ Opening preview…
 Opening request…
 正在打开请求…
 
-Opening the tab in Rex…
-正在 Rex 中打开标签页…
-
 Preparing the request…
 正在准备请求…
-
-Prompt inserted. Press Return in the terminal to send it.
-已插入提示词。请在终端中按回车键发送。
-
-Prompt…
-提示词…
-
-Reopen this request’s {} terminal.
-重新打开此请求的 {} 终端。
 
 Resume Draft
 继续编辑草稿
@@ -47242,17 +47398,11 @@ Review failed
 Saving canceled.
 已取消保存。
 
-Switch…
-切换…
-
 Terminal width
 终端宽度
 
-The local Rex server did not answer.
-本地 Rex 服务器未响应。
-
-The original request is saved. Choose an agent for this draft.
-原始请求已保存。请为此草稿选择智能体。
+The original request is saved. Ask Claude Code to work on this draft.
+原始请求已保存。请让 Claude Code 处理这份草稿。
 
 The preview belongs to a different request.
 此预览属于另一个请求。
@@ -47269,17 +47419,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk 请求最多可包含 24 KiB 的纯文本，允许换行。
 
-Waiting for the agent to submit this app.
-正在等待智能体提交此应用…
+Waiting for Claude Code to submit this app.
+正在等待 Claude Code 提交此应用。
 
-Waiting for the agent’s prompt…
-正在等待智能体显示输入框…
+Wait for Claude Code to submit a checked app.
+请等待 Claude Code 提交已检查的应用。
+
+This request changed. Reopen the current draft.
+此请求已更改。请重新打开当前草稿。
 
 What should it do?
 应用需要做什么？
-
-You last used {}. Start it in a new tab.
-您上次使用的是 {}。在新标签页中启动它。
 
 Choose a tab.
 请选择一个标签页。
@@ -52318,6 +52468,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 请使用同一配置重新打开 Olo Rex Client (otalk)，以重新连接此窗口。
 
+Only one Olo Rex Client can be open at a time
+一次只能打开一个 Olo Rex Client
+
+The one from Applications is open. Quit it first, then open this one.
+“应用程序”菜单中的客户端已打开。请先退出它，再打开这一个。
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+“OTalk 应用”菜单中的客户端已打开。请先退出它，再打开这一个。
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+它已经打开。如果它仍无响应，请在活动监视器中使用“强制退出”，然后重新打开。您的会话会继续运行。
+
 Repeat columns
 重复列
 
@@ -53659,9 +53821,6 @@ Combined source
 Comparison closed.
 已关闭比较。
 
-Current version
-当前版本
-
 Discard Combined Source?
 丢弃合并后的源代码？
 
@@ -53704,8 +53863,8 @@ Preparing both versions…
 Previous version
 上一版本
 
-Proposed version
-建议版本
+With the Update
+更新后
 
 Removed in this version.
 已在此版本中移除。
@@ -53842,38 +54001,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 粘贴为图像
 
-Agent’s proposal
-智能体的方案
+Start Move
+开始移动
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-请在终端中回答智能体的问题。要重新打开此窗口，请右键点击应用窗口的标题，选择“{}”。
+Drop Here
+放到这里
+
+Cancel Move
+取消移动
+
+Choose a drop target.
+请选择放置位置。
+
+Claude Code’s draft
+Claude Code 的草稿
 
 Ask an Agent…
 询问智能体…
 
-Ask for a Revision…
+Ask for Changes…
 请求修改…
 
 Cancel Request
 取消请求
 
-Cancel the update request?
-取消更新请求？
+Stop this request?
+停止此请求？
+
+Claude Code stops working on it. Your words are kept.
+Claude Code 将停止处理。你输入的内容会保留。
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code 将停止处理。{} 会保持原样。
+
+Stop Request
+停止请求
 
 Changes to this app
 此应用的更改
 
-Check for Reply
-查看是否有回复
+What should be different?
+哪些地方需要修改？
 
-Describe what you’d like the agent to change.
-请说明你希望智能体修改哪些内容。
+For example: Use smaller letters.
+例如：使用更小的字。
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code 会修改草稿并发送新的草稿。{} 会保持原样。
 
 Hide Code
 隐藏代码
 
-Keep Waiting
-继续等待
+Keep Working
+继续处理
 
 Olo can keep your changes with this update.
 这次更新时，Olo 可以保留你的更改。
@@ -53884,38 +54064,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 请对照新版本检查我的更改。如果有冲突，请先问我，再决定哪些更改要保留、调整或舍弃。请用通俗的话解释结果。
 
-Preparing the update for an agent…
-正在为智能体准备更新内容…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-查看方案并比较两个版本。目前尚未做任何更改。
-
-Review with an agent
-与智能体一起检查
+Review the draft and compare the two versions. Nothing has changed yet.
+查看草稿并比较两个版本。目前尚未做任何更改。
 
 Show Code
 显示代码
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-有些更改需要你决定如何处理。智能体可以帮你在本次更新中保留、调整或跳过这些更改。
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+有些更改需要你决定如何处理。Claude Code 可以帮你在本次更新中保留、调整或跳过这些更改。
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-智能体无法再回复此请求。你的应用将保持原样。
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+Claude Code 会在更改有冲突时询问你，并发送一份草稿。是否采用由你决定。
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-智能体会在更改有冲突时询问你，并提出更新方案。是否采用由你决定。
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-智能体的方案未通过检查。你可以请求修改，也可以保留当前版本。
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+草稿未通过检查。你可以请求修改，也可以保留当前版本。
 
 The update needs your input.
 你需要决定如何继续更新。
 
-This proposal is out of date. Refresh the review before continuing.
-此方案已过期。请刷新当前页面后再继续。
+The draft changed. Refresh the review before continuing.
+草稿已更改。请刷新当前页面后再继续。
 
-Waiting for your agent
-正在等待智能体回复
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Claude Code 发送后，草稿被更改或删除了。请再次请求一份新草稿。
 
 Your changes
 你的更改
@@ -54373,6 +54544,36 @@ Remove Layer…
 Copy Safe Start Command
 复制安全启动命令
 
+Undo Code Change
+撤销代码更改
+
+Redo Code Change
+重做代码更改
+
+Show Rule for Selection
+显示所选内容的规则
+
+Show Specification
+显示规范
+
+Show Check
+显示检查
+
+Show Problem
+显示问题
+
+Confirm Expected Failures
+确认预期的失败
+
+otalk Guide
+otalk 指南
+
+Discard Draft
+丢弃草稿
+
+Discard your edits since the last revision?
+丢弃自上一修订版以来的编辑？
+
 Check first.
 请先选择“检查”。
 
@@ -54397,8 +54598,8 @@ OTalk 已使用示例数据在两个版本中尝试了相同的操作。
 OTalk tried extra steps in the proposed version using sample data.
 OTalk 已使用示例数据在提议的版本中尝试了额外的操作。
 
-Base app
-基础应用
+With the Change
+更改后
 
 Current app
 当前应用
@@ -54415,56 +54616,305 @@ Request for {}
 Requested change
 请求的更改
 
-Describe what should change and how to check it.
-请说明要改什么，以及如何验证。
+For example: Show each button’s keyboard shortcut.
+例如：显示每个按钮的键盘快捷键。
 
-Ask with Rex
-通过 Rex 提问
+Ask Claude Code
+交给 Claude Code
 
-Save here for later
-保存在这里，稍后再用
+Ask Claude Code…
+交给 Claude Code…
 
-Your records and notes stay out of the prompt.
-提示词中不包含你的记录和备注。
+Ask Claude Code Again
+再次请求
 
-No reply yet. Your request is saved here.
-还没有回复。你的请求已保存在这里。
+Save Without Asking
+仅保存
 
-Edit canceled.
-已取消编辑。
+Your records and notes stay out of the request.
+请求中不包含你的记录和备注。
 
-Request cleared.
-已清空请求。
+Describe the change
+描述更改
 
-Request saved.
-已保存请求。
+Claude Code writes a draft
+Claude Code 编写草稿
 
-Request saved here.
-请求已保存在这里。
+Review the draft
+查看草稿
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code 会编写一份草稿供你试用。接受草稿前，{} 会保持原样。
+
+Edit Request…
+编辑请求…
+
+Show Request…
+显示请求…
+
+Hide Request
+隐藏请求
+
+Install Claude Code…
+安装 Claude Code…
+
+Hide Terminal
+隐藏终端
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+按 Ctrl+Shift+F6 将焦点移出终端。
 
 Write a request of up to 16 KiB.
 请输入不超过 16 KiB 的请求。
 
-Checking for a reply…
-正在查看是否有回复…
+Your draft has arrived
+已收到草稿
 
-Saving the request…
-正在保存请求…
+OTalk is checking it before you try it.
+OTalk 正在检查草稿，之后你就可以试用。
 
-The app changed since you asked. Review your request before asking again.
-提交请求后，应用发生了变化。再次提交前请检查请求内容。
+Checking the draft
+正在检查草稿
 
-Opening the agent picker…
-正在打开智能体选择窗口…
+Checked the draft
+已检查草稿
 
-Choose an agent in Rex.
-请在 Rex 中选择智能体。
+Reading the app
+正在查看应用
 
-Choose an agent in Rex. Your request is saved here.
-请在 Rex 中选择智能体。你的请求已保存在这里。
+Wrote a draft
+已编写草稿
 
-Rex couldn’t open. Your request is saved here.
-无法打开 Rex。你的请求已保存在这里。
+Correcting the draft
+正在修正草稿
+
+Corrected the draft
+已修正草稿
+
+Looking at a preview
+正在查看预览
+
+Looked at a preview
+已查看预览
+
+Working on the draft
+正在处理草稿
+
+Sending the draft
+正在发送草稿
+
+{} changed after this draft was written
+{} 在此草稿编写后发生了更改
+
+Ask again for a draft that fits {} as it is now.
+请再次请求一份适合当前 {} 的草稿。
+
+Claude Code couldn’t start
+无法启动 Claude Code
+
+This request couldn’t be stopped
+无法停止此请求
+
+A draft is being saved. Try again.
+正在保存草稿。请重试。
+
+The app is being updated. Try again.
+正在更新应用。请重试。
+
+This request changed. Ask again.
+此请求已更改。请再次请求。
+
+This request was stopped. Ask again.
+此请求已停止。请再次请求。
+
+The app changed. Ask again.
+应用已更改。请再次请求。
+
+Claude Code needs a UTF-8 path.
+Claude Code 需要 UTF-8 编码的路径。
+
+It ended with status {}.
+它已退出，状态为 {}。
+
+Couldn’t connect to the Rex server on this computer.
+无法连接到这台电脑上的 Rex 服务器。
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+标签页可能已打开。重试前，请先在 Rex 中查看“otalk”会话。
+
+Use a Rex server running under your account.
+请使用以你的账户运行的 Rex 服务器。
+
+Check the permissions of OTalk’s own folder.
+请检查 OTalk 专用文件夹的权限。
+
+Another app is opening the “otalk” session. Try again.
+另一个应用正在打开“otalk”会话。请重试。
+
+The terminal disconnected.
+终端已断开连接。
+
+The terminal is catching up. Wait a moment before you type again.
+终端还在处理之前的输入。请稍等片刻再继续输入。
+
+The terminal takes up to 64 KiB of text at once.
+终端一次最多接受 64 KiB 文本。
+
+The text has a control character. The terminal doesn’t take it.
+文本包含控制字符。终端不接受此文本。
+
+The terminal can’t take this text as it is.
+终端无法原样接受此文本。
+
+The terminal takes one line of text here.
+终端在这里只接受一行文本。
+
+The terminal didn’t open in time.
+终端未能及时打开。
+
+Couldn’t draw the terminal.
+无法显示终端。
+
+The clipboard didn’t answer. Paste the text again.
+剪贴板未响应。请重新粘贴文本。
+
+Claude Code needs your answer.
+Claude Code 等待你答复。
+
+Claude Code stopped without a draft.
+Claude Code 已停止，没有提供草稿。
+
+Claude Code stopped without a draft
+Claude Code 已停止，没有提供草稿
+
+Read its last message below. You can answer it there or ask again.
+请阅读下方的最后一条消息。你可以在那里答复，也可以再次请求。
+
+Claude Code closed before it sent a draft
+Claude Code 在发送草稿前关闭了
+
+Ask again and it goes on from where it was.
+再次请求后，它会从中断处继续。
+
+Claude Code can’t send its draft
+Claude Code 无法发送草稿
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+沙盒设置阻止了发送。请在下方输入 /sandbox，选择“No sandbox”，然后再次请求。
+
+Claude Code’s terminal isn’t connected
+Claude Code 的终端未连接
+
+It may still be working. Show the terminal to connect again.
+它可能仍在工作。显示终端即可重新连接。
+
+{} changed after you asked
+你提出请求后，{} 发生了更改
+
+Your request is saved
+你的请求已保存
+
+Ask Claude Code to work on this draft.
+请让 Claude Code 处理这份草稿。
+
+Ask Claude Code when you’re ready.
+准备好后，即可交给 Claude Code。
+
+Claude Code is working on your change
+Claude Code 正在处理你的更改
+
+Claude Code is working on the update
+Claude Code 正在处理更新
+
+Claude Code is working on your app
+Claude Code 正在制作你的应用
+
+You can close this window. Resume Latest in New App brings it back.
+你可以关闭此窗口。在“新建应用”中选择“继续最近的草稿”即可返回。
+
+You can close this window. The draft will be here when you come back.
+你可以关闭此窗口。回来时，草稿会在这里。
+
+Claude Code is working in another window
+Claude Code 正在另一个窗口中工作
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+你可以在 Olo Rex Client 中查看进展并答复。草稿准备好后会显示在这里。
+
+Claude Code needs your answer
+Claude Code 等待你答复
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+请在 Olo Rex Client 中答复，或选择“显示终端”。
+
+Choose an answer below with the arrow keys, then press Return.
+请用方向键在下方选择答复，然后按回车键。
+
+Type your answer below, then press Return.
+请在下方输入答复，然后按回车键。
+
+Sign in to Claude Code
+登录 Claude Code
+
+Finish in your browser. Claude Code then starts on your request.
+请在浏览器中完成登录。之后 Claude Code 会开始处理你的请求。
+
+Tell Claude Code if something should be different.
+如果有需要修改的地方，请告诉 Claude Code。
+
+Claude Code reached its usage limit
+Claude Code 已达到用量限制
+
+Claude Code isn’t installed
+未安装 Claude Code
+
+Install it on this computer, then ask again. Your request is kept.
+请在这台电脑上安装，然后再次请求。你的请求会保留。
+
+Claude Code isn’t signed in
+尚未登录 Claude Code
+
+Sign in once. Claude Code then starts on your request.
+请登录一次。之后 Claude Code 会开始处理你的请求。
+
+Choose below what Claude Code does until the limit resets.
+请在下方选择用量限制重置前 Claude Code 要做什么。
+
+The limit resets at {}. Ask again then.
+用量限制将在 {} 重置。届时请再次请求。
+
+The limit resets on {} at {}. Ask again then.
+用量限制将在 {} {} 重置。届时请再次请求。
+
+Ask again when the limit resets.
+请在用量限制重置后再次请求。
+
+The limit resets at {}. Claude Code then goes on by itself.
+用量限制将在 {} 重置。之后 Claude Code 会自动继续。
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+用量限制将在 {} {} 重置。之后 Claude Code 会自动继续。
+
+Claude Code goes on by itself when the limit resets.
+用量限制重置后，Claude Code 会自动继续。
+
+Claude Code can’t use Opus 5.6
+Claude Code 无法使用 Opus 5.6
+
+Ask again to use the model you chose in Claude Code.
+如要使用你在 Claude Code 中选择的模型，请再次请求。
+
+Claude Code can’t connect
+Claude Code 无法连接
+
+Check the network, then ask again.
+请检查网络，然后再次请求。
+
+Claude Code’s service is busy
+Claude Code 的服务繁忙
+
+Wait a moment, then ask again.
+请稍等片刻，然后再次请求。
 
 Request not saved. {}
 请求未保存。{}
@@ -54472,26 +54922,122 @@ Request not saved. {}
 Check canceled.
 已取消检查。
 
-The review is still open.
-审阅窗口仍然打开。
+Your draft is ready
+草稿已准备好
 
-Review the reply before accepting it.
-请先审阅回复，再决定是否接受。
+Your draft is ready.
+草稿已准备好。
 
-The reply failed its checks. The app is unchanged.
-回复未通过检查。应用没有更改。
+Try it below with example data. {} stays as it is until you accept the draft.
+请在下方使用示例数据试用。接受草稿前，{} 会保持原样。
 
-The reply changed. Refresh the review.
-回复已更改。请刷新审阅内容。
+{} stays as it is until you accept the draft.
+接受草稿前，{} 会保持原样。
 
-Refresh Review
-刷新审阅
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code 发来了一份新草稿。接受草稿前，{} 会保持原样。
 
-Applying the reply…
-正在应用回复…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{} 无法在这里使用示例数据运行。接受草稿前，应用会保持原样。
 
-The reply is no longer available.
-该回复已不可用。
+Make this window taller to try the draft. {} stays as it is until you accept it.
+要试用草稿，请增加此窗口的高度。接受草稿前，{} 会保持原样。
+
+The draft changes how {} saves its data.
+此草稿会改变 {} 保存数据的方式。
+
+Checks
+检查
+
+Copy Details
+复制详细信息
+
+Compare Windows
+比较窗口
+
+Review Draft…
+查看草稿…
+
+Decline…
+拒绝…
+
+Decline this draft?
+拒绝此草稿？
+
+The draft is deleted. {} stays as it is.
+草稿将被删除。{} 会保持原样。
+
+Decline Draft
+拒绝草稿
+
+Keep Draft
+保留草稿
+
+The draft didn’t pass its checks
+草稿未通过检查
+
+Ask again for a draft that passes. {} stays as it is.
+请再次请求一份能通过检查的草稿。{} 会保持原样。
+
+Your draft couldn’t be opened
+无法打开草稿
+
+The draft changed. Look at it again before you accept it.
+草稿已更改。接受前请再次查看。
+
+Turning on your change…
+正在启用你的更改…
+
+Your change couldn’t be turned on
+无法启用你的更改
+
+The draft couldn’t be turned on. {}
+无法启用草稿。{}
+
+{} couldn’t run the draft. It stays as it is.
+{} 无法运行草稿。应用会保持原样。
+
+Your change is on
+你的更改已启用
+
+{} asks for access to its records again, because its code changed.
+由于代码已更改，{} 会再次请求访问其记录。
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+如需稍后停用，请右键点击应用窗口的标题，选择“{}”。
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+如需稍后恢复，请右键点击应用窗口的标题，选择“{0}”，然后在“{2}”菜单中选择“{1}”。
+
+Undo Change
+撤销更改
+
+Turning off your change…
+正在停用你的更改…
+
+Your change is off
+你的更改已停用
+
+{} is as it was before.
+{} 已恢复原样。
+
+Your change couldn’t be turned off
+无法停用你的更改
+
+The draft is no longer available.
+该草稿已不可用。
+
+The draft was edited after Claude Code sent it. Ask again.
+Claude Code 发送后，草稿被编辑过。请再次请求。
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Claude Code 发送后，草稿被编辑过。请请求修改。
+
+Reopen the original request.
+请重新打开原始请求。
+
+The app’s window cannot show this draft. {}
+应用窗口无法显示这份草稿。{}
 
 Apply canceled.
 已取消应用更改。
@@ -54571,20 +55117,17 @@ Rex 侧边栏
 Olo’s bridge
 Olo 桥接
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-图层“{}”是为版本 {} 编写的。请让智能体在版本 {} 中检查它。
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+图层“{}”是为版本 {} 编写的。请让 Claude Code 在版本 {} 中检查它。
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-图层“{}”是为版本 {} 至 {} 编写的。请让智能体在版本 {} 中检查它。
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+图层“{}”是为版本 {} 至 {} 编写的。请让 Claude Code 在版本 {} 中检查它。
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-智能体可以调整你的更改，保留你想要的部分，或将这些更改排除在更新之外。由你决定是否批准结果。
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code 可以调整你的更改，保留你想要的部分，或将这些更改排除在更新之外。由你决定是否批准结果。
 
 The app changed. Copy your edits before discarding this draft.
 应用已更改。丢弃此草稿前，请先复制你的修改内容。
-
-Resume Request…
-继续处理请求…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 请帮我在版本 {1} 中重新启用“{0}”。如有需要，请做相应调整，并确认我的其他改动仍然有效。
@@ -55410,9 +55953,6 @@ Olo can’t save this change without losing an IPv4 address label.
 
 Olo can’t change the address or router without losing other saved addresses.
 更改 IP 地址或路由器会导致其他已保存的地址丢失，因此 Olo 无法进行此更改。
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-选择“{}”会保留当前版本，智能体仍可回复此请求。要停止接收回复，请先选择“{}”，再选择“{}”。
 
 To request a change to this layer, choose “{}”, then “{}”.
 要请求修改此图层，请先选择“{}”，再选择“{}”。

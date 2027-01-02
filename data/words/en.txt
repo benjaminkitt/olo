@@ -509,9 +509,9 @@ Allow This Host
 Allow This Session
 Allow This Terminal
 Allow it on the phone
-Allow one op command on “{}” to use your passwords? It asks through {}.
+Allow one op command on “{}” to use your passwords?
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
-Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+Allow programs on “{}” to use your passwords?
 Allow rule
 Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}, from {}.
 Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}.
@@ -1437,6 +1437,8 @@ Codex update offer
 Codex’s own review decides its commands; Auto Approve answers only a box Codex itself shows.
 Codex’s rate-limit menu has changed. Choose an option in the terminal.
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex’s question may not show everything the tool is given.
 Coding Agents
 Coding agents’ settings left as they are
 Collapse
@@ -1708,6 +1710,7 @@ Couldn’t make the key: {}
 Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 Couldn’t open folder
+Couldn’t open the folder
 Couldn’t open folder on {}
 Couldn’t open that
 Couldn’t open the file.
@@ -2731,6 +2734,7 @@ From your next login, Passwords can be ssh’s agent here too.
 From {}
 From {} and {}
 From {} to {}
+From day {}
 From:
 Full Permissions
 Full Permissions (Skip Prompts)
@@ -3211,7 +3215,7 @@ it’s no longer running.
 the host didn’t give a reason.
 Installing the typing helper
 Checking for Olo releases
-Update the typing helper on the Rex tab before installing Agent Screens.
+Update the typing helper in the Rex section before installing Agent Screens.
 Stop the running screens ({}) before updating.
 You set up this forward.
 The olo forward command set this up.
@@ -3258,7 +3262,7 @@ Show Rules…
 Manage Layers…
 Ask for a Change…
 Review Access…
-otalk Packages
+OTalk Packages
 Open Package
 Save Package Copy
 Check Feature
@@ -3281,8 +3285,6 @@ Remove Backup Service
 Run Command on This Computer
 A session on {} wants to run this command.
 Run Command
-Or look at the camera.
-You can also use Touch ID or look at the camera.
 You can also use Touch ID to approve the command.
 Enter
 A text value is required.
@@ -7087,6 +7089,8 @@ Step 1 is done. Try Again carries on from step 2.
 Step {} Failed: {}
 Step {} of 4
 Step {} of {}
+Your turn
+Waiting for you
 Step {} of {} · {} of {} changed files copied
 Steps
 Steps 1 to {} are done. Try Again carries on from step {}.
@@ -7243,6 +7247,13 @@ Switch applications (Twitcher)
 Switch applications on the workspaces showing
 Switch automatically between this computer and your iPhone
 Switch the running daemon to the new build
+Restart the daemon on {}?
+Restart the daemon on this computer?
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+You can start the agents again afterward, and they continue their conversations.
+A restart ends the jobs still running on this host.
+Restart Daemon
 Switch to Battery Saver:
 Switch to DEFAULT
 Switch to a woken program at once
@@ -7820,7 +7831,7 @@ There’s no folder {} on this computer yet. It is made, with any folders above 
 Armada couldn’t find the folder {} on this host. The host’s older version of Armada can’t create it. Create the folder on the host or choose {} to update Armada.
 There’s no folder {} on {} yet. It is made, with any folders above it, and the project works there.
 There’s no infrared camera.
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
 These didn’t start on {}: {}.
 These don’t start on {} (built for another machine?): {}. Set Up This Host’s Account installs them again.
 These need Bluetooth to listen for the AirPods: Olo Doctor can turn that on.
@@ -7862,6 +7873,7 @@ This action exceeded the host’s size limit and can’t be shown here.
 This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
 This approval covers that host only.
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
 This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
@@ -8022,6 +8034,10 @@ Title:
 To
 To Do
 To allow it, you can also {}.
+use Touch ID
+touch your security key
+look at the camera
+{} or {}
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 To bring the rest, update Olo on this computer and import again. That adds new items, so remove the incomplete ones.
 To bring the rest, update Olo on {} and import again. That adds new items, so remove the incomplete ones.
@@ -8034,6 +8050,7 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 To watch this screen live on “{}”, choose {}.
 To {}
+Backup to {}
 To {}.
 To-Do
 To-Do Reminders
@@ -9578,6 +9595,7 @@ the rest didn’t come: {}
 the saved copy changed since it was sent
 the screen
 the secret at {}
+the “{}” of “{}” in {}
 the server answered {}
 the server couldn’t complete the request
 the service answered {}
@@ -11406,6 +11424,30 @@ Update Armada for Account Pool
 Token Manager is offline. Restart it.
 Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+Account Pool runs one {} agent at a time on a host. Stop `{}` before starting this one.
+Account Pool runs one {} agent at a time on a host. Stop `{}` in project “{}” before starting this one.
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+The last run with this account is still ending. Try again in a moment.
+`{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux doesn’t let Armada check whether `{}` (process {}) still uses this account’s sign-in folder. End it, then try again.
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+Armada is updating itself on this host. Try again in a moment.
+`{}` is starting. Try again when it has started.
+`{}` hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+This agent or its account changed while it was starting. Start it again.
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+The managed start was canceled.
+Remove the HOME override before starting this managed program.
+Antigravity must start with an empty conversation store.
 Host Port
 Local Address
 Forward Port…
@@ -11511,9 +11553,11 @@ The scheduler stopped sign-in.
 The sign-in program couldn’t start.
 No account added
 Account added
+Saved sign-in replaced
 This account is already active.
 A running program is using this account.
 Replace the sign-in for this standby account?
+Replace the sign-in for the active account?
 The sign-in terminal disconnected.
 Add {} Account
 Save Account
@@ -11522,10 +11566,36 @@ Reconnect before the sign-in expires to continue.
 Account Pool couldn’t save this sign-in.
 Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
+Account Pool will discard the old sign-in. The account will stay active.
 Account Pool kept the existing sign-in.
+Account Pool discarded the old sign-in.
 The program keeps its account and continues working.
 Running programs keep their current accounts.
 Try Again opens a new sign-in terminal.
+The sign-in terminal couldn’t open.
+Check that the host is connected and has no other {} sign-in open, then try again.
+Check that {} is installed on the host, then try again.
+Account Pool isn’t ready on the host.
+Check that Token Manager is running there and the disk has free space, then try again.
+Another change to {} accounts is in progress.
+{} didn’t finish signing in.
+Account Pool found no {} sign-in to save.
+Try again. If {} says it signed in, update Olo on the host.
+Account Pool can’t read this {} sign-in.
+Update Olo and {} on the host, then try again.
+{} didn’t say which account signed in.
+This sign-in names two different accounts or organizations.
+Account Pool doesn’t take this kind of {} account.
+Try again with a personal Google account.
+Try again with a subscription account, not an API key.
+Token Manager already has this sign-in.
+Remove it from Token Manager, then try again.
+The host’s {} accounts changed during sign-in.
+Check them in Providers, then try again.
+Account Pool stopped answering.
+It may have saved the account. Check Providers before you try again.
+The host didn’t say why. Update Olo on the host, then try again.
+Update Olo on this computer to see the host’s reason, then try again.
 Incorrect password
 Welcome
 There’s no session to start
@@ -13056,6 +13126,7 @@ Next check for {} at {}
 Next check at {}
 Add an account to sign in on this host.
 Close other clients to let the change finish.
+Sign in to the active account again to let the change finish.
 Armada will resume work when quota returns.
 The original files are still on this host. Retry the save.
 Refresh Providers to check the active account.
@@ -13081,6 +13152,8 @@ Waiting for handoff
 Expected reset at {}
 Change how {} signs in?
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
 {} with {} ({}-bit key).
 Change the account for {}?
 Running agents will pause and start fresh sessions with {}.
@@ -13106,6 +13179,7 @@ Waiting for agents to finish their handoffs.
 Armada changed the sign-in mode to {}.
 Armada couldn’t finish the mode change. Check Providers.
 Account added.
+Saved sign-in replaced.
 No account added.
 Armada couldn’t verify the account after sign-in. Check Providers.
 Armada asked {} to write a handoff and pause.
@@ -13113,7 +13187,7 @@ Armada is stopping {} and its jobs.
 Armada is stopping {} and its jobs. {}.
 Armada saved the sign-in and transcript for {}.
 {} stopped without a handoff. The next session will use the saved transcript.
-Restore the transcript for {} in its original workspace, then retry the account change.
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada couldn’t save the pause for {}. Check the database and retry.
 Check the jobs, pins and locks for {}. Armada couldn’t verify that all work stopped.
@@ -13123,6 +13197,7 @@ Armada couldn’t change accounts for {}. Check Providers.
 {} is waiting for quota. Next check at {}.
 Armada changed the active account.
 {} couldn’t resume. Check Providers.
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
 Armada finished the account handoff.
 {n} Account Pool faults
 {} of {} paused
@@ -13759,7 +13834,7 @@ No screens.
 Update Olo’s helper on this host to view screens live in Olo Rex Client.
 Opens the screen live in Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
-Install puts the typing helper there first (the Rex tab’s).
+Install adds the typing helper first (in the Rex section).
 needs the typing helper first
 Needs the typing helper first.
 You can choose this once Agent Screens are installed.
@@ -15589,6 +15664,7 @@ Edit Host
 Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 This Rex link is incomplete or invalid.
+Couldn’t open the Rex link
 This Rex session link is incomplete or invalid.
 This saved host link is incomplete or invalid.
 The linked Rex session, tab or pane is no longer available.
@@ -15622,7 +15698,6 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Checking the selected tab…
 Checking the tab before placing your prompt…
-Choose Agent…
 Choose Settings
 Choose a TOML configuration file.
 Choose a UTF-8 configuration file.
@@ -15633,7 +15708,6 @@ Choose a regular configuration file up to 2 MiB.
 Choose a single iTerm2 profile or set its default profile.
 Choose a {} TOML file. Rex reads literal settings and skips commands.
 Choose a {} configuration file. Rex reads literal settings and skips commands.
-Choose an Agent
 Choose an SSH agent socket before connecting.
 Choose an absolute path for the SSH agent socket.
 Choose an iTerm2 preferences plist.
@@ -15647,12 +15721,10 @@ Enable OTalk in Preferences ▸ Experimental first.
 Import Terminal Settings
 Install Skill
 Install {} before starting it in Olo Rex Client.
-Install {} to start it here.
 Installing the skill…
 Looking for coding agent folders…
 Looking for local agents…
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-No local agents are running.
+More than one Rex session is named “otalk”. Rename one, then ask again.
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client didn’t receive confirmation. Check the tab for your prompt before pasting again.
 Open setup in the OTalk Rex client.
@@ -15673,13 +15745,10 @@ Rex found no Claude Code, Codex, Antigravity, OpenCode or Pi folder.
 Rex reloaded the selected preferences.
 Rex removed the skill.
 Rex restored your earlier preferences.
-Running here
 Saving preferences…
-Session and folder
 Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
-Start in a new “otalk” tab
 That SSH agent is not available on this desktop.
 The clipboard didn’t accept the prompt.
 The configuration exceeds 2 MiB.
@@ -15698,7 +15767,6 @@ This tab already has text. Clear it first or choose another agent.
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Undo Import
 Undo Setup
-Use Tab
 Use a nonempty prompt of up to 24 KiB without control characters.
 Waiting for the agent to open its prompt…
 Write a prompt first.
@@ -15708,56 +15776,38 @@ Write a prompt first.
 Another draft is saved here. Finish both fields to save this request separately.
 Another window is saving a draft. Try again.
 App created.
-Check for Preview
-Checked. Choose Create App to add it.
 Checked. Review the preview before creating the app.
-Checking the agent’s prompt…
 Choose Preview to try the app.
 Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-Couldn’t save this tab for Resume. Use the running list to reconnect.
 Create App
 Creating app…
-Detach
-Edit the prompt before you insert it.
 Enter a month and year in “{}”, such as 08/2029.
 Enter a name and describe what the app should do.
-Hide Prompt
-Insert Prompt
-Install an agent or choose a running tab.
-Looking for agents…
 New App
 No preview yet
 Open App
 Open in Rex
-Opening Rex…
 Opening app…
 Opening canceled.
 Opening preview…
 Opening request…
-Opening the tab in Rex…
 Preparing the request…
-Prompt inserted. Press Return in the terminal to send it.
-Prompt…
-Reopen this request’s {} terminal.
 Resume Draft
 Resume Latest
 Review failed
 Saving canceled.
-Switch…
 Terminal width
-The local Rex server did not answer.
-The original request is saved. Choose an agent for this draft.
+The original request is saved. Ask Claude Code to work on this draft.
 The preview belongs to a different request.
 The saved form is too long.
 The submission changed. Restart the preview.
 Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
-Waiting for the agent to submit this app.
-Waiting for the agent’s prompt…
+Waiting for Claude Code to submit this app.
+Wait for Claude Code to submit a checked app.
+This request changed. Reopen the current draft.
 What should it do?
-You last used {}. Start it in a new tab.
 Choose a tab.
 Connect this computer to Rex before opening Quick Terminal.
 Couldn’t show Quick Terminal.
@@ -17437,6 +17487,10 @@ Rename Page
 Rename Sheet
 Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Only one Olo Rex Client can be open at a time
+The one from Applications is open. Quit it first, then open this one.
+The one from OTalk Apps is open. Quit it first, then open this one.
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
 Repeat columns
 Repeat rows
 Replace Text
@@ -17884,7 +17938,6 @@ Closing the comparison…
 Closing the review discards your combined text. Your running app stays unchanged.
 Combined source
 Comparison closed.
-Current version
 Discard Combined Source?
 Included with Olo
 Join Clips
@@ -17899,7 +17952,7 @@ Open Edit Source to see the whole file.
 Personal layer
 Preparing both versions…
 Previous version
-Proposed version
+With the Update
 Removed in this version.
 Restore Previous Version?
 Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
@@ -17945,31 +17998,35 @@ Some unsaved documents need permission to reopen. Cancel and review access to sa
 Copy an image to paste here.
 Enter a font weight from 1 to 1000.
 Paste as Image
-Agent’s proposal
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Start Move
+Drop Here
+Cancel Move
+Choose a drop target.
+Claude Code’s draft
 Ask an Agent…
-Ask for a Revision…
+Ask for Changes…
 Cancel Request
-Cancel the update request?
+Stop this request?
+Claude Code stops working on it. Your words are kept.
+Claude Code stops working on it. {} stays as it is.
+Stop Request
 Changes to this app
-Check for Reply
-Describe what you’d like the agent to change.
+What should be different?
+For example: Use smaller letters.
+Claude Code changes its draft and sends you a new one. {} stays as it is.
 Hide Code
-Keep Waiting
+Keep Working
 Olo can keep your changes with this update.
 Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
-Preparing the update for an agent…
-Review the proposal and compare the two versions. Nothing has changed yet.
-Review with an agent
+Review the draft and compare the two versions. Nothing has changed yet.
 Show Code
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+The draft didn’t pass its checks. Ask for changes or keep your current version.
 The update needs your input.
-This proposal is out of date. Refresh the review before continuing.
-Waiting for your agent
+The draft changed. Refresh the review before continuing.
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
 Your changes
 Your instructions
 Access Not Saved
@@ -18122,6 +18179,16 @@ Move Later
 Duplicate Layer…
 Remove Layer…
 Copy Safe Start Command
+Undo Code Change
+Redo Code Change
+Show Rule for Selection
+Show Specification
+Show Check
+Show Problem
+Confirm Expected Failures
+otalk Guide
+Discard Draft
+Discard your edits since the last revision?
 Check first.
 OTalk skipped checks for disabled layers.
 Active checks passed.
@@ -18130,38 +18197,153 @@ Change Request
 Inconclusive
 OTalk tried the same steps in both versions with sample data.
 OTalk tried extra steps in the proposed version using sample data.
-Base app
+With the Change
 Current app
 The files changed on disk. Use Redo, then Save As before Compare Again.
 What should change in {}?
 Request for {}
 Requested change
-Describe what should change and how to check it.
-Ask with Rex
-Save here for later
-Your records and notes stay out of the prompt.
-No reply yet. Your request is saved here.
-Edit canceled.
-Request cleared.
-Request saved.
-Request saved here.
+For example: Show each button’s keyboard shortcut.
+Ask Claude Code
+Ask Claude Code…
+Ask Claude Code Again
+Save Without Asking
+Your records and notes stay out of the request.
+Describe the change
+Claude Code writes a draft
+Review the draft
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Edit Request…
+Show Request…
+Hide Request
+Install Claude Code…
+Hide Terminal
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
 Write a request of up to 16 KiB.
-Checking for a reply…
-Saving the request…
-The app changed since you asked. Review your request before asking again.
-Opening the agent picker…
-Choose an agent in Rex.
-Choose an agent in Rex. Your request is saved here.
-Rex couldn’t open. Your request is saved here.
+Your draft has arrived
+OTalk is checking it before you try it.
+Checking the draft
+Checked the draft
+Reading the app
+Wrote a draft
+Correcting the draft
+Corrected the draft
+Looking at a preview
+Looked at a preview
+Working on the draft
+Sending the draft
+{} changed after this draft was written
+Ask again for a draft that fits {} as it is now.
+Claude Code couldn’t start
+This request couldn’t be stopped
+A draft is being saved. Try again.
+The app is being updated. Try again.
+This request changed. Ask again.
+This request was stopped. Ask again.
+The app changed. Ask again.
+Claude Code needs a UTF-8 path.
+It ended with status {}.
+Couldn’t connect to the Rex server on this computer.
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+Use a Rex server running under your account.
+Check the permissions of OTalk’s own folder.
+Another app is opening the “otalk” session. Try again.
+The terminal disconnected.
+The terminal is catching up. Wait a moment before you type again.
+The terminal takes up to 64 KiB of text at once.
+The text has a control character. The terminal doesn’t take it.
+The terminal can’t take this text as it is.
+The terminal takes one line of text here.
+The terminal didn’t open in time.
+Couldn’t draw the terminal.
+The clipboard didn’t answer. Paste the text again.
+Claude Code needs your answer.
+Claude Code stopped without a draft.
+Claude Code stopped without a draft
+Read its last message below. You can answer it there or ask again.
+Claude Code closed before it sent a draft
+Ask again and it goes on from where it was.
+Claude Code can’t send its draft
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+Claude Code’s terminal isn’t connected
+It may still be working. Show the terminal to connect again.
+{} changed after you asked
+Your request is saved
+Ask Claude Code to work on this draft.
+Ask Claude Code when you’re ready.
+Claude Code is working on your change
+Claude Code is working on the update
+Claude Code is working on your app
+You can close this window. Resume Latest in New App brings it back.
+You can close this window. The draft will be here when you come back.
+Claude Code is working in another window
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Claude Code needs your answer
+Answer it in Olo Rex Client, or choose Show Terminal.
+Choose an answer below with the arrow keys, then press Return.
+Type your answer below, then press Return.
+Sign in to Claude Code
+Finish in your browser. Claude Code then starts on your request.
+Tell Claude Code if something should be different.
+Claude Code reached its usage limit
+Claude Code isn’t installed
+Install it on this computer, then ask again. Your request is kept.
+Claude Code isn’t signed in
+Sign in once. Claude Code then starts on your request.
+Choose below what Claude Code does until the limit resets.
+The limit resets at {}. Ask again then.
+The limit resets on {} at {}. Ask again then.
+Ask again when the limit resets.
+The limit resets at {}. Claude Code then goes on by itself.
+The limit resets on {} at {}. Claude Code then goes on by itself.
+Claude Code goes on by itself when the limit resets.
+Claude Code can’t use Opus 5.6
+Ask again to use the model you chose in Claude Code.
+Claude Code can’t connect
+Check the network, then ask again.
+Claude Code’s service is busy
+Wait a moment, then ask again.
 Request not saved. {}
 Check canceled.
-The review is still open.
-Review the reply before accepting it.
-The reply failed its checks. The app is unchanged.
-The reply changed. Refresh the review.
-Refresh Review
-Applying the reply…
-The reply is no longer available.
+Your draft is ready
+Your draft is ready.
+Try it below with example data. {} stays as it is until you accept the draft.
+{} stays as it is until you accept the draft.
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+{} can’t run here with example data. It stays as it is until you accept the draft.
+Make this window taller to try the draft. {} stays as it is until you accept it.
+The draft changes how {} saves its data.
+Checks
+Copy Details
+Compare Windows
+Review Draft…
+Decline…
+Decline this draft?
+The draft is deleted. {} stays as it is.
+Decline Draft
+Keep Draft
+The draft didn’t pass its checks
+Ask again for a draft that passes. {} stays as it is.
+Your draft couldn’t be opened
+The draft changed. Look at it again before you accept it.
+Turning on your change…
+Your change couldn’t be turned on
+The draft couldn’t be turned on. {}
+{} couldn’t run the draft. It stays as it is.
+Your change is on
+{} asks for access to its records again, because its code changed.
+To turn it off later, right-click the app’s title tab and choose “{}”.
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+Undo Change
+Turning off your change…
+Your change is off
+{} is as it was before.
+Your change couldn’t be turned off
+The draft is no longer available.
+The draft was edited after Claude Code sent it. Ask again.
+The draft was edited after Claude Code sent it. Ask for changes.
+Reopen the original request.
+The app’s window cannot show this draft. {}
 Apply canceled.
 Close Preview
 Opening the preview windows…
@@ -18188,11 +18370,10 @@ Their sessions will run as {}, with that account’s own files and rights.
 "{}" is taken out of "accounts" and "defaults"
 Rex Sidebar
 Olo’s bridge
-“{}” was written for version {}. Ask the agent to check it with version {}.
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
 The app changed. Copy your edits before discarding this draft.
-Resume Request…
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 Access…
 Add Selected…
@@ -18468,7 +18649,6 @@ NetworkManager couldn’t read this connection’s settings.
 These settings changed elsewhere. Choose Revert to load them.
 Olo can’t save this change without losing an IPv4 address label.
 Olo can’t change the address or router without losing other saved addresses.
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
 To request a change to this layer, choose “{}”, then “{}”.
 “{}” recorded only silence. Check that this is the right microphone and that it’s on.
 The recording is silent. Check that the microphone is on.
