@@ -1039,12 +1039,13 @@ fn approval_fragment_in(agent: Agent, lines: &[&str]) -> bool {
     let dialog_top = lines.len().saturating_sub(14);
 
     // Note: on Antigravity, `esc to cancel` is the normal working footer, not chooser chrome.
+    // Under Claude Code's field it ends a wait for the usage limit.
     let has_footer_chrome = bottom6.contains("enter to select")
         || bottom6.contains("enter to confirm")
         || bottom6.contains("press enter to continue")
         || bottom6.contains("tab to amend")
         || bottom6.contains("↑/↓ navigate")
-        || (agent != Agent::Antigravity && bottom6.contains("esc to cancel"));
+        || (agent != Agent::Antigravity && bottom6.contains("esc to cancel") && !(agent == Agent::Claude && claude_waits_in(lines)));
 
     // Reject 3+-space indented tool-output continuations and lines belonging to
     // a contiguous `  ⎿  ...` tool-output block (Neon #8: streaming Claude Bash
@@ -1116,7 +1117,7 @@ fn approval_fragment_in(agent: Agent, lines: &[&str]) -> bool {
         let led = chars.next().is_some_and(|c| matches!(c, '✻' | '✽' | '✶' | '✳' | '✢' | '·')) && chars.next() == Some(' ');
         led && (t.contains('…') || t.contains("...") || t.to_ascii_lowercase().contains("esc to interrupt)"))
     };
-    let bottom_spinner_idx = lines.iter().enumerate().rev().find_map(|(i, l)| is_working_spinner(l).then_some(i));
+    let bottom_spinner_idx = (0..lines.len()).rev().find(|&i| is_working_spinner(lines[i]) || (agent == Agent::Claude && claude_spinner(lines, i)));
 
     let in_input_box = |i: usize| prompt_idxs.contains(&i) || line_in_spans(i, &input_spans) || agy_box.is_some_and(|(top, bottom, _)| i > top && i < bottom);
 
@@ -1529,33 +1530,97 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
     }
 }
 
+/// The rows under Claude Code's field.
+fn claude_under_field<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
+    let below = &lines[claude_field_row(lines)? + 1..];
+    let lower = below.iter().position(|l| l.contains("────"))?;
+    Some(&below[lower + 1..])
+}
+
 /// The first row under Claude Code's field, where it says "esc to interrupt" during a turn.
 /// Its list of background agents follows, and five of them put this row out of the
 /// screen's last six (2.1.358).
 fn claude_foot<'a>(lines: &[&'a str]) -> Option<&'a str> {
-    let below = &lines[claude_field_row(lines)? + 1..];
-    let lower = below.iter().position(|l| l.contains("────"))?;
-    below[lower + 1..].iter().copied().find(|l| !l.trim().is_empty())
+    claude_under_field(lines)?.iter().copied().find(|l| !l.trim().is_empty())
+}
+
+/// Whether Claude Code waits for its account's usage limit to reset and then goes on by
+/// itself. It says so under its field for as long as it waits: "⚠ Usage limit reached · limit
+/// resets 8:06pm" and "Continuing automatically at 8:06pm · esc to cancel", or "Continuing
+/// shortly" once the limit is reset (2.1.358). What types by itself has to leave it alone: a
+/// message in the wait meets the limit again. The same words over its field are history. They
+/// stay there when the wait was canceled, or ended with the program that waited.
+pub fn claude_goes_on_by_itself(screen: &str) -> bool {
+    claude_waits_in(&own_rows(screen))
+}
+
+/// [`claude_goes_on_by_itself`] of its own rows. A narrow pane wraps the words.
+fn claude_waits_in(lines: &[&str]) -> bool {
+    claude_under_field(lines).is_some_and(|under| {
+        let said = one_line(under);
+        (said.contains("Continuing automatically") || said.contains("Continuing shortly")) && said.contains("esc to cancel")
+    })
+}
+
+/// Whether `row` can go on with a row at the screen's left edge. Claude Code sets what it wraps
+/// in by two cells.
+fn claude_wrap(row: &str) -> bool {
+    row.strip_prefix("  ").is_some_and(|said| said.starts_with(|c: char| !c.is_whitespace() && c != '⎿'))
+}
+
+/// Row `i`, at the screen's left edge, and the rows Claude Code wraps it onto, as one line.
+fn claude_unwrapped(lines: &[&str], i: usize) -> String {
+    let wraps = lines[i + 1..].iter().take_while(|l| claude_wrap(l)).count();
+    one_line(&lines[i..=i + wraps])
+}
+
+/// What Claude Code says of itself on row `i`, unwrapped, and the row it starts on: "∷ API
+/// Error: 529 Overloaded. …", "∷ Usage limit reached · …" (2.1.358). `i` can be any of its
+/// rows. What a tool, the model or a person says is never taken for one: it is set in, or
+/// stands after another mark.
+fn claude_notice(lines: &[&str], i: usize) -> Option<(usize, String)> {
+    let head = i.checked_sub(lines[..=i].iter().rev().take_while(|l| claude_wrap(l)).count())?;
+    lines[head].starts_with("∷ ").then(|| (head, claude_unwrapped(lines, head).trim_start_matches(['∷', ' ']).to_owned()))
+}
+
+/// Whether `notice` ([`claude_notice`]) leaves Claude Code at its usage limit: "Usage limit
+/// reached · set to continue automatically at 8:06pm", "Automatic continue cancelled ·
+/// /rate-limit-options to wait again" (2.1.358). Two others say that it is past the limit:
+/// "Usage limit reset · Continuing automatically", and "Automatic continue stopped · your
+/// login changed or ended · send a prompt to continue", after another account signed in.
+fn claude_limit_notice(notice: &str) -> bool {
+    notice.starts_with("Usage limit reached") || (notice.starts_with("Automatic continue ") && !notice.contains("your login changed"))
+}
+
+/// Whether `notice` ([`claude_notice`]) says that the turn failed.
+fn claude_error_notice(notice: &str) -> bool {
+    notice.starts_with("API Error") || notice.starts_with("There's an issue with the selected model")
+}
+
+/// Whether row `i` is Claude Code's spinner: at the screen's left edge, one of its turning
+/// figures and a word ending "…" ("· Simmering… (0s · ↓ 23 tokens · thinking)",
+/// "* Determining…"), or why it sends a request again ("✻ 529 Overloaded · retrying in 4s ·
+/// attempt 4/10", 2.1.358). A finished turn's row is "✻ Brewed for 3s · done 7:09 AM", and the
+/// model's own words are never at the edge after a figure (its first line after "●", the rest
+/// set in).
+fn claude_spinner(lines: &[&str], i: usize) -> bool {
+    let Some(said) = lines[i].strip_prefix(['✻', '✽', '✶', '✳', '✢', '·', '*']).and_then(|l| l.strip_prefix(' ')) else { return false };
+    let word = said.split(' ').next().unwrap_or_default();
+    (word.chars().count() > 1 && word.ends_with('…')) || claude_unwrapped(lines, i).contains(" · retrying in ")
 }
 
 /// Claude Code at work, by its spinner's row over its field. It says "esc to interrupt"
 /// under its field only while the field is empty: with a person's words in it (Esc would
 /// clear them) its foot is its mode alone, "⏸ manual mode on" (2.1.339, read through a
 /// turn woken under a draft, 2026-12-08: no turn's end was ever told, the turn read idle
-/// from its start). The row then says it: at the screen's left edge, the last above the
-/// field's upper rule, one of its turning figures and a word ending "…" ("· Simmering…
-/// (0s · ↓ 23 tokens · thinking)", "* Determining…"). A finished turn's row is "✻ Brewed
-/// for 3s · done 7:09 AM", and the model's own words are never at the edge after a figure
-/// (its first line after "●", the rest set in). Under the spinner's row 2.1.358 writes a tip
-/// or its tasks, set in ("  ⎿  Tip: …"), and a hint at the right end ("● high · /effort").
+/// from its start). The row then says it, the last at the screen's left edge above the
+/// field's upper rule ([`claude_spinner`]). Under it 2.1.358 writes a tip or its tasks, set
+/// in ("  ⎿  Tip: …"), and a hint at the right end ("● high · /effort").
 fn claude_spinner_over_field(screen: &str) -> bool {
     let lines = own_rows(screen);
     let Some(mark) = claude_field_row(&lines) else { return false };
     let Some(upper) = lines[..mark].iter().rposition(|l| !l.trim().is_empty()) else { return false };
-    let Some(row) = lines[..upper].iter().rev().find(|l| !l.trim().is_empty() && !l.starts_with(' ')) else { return false };
-    let mut chars = row.chars();
-    let turning = chars.next().is_some_and(|c| matches!(c, '✻' | '✽' | '✶' | '✳' | '✢' | '·' | '*')) && chars.next() == Some(' ');
-    turning && chars.as_str().split(' ').next().is_some_and(|word| word.chars().count() > 1 && word.ends_with('…'))
+    lines[..upper].iter().rposition(|l| !l.trim().is_empty() && !l.starts_with(' ')).is_some_and(|row| claude_spinner(&lines[..upper], row))
 }
 
 /// `agent`'s own prompt is on `screen`, waiting for a message: what Keep
@@ -1817,12 +1882,13 @@ fn claude_limit_words(line: &str) -> Option<&str> {
 }
 
 /// The limit's words on `lines[i]`, and on the rows Claude Code wrapped them onto under it
-/// in a narrow terminal (set in under its `⎿`: "     12am (UTC)"), as one line.
+/// in a narrow terminal (set in under its `⎿`: "     12am (UTC)"), as one line. What 2.1.358
+/// offers under them is no part of it ("     /upgrade to increase your usage limit.").
 fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
     let mut said = claude_limit_words(lines[i])?.to_owned();
     for l in &lines[i + 1..] {
         let t = l.trim();
-        if t.is_empty() || !l.starts_with("     ") || t.starts_with(['⎿', '●', '❯', '─']) {
+        if t.is_empty() || !l.starts_with("     ") || t.starts_with(['⎿', '●', '❯', '─', '/']) {
             break;
         }
         said.push(' ');
@@ -1832,10 +1898,11 @@ fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
 }
 
 /// Claude Code's menu at its account's usage limit, standing at the foot of `screen` as a
-/// live box: the last rule (`─` alone), numbered choices under it, and its foot ("Enter to
-/// confirm · Esc to cancel") the last line with words. Named by either of two signs, so that
-/// a change to the other leaves it named: the `❯ /rate-limit-options` its harness types for
-/// it, standing right above the rule, whatever its choices; or its own choices
+/// live box: the last rule (`─` alone, or `▔` since 2.1.358), numbered choices under it, and
+/// its foot ("Enter to confirm · Esc to cancel") the last line with words. Named by either of
+/// two signs, so that a change to the other leaves it named: the `❯ /rate-limit-options` its
+/// harness types for it, standing right above the rule, whatever its choices (2.1.358 opens it
+/// with no command in sight, for a limit a day or more away); or its own choices
 /// ([`CLAUDE_LIMIT_CHOICES`]: two kinds of them, or one with the limit's line in sight above,
 /// or [`CLAUDE_LIMIT_CHOICE_ALONE`]), whatever else stands above. Its 3 in 2.1.339 spends the
 /// account's usage credits: a person's to answer, never an agent's. Its words: the limit's
@@ -1846,7 +1913,7 @@ pub fn claude_limit_menu(screen: &str) -> Option<String> {
     let lines = own_rows(screen);
     let rule = |l: &str| {
         let t = l.trim();
-        t.chars().count() >= 4 && t.chars().all(|c| c == '─')
+        t.chars().count() >= 4 && ['─', '▔'].iter().any(|edge| t.chars().all(|c| c == *edge))
     };
     let foot = lines.iter().rposition(|l| !l.trim().is_empty())?;
     let footed = normalize_choice_text(lines[foot]);
@@ -1888,47 +1955,43 @@ pub fn claude_limit_menu(screen: &str) -> Option<String> {
 
 /// Claude Code at its prompt with its account's usage limit the last thing it said, its menu
 /// gone (a person answered it): its line ("⎿  You've hit your weekly limit · resets …")
-/// under the message it answered, nothing after it but that menu's own command
-/// (`❯ /rate-limit-options`) and what it said under it, then its field. Its words. Never a
-/// tool's output that quotes them (its `⎿` is under a "●" call), nor the model's prose.
+/// under the message it answered or, in the middle of a turn, under its tools. Nothing after
+/// it but that menu's own command (`❯ /rate-limit-options`) with what it said under it, and
+/// its notices of the limit, then its field. Its words. Never a tool's output that quotes
+/// them (its `⎿` is under a "●" call), nor the model's prose.
 pub fn claude_limit_line(screen: &str) -> Option<String> {
     let lines = own_rows(screen);
     let field = claude_field_row(&lines)?;
-    let upper = lines[..field].iter().rposition(|l| !l.trim().is_empty())?;
-    // (Up from the field's upper rule: the menu's command and its answers, passed over.)
-    let mut i = upper;
-    let mut at = None;
-    while i > 0 {
-        i -= 1;
-        let t = lines[i].trim();
-        if t.is_empty() {
-            continue;
+    let mut over = &lines[..lines[..field].iter().rposition(|l| !l.trim().is_empty())?];
+    // (While it waits its foot says so, whatever a person has looked at since, as with /usage.)
+    if claude_waits_in(&lines) {
+        return (0..over.len()).rev().filter(|&i| over[i].starts_with("  ⎿")).find_map(|i| claude_limit_said(over, i));
+    }
+    let mut own = false;
+    loop {
+        // (The last row at the screen's edge, and the rows set in under it.)
+        let edge = over.iter().rposition(|l| l.starts_with(|c: char| !c.is_whitespace()));
+        let (head, under) = edge.map_or(("", over), |edge| (over[edge], &over[edge + 1..]));
+        let menus = head.strip_prefix('❯').map(str::trim).is_some_and(|c| c.starts_with("/rate-limit-options"));
+        let notice = edge.and_then(|edge| claude_notice(over, edge)).is_some_and(|(_, said)| claude_limit_notice(&said));
+        own |= notice;
+        if !menus && let Some(at) = under.iter().rposition(|l| l.starts_with("  ⎿")) {
+            let said = claude_limit_said(under, at)?;
+            // (Under its tools: right after the output of the last one, which has a "⎿" of its
+            // own, or under the row that stands for them and shows no output: "  Read 1 file",
+            // "  Called github (ctrl+o to expand)". Words that lead up to a quotation end in ":".)
+            let printed = under[..at].iter().any(|l| l.starts_with("  ⎿"));
+            let row = under[..at].rsplit(|l| l.trim().is_empty()).next().unwrap_or_default();
+            let unprinted = row.len() < at
+                && row.iter().all(|l| l.strip_prefix("  ").is_some_and(|said| said.starts_with(char::is_alphanumeric)))
+                && row.last().is_some_and(|l| l.trim_end().ends_with(|c: char| c.is_alphanumeric() || c == ')'));
+            return (own || head.starts_with('❯') || printed || unprinted).then_some(said);
         }
-        if t.starts_with('⎿')
-            && let Some(said) = claude_limit_said(&lines[..upper], i)
-        {
-            at = Some((i, said));
-            break;
-        }
-        let menus = t.strip_prefix('❯').map(str::trim).is_some_and(|c| c.starts_with("/rate-limit-options"));
-        // (A row its line, or what the menu's command said, was wrapped onto.)
-        let wrapped = lines[i].starts_with("     ") && !t.starts_with('●');
-        if !(menus || t.starts_with('⎿') || wrapped) {
+        if !(menus || notice) {
             return None;
         }
+        over = &over[..edge?];
     }
-    let (at, said) = at?;
-    // (The message it answered, above: its lines set in under its "❯".)
-    for l in lines[..at].iter().rev() {
-        let t = l.trim_start();
-        if t.starts_with('❯') {
-            return Some(said);
-        }
-        if l.trim().is_empty() || !l.starts_with("  ") || t.starts_with('●') || t.starts_with('⎿') {
-            return None;
-        }
-    }
-    None
 }
 
 /// Codex stopped on OpenAI's cybersecurity/Daybreak content banner immediately
@@ -2253,7 +2316,9 @@ pub fn field_empty(agent: Agent, screen: &str) -> bool {
             // `Try "refactor <filepath>"`: a draft that begins "Try" is a
             // draft. Round 2.)
             let suggestion = typed.starts_with("Try \"") && typed.ends_with('"') && typed.find('<').is_some_and(|a| typed[a..].contains('>'));
-            below && (typed.is_empty() || suggestion)
+            // (What it writes there once a turn has failed, 2.1.358.)
+            let failed = ["Send a message to try again", "Once fixed, send a message"].contains(&typed);
+            below && (typed.is_empty() || suggestion || failed)
         }),
         Agent::Codex => codex_input(&lines).is_some_and(|(i, end)| {
             // (And every row under its mark blank down to the field's end: a
@@ -2326,7 +2391,10 @@ pub fn field_text(agent: Agent, screen: &str) -> Option<String> {
 /// (`Try "…"`) and its suggestion of a next prompt faint, and a person's words plain
 /// (2.1.339, its bytes recorded: `❯\u{a0}ESC[2mTry … ESC[22m`; "abc" typed is drawn plain).
 /// So its field is empty where nothing plain is in it, whatever the hint says: a person
-/// who types the hint's own words, or the words of a suggestion, has typed something.
+/// who types the hint's own words, or the words of a suggestion, has typed something. In a
+/// terminal with the focus its cursor stands on the hint's first letter and draws that one
+/// plain (2.1.358: `❯\u{a0}ESC[7mSESC[0;2mend a message to try againESC[0m`). No faint words
+/// follow a letter that a person typed.
 /// Codex and Antigravity as [`field_empty`] reads them (how they draw their hints is
 /// read in C2).
 pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
@@ -2350,12 +2418,17 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     let prefix = ["│ >", "│ ❯", "❯"].into_iter().find(|p| rest.starts_with(p)).unwrap_or("");
     let skip = lines[i].chars().count() - rest.chars().count() + prefix.chars().count();
     let plain = |l: &str| l.trim_matches(|c: char| c == '│' || c.is_whitespace()).is_empty();
-    let typed: String = drawn[i].chars().skip(skip).collect();
+    let [shown, typed]: [String; 2] = [lines[i], drawn[i]].map(|l| l.chars().skip(skip).collect());
+    let hinted = {
+        let mut letters = typed.trim().chars();
+        let first = letters.next().filter(|c| c.is_alphanumeric() && letters.next().is_none());
+        first.and_then(|first| shown.trim_start().strip_prefix(first)).is_some_and(|rest| !rest.trim().is_empty())
+    };
     // (And the field's rows under it, to its lower rule: a draft begun with Shift+Enter
     // has its words there.)
     let rule = |l: &str| l.contains("────") && (l.trim().starts_with('─') || l.trim().ends_with('─') || l.trim().starts_with('╰') || l.trim().starts_with('╭'));
     let below = lines[i + 1..].iter().zip(&drawn[i + 1..]).take_while(|(l, _)| !rule(l)).all(|(_, d)| plain(d));
-    plain(&typed) && below
+    (plain(&typed) || hinted) && below
 }
 
 /// Whether nothing on `screen` would take a Return meant for `agent`'s field: no work, no
@@ -4765,7 +4838,11 @@ pub fn claude_model_now(screen: &str) -> Option<&str> {
     if !version(release, 3) || ![top, second, rows.next().unwrap_or_default()].iter().any(|row| row.trim_start().starts_with(block)) {
         return None;
     }
-    let (name, _) = second.trim_start_matches(margin).split_once(" · ")?;
+    // ("Opus 5.6 · Claude Max", and since 2.1.358 "Opus 5.6 with high effort · Claude Max". A
+    // narrow pane has the plan on the next row.)
+    let said = second.trim_start_matches(margin).trim_end();
+    let said = said.split_once(" · ").map_or(said, |(model, _)| model);
+    let name = said.split_once(" with ").filter(|(_, effort)| effort.ends_with(" effort")).map_or(said, |(model, _)| model);
     let (family, number) = name.split_once(' ')?;
     (matches!(family, "Haiku" | "Opus" | "Sonnet" | "Fable") && version(number, 2)).then_some(name)
 }
@@ -5255,8 +5332,11 @@ pub fn error_line(screen: &str) -> Option<String> {
         ['❯', '›'].iter().any(|m| t.strip_prefix(*m).is_some_and(|rest| !rest.trim().is_empty())) || t.strip_prefix("> ").is_some_and(|rest| !rest.trim().is_empty())
     };
     let lines = own_rows(screen);
-    let end = claude_field_row(&lines).unwrap_or(lines.len());
-    lines[..end].iter().rev().filter(|l| !l.trim().is_empty()).take(60).take_while(|l| !said(l)).find_map(|l| {
+    let over = &lines[..claude_field_row(&lines).unwrap_or(lines.len())];
+    over.iter().enumerate().rev().filter(|(_, l)| !l.trim().is_empty()).take(60).take_while(|(_, l)| !said(l)).find_map(|(i, l)| {
+        if let Some((_, notice)) = claude_notice(over, i) {
+            return claude_error_notice(&notice).then_some(notice);
+        }
         let words = l.trim().trim_start_matches(['●', '•', '⎿', '└', '│', '*', ' ']).trim();
         words.get(..9).is_some_and(|head| head.eq_ignore_ascii_case("api error")).then(|| words.to_owned())
     })
@@ -5273,6 +5353,17 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
     let lines = foreground_rows(agent, screen);
     let prompt_idxs = prompt_line_indices(agent, &lines);
     let end = if agent == Agent::Claude { claude_field_row(&lines).unwrap_or(lines.len()) } else { lines.len() };
+    // (Since 2.1.358 Claude Code says it in a notice, the last thing at the screen's edge but
+    // for other notices. Under a turn that ended well it writes "✻ Baked for 4s · done 7:55 PM"
+    // there: an error in that turn's words is one it speaks of.)
+    let notice = |i: usize| (agent == Agent::Claude).then(|| claude_notice(&lines[..end], i)).flatten();
+    let mut edge = (0..end).rev().filter(|&i| lines[i].starts_with(|c: char| !c.is_whitespace() && c != '─'));
+    if let Some(last) = edge.find(|&i| notice(i).is_none_or(|(_, said)| claude_error_notice(&said))) {
+        let failed = notice(last).map(|(_, said)| said);
+        if failed.is_some() || (agent == Agent::Claude && lines[last].starts_with("✻ ") && lines[last].contains(" · done ")) {
+            return failed;
+        }
+    }
     let mut seen_non_chrome = 0usize;
     for (idx, raw) in lines[..end].iter().enumerate().rev() {
         let line = raw.trim();
@@ -5293,7 +5384,7 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
         if is_user_turn_line {
             break;
         }
-        if prompt_idxs.contains(&idx) {
+        if prompt_idxs.contains(&idx) || notice(idx).is_some() {
             continue;
         }
         let low_raw = line.to_ascii_lowercase();
@@ -8635,6 +8726,78 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         let hidden = beside.replace(command, &format!("{:x<width$}", command.trim_end(), width = command.len()));
         assert!(matches!(countdown_reading(agent, &hidden), Some(Countdown::Unseen(Unseen::Part))), "{hidden}");
         assert!(!parse_approval(agent, &hidden).unwrap().seen_whole());
+    }
+
+    /// Claude Code 2.1.358 writes a notice under the line that says its account is at the usage
+    /// limit, waits under its field for the reset and then goes on by itself. For a limit a day
+    /// or more away it opens its menu, under a rule of "▔". Neither the line nor the menu was
+    /// read: Armada had no time for the reset and left its agents out of quota for good, and
+    /// Keep It Going typed into the wait.
+    #[test]
+    fn claude_code_at_its_usage_limit_says_when_it_goes_on() {
+        let limit = |what: &str| recorded(&format!("claude-2.1.358-limit-{what}.txt"));
+        let hit = |resets: &str| Some(format!("You've hit your limit · resets {resets} (America/Los_Angeles)"));
+        let wait = limit("wait");
+        for (screen, goes_on, line) in [
+            (wait.clone(), true, hit("10:15pm")),
+            (wait.replace("Continuing automatically at 10:15pm", "Continuing shortly"), true, hit("10:15pm")),
+            (limit("wait-narrow"), true, hit("8:34pm")),
+            (limit("wait-canceled"), false, hit("8:33pm")),
+            (limit("after-a-query"), false, hit("Jan 6, 11:55am")),
+            (limit("after-output"), false, hit("Jan 6, 11:55am")),
+            // (Past it, since another account signed in. And an answer that quotes it.)
+            (limit("before-another-sign-in"), false, None),
+            (recorded("claude-2.1.358-answer-quoting-stops.txt"), false, None),
+        ] {
+            assert_eq!((claude_goes_on_by_itself(&screen), claude_limit_line(&screen)), (goes_on, line), "{screen}");
+        }
+        assert_eq!(claude_limit_menu(&limit("menu")), hit("Jan 5, 7:45am"));
+        // Its answer before the limit ended in "Would you like to …?". With the wait's "esc to
+        // cancel" under it, Rex showed a question that nobody could read.
+        assert_eq!(classify(Agent::Claude, &wait), State::Idle);
+    }
+
+    /// Claude Code 2.1.358 says "retrying in 4s" in its spinner's place while it waits to send a
+    /// request again, and the row can wrap. With a person's words in the field nothing else tells
+    /// of the turn, and Rex said that it was over. After an answer that ended in "Would you like
+    /// to …?" Rex showed a question that nobody could read.
+    #[test]
+    fn claude_code_that_retries_is_at_work() {
+        for what in ["retry", "retry-under-a-draft"] {
+            let screen = recorded(&format!("claude-2.1.358-{what}.txt"));
+            assert_eq!(classify(Agent::Claude, &screen), State::Working, "{screen}");
+        }
+    }
+
+    /// A turn that failed in Claude Code 2.1.358 says why in a notice, "∷ API Error: …", which
+    /// wraps. Nothing read it, so `olo agent` told of a turn that had ended well. Its empty
+    /// field then has a hint, "Send a message to try again", which was taken for a person's
+    /// draft: Keep It Going left the agent where it was, and messages to it were held back.
+    #[test]
+    fn claude_codes_failed_turn_says_why_and_leaves_its_field_empty() {
+        let agent = Agent::Claude;
+        let [failed, model] = ["turn", "model"].map(|what| recorded(&format!("claude-2.1.358-failed-{what}.txt")));
+        for (screen, why) in [
+            (&failed, "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8701)."),
+            (&model, "There's an issue with the selected model (claude-opus-5). It may not exist or you may not have access to it. Run /model to pick a different model."),
+        ] {
+            assert_eq!((parse_api_error(agent, screen).as_deref(), error_line(screen).as_deref()), (Some(why), Some(why)));
+            assert!(field_empty(agent, screen), "{screen}");
+        }
+        // (An answer with such an error on a row of its own ended well.)
+        assert_eq!(parse_api_error(agent, &recorded("claude-2.1.358-answer-quoting-stops.txt")), None);
+
+        // The hint is drawn faint but for the letter under the cursor. Nothing faint follows a
+        // letter that a person typed, and a person can type the hint's own words.
+        let letter = failed.replace("Send a message to try again", "S");
+        assert!(field_empty_drawn(agent, &failed, &letter));
+        assert!(!field_empty(agent, &letter) && !field_empty_drawn(agent, &letter, &letter) && !field_empty_drawn(agent, &failed, &failed));
+
+        // `olo agent status` names the model by the banner. The effort can stand beside it, and
+        // in a narrow pane the plan is on the next row.
+        for screen in [failed, recorded("claude-2.1.358-limit-wait-narrow.txt")] {
+            assert_eq!(claude_model_now(&screen), Some("Opus 5.6"));
+        }
     }
 
     /// All below the "$" of Codex's question is the command. A row that began "Reason:" or

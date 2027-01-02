@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Add a week total to hours.txt.
+
+● I'll read the hours first.
+
+  Read 1 file
+
+∷ API Error: 529 Overloaded. This is a server-side
+  issue, usually temporary — try again in a moment.
+  If it persists, check your inference gateway
+  (127.0.0.1:8701).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

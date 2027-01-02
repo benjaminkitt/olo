@@ -1,0 +1,40 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Opus 5.6 with high effort
+▝▜██████▀  Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Add a week total to hours.txt.
+
+● I'll read the hours first.
+
+  Read 1 file
+  ⎿  You've hit your limit · resets 8:34pm
+     (America/Los_Angeles)
+
+∷ Usage limit reached · set to
+  continue automatically at 8:34pm
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                          ● high · /effort
+────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets
+  8:34pm
+    Continuing automatically at 8:34pm ·
+    esc to cancel
+  ⏸ manual mode on · ? for shortcuts · ← …

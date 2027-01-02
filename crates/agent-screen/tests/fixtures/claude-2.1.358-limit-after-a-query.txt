@@ -1,0 +1,16 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Is anything open?
+
+● I will do that now.
+
+  Called github (ctrl+o to expand)
+  ⎿  You've hit your limit · resets Jan 6, 11:55am (America/Los_Angeles)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

@@ -1,0 +1,24 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Add up the week.
+
+● The week adds up to 21 hours.
+
+  Would you like to see the days as well?
+
+✻ Churned for 0s · done 8:52 PM
+
+❯ Yes
+  ⎿  You've hit your limit · resets 10:15pm (America/Los_Angeles)
+
+∷ Usage limit reached · set to continue automatically at 10:15pm
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 10:15pm
+    Continuing automatically at 10:15pm · esc to cancel
+  ⏸ manual mode on · ? for shortcuts · ← for agents                             ◐ medium · /effort

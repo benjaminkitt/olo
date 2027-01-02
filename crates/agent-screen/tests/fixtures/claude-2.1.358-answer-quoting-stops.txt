@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 · Claude Max
+ ▝▝   ▝▝   ~/projects/hours
+
+
+❯ Why did the last run stop?
+
+● It stopped twice. The first time:
+
+  API Error: 529 Overloaded. This is a server-side issue, usually temporary.
+
+  The second time:
+
+    ⎿  You've hit your limit · resets 8:34pm (America/Los_Angeles)
+       /upgrade to increase your usage limit.
+
+  ∷ Usage limit reached · set to continue automatically at 8:34pm
+
+✻ Crunched for 0s · done 8:43 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← for agents
