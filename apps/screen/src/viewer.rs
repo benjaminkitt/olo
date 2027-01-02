@@ -10,7 +10,6 @@ use crate::choice::Choice;
 use olo_sync::Mutex;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
-    ffi::OsString,
     io,
     os::{
         fd::{AsRawFd as _, FromRawFd as _, OwnedFd, RawFd},
@@ -30,7 +29,7 @@ use olo_kit::{
     Styled as _, TextRun, View, WindowCx, WindowHandle, agent, canvas, control_canvas, div, icons, metrics as m, point, px, size, style, theme,
     widgets::{Button, DISABLED_OPACITY, Front, Panes, ScrollView, SidePane, open_alert, sidebar},
 };
-use olo_rex_manage::Profile;
+use olo_rex_manage::{Profile, open};
 use olo_screen_pane::{
     HostCapabilities, HostProtocolCache, LocalScreenSource, OpenHostError, Padded, PaneCapabilities, PasswordsMode, RexSockClient, RexSockOpener, ScreenId, ScreenInfo, ScreenLocation, ScreenPane,
     ScreenPaneEvent, ScreenSource, ScreenState, StreamScreenSource, Tab, capture_stop_expectations, history, local,
@@ -102,9 +101,9 @@ impl Watch {
             return find_host_by_spec(hosts, name);
         }
         let mut matching = hosts.iter().filter(|h| h.key == name);
-        let host = matching.next().ok_or_else(|| format!("no Rex host named {name:?}"))?;
+        let host = matching.next().ok_or_else(|| no_such_host(name))?;
         if matching.next().is_some() {
-            return Err(format!("host name {name:?} is ambiguous"));
+            return Err(several_hosts(name));
         }
         Ok(host)
     }
@@ -1285,12 +1284,12 @@ fn remote_screen_info(host: &RexHost, screen: &RexScreen) -> ScreenInfo {
         caps.control_disabled_reason = None;
     } else if let Some(reason) = &host.control_disabled_reason {
         caps.can_control = false;
-        caps.control_disabled_reason = Some(reason.clone());
+        caps.control_disabled_reason = Some(olo_kit::words::of_said(reason));
     }
     if let Some(hc) = host_caps_from_rex(host) {
         hc.apply_to(&mut caps);
     }
-    caps.passwords = PasswordsMode::Unavailable("Password sharing for remote host screens isn’t available yet.".into());
+    caps.passwords = PasswordsMode::Unavailable(olo_kit::words::tr("Password sharing for remote host screens isn’t available yet.").into());
 
     ScreenInfo {
         id: ScreenId::host(&host.key, &host.label, &screen.name),
@@ -1312,15 +1311,36 @@ fn remote_screen_info(host: &RexHost, screen: &RexScreen) -> ScreenInfo {
 /// Concise collapsed host summary for the heading's single state slot (Design B.5 / Opus 5):
 /// `"2 running"` when any run, else `"3 stopped"`, else `"1 archived"`, else `"No screens"`.
 fn collapsed_summary(running: usize, stopped: usize, archived: usize) -> Option<SharedString> {
+    let first = said_counts(running, stopped, archived).into_iter().next();
+    Some(first.map_or_else(|| olo_kit::words::tr("No screens").into(), SharedString::from))
+}
+
+/// How many screens run, are stopped and are archived. A state that no
+/// screen is in is left out.
+fn said_counts(running: usize, stopped: usize, archived: usize) -> Vec<String> {
+    let mut said = Vec::new();
     if running > 0 {
-        Some(SharedString::from(format!("{running} running")))
-    } else if stopped > 0 {
-        Some(SharedString::from(format!("{stopped} stopped")))
-    } else if archived > 0 {
-        Some(SharedString::from(format!("{archived} archived")))
-    } else {
-        Some(olo_kit::words::tr("No screens").into())
+        said.push(olo_kit::words::count(running as u64, "1 running", "{n} running"));
     }
+    if stopped > 0 {
+        said.push(olo_kit::words::count(stopped as u64, "1 stopped", "{n} stopped"));
+    }
+    if archived > 0 {
+        said.push(olo_kit::words::count(archived as u64, "1 archived", "{n} archived"));
+    }
+    said
+}
+
+/// What an agent reads for a screen in a list: its name, where it is and
+/// how it stands.
+fn screen_row_name(shown: &str, place: &str, dot: DotKind) -> SharedString {
+    let state = match dot {
+        DotKind::Running => olo_kit::words::tr("Running"),
+        DotKind::Stopped => olo_kit::words::tr("Stopped"),
+        DotKind::Archived => olo_kit::words::tr("Archived"),
+        DotKind::Disconnected => olo_kit::words::tr("Disconnected"),
+    };
+    format!("{shown} · {place} · {}", olo_kit::words::mid_sentence(state)).into()
 }
 
 /// Start command shown on empty host panes (Design B.9 & Final pass B.8 / #27):
@@ -1436,8 +1456,8 @@ fn not_set_up_extra_reason(reason: Option<&str>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("not installed") || lower.contains("aren't installed") || lower.contains("aren’t installed") || lower == "not set up" {
+    let lower = trimmed.to_ascii_lowercase().replace('’', "'");
+    if lower == "not set up" || ["not installed", "aren't installed", "isn't installed on this host"].iter().any(|said| lower.contains(said)) {
         return None;
     }
     Some(trimmed.to_owned())
@@ -1454,32 +1474,40 @@ fn find_host_by_spec<'a>(hosts: &'a [RexHost], spec: &str) -> Result<&'a RexHost
         return Ok(exact[0]);
     }
     if exact.len() > 1 {
-        return Err(format!("multiple Rex hosts are named {spec:?}"));
+        return Err(several_hosts(spec));
     }
     let ci: Vec<&RexHost> = hosts.iter().filter(|h| h.label.eq_ignore_ascii_case(spec)).collect();
     match ci.as_slice() {
         [only] => Ok(only),
-        [] => Err(format!("no Rex host named {spec:?}")),
-        _ => Err(format!("host name {spec:?} is ambiguous")),
+        [] => Err(no_such_host(spec)),
+        _ => Err(several_hosts(spec)),
     }
 }
 
-/// Only the desktop viewer can start desktop Rex. An OTalk profile can
-/// have a different machine under the same host key.
+fn no_such_host(name: &str) -> String {
+    olo_kit::tr!("no Rex host is named “{}”", name)
+}
+
+fn several_hosts(name: &str) -> String {
+    olo_kit::tr!("more than one Rex host is named “{}”", name)
+}
+
+/// Has the client this window talks to show the host. If it doesn’t run,
+/// this opens the client that does, or the one the person used last.
 fn open_host_in_rex(profile: Profile, client: RexSockClient, host_key: String, host_label: String, proxy: Proxy) {
-    std::thread::spawn(move || match client.open_host(&host_key) {
-        Ok(()) => {}
-        Err(OpenHostError::Unavailable(_)) if profile == Profile::Desktop => {
-            if let Some(bin) = olo_xdg::find_program("olo-rex") {
-                let argv = [bin.into_os_string(), OsString::from("--focus-host"), OsString::from(&host_key)];
-                if let Err(e) = olo_xdg::open::spawn(&argv) {
-                    proxy.send(Msg::Alert(format!("Couldn’t open Rex for {host_label}: {e}")));
+    std::thread::spawn(move || {
+        let why = match client.open_host(&host_key) {
+            Ok(()) => return,
+            Err(OpenHostError::Unavailable(_)) => match open::open_for(profile, &paths::rex_screens_socket(), &open::Request::Host { host: format!("id:{host_key}") }) {
+                Ok(()) => return,
+                Err(why) => {
+                    tracing::warn!("Olo Rex Client: {why}");
+                    olo_kit::words::tr(why.message()).to_owned()
                 }
-            } else {
-                proxy.send(Msg::Alert(format!("Rex isn’t installed, so {host_label} couldn’t be opened.")));
-            }
-        }
-        Err(error) => proxy.send(Msg::Alert(format!("Couldn’t show {host_label} in Olo Rex Client: {error}"))),
+            },
+            Err(why) => olo_kit::tr!("Couldn’t show {} in Olo Rex Client: {}", host_label, why),
+        };
+        proxy.send(Msg::Alert(why));
     });
 }
 
@@ -1946,7 +1974,7 @@ impl Viewer {
 
     fn host_label_for(&self, host_key: &str) -> String {
         if host_key == LOCAL_HOST_KEY {
-            return "This Computer".into();
+            return olo_kit::words::tr("This Computer").into();
         }
         self.rex_hosts.iter().find(|h| h.key == host_key).map_or_else(|| host_key.to_owned(), |h| h.label.clone())
     }
@@ -1998,18 +2026,18 @@ impl Viewer {
         let spec = watch.spec.as_str();
         if let Some((host_spec, name)) = spec.rsplit_once(':') {
             if !screens::valid_name(name) {
-                return Err(format!("invalid screen name {name:?}"));
+                return Err(olo_kit::tr!("{} has no screen named “{}”", host_spec, name));
             }
             let host = watch.host(&self.rex_hosts, host_spec)?;
             if host.screens.iter().any(|s| s.name == name) {
                 return Ok(ScreenId::host(&host.key, &host.label, name));
             }
-            return Err(format!("no screen {name:?} on {}", host.label));
+            return Err(olo_kit::tr!("{} has no screen named “{}”", host.label, name));
         }
         if screens::valid_name(spec) && (self.screens.iter().any(|s| s.name == spec) || self.rows.iter().any(|r| r.name == spec)) {
             return Ok(ScreenId::local(spec));
         }
-        Err(format!("no local screen named {spec:?}"))
+        Err(olo_kit::tr!("this computer has no screen named “{}”", spec))
     }
 
     fn expand_host_of(&mut self, id: &ScreenId) {
@@ -2078,7 +2106,7 @@ impl Viewer {
                         }
                         Err(err) => {
                             self.pending_target = None;
-                            self.alert(&format!("Couldn’t open “{spec}”: {err}"), cx);
+                            self.alert(&olo_kit::tr!("Couldn’t open “{}”: {}", spec, err), cx);
                         }
                     }
                     return;
@@ -2110,7 +2138,7 @@ impl Viewer {
                         if watch.by_key && self.choice.shown().is_none() && self.has_remote_hosts() {
                             self.select(Some(Selection::Host(LOCAL_HOST_KEY.into())), cx);
                         }
-                        self.alert(&format!("Couldn’t open “{spec}”: {err}"), cx);
+                        self.alert(&olo_kit::tr!("Couldn’t open “{}”: {}", spec, err), cx);
                     }
                 }
             }
@@ -2379,7 +2407,7 @@ impl Viewer {
             return;
         };
         if !host.can_start_screen() {
-            self.alert(&format!("Can’t start a screen on {} right now.", host.label), cx);
+            self.alert(&olo_kit::tr!("Can’t start a screen on {} right now.", host.label), cx);
             return;
         }
         let key = host.key.clone();
@@ -2651,7 +2679,7 @@ impl Viewer {
                         }
                         let res = match (&target.id.location, target.launch) {
                             (ScreenLocation::Local, Some(launch)) => screens::stop_confirmed(&target.id.name, launch, target.last_used),
-                            (ScreenLocation::Local, None) => Err("The screen or its connection changed. Try again.".into()),
+                            (ScreenLocation::Local, None) => Err(olo_kit::words::tr("The screen or its connection changed. Try again.").into()),
                             (ScreenLocation::Host { host_id, host_label }, _) => {
                                 // B.3 (#2–#4): guarded Stop requires `"stop-expected"` (not
                                 // `"stop-expected-started"` alone).
@@ -2660,7 +2688,7 @@ impl Viewer {
                                     None => client.protocol(host_id).is_ok_and(|(_, _, caps)| caps.iter().any(|c| c == "stop-expected" || c == "stop_expected")),
                                 };
                                 if !supported {
-                                    Err(format!("Update Olo on “{host_label}” to stop a screen from here."))
+                                    Err(olo_screen_pane::Remedy::UpdateOlo.say(host_label, olo_screen_pane::Refusal::Stop))
                                 } else {
                                     let pid = match target.remote {
                                         Some(StopSession::Remote { pid, .. }) => pid,
@@ -2689,7 +2717,7 @@ impl Viewer {
         self.rex_ready = true;
 
         if let Some(err) = snap.protocol_error {
-            self.alert(&format!("Rex screens service: {err}"), cx);
+            self.alert(&olo_kit::tr!("{}: {}", "Olo Rex Client", olo_kit::words::of_said(&err)), cx);
         }
 
         // B.11 (#29): zero-clone fast path when only `ScreenLastUsed` deltas arrived!
@@ -3634,15 +3662,16 @@ impl Viewer {
             for (group_name, rs) in &local_groups {
                 for r in rs {
                     let ts = if *group_name == "Archived" { None } else { local_sidebar_last_used(r, latest, false) };
-                    let (dot, state_word, val) = match *group_name {
-                        "Running" => (DotKind::Running, "running", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
-                        "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
-                        _ => (DotKind::Stopped, "stopped", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
+                    let (dot, val) = match *group_name {
+                        "Running" => (DotKind::Running, ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
+                        "Archived" => (DotKind::Archived, Some(olo_kit::words::tr("Archived").into())),
+                        _ => (DotKind::Stopped, ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
                     };
                     let shown = r.list_label(dot == DotKind::Stopped);
                     let idx = entries.len();
                     local_index.insert(r.name.clone(), idx);
-                    entries.push(Entry::Screen { label: shown.clone().into(), value: val, dot, agent_name: format!("{shown} · This Computer · {state_word}").into() });
+                    let agent_name = screen_row_name(&shown, olo_kit::words::tr("This Computer"), dot);
+                    entries.push(Entry::Screen { label: shown.into(), value: val, dot, agent_name });
                     targets.push(SidebarTarget::Screen(ScreenId::local(&r.name)));
                     timestamps.push(ts);
                 }
@@ -3656,20 +3685,25 @@ impl Viewer {
             let has_children = !visible.is_empty();
             let disconnected = !host.state.is_connected();
 
-            let (slot, status_error, agent_heading) = match host.state {
-                RexHostConn::Error => (Some(SharedString::from("Error")), true, format!("{} (error)", host.label)),
-                RexHostConn::Disconnected => (Some(SharedString::from("Disconnected")), false, format!("{} (disconnected)", host.label)),
-                RexHostConn::Reconnecting => (Some(SharedString::from("Reconnecting…")), false, format!("{} (reconnecting)", host.label)),
-                RexHostConn::Connecting => (Some(SharedString::from("Connecting…")), false, format!("{} (connecting)", host.label)),
-                RexHostConn::Connected if !host.has_olo_screens() => (Some(SharedString::from("Not set up")), false, format!("{} (not set up)", host.label)),
-                RexHostConn::Connected if visible.is_empty() => (Some(olo_kit::words::tr("No screens").into()), false, olo_kit::tr!("{} (no screens)", host.label)),
+            // An agent reads the host and how it stands as one name.
+            let stands = |state: &'static str| {
+                let within = olo_kit::words::mid_sentence(olo_kit::words::command_name(state));
+                (Some(SharedString::from(state)), olo_kit::tr!("{} ({})", host.label, within))
+            };
+            let (slot, agent_heading) = match host.state {
+                RexHostConn::Error => stands(olo_kit::words::tr("Error")),
+                RexHostConn::Disconnected => stands(olo_kit::words::tr("Disconnected")),
+                RexHostConn::Reconnecting => stands(olo_kit::words::tr("Reconnecting…")),
+                RexHostConn::Connecting => stands(olo_kit::words::tr("Connecting…")),
+                RexHostConn::Connected if !host.has_olo_screens() => stands(olo_kit::words::tr("Not set up")),
+                RexHostConn::Connected if visible.is_empty() => (Some(olo_kit::words::tr("No screens").into()), olo_kit::tr!("{} (no screens)", host.label)),
                 RexHostConn::Connected if !open => {
                     let r = visible.iter().filter(|s| s.state == HostScreenState::Running).count();
                     let st = visible.iter().filter(|s| s.state == HostScreenState::Stopped).count();
                     let ar = visible.iter().filter(|s| s.state == HostScreenState::Archived).count();
-                    (collapsed_summary(r, st, ar), false, host.label.clone())
+                    (collapsed_summary(r, st, ar), host.label.clone())
                 }
-                RexHostConn::Connected => (None, false, host.label.clone()),
+                RexHostConn::Connected => (None, host.label.clone()),
             };
 
             entries.push(Entry::Heading {
@@ -3680,7 +3714,7 @@ impl Viewer {
                 open,
                 has_children,
                 status: slot,
-                status_error,
+                status_error: host.state == RexHostConn::Error,
                 agent_name: agent_heading.into(),
             });
             targets.push(SidebarTarget::Host(host.key.clone()));
@@ -3690,18 +3724,19 @@ impl Viewer {
                 for s in visible {
                     let shown = s.display_name().to_owned();
                     let ts = if disconnected || s.state == HostScreenState::Archived { None } else { remote_last_used(&host.key, s) };
-                    let (dot, state_word, val) = if disconnected {
-                        (DotKind::Disconnected, "disconnected", None)
+                    let (dot, val) = if disconnected {
+                        (DotKind::Disconnected, None)
                     } else {
                         match s.state {
-                            HostScreenState::Running => (DotKind::Running, "running", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
-                            HostScreenState::Archived => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
-                            HostScreenState::Stopped => (DotKind::Stopped, "stopped", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
+                            HostScreenState::Running => (DotKind::Running, ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
+                            HostScreenState::Archived => (DotKind::Archived, Some(olo_kit::words::tr("Archived").into())),
+                            HostScreenState::Stopped => (DotKind::Stopped, ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
                         }
                     };
                     let idx = entries.len();
                     remote_index.insert((host.key.clone(), s.name.clone()), idx);
-                    entries.push(Entry::Screen { label: shown.clone().into(), value: val, dot, agent_name: format!("{shown} · {} · {state_word}", host.label).into() });
+                    let agent_name = screen_row_name(&shown, &host.label, dot);
+                    entries.push(Entry::Screen { label: shown.into(), value: val, dot, agent_name });
                     targets.push(SidebarTarget::Screen(ScreenId::host(&host.key, &host.label, &s.name)));
                     timestamps.push(ts);
                 }
@@ -4126,17 +4161,18 @@ impl Viewer {
             let mut items = Vec::new();
             for (group_name, rs) in &local_groups {
                 for r in rs {
-                    let (dot, state_word, val) = match *group_name {
-                        "Running" => (DotKind::Running, "running", r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
-                        "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
-                        _ => (DotKind::Stopped, "stopped", r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
+                    let (dot, val) = match *group_name {
+                        "Running" => (DotKind::Running, r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
+                        "Archived" => (DotKind::Archived, Some(olo_kit::words::tr("Archived").into())),
+                        _ => (DotKind::Stopped, r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
                     };
                     let shown = r.list_label(dot == DotKind::Stopped);
-                    items.push((ScreenId::local(&r.name), SharedString::from(shown.clone()), val, dot, SharedString::from(format!("{shown} · This Computer · {state_word}"))));
+                    let agent_name = screen_row_name(&shown, olo_kit::words::tr("This Computer"), dot);
+                    items.push((ScreenId::local(&r.name), SharedString::from(shown), val, dot, agent_name));
                 }
             }
-            let sub = format!("This computer · {}", format_counts(running, stopped, archived));
-            return self.host_screens_pane("desktop", false, "This Computer".into(), sub, None, Some((new_local_label, "new-local".into(), !busy)), items, cx);
+            let sub = olo_kit::tr!("{} · {}", olo_kit::words::tr("This computer"), format_counts(running, stopped, archived));
+            return self.host_screens_pane("desktop", false, olo_kit::words::tr("This Computer").into(), sub, None, Some((new_local_label, "new-local".into(), !busy)), items, cx);
         }
 
         let Some(host) = self.rex_hosts.iter().find(|h| h.key == host_key) else {
@@ -4153,68 +4189,54 @@ impl Viewer {
         let open_cmd = format!("open-host:{}", host.key);
         let new_host_label = if busy { olo_kit::tr!("Starting…").into() } else { olo_kit::tr!("New Screen on {}…", host.label) };
         let new_host_cmd = format!("new-host:{}", host.key);
+        let show_in_rex = || Some((olo_kit::words::tr("Show in Olo Rex Client").to_owned(), open_cmd.clone(), true));
 
         match host.state {
             RexHostConn::Disconnected if visible.is_empty() => self.host_or_empty_pane(
                 "rex",
                 true,
-                format!("{} is disconnected.", host.label),
-                "Reconnect to it in Olo Rex Client to see its screens again.".into(),
+                olo_kit::tr!("“{}” is disconnected.", host.label),
+                olo_kit::words::tr("Reconnect to it in Olo Rex Client to see its screens again.").into(),
                 None,
                 String::new(),
                 None,
-                Some(("Show in Olo Rex Client".into(), open_cmd, true)),
+                show_in_rex(),
                 cx,
             ),
             RexHostConn::Disconnected => {
                 let items: Vec<_> = visible
                     .iter()
                     .map(|s| {
-                        let shown = s.display_name().to_owned();
-                        (
-                            ScreenId::host(&host.key, &host.label, &s.name),
-                            SharedString::from(shown.clone()),
-                            None,
-                            DotKind::Disconnected,
-                            SharedString::from(format!("{shown} · {} · disconnected", host.label)),
-                        )
+                        let shown = s.display_name();
+                        let agent_name = screen_row_name(shown, &host.label, DotKind::Disconnected);
+                        (ScreenId::host(&host.key, &host.label, &s.name), SharedString::from(shown.to_owned()), None, DotKind::Disconnected, agent_name)
                     })
                     .collect();
-                let n = items.len();
-                let sub = format!("Disconnected · {n} screen{} last seen", if n == 1 { "" } else { "s" });
+                let sub = olo_kit::tr!("Disconnected · {}", olo_kit::words::count(items.len() as u64, "1 screen last seen", "{n} screens last seen"));
                 self.host_screens_pane("rex", true, host.label.clone(), sub, Some(open_cmd), None, items, cx)
             }
             RexHostConn::Reconnecting | RexHostConn::Connecting => {
-                let title = if host.state == RexHostConn::Reconnecting { format!("Reconnecting to {}…", host.label) } else { format!("Connecting to {}…", host.label) };
-                self.host_or_empty_pane(
-                    "rex",
-                    true,
-                    title,
-                    "Screens on this host will appear once the connection is back.".into(),
-                    None,
-                    String::new(),
-                    None,
-                    Some(("Show in Olo Rex Client".into(), open_cmd, true)),
-                    cx,
-                )
+                let title = if host.state == RexHostConn::Reconnecting { olo_kit::tr!("Reconnecting to {}…", host.label) } else { olo_kit::tr!("Connecting to {}…", host.label) };
+                self.host_or_empty_pane("rex", true, title, olo_kit::words::tr("Screens on this host will appear once it’s connected.").into(), None, String::new(), None, show_in_rex(), cx)
             }
             RexHostConn::Error => {
-                let reason = host.error.clone().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| "Couldn’t reach this host in Olo Rex Client.".into());
-                self.host_or_empty_pane("rex", true, format!("{} isn’t reachable.", host.label), reason, None, String::new(), None, Some(("Show in Olo Rex Client".into(), open_cmd, true)), cx)
+                let reason = host.error.as_deref().filter(|e| !e.trim().is_empty());
+                let reason = reason.map_or_else(|| olo_kit::words::tr("Couldn’t reach this host in Olo Rex Client.").to_owned(), olo_kit::words::of_said);
+                self.host_or_empty_pane("rex", true, olo_kit::tr!("“{}” isn’t reachable.", host.label), reason, None, String::new(), None, show_in_rex(), cx)
             }
             RexHostConn::Connected if !host.has_olo_screens() => {
                 // Design B.10 (Opus 11): body leads directly to Show in Rex;
                 // helper's own reason shown underneath only if it adds specific detail.
-                let extra = not_set_up_extra_reason(host.not_set_up_reason.as_deref());
+                let extra = not_set_up_extra_reason(host.not_set_up_reason.as_deref()).map(|reason| olo_kit::words::of_said(&reason));
                 self.host_or_empty_pane(
                     "rex",
                     true,
-                    format!("Agent screens aren’t set up on {}.", host.label),
-                    format!("Set them up from Rex and {}’s screens will show here.", host.label),
+                    olo_kit::tr!("Agent screens aren’t set up on {}.", host.label),
+                    olo_kit::tr!("Set them up in Olo Rex Client and {}’s screens will show here.", host.label),
                     None,
                     String::new(),
                     extra,
-                    Some(("Show in Olo Rex Client".into(), open_cmd, true)),
+                    show_in_rex(),
                     cx,
                 )
             }
@@ -4227,17 +4249,17 @@ impl Viewer {
                 let r = visible.iter().filter(|s| s.state == HostScreenState::Running).count();
                 let st = visible.iter().filter(|s| s.state == HostScreenState::Stopped).count();
                 let ar = visible.iter().filter(|s| s.state == HostScreenState::Archived).count();
-                let sub = format!("Connected · {}", format_counts(r, st, ar));
+                let sub = olo_kit::tr!("{} · {}", olo_kit::words::tr("Connected"), format_counts(r, st, ar));
                 let items: Vec<_> = visible
                     .iter()
                     .map(|s| {
-                        let shown = s.display_name().to_owned();
-                        let (dot, state_word, val) = match s.state {
-                            HostScreenState::Running => (DotKind::Running, "running", s.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
-                            HostScreenState::Archived => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
-                            HostScreenState::Stopped => (DotKind::Stopped, "stopped", s.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
+                        let shown = s.display_name();
+                        let (dot, val) = match s.state {
+                            HostScreenState::Running => (DotKind::Running, s.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
+                            HostScreenState::Archived => (DotKind::Archived, Some(olo_kit::words::tr("Archived").into())),
+                            HostScreenState::Stopped => (DotKind::Stopped, s.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
                         };
-                        (ScreenId::host(&host.key, &host.label, &s.name), SharedString::from(shown.clone()), val, dot, SharedString::from(format!("{shown} · {} · {state_word}", host.label)))
+                        (ScreenId::host(&host.key, &host.label, &s.name), SharedString::from(shown.to_owned()), val, dot, screen_row_name(shown, &host.label, dot))
                     })
                     .collect();
                 self.host_screens_pane("rex", false, host.label.clone(), sub, Some(open_cmd), Some((new_host_label, new_host_cmd, !busy)), items, cx)
@@ -4254,17 +4276,8 @@ impl Viewer {
 }
 
 fn format_counts(running: usize, stopped: usize, archived: usize) -> String {
-    let mut parts = Vec::new();
-    if running > 0 {
-        parts.push(format!("{running} running"));
-    }
-    if stopped > 0 {
-        parts.push(format!("{stopped} stopped"));
-    }
-    if archived > 0 {
-        parts.push(format!("{archived} archived"));
-    }
-    if parts.is_empty() { olo_kit::words::tr("No screens").into() } else { parts.join(", ") }
+    let said = said_counts(running, stopped, archived);
+    if said.is_empty() { olo_kit::words::tr("No screens").into() } else { said.join(", ") }
 }
 
 impl View for Viewer {
@@ -4369,6 +4382,11 @@ fn accept_list_seq(applied: &mut u64, seq: u64, advance: bool) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../crates/rex-manage/src/open/stand_in.rs"]
+mod stand_in;
 
 #[cfg(test)]
 mod tests {
@@ -4597,6 +4615,10 @@ mod tests {
     /// A program of the test's own, its folders under `own` and its state in
     /// `own/state`. False in the program that only starts it.
     fn in_own_program(test: &str, own: &std::path::Path) -> bool {
+        in_own_program_with(test, own, |_| {})
+    }
+
+    fn in_own_program_with(test: &str, own: &std::path::Path, setup: impl FnOnce(&mut std::process::Command)) -> bool {
         let started = olo_kit::lint::own_program_with(test, |cmd| {
             for gone in ["OLO_SCREEN", "OLO_SOCKET", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "AT_SPI_BUS_ADDRESS"] {
                 cmd.env_remove(gone);
@@ -4605,6 +4627,7 @@ mod tests {
                 cmd.env(folder, own);
             }
             cmd.env("XDG_STATE_HOME", own.join("state")).env("OLO_REX_SCREENS_SOCKET", own.join("rex.sock")).env("OLO_LANGUAGE", "en");
+            setup(cmd);
         });
         started.is_none()
     }
@@ -4732,6 +4755,66 @@ mod tests {
         let mut action = request(&listeners[1], RexSockRequest::OpenHost { host: "work".into() });
         rex_sock::write_response(&mut action, &rex_sock::RexSockResponse::Ok).unwrap();
         assert_eq!(listeners[0].accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        for window in windows {
+            window.close();
+        }
+        ended.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the viewers did not close");
+    }
+
+    /// Show in Olo Rex Client, once no client runs. It opens the one there
+    /// is, and then the one the person used last, also from a window that
+    /// the other client opened. A window of another OTalk profile starts
+    /// neither.
+    #[test]
+    fn a_disconnected_host_opens_in_the_client_used_last() {
+        use olo_rex_manage::serving;
+
+        let own = crate::test_dir::with_limit("screen-reopen-", 107 - "/olo-menus-4294967295.sock".len());
+        let in_own_home = |cmd: &mut std::process::Command| {
+            cmd.env("HOME", own.path()).env("PATH", own.path().join("bin"));
+        };
+        if !in_own_program_with(std::thread::current().name().unwrap(), own.path(), in_own_home) {
+            return;
+        }
+        stand_in::otalk_client();
+        let opened_by = |folder: PathBuf| Profile::for_endpoint(Some(&folder), &paths::rex_screens_socket());
+        let otalk = olo_xdg::data_dir().join("otalk").canonicalize().unwrap().join("rex/terminal");
+        let profiles = [Profile::Desktop, opened_by(otalk), opened_by("/another/otalk/rex/terminal".into())];
+        let (opened, windows) = mpsc::channel();
+        let (alert, alerts) = mpsc::channel();
+        let ended = olo_kit::lint::program_that_ends(move |app| {
+            opened.send(profiles.map(|profile| olo_kit::open_window(olo_kit::WindowOptions::new("Screens", 800.0, 600.0), move |cx| Viewer::for_profile(profile, None, cx)))).unwrap();
+            olo_kit::message_handler(app, move |message, _| {
+                if let Ok(Msg::Alert(why)) = message.downcast::<Msg>().map(|message| *message) {
+                    alert.send(why).unwrap();
+                }
+            });
+        });
+        let windows = windows.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        let show = |window: &WindowHandle<Viewer>| {
+            window.update(|v, cx| {
+                hosts_are(v, cx, vec![sample_host("work", "Work", RexHostConn::Disconnected, true)]);
+                v.select(Some(Selection::Host("work".into())), cx);
+            });
+            let button = olo_kit::lint::drawn(window, |cx| {
+                let nodes = cx.agent_nodes();
+                nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| *name == "Show in Olo Rex Client")).map(|n| n.bounds.center())
+            });
+            let button = button.expect("a way back to the host");
+            olo_kit::lint::drawn(window, move |cx| cx.headless_click(button)).recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        };
+        show(&windows[0]);
+        assert_eq!(stand_in::starts(), "otalk|open|rex|rex://show?host=id%3Awork");
+        stand_in::program("olo-rex", "");
+        serving::note_start(serving::Client::Standalone, false).unwrap();
+        for window in &windows[..2] {
+            show(window);
+            assert_eq!(stand_in::starts(), "olo-rex|--focus-host|id:work");
+        }
+        show(&windows[2]);
+        let why = alerts.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        assert_eq!(why, "Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.");
+        assert_eq!(stand_in::started(), "");
         for window in windows {
             window.close();
         }
@@ -5062,6 +5145,53 @@ mod tests {
         let start = menu.find_action("start-stopped").unwrap();
         assert_eq!(start.label.as_ref(), "Bildschirm starten");
         assert!(!start.enabled);
+    }
+
+    /// In every state, what a host's page and its heading in the list say
+    /// went through the words layer. A sentence made with `format!` stays
+    /// in English whatever language the person chose.
+    #[test]
+    fn what_a_hosts_page_says_can_be_translated() {
+        let own = crate::test_dir::with_limit("screen-words-", 107 - "/olo-menus-4294967295.sock".len());
+        // (For `was_said`: the layer keeps what it hands out.)
+        let keep_words = |cmd: &mut std::process::Command| {
+            cmd.env("OLO_WORDS_UNSEEN", own.path().join("unasked"));
+        };
+        if !in_own_program_with(std::thread::current().name().unwrap(), own.path(), keep_words) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        let bare = |state| sample_host("h1", "dev-box", state, true);
+        let with_screens = |state| {
+            let screen = |(i, state): (usize, &str)| serde_json::from_value(serde_json::json!({"name": format!("s{i}"), "state": state, "actions": 0})).unwrap();
+            RexHost { screens: ["running", "stopped", "stopped", "archived"].into_iter().enumerate().map(screen).collect(), ..bare(state) }
+        };
+        let pages = [
+            (bare(RexHostConn::Disconnected), "“dev-box” is disconnected."),
+            (with_screens(RexHostConn::Disconnected), "Disconnected · 4 screens last seen"),
+            (bare(RexHostConn::Reconnecting), "Reconnecting to dev-box…"),
+            (bare(RexHostConn::Connecting), "Connecting to dev-box…"),
+            (bare(RexHostConn::Error), "“dev-box” isn’t reachable."),
+            (RexHost { installed: None, ..bare(RexHostConn::Connected) }, "Agent screens aren’t set up on dev-box."),
+            (with_screens(RexHostConn::Connected), "Connected · 1 running, 2 stopped, 1 archived"),
+        ];
+        for (host, said) in pages {
+            window.update(move |v, cx| {
+                v.show_archived = true;
+                hosts_are(v, cx, vec![host]);
+                v.select(Some(Selection::Host("h1".into())), cx);
+            });
+            // A screen is listed by the name its agent gave it.
+            let shown: Vec<String> = olo_kit::lint::drawn(&window, |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| ["Heading", "ListItem", "Label", "Button"].contains(&n.role.as_str()));
+                nodes.flat_map(|n| [n.name.filter(|_| n.role != "ListItem"), n.value]).flatten().collect()
+            });
+            assert!(shown.iter().any(|text| text == said), "{said} is missing from {shown:?}");
+            let english_only: Vec<_> = shown.iter().filter(|text| *text != "dev-box" && !olo_kit::words::was_said(text)).collect();
+            assert!(english_only.is_empty(), "{said}: {english_only:?}");
+        }
+        window.close();
     }
 
     #[test]
@@ -5754,8 +5884,10 @@ mod tests {
         assert_eq!(start_command_for_host(Some(&hosts[2])), "olo screen --on host start checkout-qa");
 
         // Design B.10: generic boilerplate suppressed; specific host diagnostic preserved.
-        assert_eq!(not_set_up_extra_reason(Some("Olo’s screen binaries aren’t installed on this host yet.")), None);
-        assert_eq!(not_set_up_extra_reason(Some("Not set up")), None);
+        // (As a host and the Rex client say it.)
+        for said in ["Olo isn't installed on this host yet (`olo screen install`).", "Olo’s screen runtime isn’t installed on this host yet.", "Not set up"] {
+            assert_eq!(not_set_up_extra_reason(Some(said)), None);
+        }
         assert_eq!(not_set_up_extra_reason(Some("Mesa software EGL driver (llvmpipe) is missing.")), Some("Mesa software EGL driver (llvmpipe) is missing.".into()));
     }
 
