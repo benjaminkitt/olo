@@ -10,7 +10,7 @@ fn shell(test: &str) -> Option<(Desk, Arc<Mutex<BlockRuntime>>)> {
     Some((desk, block))
 }
 
-fn redraw(desk: &Desk) {
+pub(super) fn redraw(desk: &Desk) {
     drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::Redraw, cx)).unwrap());
     drawn(&desk.window, |_| ());
 }
@@ -1440,7 +1440,7 @@ fn marked_text_tracks_the_padded_split_with_or_without_headers() {
 
 // This host runs only while the test drives its current-thread runtime.
 // The window can finish resizing before the host accepts the queued grid.
-fn wait_for_grid(desk: &Desk, block: &Arc<Mutex<BlockRuntime>>) {
+pub(super) fn wait_for_grid(desk: &Desk, block: &Arc<Mutex<BlockRuntime>>) {
     let target = desk.hub.rt.block_on(async {
         tokio::time::timeout(WAIT, async {
             loop {

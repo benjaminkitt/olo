@@ -133,9 +133,10 @@ pub fn auto_approve_in_pane(
 
 /// What Auto Approve says in place of its countdown where not all of a
 /// question is on the screen: that it is the person's to answer. `edit`
-/// is for a question about an edit that it doesn't show. The "!" is the
-/// one on the tab's icon while an agent waits. A pane too narrow for the
-/// sentence gets a short form of it.
+/// is for Codex's question about an edit, which never shows the change.
+/// Ctrl+A opens the change in Codex. The "!" is the one on the tab's
+/// icon while an agent waits. A narrow pane gets as many whole sentences
+/// as fit, or a short form where none does.
 pub fn auto_approve_unseen_in_pane(width: f32, edit: bool) -> olo_interface::Element {
     use olo_interface::{IntoElement as _, ParentElement as _, Styled as _, div};
     use olo_kit_base::metrics as m;
@@ -143,12 +144,17 @@ pub fn auto_approve_unseen_in_pane(width: f32, edit: bool) -> olo_interface::Ele
     // (What the box can give its words.)
     let room = width - 2.0 * (m::SPACING + m::TIGHT) - MARK - m::MARK_GAP;
     let wide = |text: &'static str| style::rounded_label_width(f32::from(style::text_width(text, style::PLAIN_SIZE, style::ui_font(olo_interface::FontWeight::NORMAL))));
-    let (sentence, short) = if edit {
-        (crate::words::tr("Auto Approve can’t see this edit, so it’s yours to answer."), crate::words::tr("Auto Approve can’t see this edit"))
+    let [all, sentence, short] = if edit {
+        [
+            crate::words::tr("Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it."),
+            crate::words::tr("Auto Approve can’t see this edit, so it’s yours to answer."),
+            crate::words::tr("Auto Approve can’t see this edit"),
+        ]
     } else {
-        (crate::words::tr("Auto Approve can’t see all of this question, so it’s yours to answer."), crate::words::tr("Too long for Auto Approve"))
+        let sentence = crate::words::tr("Auto Approve can’t see all of this question, so it’s yours to answer.");
+        [sentence, sentence, crate::words::tr("Too long for Auto Approve")]
     };
-    let said = if width >= 480.0 && wide(sentence) <= room { sentence } else { short };
+    let said = [all, sentence].into_iter().find(|said| wide(*said) <= room).unwrap_or(short);
     let mark_of = olo_interface::canvas(move |g, b| {
         let p = theme::palette();
         mark(g, b.center(), 5.0, style::c(p.hue(olo_theme::Hue::Orange)), style::c(p.panel_background), Glyph::Bang, style::c([0x2b, 0x16, 0x00, 0xff]));

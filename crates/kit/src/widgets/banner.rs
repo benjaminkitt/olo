@@ -576,12 +576,16 @@ mod tests {
         }
 
         let _lint = Lint::new();
-        let part = ["Auto Approve can’t see all of this question, so it’s yours to answer.", "Too long for Auto Approve"];
-        let edit = ["Auto Approve can’t see this edit, so it’s yours to answer.", "Auto Approve can’t see this edit"];
-        for (of_an_edit, [sentence, short]) in [(false, part), (true, edit)] {
+        let part = [(700., "Auto Approve can’t see all of this question, so it’s yours to answer."), (400., "Too long for Auto Approve"), (200., "Too long for Auto Approve")];
+        let edit = [
+            (700., "Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it."),
+            (430., "Auto Approve can’t see this edit, so it’s yours to answer."),
+            (200., "Auto Approve can’t see this edit"),
+        ];
+        for (of_an_edit, notes) in [(false, part), (true, edit)] {
             let (tx, rx) = mpsc::channel();
             let window = crate::open_window(crate::WindowOptions::new("Note", 700., 200.), move |_| Pane(tx, of_an_edit));
-            for (width, says) in [(700., sentence), (460., short), (200., short)] {
+            for (width, says) in notes {
                 drawn(&window, move |cx| cx.resize_window(olo_interface::size(px(width), px(200.))));
                 until_drawn(&window, "the pane's width", move |_, cx| cx.viewport_size().width == px(width) && !cx.resize_pending() && !cx.commit_held());
                 let nodes = drawn(&window, |cx| crate::agent::tree(cx).nodes);

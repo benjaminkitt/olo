@@ -4,6 +4,7 @@ use olo_kit::lint::{Lint, drawn};
 use olo_rex_client::ControlClient;
 
 mod activity_signals;
+mod agent_help;
 mod diagnostics;
 mod key_input;
 mod key_workflows;
