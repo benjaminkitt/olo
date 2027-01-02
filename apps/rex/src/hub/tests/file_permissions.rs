@@ -5,6 +5,7 @@ use crate::forwards::Made;
 use olo_protocol::{RexForwardMaker, RexHost, RexKept, RexKeptForward, RexSettings, RexSyncDirection};
 use olo_rex_sync::wire::{FolderSource, Options, receive, send};
 use russh::server;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::{TcpListener, UnixStream};
 
 /// A hub in a program of its own, with a home that is the test's. None in
@@ -45,6 +46,9 @@ fn reach_studio(hub: &RexHub, at: SocketAddr) {
     hub.state.lock().unwrap().hosts.insert("Studio".into(), host);
 }
 
+/// Whether the helper of this Olo is on the host yet.
+static HELPER_THERE: AtomicBool = AtomicBool::new(true);
+
 /// The host's SSH server. Its helper takes in what it is sent, into `there`,
 /// and can do nothing else.
 struct Studio {
@@ -68,6 +72,10 @@ impl server::Handler for Studio {
     async fn exec_request(&mut self, channel: russh::ChannelId, command: &[u8], session: &mut server::Session) -> Result<(), Self::Error> {
         assert!(String::from_utf8_lossy(command).contains(" sync receive "), "{}", String::from_utf8_lossy(command));
         session.channel_success(channel)?;
+        if !HELPER_THERE.load(Ordering::SeqCst) {
+            session.exit_status_request(channel, 127)?;
+            return session.close(channel);
+        }
         let mut channel = self.channels.remove(&channel).unwrap().into_stream();
         let (helper, far) = std::os::unix::net::UnixStream::pair().unwrap();
         far.set_nonblocking(true).unwrap();
@@ -258,7 +266,9 @@ fn a_link_is_followed_only_to_read_and_with_leave() {
     }
 }
 
-/// A host is connected before its helper is known to be there.
+/// A host is connected before its helper is known to be there. After an
+/// upgrade it has an older one, which the connection uses at first. Its
+/// folders then stood still until Rex was started again.
 #[test]
 fn a_kept_folder_starts_as_its_hosts_helper_comes() {
     let Some(hub) = private_hub() else { return };
@@ -289,6 +299,15 @@ fn a_kept_folder_starts_as_its_hosts_helper_comes() {
         hub.inner.helper_stands("Studio", instance, Ok(olo_rex_client::helper::Stands::Already), None, false);
     }
     until(&hub, "the folder still waits after the helper came", || there.join("list").exists());
+
+    std::fs::remove_dir_all(&there).unwrap();
+    HELPER_THERE.store(false, Ordering::SeqCst);
+    hub.state.lock().unwrap().hosts.get_mut("Studio").unwrap().helper = HostHelper::Used;
+    hub.retry_kept("Studio", "/srv/notes");
+    until(&hub, "the folder was kept without its helper", || matches!(hub.state.lock().unwrap().kept[0].state, KeptState::Failed(_)));
+    HELPER_THERE.store(true, Ordering::SeqCst);
+    hub.inner.helper_stands("Studio", instance, Ok(olo_rex_client::helper::Stands::Installed { bytes: 1, took: Duration::ZERO }), None, true);
+    until(&hub, "the folder still waits after an upgrade", || there.join("list").exists());
 }
 
 #[test]

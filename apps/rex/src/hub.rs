@@ -10885,11 +10885,15 @@ impl RexHubInner {
                 host.helper_current = current.filter(|ok| *ok);
                 host.helper_sync_err = None;
             }
-            (installed.then(|| host.label.clone()), !had && host.helper == HostHelper::Ready)
+            // (After an upgrade the connection uses the older helper, and the
+            // folders need this one's file.)
+            (installed.then(|| host.label.clone()), installed || (!had && host.helper == HostHelper::Ready))
         };
         crate::vault::hosts_changed();
         if came {
             self.keep_folders_anew(host_key);
+        } else if already {
+            self.keep_folders_of(host_key);
         }
         if let Some(label) = label {
             let said = if in_use {
