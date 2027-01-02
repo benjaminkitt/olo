@@ -663,10 +663,11 @@ impl Alert {
     }
 
     /// Take a key that was meant for another window. Once the buttons
-    /// work, only the keys that choose one of them are this question's.
+    /// work, only the keys that choose one of them are this question's. An
+    /// arrow isn't: Up and Return repeat a command in a terminal.
     fn hold_key(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         let Some(hold) = &self.hold else { return };
-        let chooses = matches!(e.keystroke.key.as_str(), "enter" | "space" | "tab" | "escape" | "left" | "right" | "up" | "down");
+        let chooses = matches!(e.keystroke.key.as_str(), "enter" | "space" | "tab" | "escape");
         if !hold.over || e.is_held || !chooses {
             self.hold_again(cx);
             cx.stop_propagation();

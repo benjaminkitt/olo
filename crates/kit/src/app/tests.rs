@@ -69,10 +69,12 @@ fn keys_meant_for_another_window_never_give_access() {
         assert!(!ready(&question), "{key} left the buttons working");
         std::thread::sleep(Duration::from_millis(150));
     }
-    // A pause in the middle of a line.
-    wait(&question);
-    for key in ["x", "enter"] {
-        press(&question, key);
+    // A pause in the middle of a line, and one before the last command is
+    // repeated.
+    for first in ["x", "up"] {
+        wait(&question);
+        press(&question, first);
+        press(&question, "enter");
     }
     // A click on the question above this one closed it.
     wait(&question);
