@@ -1064,7 +1064,7 @@ impl Passwords {
         let active = |i: &&ItemOverview| i.state == ItemState::Active && i.vault_id == vault.id;
         let item = self.items.iter().filter(active).find(|i| i.id == r.item).or_else(|| self.items.iter().filter(active).find(|i| i.title.eq_ignore_ascii_case(&r.item)));
         let Some(item) = item else { return fallback() };
-        format!("the “{}” of “{}” in {}", r.field, item.title, self.vault_name(vault))
+        olo_kit::tr!("the “{}” of “{}” in {}", r.field, item.title, self.vault_name(vault))
     }
 
     /// The items (or what's known of them) changed: the list and the
@@ -5577,7 +5577,7 @@ mod tests {
         use std::{io::Read, os::unix::net::UnixStream};
 
         const NAME: &str = "tests::forwarded_ssh_lists_wait_for_host_approval";
-        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        let Some(main) = test_app::start_own(NAME, [1000, 700]) else { return };
         let mut a = app();
         a.security.ssh_agent = true;
         let mut item = ItemCreateParams::new(ItemCategory::SshKey, a.new_item_vault().unwrap(), "Sample");
@@ -5669,6 +5669,17 @@ mod tests {
         a.answer_cli(second, question, true, None);
         assert_eq!(other.read(&mut [0]).unwrap(), 0);
         assert!(!a.grants.check(allowed) && !a.grants.check(second));
+
+        // The locked window names the app that waits. The shipped OTalk app
+        // has Rex's name there too, and every other OTalk app has none.
+        for (asking, notice) in [(&[true][..], "Olo Rex Client is waiting for Passwords."), (&[false][..], "An app is waiting for Passwords."), (&[true, false][..], "Apps are waiting for Passwords.")]
+        {
+            a.waiting.clear();
+            let _sockets: Vec<_> = asking.iter().map(|&shipped| from(&mut a, "olo-otalk", shipped, sign())).collect();
+            drop(a);
+            test_app::node(&main, notice, move |n| n.role == "Label" && n.name.as_deref().is_some_and(|said| said.starts_with(notice)));
+            a = app();
+        }
     }
 
     /// One answer covers the `op` of one host, through either of Rex's own
