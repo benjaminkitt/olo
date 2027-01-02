@@ -13,7 +13,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::mpsc,
+    sync::{PoisonError, RwLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -41,6 +41,16 @@ const GUARD: Duration = Duration::from_secs(180);
 const STANDS_IN: &str = "OLO_TEST_REX_CLIENT";
 
 const LISTENS: &str = "takes launches";
+
+/// Taken to write while a program is copied, and to read while one
+/// starts. A child has this process's open files until its own program
+/// runs, and Linux doesn't start a program that is open for writing.
+static COPIES: RwLock<()> = RwLock::new(());
+
+fn copy_program(from: &Path, to: &Path) {
+    let _alone = COPIES.write().unwrap_or_else(PoisonError::into_inner);
+    fs::copy(from, to).unwrap();
+}
 
 /// How many of a client's windows are open. One that is still opening has
 /// none of the client's menus.
@@ -102,7 +112,9 @@ impl Home {
     pub fn install(&self, built: &str) -> PathBuf {
         let built = test_live::program(built);
         let program = self.path("bin").join(built.file_name().unwrap());
-        fs::hard_link(&built, &program).or_else(|_| fs::copy(&built, &program).map(drop)).unwrap();
+        if fs::hard_link(&built, &program).is_err() {
+            copy_program(&built, &program);
+        }
         program
     }
 
@@ -128,7 +140,11 @@ impl Home {
     pub fn start(&self, command: &mut Command) -> Program<'_> {
         self.started.set(self.started.get() + 1);
         let log = self.path(&format!("run/log-{}", self.started.get()));
-        let child = command.stderr(File::create(&log).unwrap()).spawn().unwrap();
+        command.stderr(File::create(&log).unwrap());
+        let child = {
+            let _no_copy = COPIES.read().unwrap_or_else(PoisonError::into_inner);
+            command.spawn().unwrap()
+        };
         Program { child, log, home: self }
     }
 
@@ -269,7 +285,8 @@ impl Program<'_> {
         let process = PathBuf::from(format!("/proc/{}", self.pid()));
         let program = fs::read_link(process.join("exe")).unwrap();
         let new = program.with_extension("new");
-        fs::copy(&program, &new).and_then(|_| fs::rename(&new, &program)).unwrap();
+        copy_program(&program, &new);
+        fs::rename(&new, &program).unwrap();
         // SAFETY: nothing has waited for this child yet, so the ID is its own.
         unsafe { libc::kill(self.pid() as i32, libc::SIGURG) };
         // (One that has ended since then has no environment.)
