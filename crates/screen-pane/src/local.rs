@@ -1793,7 +1793,7 @@ mod tests {
             let scratch = crate::test_dir::new("raw-comm-parent-");
             let path = scratch.path();
             let child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", test, "--nocapture"])
+                .args(["--exact", test, "--nocapture", "--include-ignored"])
                 .current_dir(path)
                 .env("OLO_LINT_OWN_PROGRAM", format!("{} {test}", std::process::id()))
                 .env("OLO_SCREEN_TEST_NAME", test)
