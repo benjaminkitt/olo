@@ -3685,7 +3685,9 @@ mod tests {
     /// A program can take more than a moment to draw what it is sent, and
     /// something else can have the keyboard by then. The message still
     /// gets its Return once it stands alone in the field, and none
-    /// before, nor after the person typed.
+    /// before, nor after the person typed. Codex reads a Return right
+    /// behind the text as a line break and can lose one, so it comes a
+    /// moment later, and again while the message is still there.
     #[test]
     fn keep_it_going_presses_return_once_its_message_shows() {
         use crate::agent::{Agent, State};
@@ -3728,18 +3730,19 @@ mod tests {
             feed.feed(&mut session.term.lock(), &session.shared, field("").as_bytes(), &mut Vec::new());
             let mut tab = Tab::new(session);
             tab.agent = Some((Agent::Claude, State::Idle));
-            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, unsent: None, _timer: crate::ui::Timer::none() });
             let mut terminal = terminal_for_undo(link);
             terminal.remembering = true;
             terminal.keep_going_says = says.into();
             terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
             terminal.keep_going_turn(&mut Cx, shell);
             assert_eq!(sent.drain(), says.as_bytes());
-            let look = |terminal: &mut Terminal| {
+            let wait_and_look = |terminal: &mut Terminal| {
                 let mut timer = timers.recv_timeout(Duration::from_secs(3)).expect("another look");
                 (timer.then)(terminal, &mut Cx);
-                sent.drain()
+                (timer.wait, sent.drain())
             };
+            let look = |terminal: &mut Terminal| wait_and_look(terminal).1;
             let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
             let session = &window.tabs[0].session;
             let (term, shared) = (session.term.clone(), session.shared.clone());
@@ -3756,7 +3759,35 @@ mod tests {
             let drawing = term.lock();
             assert!(look(&mut terminal).is_empty(), "the screen was being drawn");
             drop(drawing);
-            assert_eq!(look(&mut terminal), b"\r", "after {next}");
+            assert!(look(&mut terminal).is_empty(), "right behind the text");
+            let (wait, keys) = wait_and_look(&mut terminal);
+            assert!(wait >= Duration::from_millis(150) && keys == b"\r", "{keys:?} {wait:?} after {next}");
+            // That Return was read as a line break.
+            draw(&field(&format!("{says}\r\n")));
+            let (wait, keys) = wait_and_look(&mut terminal);
+            assert!(wait >= Duration::from_secs(1) && keys == b"\r", "{keys:?} {wait:?} the second time");
+            draw(&field(""));
+            assert!(look(&mut terminal).is_empty(), "the agent has it");
+
+            // An agent that hangs for longer shows the message in the end.
+            let Some(Win::Term(window)) = terminal.windows.get_mut(&WindowId(100)) else { unreachable!() };
+            let k = window.tabs[0].keep_going.as_mut().unwrap();
+            (k.said, k.since) = (None, std::time::Instant::now() - crate::keep_going_quiet());
+            terminal.keep_going_turn(&mut Cx, shell);
+            assert_eq!(sent.drain(), says.as_bytes());
+            for _ in 0..crate::KEEP_GOING_LOOKS {
+                assert!(look(&mut terminal).is_empty());
+            }
+            assert!(timers.try_recv().is_err(), "it still looks, with nothing happening");
+            draw(&field(says));
+            terminal.keep_going_activity(&mut Cx, shell);
+            assert!(look(&mut terminal).is_empty());
+            assert_eq!(look(&mut terminal), b"\r", "late");
+            let Some(Win::Term(window)) = terminal.windows.get_mut(&WindowId(100)) else { unreachable!() };
+            window.tabs[0].agent = Some((Agent::Claude, State::Working));
+            assert!(look(&mut terminal).is_empty(), "the agent is at work on it");
+            terminal.keep_going_activity(&mut Cx, shell);
+            assert!(timers.try_recv().is_err(), "nothing is left to send");
         }
         olo_kit::quit();
         ended.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -3780,7 +3811,7 @@ mod tests {
             }
             let mut tab = Tab::new(session);
             tab.agent = Some((agent, State::Idle));
-            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, unsent: None, _timer: crate::ui::Timer::none() });
             let mut terminal = terminal_for_undo(link);
             terminal.keep_going_says = "2 checks remain".into();
             terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));

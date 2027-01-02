@@ -477,6 +477,9 @@ pub(crate) struct KeepGoing {
     /// When it last said so (seconds since the epoch: kept across an
     /// upgrade).
     said: Option<u64>,
+    /// Its message, where the field hasn't shown it in time. The next
+    /// change of the screen has it looked for again.
+    unsent: Option<Typed>,
     _timer: Timer,
 }
 
@@ -486,8 +489,16 @@ const KEEP_GOING_QUIET: std::time::Duration = olo_agent_screen::KEEP_GOING_QUIET
 /// At most once in this long ("limit it to sending up to one "please
 /// continue" per hour").
 const KEEP_GOING_EVERY: std::time::Duration = olo_agent_screen::KEEP_GOING_EVERY;
-/// How long its message may take to show in the agent's field.
-const KEEP_GOING_SEND: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long between two looks for its message in the agent's field. Its
+/// Return comes at the second look that finds all of it: Codex reads one
+/// right behind the text as a line break in it.
+const KEEP_GOING_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
+/// How many looks in a row may not find it (5 seconds).
+const KEEP_GOING_LOOKS: u32 = 33;
+/// How long after a Return the field is looked at once more, and how many
+/// Returns one message gets. Codex loses one while its session starts.
+const KEEP_GOING_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
+const KEEP_GOING_RETURNS: u32 = 3;
 
 /// A message Keep It Going typed in a tab, its Return still to come.
 struct Typed {
@@ -502,7 +513,12 @@ struct Typed {
     /// since makes the field the person's.
     foreground: Option<libc::pid_t>,
     input: u64,
-    until: Instant,
+    /// All of it was in the field at the last look.
+    seen: bool,
+    /// Looks since that didn't find it.
+    missed: u32,
+    /// Returns pressed for it.
+    pressed: u32,
 }
 
 /// What it says, as Preferences ▸ Terminal ▸ Coding Agents has it now
@@ -2376,7 +2392,7 @@ impl Terminal {
         let tab = &mut t.tabs[i];
         tab.keep_going = on.map(|said| {
             let timer = cx.repeating(keep_going_quiet(), move |t, cx| t.keep_going_turn(cx, shell));
-            KeepGoing { since: Instant::now(), said, _timer: timer }
+            KeepGoing { since: Instant::now(), said, unsent: None, _timer: timer }
         });
         tracing::info!(shell, on = tab.keep_going.is_some(), "keep it going");
         cx.redraw(win);
@@ -2511,13 +2527,15 @@ impl Terminal {
         self.remember_soon(cx);
     }
 
-    /// Something happened in `shell`'s tab: its quiet starts again.
-    fn keep_going_activity(&mut self, shell: u64) {
+    /// Something happened in `shell`'s tab: its quiet starts again, and a
+    /// message that was late can show now.
+    pub(crate) fn keep_going_activity(&mut self, cx: &mut Cx, shell: u64) {
         let Some((win, i)) = self.find_shell(shell) else { return };
-        if let Some(Win::Term(t)) = self.windows.get_mut(&win)
-            && let Some(k) = t.tabs[i].keep_going.as_mut()
-        {
-            k.since = Instant::now();
+        let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
+        let Some(k) = t.tabs[i].keep_going.as_mut() else { return };
+        k.since = Instant::now();
+        if let Some(typed) = k.unsent.take() {
+            self.keep_going_return(cx, KEEP_GOING_LOOK, Typed { missed: 0, ..typed });
         }
     }
 
@@ -2558,12 +2576,13 @@ impl Terminal {
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
-        let (foreground, input, until) = (tab.session.shared.foreground(), tab.session.input_serial(), Instant::now() + KEEP_GOING_SEND);
+        k.unsent = None;
+        let (foreground, input) = (tab.session.shared.foreground(), tab.session.input_serial());
         tab.session.write(says.as_bytes().to_vec());
         tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
         // TUI may take it as pasted text, the Return a new line in it).
-        self.keep_going_return(cx, Typed { shell, agent, before, says, said: now, foreground, input, until });
+        self.keep_going_return(cx, KEEP_GOING_LOOK, Typed { shell, agent, before, says, said: now, foreground, input, seen: false, missed: 0, pressed: 0 });
         self.remember_soon(cx);
         Some(enough)
     }
@@ -2571,26 +2590,44 @@ impl Terminal {
     /// Presses Return for the message Keep It Going typed, once it stands
     /// whole and alone in its agent's field. A busy program can take a
     /// second to draw it. Looked for only once, 150 ms on, it was left
-    /// in the field (Ben, 2027-01-01). After `KEEP_GOING_SEND` it stays
-    /// there for the person.
-    fn keep_going_return(&mut self, cx: &mut Cx, typed: Typed) {
-        cx.later(std::time::Duration::from_millis(150), move |t, cx| {
+    /// in the field (Ben, 2027-01-01). The field is looked at again after
+    /// the Return, which an agent can lose or read as a line break.
+    fn keep_going_return(&mut self, cx: &mut Cx, wait: std::time::Duration, mut typed: Typed) {
+        cx.later(wait, move |t, cx| {
             let Some((win, i)) = t.find_shell(typed.shell) else { return };
-            let Some(Win::Term(w)) = t.windows.get(&win) else { return };
-            let tab = &w.tabs[i];
-            if tab.keep_going.as_ref().is_none_or(|k| k.said != Some(typed.said)) || tab.session.shared.foreground() != typed.foreground || tab.session.input_serial() != typed.input {
-                return;
-            }
+            let Some(Win::Term(w)) = t.windows.get_mut(&win) else { return };
+            let tab = &mut w.tabs[i];
+            // (An agent at work has the message, or something newer.)
+            let waits = tab.agent.is_some_and(|(agent, state)| agent == typed.agent && state != State::Working);
+            let same = waits && tab.session.shared.foreground() == typed.foreground && tab.session.input_serial() == typed.input;
+            let Some(k) = tab.keep_going.as_mut().filter(|k| same && k.said == Some(typed.said)) else { return };
             // (Another thread can have the screen at this moment.)
-            let shown = tab.agent == Some((typed.agent, State::Idle))
-                && tab.session.term.try_lock_unfair().is_some_and(|term| olo_agent_screen::field_holds(typed.agent, Some(&typed.before), &agent::visible_text(&term), &typed.says));
-            if shown {
-                tab.session.write(b"\r".to_vec());
-            } else if Instant::now() < typed.until {
-                t.keep_going_return(cx, typed);
-            } else {
-                tracing::info!(shell = typed.shell, "keep it going: its message is still in the field, not sent");
+            let shown = tab.session.term.try_lock_unfair().map(|term| agent::visible_text(&term));
+            let there = shown.map(|screen| tab.agent == Some((typed.agent, State::Idle)) && olo_agent_screen::field_holds(typed.agent, Some(&typed.before), &screen, &typed.says));
+            let mut wait = KEEP_GOING_LOOK;
+            match there {
+                Some(true) if typed.seen => {
+                    tab.session.write(b"\r".to_vec());
+                    typed.pressed += 1;
+                    if typed.pressed == KEEP_GOING_RETURNS {
+                        return;
+                    }
+                    wait = KEEP_GOING_AGAIN;
+                }
+                Some(true) => (typed.seen, typed.missed) = (true, 0),
+                // (The agent has it.)
+                Some(false) if typed.pressed > 0 => return,
+                _ => {
+                    typed.seen &= there.is_none();
+                    typed.missed += 1;
+                    if typed.missed == KEEP_GOING_LOOKS {
+                        tracing::info!(shell = typed.shell, "keep it going: its message doesn't show in the field; not sent yet");
+                        k.unsent = Some(typed);
+                        return;
+                    }
+                }
             }
+            t.keep_going_return(cx, wait, typed);
         });
     }
 
@@ -3722,7 +3759,7 @@ impl Terminal {
         };
         let message = match message.downcast::<agent::Activity>() {
             Ok(a) => {
-                self.keep_going_activity(a.0);
+                self.keep_going_activity(cx, a.0);
                 return;
             }
             Err(m) => m,
