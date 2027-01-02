@@ -568,21 +568,28 @@ mod tests {
         // (Antigravity's is to ask nothing: its own auto mode still asked for nearly everything.)
         let agy = argv(&["agy", "--model", "m", "--effort", "xhigh"]);
         assert!(agy.iter().any(|a| a == "--dangerously-skip-permissions") && !agy.iter().any(|a| a == "--mode"), "{agy:?}");
-        assert!(argv(&["codex", "--model", "m", "--effort", "high"]).iter().any(|a| a == "--approve-for-me"));
+        // (Codex's reviewer without its sandbox. Its own flag for the reviewer turns the sandbox on.)
+        let (reviewed, unboxed) = ("approvals_reviewer=\"auto_review\"", "sandbox_mode=\"danger-full-access\"");
+        let has = |argv: &[String], setting: &str| argv.iter().any(|a| a == setting);
+        for how in [&[][..], &["--resume", "abc123"]] {
+            let codex = argv(&[&["codex", "--model", "m", "--effort", "high"], how].concat());
+            assert!(has(&codex, reviewed) && has(&codex, unboxed) && !has(&codex, "--approve-for-me"), "{codex:?}");
+        }
         // Turned off by name: nothing about leave is passed, and the agent asks as it does by itself.
         let off = argv(&["claude", "--model", "m", "--effort", "max", "--no-auto"]);
         assert!(!off.iter().any(|a| a == "--permission-mode" || a == "--no-auto"), "{off:?}");
         assert!(!argv(&["agy", "--model", "m", "--effort", "xhigh", "--no-auto"]).iter().any(|a| a == "--mode" || a == "--dangerously-skip-permissions"));
-        assert!(!argv(&["codex", "--model", "m", "--effort", "high", "--no-auto"]).iter().any(|a| a == "--approve-for-me"));
+        assert!(!has(&argv(&["codex", "--model", "m", "--effort", "high", "--no-auto"]), reviewed));
         // The parent's own choice is all that is passed.
         assert_eq!(after(&argv(&["claude", "--model", "m", "--effort", "max", "--permission-mode", "acceptEdits"]), "--permission-mode").as_deref(), Some("acceptEdits"));
         assert_eq!(after(&argv(&["agy", "--model", "m", "--effort", "xhigh", "--mode", "accept-edits"]), "--mode").as_deref(), Some("accept-edits"));
         let codex = argv(&["codex", "--model", "m", "--effort", "high", "--approval", "untrusted"]);
-        assert!(after(&codex, "-a").as_deref() == Some("untrusted") && !codex.iter().any(|a| a == "--approve-for-me"), "{codex:?}");
+        assert!(after(&codex, "-a").as_deref() == Some("untrusted") && !has(&codex, reviewed), "{codex:?}");
         let boxed = argv(&["codex", "--model", "m", "--effort", "high", "--sandbox", "read-only"]);
-        assert!(!boxed.iter().any(|a| a == "--approve-for-me"), "{boxed:?}");
+        assert!(!has(&boxed, reviewed) && !has(&boxed, unboxed), "{boxed:?}");
         // (Asked for by name beside another word of the parent's: both.)
-        assert!(argv(&["codex", "--model", "m", "--effort", "high", "--sandbox", "workspace-write", "--auto"]).iter().any(|a| a == "--approve-for-me"));
+        let both = argv(&["codex", "--model", "m", "--effort", "high", "--sandbox", "workspace-write", "--auto"]);
+        assert!(after(&both, "-s").as_deref() == Some("workspace-write") && has(&both, reviewed) && !has(&both, unboxed), "{both:?}");
     }
 
     /// Antigravity's own running tasks, by its footer (`state::agy_tasks`).

@@ -473,8 +473,9 @@ impl StartSpec {
     /// (Ben, 2026-11-27: "enable auto mode by default for the olo rex
     /// agents but provide a way for the parent/launching agent to
     /// disable it if they prefer"): Claude Code's `--permission-mode
-    /// auto`, Codex's `--approve-for-me` (its approvals reviewed
-    /// automatically, in its workspace sandbox), and for Antigravity
+    /// auto`, Codex's approvals reviewed automatically with its sandbox
+    /// off (Ben, 2026-12-08: "codex agents shouldn't be sandboxed in
+    /// the first place, no sandboxes!!"), and for Antigravity
     /// `--dangerously-skip-permissions`: its own `--mode auto` still
     /// asked leave for nearly everything a child did, with nobody at
     /// it to answer (Ben, 2026-12-01: "can we also have antigravity
@@ -655,8 +656,19 @@ impl StartSpec {
                 } else if self.full_auto {
                     argv.extend(["-s".into(), "workspace-write".into()]);
                 }
-                if self.approve_for_me || self.auto_for(cli) {
+                if self.approve_for_me {
                     argv.push("--approve-for-me".into());
+                } else if self.auto_for(cli) {
+                    // Codex's own flag for this turns its sandbox on, and
+                    // no `-c` beats it. These settings come before the
+                    // parent's `-c`, which can still choose otherwise.
+                    argv.extend(["-c".into(), "approvals_reviewer=\"auto_review\"".into()]);
+                    if self.approval.is_none() && self.permission_mode.is_none() && !self.full_auto {
+                        argv.extend(["-c".into(), "approval_policy=\"on-request\"".into()]);
+                    }
+                    if self.sandbox.is_none() && !self.full_auto {
+                        argv.extend(["-c".into(), "sandbox_mode=\"danger-full-access\"".into()]);
+                    }
                 }
                 if self.dangerously_skip_permissions {
                     argv.push("--dangerously-bypass-approvals-and-sandbox".into());
