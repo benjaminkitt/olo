@@ -127,6 +127,8 @@ fn a_question_that_is_all_there_to_read_is_counted_down_and_answered() {
             ("claude", "claude-2.1.358-command-main-screen", 40),
             // (Under its box the pane is still blank.)
             ("claude", "claude-2.1.358-command-tall-pane", 70),
+            // (A helper's command, with Claude Code's own warning under it.)
+            ("claude", "claude-2.1.358-command-with-a-warning", 59),
             ("codex", "codex-0.180.0-mcp", 40),
         ] {
             let mut pane = Pane::auto_approve(&hub, name, program, rows).await;
