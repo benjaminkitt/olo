@@ -79,6 +79,15 @@ fn current_at(path: &Path) -> Option<Serving> {
     test_kill_process(Pid::from_raw(serving.pid.try_into().ok()?)?).is_ok().then_some(serving)
 }
 
+/// The file that changes when a client starts here and when it ends, for a
+/// program that waits for one. It is made if it isn't there, and nobody holds
+/// it then. (A missing file can only be waited for in its folder, and other
+/// programs save something in the runtime folder all day.)
+pub fn role_file() -> io::Result<PathBuf> {
+    let path = role_path();
+    open_lock(&path).map(|_| path)
+}
+
 /// The client the person started last, for when none runs.
 pub fn last_used() -> Option<Client> {
     last_used_at(&last_path())

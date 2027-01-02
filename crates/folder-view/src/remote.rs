@@ -128,6 +128,11 @@ pub fn set(scheme: RemoteScheme, remote: impl Remote) {
     .set(Box::new(remote));
 }
 
+/// Whether this app can reach the hosts of Olo Rex Client.
+pub(crate) fn has_rex() -> bool {
+    REX.get().is_some()
+}
+
 /// What to tell the user when only the Armada address arrived, without a way to reach it.
 pub fn armada_address_error() -> &'static str {
     olo_kit_base::words::tr("This address works only in Olo Agent Armada. Open the file or folder there.")

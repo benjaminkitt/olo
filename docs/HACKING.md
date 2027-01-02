@@ -37778,10 +37778,15 @@ deferred so the Tracker can update the window back):
     shows a designed empty state (Rex icon with red `×` badge, bold
     title, explanation, Try Again and Open Olo Rex Client buttons) and
     the status bar reads `Not connected` instead of `0 items`. While the
-    host connects, the title says so, with no second line. After Open
-    Olo Rex Client, and while a host connects, a worker follows the
-    client at its manage socket (`fs::follow_client`, one worker a
-    host), and the folder windows read again as the connection changes.
+    host connects, the title says so, with no second line. While a
+    window can't show its folder, one worker follows the client for
+    every host, because the client answers only a few programs at once
+    (`fs::follow_client`). It hears from the client's manage socket, and
+    from `serving::role_file` when a client starts or ends. The folder
+    windows read again once the host's connection has changed, however
+    long that takes. While a host is connecting, they also read again
+    after ten minutes without news (`CONNECTING_FOR`), because it can
+    wait for a password.
     A disconnected Armada host has Armada's icon and Try Again alone.
     Rex keeps each `..` after a directory name until the host follows
     links. Armada checks those steps under the account's home directory.

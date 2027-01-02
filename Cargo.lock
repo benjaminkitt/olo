@@ -11190,6 +11190,7 @@ dependencies = [
  "olo-paint",
  "olo-preview",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sound-recorder",
  "olo-sync",
  "olo-tables",
