@@ -26523,7 +26523,7 @@ done
                     let Some(ResponseData::ProviderAccounts(list)) = operator(serde_json::json!({"revision":1,"action":"list"})).data else { panic!("no account list") };
                     list.programs.into_iter().find(|row| row.cli == cli).unwrap()
                 };
-                until("Providers names the agent", 30, &|| row().stuck.is_some_and(|why| why.contains("`kim`")));
+                until("Providers names the agent", 30, &|| row().stuck.is_some_and(|why| why.contains("“kim”")));
                 assert!(row().fault);
                 let retry = serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":row().change_id});
                 until("the change takes the person's Retry", 30, &|| operator(retry.clone()).ok);

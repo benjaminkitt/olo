@@ -34,11 +34,11 @@ const ROOT: &str = "OLO_ACCOUNT_POOL_ROOT";
 
 /// The stand-in for each of the programs. It says a version, signs in with what is kept for
 /// the person named in `person`, or runs. A run notes the account's folder, the token it
-/// found there and the one it left. A sign-in notes its token too. A run that finds its `job`
-/// starts one that goes on for longer than any test. Where `claude.talks` is, Claude Code's
-/// has a conversation: it reports its turns by its hooks, hears its messages by `claude-wait`
-/// and does as a request for a handoff says. It writes the handoff once it has acknowledged
-/// the request and `busy` is gone.
+/// found there and the one it left. A sign-in notes its token too. A run that finds its `fails`
+/// ends there. One that finds its `job` starts one that goes on for longer than any test.
+/// Where `claude.talks` is, Claude Code's has a conversation: it reports its turns by its
+/// hooks, hears its messages by `claude-wait` and does as a request for a handoff says. It
+/// writes the handoff once it has acknowledged the request and `busy` is gone.
 const CLIENT: &str = r#"#!/bin/sh
 name=@NAME@ root=@ROOT@
 case " $* " in
@@ -70,6 +70,7 @@ if [ -e "$file" ]; then
 else
     echo >> $root/$name.ordinary
 fi
+[ ! -e $root/$name.fails ] || exit 1
 if rm $root/$name.job 2> /dev/null; then
     $root/bin/oa job run ${name}s fence -- sleep 600 > /dev/null && echo >> $root/$name.jobs
 fi
@@ -1265,6 +1266,53 @@ fn a_sign_in_that_cannot_be_saved_gives_way_to_a_new_one() {
     host.add(CliKind::Claude, "ana");
     host.until("the agent to come back", || host.starts(CliKind::Claude).len() > before.len());
     assert_ne!(host.starts(CliKind::Claude).last(), before.last(), "it came back with the account it had");
+}
+
+/// The faults: the agent's program ended twice as it came back with the next account. A Retry
+/// that was refused then gave no reason, and every later one met the ended terminal.
+#[test]
+#[ignore = "live: the daemon, Token Manager and stand-in programs in a PID namespace"]
+fn a_retry_says_what_stops_it_and_works_once_that_is_put_right() {
+    use CliKind::Claude;
+    let Some(mut host) = sealed(a_retry_says_what_stops_it_and_works_once_that_is_put_right) else { return };
+    host.up();
+    host.talks(Claude);
+    host.pooled(Claude);
+    host.add(Claude, "kim");
+    host.launch(Claude);
+    host.turned(Claude, 1);
+    let fails = host.root.join("claude.fails");
+    fs::write(&fails, "").unwrap();
+    host.change_account(Claude);
+    let says = |words: &str| host.accounts(Claude).stuck.is_some_and(|why| why.contains(words));
+    host.until("Providers to say that it ended twice", || says("ended twice"));
+    fs::remove_file(fails).unwrap();
+    // (A Retry during one of the daemon's own looks is lost. The reason stays, and a person asks again.)
+    let retry_while = |reason: &str| {
+        let program = host.accounts(Claude);
+        if let (Some(why), Some(operation)) = (program.stuck, program.change_id)
+            && why.contains(reason)
+        {
+            let _ = host.ask(Request::ProviderAccounts(Ask::Retry { revision: REVISION, cli: Claude, operation }));
+        }
+    };
+
+    // By now the sign-in in the next account's folder is damaged.
+    let starts = host.starts(Claude);
+    let folder = format!("home/.config/olo/managed/claude/{}-{}", host.accounts(Claude).generation.unwrap(), starts.last().unwrap());
+    let file = host.root.join(folder).join(".credentials.json");
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, "{\"tokens\":").unwrap();
+    host.until("Providers to name the sign-in", || {
+        retry_while("ended twice");
+        says("Sign in to that account again")
+    });
+    fs::write(&file, whole).unwrap();
+    host.until("the agent to come back", || {
+        retry_while("Sign in to that account again");
+        host.starts(Claude).len() > starts.len()
+    });
+    host.until("the change to end", || matches!(host.accounts(Claude).phase, Phase::Ready));
 }
 
 /// A build from before an unprompted run could be handed over would end at its start with

@@ -2770,7 +2770,12 @@ impl ArmadaEngine {
                 self.release_account_sources(&run.tree, handle);
                 continue;
             }
-            let live = if let Some(pty) = self.ptys.get(&run.tree, handle) {
+            // (The ended terminal of the attempt before stays in the table. Where the start
+            // after it was refused, it is nobody's, and another start may take its place.)
+            let pty = self.ptys.get(&run.tree, handle).filter(|pty| {
+                row.attempts == 0 || row.spawn == Some(pty.run) || pty.personal || pty.run == run.spawn || pty.is_alive()
+            });
+            let live = if let Some(pty) = pty {
                 if pty.personal || pty.run == run.spawn || row.spawn != Some(pty.run) {
                     return Err(no(Why::Unfinished).because("the running terminal is not the reserved start's"));
                 }
@@ -2883,9 +2888,11 @@ impl ArmadaEngine {
                 r.ended = false;
                 r.attempts += 1;
             })?;
+            let terminal = || self.ptys.get(&run.tree, handle).map(|pty| pty.run);
+            let before = terminal();
             let start = self.start_held(&run.tree, handle, &olo_armada_proto::CallerContext::operator(), &held,
                 &crate::engine::activity::Actor::default());
-            if let Err((_, reason)) = start && self.ptys.get(&run.tree, handle).is_none() && self.endpoints.get(&run.tree, handle).is_none() {
+            if let Err((_, reason)) = start && terminal().is_none_or(|run| Some(run) == before) && self.endpoints.get(&run.tree, handle).is_none() {
                 if row.attempts > 0 { return Err(no(Why::Said(reason))) }
                 if free() { return self.return_again(cli) }
             }
