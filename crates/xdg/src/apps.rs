@@ -201,6 +201,15 @@ pub fn our_app(app_id: &str) -> Option<(&'static str, &'static str)> {
         // Its windows are the alerts about stuck processes and memory.
         "supervisor" => Some(("Performance", "performance")),
         "kit-demo" => Some(("Kit Demo", "application")),
+        // OTalk's own windows. An app it runs is named by the entry OTalk
+        // keeps for its window (`desktop_entry::otalk_windows_dir`).
+        "otalk.new-app" => Some(("New App", "development")),
+        "otalk.packages" => Some(("otalk Packages", "archive")),
+        "otalk.inspector" => Some(("Inspector", "database")),
+        // Its windows are the questions about what an app may use.
+        "otalk.permission" => Some(("OTalk Access", "security")),
+        // Its window says why an app didn't open.
+        "otalk.launch" => Some(("OTalk Apps", "experimental")),
         _ => None,
     })
 }

@@ -2013,6 +2013,17 @@ pub fn spawn(argv: &[OsString]) -> io::Result<()> {
     Ok(())
 }
 
+/// Run `argv` as [`spawn`] does and wait up to `at_most` for it to exit.
+/// None: it still runs, and is reaped when it exits. Call this on a
+/// worker. A launch handed to a copy that already runs exits within
+/// moments, and so does one its program refuses.
+pub fn spawn_watched(argv: &[OsString], at_most: std::time::Duration) -> io::Result<Option<std::process::ExitStatus>> {
+    let mut child = spawn_child(argv, None, false)?;
+    let (exited, exit) = std::sync::mpsc::channel();
+    std::thread::spawn(move || exited.send(child.wait()));
+    exit.recv_timeout(at_most).map_or(Ok(None), |status| status.map(Some))
+}
+
 /// Run `argv` for desktop entry `app_id`, detached, in a scope of its own
 /// (`scope`; not Olo's own programs).
 pub fn spawn_app(argv: &[OsString], app_id: &str) -> io::Result<()> {

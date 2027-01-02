@@ -1591,10 +1591,13 @@ impl Deskbar {
             prefs = prefs.item(*name, format!("pref:{arg}")).enabled(have_prefs).icon(*icon);
         }
         // Then the apps' panes, in a menu of their own: what each app's
-        // own Preferences… opens, for the apps that are installed.
+        // own Preferences… opens, for the apps that are installed. (Olo
+        // Rex Client's is for the one among the OTalk Apps too, which
+        // needs no `olo-rex`.)
         let mut panes = Menu::new("Applications");
         let installed = |app: &str| OUR_APPS.iter().any(|(bin, name, _)| *name == app && self.launchers.installed.ours.contains(bin));
-        for (arg, name, icon) in APP_PANES.iter().filter(|(_, name, _)| installed(name)) {
+        let offered = |arg: &str, app: &str| installed(app) || (arg == "rex" && otalk_apps::offered(&self.launchers, arg));
+        for (arg, name, icon) in APP_PANES.iter().filter(|(arg, name, _)| offered(arg, name)) {
             panes = panes.item(*name, format!("pref:{arg}")).enabled(have_prefs).icon(*icon);
         }
         let mut prefs = prefs.sorted();
@@ -3028,9 +3031,11 @@ fn desktop_shell(app_id: &str) -> bool {
 /// beside themselves: Mail, whose Quit marker is shared and whose service
 /// one copy's Quit would stop under another; Tracker, whose desktop role
 /// is one process's; Chrome, one program to a profile. A launch of one
-/// goes to the copy running (opens its window) as any click does.
+/// goes to the copy running (opens its window) as any click does. OTalk
+/// runs each app, preview and tool once too, and an app opened from the
+/// OTalk Apps menu has an entry with no command to start another copy.
 fn runs_once(app_id: &str) -> bool {
-    matches!(app_id, "olo.mail" | "olo.tracker" | "olo.chrome") || olo_kit::window_actions::Authoring::supports(app_id)
+    matches!(app_id, "olo.mail" | "olo.tracker" | "olo.chrome") || is_otalk_id(app_id)
 }
 
 /// `runs_once` for a program word (`olo-mail`, or its path): its Olo app
@@ -8025,6 +8030,27 @@ mod tests {
         assert_eq!(labels(&team), first);
     }
 
+    /// Nothing can start a preview or one of OTalk's own windows again,
+    /// so New Instance did nothing for them.
+    #[test]
+    fn new_instance_is_offered_only_where_it_starts_something() {
+        let mut bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        bar.launchers.set_otalk(true);
+        let offered = |app: &str| {
+            let window = serde_json::from_value(serde_json::json!({
+                "id": 1, "pid": 32, "surface": 101, "app_id": app, "title": "Hours",
+                "workspace": 0, "minimized": false, "focused": true
+            }))
+            .unwrap();
+            let team = Team { key: app.into(), name: "Hours".into(), icon: None, windows: vec![window] };
+            commands(&bar.team_menu(&team, None)).iter().any(|(_, command)| command == "new-instance")
+        };
+        assert!(offered("olo.terminal"));
+        for app in ["olo.otalk.0123456789abcdef01234567", "olo.otalk.new-app", "olo.otalk.preview.0123456789abcdef01234567"] {
+            assert!(!offered(app), "{app}");
+        }
+    }
+
     #[test]
     fn a_quoted_exec_still_names_olo_chrome() {
         assert!(runs_olo_chrome(&entry("google-chrome", "Google Chrome", "\"/opt/Olo Tools/olo-chrome\" %U")));
@@ -8136,6 +8162,21 @@ mod tests {
         assert_eq!(listed(&apps), enabled);
         assert!(!pending.available());
         assert!(Chosen::Entry(alias, apps.access()).available());
+    }
+
+    #[test]
+    fn olo_rex_client_has_its_preferences_in_the_menu_with_either_client() {
+        let mut bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        bar.launchers.installed = installed(Vec::new());
+        let listed = |bar: &Deskbar| commands(&bar.olo_menu(WindowingMode::Standard, None)).iter().any(|(_, command)| command == "pref:rex");
+        assert!(!listed(&bar), "with no client");
+        bar.launchers.set_otalk(true);
+        bar.launchers.installed.otalk = Some("/test/olo-otalk".into());
+        assert!(listed(&bar), "with the OTalk client alone");
+        bar.launchers.set_otalk(false);
+        assert!(!listed(&bar), "with OTalk turned off");
+        bar.launchers.installed.ours.push("olo-rex");
+        assert!(listed(&bar), "with the standalone client alone");
     }
 
     #[test]

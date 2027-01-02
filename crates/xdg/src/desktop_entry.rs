@@ -53,8 +53,9 @@ pub fn app_dirs() -> Vec<PathBuf> {
 fn app_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = crate::xdg_data_dirs_from(var).into_iter().map(|d| d.join("applications")).collect();
     v.push("/var/lib/flatpak/exports/share/applications".into());
-    // AppImages' (last: one installed wins).
+    // The entries Olo makes come last, so an installed one wins.
     v.push(appimages_dir());
+    v.push(otalk_windows_dir());
     v
 }
 
@@ -63,6 +64,15 @@ fn app_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBu
 /// running one is found by its app id as an installed app is.
 pub fn appimages_dir() -> PathBuf {
     crate::cache_dir().join("appimages/applications")
+}
+
+/// Where OTalk keeps an entry for the windows of each app it opens
+/// (`apps/otalk/src/launcher/window.rs`). An app opened from O ▸ OTalk
+/// Apps has no launcher, and its window id is a hash, so this is where
+/// its name and icon are found. Each is `NoDisplay` and has no command.
+/// It is found by `StartupWMClass`, never by its file's name.
+pub fn otalk_windows_dir() -> PathBuf {
+    crate::cache_dir().join("otalk/applications")
 }
 
 /// The entry in the file at `path` (an autostart entry, one dropped on
@@ -264,8 +274,11 @@ pub fn all_with_otalk(enabled: bool) -> Vec<DesktopEntry> {
             }
         }
     }
+    // An OTalk app can have a launcher too, saved under any file name. The
+    // entries for windows go last so the launcher is the one found.
+    let windows = otalk_windows_dir();
     let mut v: Vec<_> = seen.into_values().collect();
-    v.sort_by_key(|e| e.name.to_lowercase());
+    v.sort_by_cached_key(|e| (e.path.starts_with(&windows), e.name.to_lowercase()));
     v
 }
 
@@ -401,6 +414,32 @@ mod tests {
         let q = dir.path().join("someapp.desktop");
         std::fs::write(&q, "[Desktop Entry]\nType=Application\nName=Some App\nIcon=someapp\n").unwrap();
         assert_eq!(parse(&q).unwrap().icon.as_deref(), Some("someapp"));
+    }
+
+    /// An OTalk window's id is a hash, so the entry OTalk keeps for it
+    /// says which app it is. It counts only while OTalk is on. A launcher
+    /// the person has for the same app is found before it, whatever its
+    /// file and the app in it are called.
+    #[test]
+    fn an_otalk_window_is_named_by_its_launcher_then_by_the_entry_kept_for_it() {
+        crate::in_private_config(&["window"], |_, root| {
+            const WINDOW: &str = "olo.otalk.0123456789abcdef01234567";
+            let save = |folder: &Path, file: &str, name: &str, more: &str| {
+                std::fs::create_dir_all(folder).unwrap();
+                std::fs::write(folder.join(file), format!("[Desktop Entry]\nType=Application\nName={name}\n{more}\nStartupWMClass={WINDOW}\nX-Olo-Otalk={WINDOW}\n")).unwrap();
+            };
+            let name = || {
+                let found = find(WINDOW);
+                assert_eq!(found.as_ref(), find_among(&all(), WINDOW), "one read of every entry finds another");
+                found.map(|e| e.name)
+            };
+            save(&otalk_windows_dir(), &format!("{WINDOW}-window.desktop"), "Hours", "Icon=otalk-hours\nNoDisplay=true");
+            assert_eq!(name(), None, "OTalk is off");
+            assert!(experimental::set_otalk_enabled(true));
+            assert_eq!(name().as_deref(), Some("Hours"));
+            save(&root.join("home/.local/share/applications"), "sheet.desktop", "Timesheet", "Exec=otalk open hours %F");
+            assert_eq!(name().as_deref(), Some("Timesheet"));
+        });
     }
 
     /// Only a command that takes files can open one.

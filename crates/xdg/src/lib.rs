@@ -410,9 +410,10 @@ impl Image {
     }
 }
 
+/// The largest icon file that is drawn, in bytes.
 // A launcher can name a file directly. Check the opened file too, and
 // cap the read even if it grows between the metadata check and EOF.
-const ICON_LIMIT: usize = 4 * 1024 * 1024;
+pub const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
 fn icon_bytes(path: &Path, limit: usize) -> Option<Vec<u8>> {
     #[cfg(test)]
