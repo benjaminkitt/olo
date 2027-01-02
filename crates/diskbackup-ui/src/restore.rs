@@ -61,6 +61,11 @@ fn timestamp_width(scale: f32) -> f32 {
     measured
 }
 
+/// What a snapshot holds: "12,480 files, 28.4 MB new".
+fn summary(files: u64, new_bytes: u64) -> String {
+    olo_kit::tr!("{}, {} new", counted(files, "1 file", "{n} files"), restore_size(new_bytes))
+}
+
 /// Shared Restore layout: Snapshots list on the left, directory browser on the
 /// right (`Up`, path breadcrumb, `Name`/`Size`/`Modified` table), status line,
 /// and bottom action bar (`Stop`, optional remote destination field, `Restore To…`, `Restore`).
@@ -86,9 +91,13 @@ pub fn render_restore<V: olo_kit::View>(
     let stacked = vw > 0.0 && vw < 580.0;
     let timestamp = timestamp_width(cx.scale_factor());
     let available = (vw - 2. * m::WINDOW_INSET - m::SPACING).max(0.);
-    // Keep the summary's usual 150 points plus the frame and scroll bar
-    // when the file browser has room beside it.
-    let snap_w = (timestamp + 150. + SCROLL_BAR + 4.).min(available * 0.45).max(220.);
+    // Keep room for the longest summary plus the frame and scroll bar
+    // when the file browser has room beside it. Digits all have the same
+    // width, so 88.8 MB stands for any size.
+    let most = snapshots.iter().map(|s| s.files).max().unwrap_or(0);
+    let longest = f32::from(style::text_width(summary(most, 88_800_000), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+    let what = ((longest + 2. * m::CELL_INSET).ceil() + 1.).max(150.);
+    let snap_w = (timestamp + what + SCROLL_BAR + 4.).min(available * 0.45).max(220.);
     type OnRestoreAct = Rc<dyn Fn(&RestoreUiAct, &mut WindowCx)>;
     let on_act: OnRestoreAct = Rc::new(on_act);
 
@@ -101,7 +110,7 @@ pub fn render_restore<V: olo_kit::View>(
         let Some(s) = cell_snaps.get(cell.row) else { return };
         match cell.column {
             0 => cell.text(g, when(s.time)),
-            _ => cell.text(g, olo_kit::tr!("{}, {} new", counted(s.files, "1 file", "{n} files"), restore_size(s.new_bytes))),
+            _ => cell.text(g, summary(s.files, s.new_bytes)),
         }
     })
     .fit_columns()

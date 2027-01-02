@@ -267,11 +267,21 @@ fn head_of(name: String, mark: Element, state: String, address: &str) -> Element
             .h(px(ICON))
             .flex_shrink_0(),
         )
-        .child(div().flex_1().min_w_0().h(px(NAME_ROW + STATE_ROW)).flex().flex_col().child(StringView::new(name).bold(true).size(NAME_SIZE).cut(true).height(NAME_ROW)).child(
-            div().w_full().h(px(STATE_ROW)).flex().flex_row().items_center().gap(px(m::TIGHT)).child(mark).child(StringView::new(state).size(style::SMALL_SIZE).height(STATE_ROW)).child(
-                div().flex_1().min_w_0().child(StringView::new(if address.is_empty() { String::new() } else { format!("·  {address}") }).size(style::SMALL_SIZE).dim(true).cut(true).height(STATE_ROW)),
+        .child(
+            div().flex_1().min_w_0().h(px(NAME_ROW + STATE_ROW)).flex().flex_col().child(StringView::new(name).bold(true).size(NAME_SIZE).cut(true).height(NAME_ROW)).child(
+                div()
+                    .w_full()
+                    .h(px(STATE_ROW))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(m::TIGHT))
+                    .child(mark)
+                    .child(StringView::new(state).size(style::SMALL_SIZE).height(STATE_ROW))
+                    .children((!address.is_empty()).then(|| StringView::new("·").size(style::SMALL_SIZE).dim(true).height(STATE_ROW)))
+                    .child(div().flex_1().min_w_0().child(StringView::new(address.to_owned()).size(style::SMALL_SIZE).dim(true).cut(true).height(STATE_ROW))),
             ),
-        ))
+        )
 }
 
 /// Preferences keeps the selected section even while Rex is reconnecting.
@@ -709,7 +719,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
                 // (A helper from before it had screens, or none: Install
                 // puts this Olo's there first, and says so.)
                 Some(s) if !s.helper && host.carries.helper && host.helper_setting => Stands {
-                    which: Some(olo_kit::words::tr("Install puts the typing helper there first (the Rex tab’s).").into()),
+                    which: Some(olo_kit::words::tr("Install adds the typing helper first (in the Rex section).").into()),
                     ..absent(more(stands(Light::Off, "Not installed"), "needs the typing helper first"))
                 },
                 Some(s) if !s.helper => more(stands(Light::Off, "Not installed"), "needs the typing helper first"),
@@ -965,7 +975,7 @@ fn tweaks_page<V: crate::Holds>(
     let line = |lamp: Light, name: String, state: Option<String>, action: Option<Button>, reason: Element, span_full: bool| {
         let mut words = div().flex_1().min_w_0().flex().flex_row().items_center().gap(px(m::TIGHT)).child(parts::light(lamp)).child(StringView::new(name));
         if let Some(state) = state {
-            words = words.child(div().flex_1().min_w_0().child(StringView::new(format!("·  {state}")).dim(true).cut(true)));
+            words = words.child(StringView::new("·").dim(true)).child(div().flex_1().min_w_0().child(StringView::new(state).dim(true).cut(true)));
         }
         // (Fixed at a control's 24 pt height, with a button or without: one exact pitch down the page.)
         let mut row = div().w_full().h(px(m::CONTROL_HEIGHT)).flex().flex_row().items_center().gap(px(m::SPACING)).child(words);
@@ -1401,16 +1411,12 @@ pub fn backups_section<V: olo_kit::View>(
     div().w_full().h(px(420.)).child(olo_kit::widgets::ScrollView::new(&scroll).border(false).auto_hide(true).child(col)).into_element()
 }
 
-/// The window's content for `host`: `managed` whether its Rex server
-/// can be looked after from here.
-/// (`tweaks`: the host as root found it, for the Tweaks tab, where it
-/// has been asked; `phase`: where a busy bar's block is. `lead`: the
-/// page of the window's own before the host's tabs.)
-///
-/// It fills the column it is given (Preferences' pane, beside the list
-/// of hosts): its head, then the tabs' panel as tall as the head and the
-/// foot leave, never less than its tallest page needs, then the foot,
-/// level with the foot of what is beside it.
+/// A host's page in Preferences, and the actions for the window's foot.
+/// The sidebar beside the page lists the host's sections. `lead` says
+/// which one shows, and has the page of one that Preferences draws itself.
+/// `managed` is whether the host's Rex server can be looked after from
+/// here. `tweaks` is the host as root found it, once it has been asked.
+/// `phase` is where a busy bar's block is.
 #[allow(clippy::too_many_arguments)]
 pub fn render_host_panel<V: crate::Holds>(
     cx: &olo_kit::Cx<V>,
@@ -1490,8 +1496,16 @@ pub fn render_host_panel<V: crate::Holds>(
         let mut said = div().flex_1().min_w_0().flex().flex_row().items_center().gap(px(m::TIGHT)).child(lamp);
         let said_sv = if s.light == Light::Down { StringView::new(s.said.clone()).color(err_red) } else { StringView::new(s.said.clone()) };
         said = said.child(said_sv);
-        if let Some(more) = &s.more {
-            said = said.child(div().flex_1().min_w_0().child(StringView::new(format!("·  {more}")).dim(true).cut(true)));
+        // (What else there is to say stays on the line where it fits.
+        // Where it doesn't, it goes under the line, whole: a host allowed
+        // everything had its list cut after the fifth permission. Words
+        // that change while something is being done stay on the line, or
+        // the page would jump.)
+        let wide_as = |text: &str| f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL))).ceil();
+        let left = lead.width - under - wide_as(&s.said) - wide_as("·") - 2.0 * m::TIGHT - actions.len() as f32 * (m::SPACING + wide);
+        let beside = s.busy || s.more.as_deref().is_none_or(|more| wide_as(more) < left);
+        if let Some(more) = s.more.clone().filter(|_| beside) {
+            said = said.child(StringView::new("·").dim(true)).child(div().flex_1().min_w_0().child(StringView::new(more).dim(true).cut(true)));
         }
         let line = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(said).children(actions);
         let mut block = div().w_full().flex().flex_col().child(line);
@@ -1505,6 +1519,9 @@ pub fn render_host_panel<V: crate::Holds>(
         let mut notes = div().w_full().pl(px(under)).flex().flex_col();
         if let Some(slot) = slot {
             notes = notes.child(div().w_full().pr(px(wide)).child(slot)).child(div().h(px(10.0)).flex_shrink_0());
+        }
+        if let Some(more) = s.more.clone().filter(|_| !beside) {
+            notes = notes.child(div().w_full().pr(px(short)).child(small(more))).child(div().h(px(4.0)).flex_shrink_0());
         }
         if let Some(host_said) = &s.host_said {
             // Verbatim command stderr in the sunken monospace well replaces line 1 (with
@@ -1812,11 +1829,14 @@ pub fn render_host_panel<V: crate::Holds>(
                 .collect();
             let room = lead.width - olo_kit::widgets::SCROLL_BAR - 4.;
             let show_time = room >= 495.;
-            let (folder, direction, status) = if show_time { (0.25, 0.29, 0.23) } else { (0.32, 0.38, 0.30) };
-            let mut columns = vec![Column::new("Folder", room * folder), Column::new("Direction", room * direction), Column::new("Status", room * status)];
-            if show_time {
-                columns.push(Column::new("Last sync", room * 0.23));
-            }
+            // (Status is as wide as what it says: “Waiting for the host”
+            // was cut. Folder and Direction share what the others leave.)
+            let said = parts::column_width(rows.iter().map(|(_, _, stands, _)| stands.said.as_str()), true);
+            let status = said.max(room * if show_time { 0.23 } else { 0.30 }).min(room * 0.4);
+            let last = show_time.then(|| Column::new("Last sync", room * 0.23).no_sort().fits_title());
+            let rest = room - status - last.as_ref().map_or(0., |last| last.width);
+            let mut columns = vec![Column::new("Folder", rest * 0.46), Column::new("Direction", rest * 0.54), Column::new("Status", status)];
+            columns.extend(last);
             let wake = cx.invalidator();
             let list = ColumnListView::new(cx, "host-files", &choices.files, columns, rows.len(), move |_: &V, c, g| {
                 let Some((name, mode, status, last)) = rows.get(c.row) else { return };
@@ -2158,7 +2178,7 @@ mod tests {
             h.screens = Some(crate::records::ScreensThere::default());
             let installation = thing_stands(&h, &Shown::default(), HostThing::Screens);
             assert_eq!(installation.more.as_deref(), Some("benötigt zuerst die Tipphilfe"));
-            assert_eq!(installation.which.as_deref(), Some("Die Installation richtet zuerst die Tipphilfe aus dem Tab „Rex“ ein."));
+            assert_eq!(installation.which.as_deref(), Some("Die Installation richtet zuerst die Tipphilfe ein (im Bereich „Rex“)."));
         });
     }
 

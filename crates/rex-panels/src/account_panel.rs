@@ -492,7 +492,8 @@ pub fn render_account_panel(host: &HostStands, shown: &Shown, problem: Option<St
                     .gap(px(m::TIGHT))
                     .child(lamp(head_lamp))
                     .child(StringView::new(state).size(style::SMALL_SIZE).height(STATE_ROW))
-                    .child(div().flex_1().min_w_0().child(StringView::new(format!("·  {}", host.name)).size(style::SMALL_SIZE).dim(true).cut(true).height(STATE_ROW))),
+                    .child(StringView::new("·").size(style::SMALL_SIZE).dim(true).height(STATE_ROW))
+                    .child(div().flex_1().min_w_0().child(StringView::new(host.name.clone()).size(style::SMALL_SIZE).dim(true).cut(true).height(STATE_ROW))),
             ),
         );
     // (What is promised of all of it, once, under the head. For a

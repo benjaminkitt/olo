@@ -309,7 +309,9 @@ pub fn check_words(c: Option<&Check>, home: &str) -> String {
 /// Header `(title, detail, is_bad)` for either the local desktop (`host == None`)
 /// or a remote Rex host (`host == Some(name)`).
 pub fn headline(st: &State, s: &Settings, home: &str, host: Option<&str>) -> (String, String, bool) {
-    let to = olo_kit::tr!("To {}", s.target.describe());
+    // (A host's kept folder goes “To {}” too. Some languages have another
+    // word for that than for a disk.)
+    let to = olo_kit::words::fill(olo_kit::words::tr_keyed("Backup to {}", "To {}"), &[&s.target.describe()]);
     if st.pid == 0 {
         return match host {
             None => {
