@@ -1208,6 +1208,9 @@ Deze versie bevat geen installatieprogramma voor agentschermen op {}.
 Agent Screens Aren’t Set Up on {}
 Agentschermen zijn niet ingesteld op {}
 
+Agent screens aren’t set up on {}.
+Agentschermen zijn niet ingesteld op {}.
+
 Agent Screens can use items shared with their project.
 Agentschermen kunnen items gebruiken die met hun project zijn gedeeld.
 
@@ -1526,6 +1529,9 @@ Slaapstand toestaan
 Allow Sleep (awake until {})
 Slaapstand toestaan (wakker tot {})
 
+Allow This Host
+Deze host toestaan
+
 Allow This Session
 Deze sessie toestaan
 
@@ -1535,8 +1541,14 @@ Deze terminal toestaan
 Allow it on the phone
 Sta het toe op de telefoon
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+Mag één op-opdracht op ‘{}’ uw wachtwoorden gebruiken? De opdracht vraagt hierom via {}.
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Mogen programma’s op ‘{}’ zich aanmelden met uw SSH-sleutels? Een terminal daar vraagt hierom via {}.
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+Mogen programma’s op ‘{}’ uw wachtwoorden gebruiken? Een programma daar vraagt hierom met op, via {}.
 
 Allow rule
 Toestaansregel
@@ -1585,6 +1597,9 @@ Mag ‘{}’ uw wachtwoorden gebruiken?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+Mag ‘{}’ {}{} gebruiken? Passwords kan niet zien welke OTalk-app erom vraagt en vraagt het daarom elke keer.
 
 Allowed with {}
 Toegestaan met {}
@@ -2401,6 +2416,9 @@ Gevraagd door ‘{}’ vanuit {} in {}.
 Asked by “{}” from {}.
 Gevraagd door ‘{}’ vanuit {}.
 
+Asked by “{}” through {}.
+Gevraagd door ‘{}’ via {}.
+
 Asked by “{}”.
 Gevraagd door ‘{}’.
 
@@ -2634,6 +2652,18 @@ Automatisch goedkeuren antwoordt Ja over {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 Automatisch goedkeuren beantwoordt alleen een venster dat de eigen hook van zijn programma meldt, en Pi heeft zo’n hook niet.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+Automatisch goedkeuren ziet niet de hele vraag, dus u moet zelf antwoorden.
+
+Auto Approve can’t see this edit
+Automatisch goedkeuren ziet deze wijziging niet
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+Automatisch goedkeuren ziet deze wijziging niet, dus u moet zelf antwoorden.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+Automatisch goedkeuren ziet deze wijziging niet, dus u moet zelf antwoorden. Ctrl+A toont de wijziging.
 
 Auto Approve disabled.
 Automatisch goedkeuren uitgeschakeld.
@@ -3485,6 +3515,9 @@ Kan niet starten
 Can’t sign in
 Kan niet inloggen
 
+Can’t start a screen on {} right now.
+Er kan nu geen scherm worden gestart op {}.
+
 Cap unwritten data in memory
 Ongeschreven gegevens in het geheugen begrenzen
 
@@ -4207,6 +4240,9 @@ Clientgeheim:
 Clients
 Clients
 
+Clipboard
+Klembord
+
 Clock
 Klok
 
@@ -4575,6 +4611,9 @@ Sluit hem opnieuw aan of gebruik een andere camera.
 
 Connect it again.
 Sluit hem opnieuw aan.
+
+Connect it in Olo Rex Client to browse its files.
+Verbind ermee in Olo Rex Client om door de bestanden te bladeren.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Sluit hem aan op een poort van de computer zelf, of koppel een andere camera op dezelfde hub los.
@@ -5131,6 +5170,12 @@ De kluis kon niet in 1Password worden gemaakt. De inhoud is daarom ook niet verz
 Couldn’t move that account
 Dat account kon niet worden verplaatst
 
+Couldn’t open folder
+Kan map niet openen
+
+Couldn’t open folder on {}
+Kan map op {} niet openen
+
 Couldn’t open that
 Dat kon niet worden geopend
 
@@ -5157,6 +5202,9 @@ Voorbeeld van dit bestand niet mogelijk: {}.
 
 Couldn’t reach the login keyring: {}
 Aanmeldsleutelbos niet bereikbaar: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Deze host was niet bereikbaar in Olo Rex Client.
 
 Couldn’t reach {}
 {} niet bereikbaar
@@ -5232,6 +5280,9 @@ De kluis kon niet worden ingesteld. {}
 
 Couldn’t show it: {}.
 Kon het niet tonen: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+Kan {} niet tonen in Olo Rex Client: {}
 
 Couldn’t sign out ({}).
 Afmelden is mislukt ({}).
@@ -5864,6 +5915,9 @@ Bureaubladachtergrond
 Desktop Color
 Bureaubladkleur
 
+Desktop Commands
+Bureaubladopdrachten
+
 Destination
 Bestemming
 
@@ -6391,6 +6445,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 Downloads ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Downloads ▸ Rex ▸ {} is een koppeling, dus Rex slaat daar geen bestanden op. Vervang de koppeling door een map.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+Downloads ▸ Rex ▸ {} is een koppeling. Rex volgt die alleen zolang ‘Elk bestand op deze computer lezen’ voor deze host aanstaat in Voorkeuren.
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Terwijl u een venster aan zijn tab sleept, laat u het los op een plek, of drukt u op de letter ervan, om het daar te zetten. Laat het los op de plek van een ander venster om de twee te verwisselen. Escape zet alles terug.
@@ -8838,6 +8898,9 @@ Host gedeprovisioneerd en netjes hersteld.
 Host is disconnected
 Verbinding met host verbroken
 
+Host reported more screens than Rex can publish.
+De host meldde meer schermen dan Rex kan doorgeven.
+
 Host {} Account
 {}-account van de host
 
@@ -9852,9 +9915,6 @@ Toegang intrekken
 Apply Mapping
 Toewijzing toepassen
 
-Couldn’t open the agent picker
-De agentkiezer kon niet worden geopend
-
 Open Private Preview
 Privévoorbeeld openen
 
@@ -10138,6 +10198,9 @@ Het houdt de verbindingen met uw hosts. Open het om ermee te verbinden.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 Het houdt de verbindingen met uw hosts. Open het om de hierheen doorgestuurde poorten te zien en er een door te sturen.
+
+It is being moved to {}.
+Deze wordt verplaatst naar {}.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Het wordt van de host verwijderd voor iedereen die hem gebruikt; wat u op deze computer hebt opgeslagen, blijft. Om het te houden en uit de weg te hebben, archiveert u het in plaats daarvan.
@@ -11404,6 +11467,9 @@ Bericht bij Door laten gaan:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 Door laten gaan in het tabbladmenu stuurt dit bericht naar de programmeeragent als het werk stilligt. De agent krijgt het bericht na twee minuten stilte, hoogstens één keer per uur. Laat het veld leeg voor ‘Please continue’.
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+Door laten gaan: het bericht staat in het invoerveld van de agent, maar is niet verzonden
+
 Keep It Going: said once, waiting for {} to work
 Door laten gaan: één keer gezegd, wacht tot {} werkt
 
@@ -12267,6 +12333,9 @@ Alleen link-local
 Link:
 Koppeling:
 
+Links
+Koppelingen
+
 Link’s rate
 Verbindingssnelheid
 
@@ -12317,6 +12386,9 @@ Afbeelding laden…
 
 Local
 Lokaal
+
+Local Servers
+Lokale servers
 
 Local Unix socket
 Lokale Unix-socket
@@ -14660,7 +14732,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 De host heeft het bericht aan {} niet bevestigd ({}): het is misschien niet verzonden.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-Een app heeft toestemming nodig om een onderdeel op te vragen. Kies Altijd goedkeuren om ook volgende verzoeken toe te staan. U kunt die toestemming hier intrekken.
+Een app heeft toestemming nodig om een onderdeel op te vragen. Kies Altijd toestaan om ook volgende verzoeken toe te staan. U kunt die toestemming hier intrekken.
 
 No app opens these
 Geen app opent deze bestanden
@@ -15780,8 +15852,17 @@ Olo Rex Client kon de host niet vragen om “{}” te sluiten.
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client kon niet bevestigen welke tabbladen zijn gesloten.
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client kon dit niet openen.
+
+Olo Rex Client couldn’t start.
+Olo Rex Client kon niet worden gestart.
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client heeft zo’n venster niet voor deze host.
+
+Olo Rex Client isn’t installed.
+Olo Rex Client is niet geïnstalleerd.
 
 Olo Rex Client isn’t running
 Olo Rex Client is niet actief
@@ -16101,8 +16182,8 @@ Taal van Olo:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo’s module controleert de kernel bij het laden en is buiten deze gebleven. Olo Doctor zegt waarom.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Olo’s eigen apps kunnen er dan mee aanmelden, totdat Passwords vergrendelt of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven hier.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+{} kan zich er dan mee aanmelden, totdat Passwords wordt vergrendeld of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven hier.
 
 Olo’s own copy
 Olo’s eigen kopie
@@ -16974,6 +17055,9 @@ Wachtwoorditem:
 Password lock
 Wachtwoordvergrendeling
 
+Password sharing for remote host screens isn’t available yet.
+Wachtwoorden delen met schermen op externe hosts is nog niet mogelijk.
+
 Password:
 Wachtwoord:
 
@@ -17009,6 +17093,9 @@ Passwords is niet bereikbaar ({}).
 
 Passwords can’t be reached ({}). Is it running?
 Passwords is niet bereikbaar ({}). Is de app actief?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords kan de identiteit van deze host niet bevestigen. Daarom is voor elk verzoek afzonderlijk toestemming nodig.
 
 Passwords couldn’t give its logins: {}
 Passwords kon de inloggegevens niet geven: {}
@@ -17964,6 +18051,9 @@ Vraag stellen
 Read
 Gelezen
 
+Read Any File
+Elk bestand lezen
+
 Read Quota Now
 Quota nu opvragen
 
@@ -17972,6 +18062,9 @@ Instellingen lezen
 
 Read and set the clipboard
 Klembord lezen en aanpassen
+
+Read any file on this computer
+Elk bestand op deze computer lezen
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Alle gegevens van de gekozen back-ups teruglezen en elk deel controleren, net als bij herstellen
@@ -18131,6 +18224,9 @@ Opnieuw verbinden
 
 Reconnect Local Clients
 Lokale clients opnieuw verbinden
+
+Reconnect to it in Olo Rex Client to see its screens again.
+Verbind opnieuw met de host in Olo Rex Client om de schermen weer te zien.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 Verbind opnieuw met de host in Olo Rex Client om dit scherm weer te zien.
@@ -19091,6 +19187,9 @@ Rex en Olo op deze host.
 Rex and Olo there:
 Rex en Olo daar:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex heeft geen geverifieerde SSH-sleutel voor deze host. Daarom vervalt de toegang ook zodra Rex de verbinding ermee verbreekt.
+
 Rex isn’t installed
 Rex is niet geïnstalleerd
 
@@ -19611,6 +19710,9 @@ Schermen
 Screens on this computer
 Schermen op deze computer
 
+Screens on this host will appear once it’s connected.
+De schermen van deze host verschijnen zodra die verbonden is.
+
 Screens on {}
 Schermen op {}
 
@@ -19830,6 +19932,9 @@ Verzenden
 Send Code
 Code verzenden
 
+Send Files
+Bestanden sturen
+
 Send Key
 Toets sturen
 
@@ -19848,8 +19953,8 @@ Versturen na:
 Send at the pace the network can carry
 Verzenden in het tempo dat het netwerk aankan
 
-Send files to Downloads on this computer
-Bestanden naar Downloads op deze computer sturen
+Send and sync files in Downloads on this computer
+Bestanden sturen en synchroniseren in Downloads op deze computer
 
 Send to Back
 Naar achteren
@@ -20106,6 +20211,9 @@ Datum en tijd automatisch instellen
 
 Set for the whole computer by {}{}.
 Voor de hele computer ingesteld door {}{}.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Stel ze in via Olo Rex Client. Daarna verschijnen de schermen van {} hier.
 
 Set up ({} looks).
 Ingesteld ({} metingen).
@@ -21573,6 +21681,12 @@ Voortijdig gestopt, {}
 Stopped the screen {}.
 Scherm {} gestopt.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Gestopt zolang ‘Lokale servers bereiken’ voor deze host uitstaat in Voorkeuren.
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+Gestopt zolang ‘Bestanden sturen en synchroniseren in Downloads op deze computer’ voor deze host uitstaat in Voorkeuren.
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, agents, services, timers en crontab stoppen ook. SSH blijft actief.
 
@@ -22713,6 +22827,9 @@ Er kan niet naar de map worden geschreven.
 The folder is a place under your home there (src/name).
 De map is een locatie in uw persoonlijke map daar (src/naam).
 
+The folder on this computer was removed.
+De map op deze computer is verwijderd.
+
 The hand-written ones: not fine-tuned yet
 Handgeschreven regels, nog niet bijgetraind
 
@@ -22811,6 +22928,9 @@ De host gaf een onverwacht antwoord. Start de upload opnieuw.
 
 The host stopped telling of its screens.
 De host vertelt niet meer over zijn schermen.
+
+The host you asked for isn’t in Olo Rex Client.
+De gevraagde host staat niet in Olo Rex Client.
 
 The host’s answer wasn’t understood.
 Het antwoord van de host werd niet begrepen.
@@ -23623,6 +23743,9 @@ Deze toestemming geldt ook voor andere opdrachten in dezelfde sessie.
 This approval also covers other commands in this terminal.
 Deze toestemming geldt ook voor andere opdrachten in deze terminal.
 
+This approval covers that host only.
+Deze toestemming geldt alleen voor die host.
+
 This backup was made by a newer Olo.
 Deze back-up is gemaakt met een nieuwere versie van Olo.
 
@@ -23831,6 +23954,9 @@ Olo Agent Armada op deze host is ouder: werk het bij om de bestanden te zien.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 De Olo Agent Armada van deze host is ouder: werk hem bij met {} om hier skills te installeren.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+Het Olo-hulpprogramma op deze host moet worden bijgewerkt voordat Agentschermen kan worden ingesteld.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 De kluis van deze host kan nog geen bijlagen of labels bewaren. Stel de kluis in met ‘Instellen…’ voordat je importeert om die ook mee te nemen.
@@ -24598,6 +24724,9 @@ Doorgegeven aan {}.
 Tomorrow
 Morgen
 
+Too long for Auto Approve
+Automatisch goedkeuren ziet niet alles
+
 Took
 Duur
 
@@ -25036,6 +25165,9 @@ Typen op hosts
 Typing test:
 Typtest:
 
+UI Remote Control
+Interface op afstand bedienen
+
 URL
 URL
 
@@ -25330,6 +25462,9 @@ Werk Olo op deze computer bij om Activiteit te doorzoeken.
 Update Olo on this host to export non-adjacent actions.
 Werk Olo bij op deze host om niet-aaneengesloten acties te exporteren.
 
+Update Olo on this host to take control.
+Werk Olo bij op deze host om de besturing over te nemen.
+
 Update Olo on {}
 Werk Olo bij op {}
 
@@ -25622,8 +25757,8 @@ Gebruikstegoed: {}
 Use
 Gebruiken
 
-Use Agent Screens
-Agentschermen gebruiken
+Use Agent Screens and start programs on them without asking
+Agentschermen gebruiken en daarop programma’s starten zonder te vragen
 
 Use Battery Saver automatically
 Accubesparing automatisch inschakelen
@@ -28039,6 +28174,9 @@ gespiegeld
 misses, the last 24 hours
 cachemissers in de afgelopen 24 uur
 
+more than one Rex host is named “{}”
+er zijn meerdere Rex-hosts met de naam ‘{}’
+
 more than {} files in ~/.ssh Set Up didn’t look in
 meer dan {} bestanden in ~/.ssh waarin Instellen niet heeft gekeken
 
@@ -28063,6 +28201,9 @@ nieuwe sessie
 no
 nee
 
+no Rex host is named “{}”
+er is geen Rex-host met de naam ‘{}’
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 geen socket van de SSH-agent gevonden (start Olo Passwords, 1Password SSH agent of ssh-agent)
 
@@ -28074,6 +28215,9 @@ geen agents
 
 no display ports
 geen beeldschermpoorten
+
+no folder here to keep it in
+hier is geen map om deze in te bewaren
 
 no limit
 geen limiet
@@ -28837,6 +28981,9 @@ other: de {n} geselecteerde back-ups
 this computer
 deze computer
 
+this computer has no screen named “{}”
+deze computer heeft geen scherm met de naam ‘{}’
+
 this connection still uses it
 deze verbinding gebruikt hem nog
 
@@ -29193,6 +29340,10 @@ other: {n} agents hebben u nodig: een goedkeuring, een vraag of een aanmelding
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 one: De sockets van {n} agent staan in de runtimemap van een aanmelding, en dit account heeft geen lingering: ze gaan verloren als de laatste aanmelding eindigt, en die agent is dan afgesneden. Op de host, als dit account: {} (of start hem opnieuw: de sockets van een nieuwe run staan in de eigen map van de daemon).
 other: De sockets van {n} agents staan in de runtimemap van een aanmelding, en dit account heeft geen lingering: ze gaan verloren als de laatste aanmelding eindigt, en die agents zijn dan afgesneden. Op de host, als dit account: {} (of start ze opnieuw: de sockets van een nieuwe run staan in de eigen map van de daemon).
+
+{n} archived
+one: {n} in archief
+other: {n} in archief
 
 {n} archived items aren’t
 one: {n} gearchiveerd onderdeel is overgeslagen
@@ -29604,6 +29755,10 @@ other: {n} schermen staan in andere projecten.
 one: {n} scherm in een ander project
 other: {n} schermen in andere projecten
 
+{n} screens last seen
+one: laatst {n} scherm gezien
+other: laatst {n} schermen gezien
+
 {n} screens reloaded.
 one: {n} scherm opnieuw geladen.
 other: {n} schermen opnieuw geladen.
@@ -29643,6 +29798,10 @@ other: {n} deelsessies, ook met bediening. Klik om te stoppen.
 {n} slots
 one: {n} plaats
 other: {n} plaatsen
+
+{n} stopped
+one: {n} gestopt
+other: {n} gestopt
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: {n} gestopt scherm is verborgen. Kies Gestopte tonen om het te zien.
@@ -30233,6 +30392,9 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} has no releases.
 {} heeft geen versies.
+
+{} has no screen named “{}”
+{} heeft geen scherm met de naam ‘{}’
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} heeft dit in zijn postvak: het wordt het bij zijn prompt gegeven.
@@ -31687,11 +31849,17 @@ other: ‘{}’ en nog {n} programma’s zijn daarin actief en worden gestopt.
 one: ‘{}’ en nog {n} programma zijn actief in dit venster. Toch sluiten?
 other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluiten?
 
+“{}” can change your passwords.
+‘{}’ mag uw wachtwoorden wijzigen.
+
 “{}” can sign in with your SSH keys.
 ‘{}’ mag inloggen met je SSH-sleutels.
 
 “{}” can use the requested item.
 ‘{}’ mag het gevraagde item gebruiken.
+
+“{}” can use your passwords.
+‘{}’ mag uw wachtwoorden gebruiken.
 
 “{}” can’t be found.
 ‘{}’ is niet gevonden.
@@ -31863,6 +32031,9 @@ StyledEdit kan de afbeelding ‘{}’ niet lezen.
 
 “{}” isn’t known
 ‘{}’ is onbekend
+
+“{}” isn’t reachable.
+‘{}’ is niet bereikbaar.
 
 “{}” isn’t there any more
 ‘{}’ staat niet meer op deze plek
@@ -42654,6 +42825,9 @@ signalen
 Allow {} to sign this release?
 Mag {} deze versie ondertekenen?
 
+Approve Always
+Altijd toestaan
+
 Approve Once
 Eenmaal toestaan
 
@@ -47070,8 +47244,26 @@ De opgeslagen verbindingsinstellingen voor ‘{}’ ({}) op adres {} openen?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 De programma’s of verbindingen komen niet overeen met het verzoek om de sessie te sluiten. Controleer eerst de panelen en poortdoorsturingen van de sessie.
 
+This Rex link is incomplete or invalid.
+Deze Rex-koppeling is onvolledig of ongeldig.
+
+This Rex session link is incomplete or invalid.
+Deze koppeling naar de Rex-sessie is onvolledig of ongeldig.
+
 This saved host link is incomplete or invalid.
 Deze koppeling naar de opgeslagen host is onvolledig of ongeldig.
+
+The linked Rex session, tab or pane is no longer available.
+De gekoppelde Rex-sessie, het tabblad of het paneel is niet meer beschikbaar.
+
+Rex has too many pending requests. Try again after the current ones finish.
+Er staan te veel verzoeken open bij Rex. Probeer het opnieuw als de huidige zijn afgehandeld.
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex kon het gevraagde venster of de gevraagde verbinding niet op tijd vinden.
+
+The workspace closed before it appeared.
+Het Rex-venster is gesloten voordat het verscheen.
 
 Blocks
 Programmablokken
@@ -47148,9 +47340,6 @@ Laat agents nieuwe sessies een naam geven
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 De invoer in Droid is mogelijk niet leeg. Kopieer de prompt en plak deze daar.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-Controleer de sessie “otalk” in Olo Rex Client voordat u het opnieuw probeert. Het tabblad is mogelijk al open.
-
 Checking the selected tab…
 Gekozen tabblad controleren…
 
@@ -47223,9 +47412,6 @@ Later
 Enable OTalk in Preferences ▸ Experimental first.
 Schakel eerst OTalk in via Voorkeuren ▸ Experimenteel.
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Rond de openstaande aanvraag in Olo Rex Client af en kies opnieuw een agent.
-
 Import Terminal Settings
 Terminalinstellingen importeren
 
@@ -47262,12 +47448,6 @@ Olo Rex Client ontving geen bevestiging. Controleer of de prompt al in het tabbl
 Open setup in the OTalk Rex client.
 Open de configuratie in de OTalk-client voor Rex.
 
-Opening {} in a new tab…
-{} openen in een nieuw tabblad…
-
-Place in Tab
-In tabblad plakken
-
 Place the prompt, then press Return in the terminal to send it.
 Voeg de prompt in en druk in de terminal op Enter om deze te versturen.
 
@@ -47298,8 +47478,11 @@ Rex kon de skill niet onder een nieuwe naam toevoegen.
 Timed out waiting for Rex.
 Rex antwoordde niet op tijd.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex is niet actief. Open Rex om door bestanden op externe hosts te bladeren.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client is niet actief. Open de app om door bestanden op externe hosts te bladeren.
+
+Open it to browse files on remote hosts.
+Open de app om door bestanden op externe hosts te bladeren.
 
 Rex couldn’t find your home folder.
 Rex kon uw persoonlijke map niet vinden.
@@ -47331,20 +47514,17 @@ Programmeeragenten instellen
 Set the custom socket path before choosing the custom SSH agent.
 Stel het socketpad in voordat u de aangepaste SSH-agent kiest.
 
-Show exact text
-Exacte tekst tonen
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Toon het gekozen paneel en schakel “In alle panelen typen” uit of kopieer de aanvraag.
 
 Start in a new “otalk” tab
 Starten in een nieuw tabblad van “otalk”
 
-Switch Agent…
-Andere agent…
-
 That SSH agent is not available on this desktop.
 Deze SSH-agent is niet beschikbaar op dit bureaublad.
+
+The clipboard didn’t accept the prompt.
+Het klembord heeft de prompt niet geaccepteerd.
 
 The configuration exceeds 2 MiB.
 De configuratie is groter dan 2 MiB.
@@ -47357,9 +47537,6 @@ De aangepaste socket van de SSH-agent is niet beschikbaar. Controleer het pad in
 
 The iTerm2 file has no preferences.
 Het iTerm2-bestand bevat geen voorkeuren.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-De prompt bevat het pad naar de otalk-skill en uw aanvraag. U kunt de tekst voor het invoegen bewerken.
 
 The selected pane changed. Check the tab before placing the prompt.
 Het gekozen paneel is gewijzigd. Controleer het tabblad voordat u de prompt invoegt.
@@ -47387,9 +47564,6 @@ Deze map is al in gebruik of is een koppeling. Rex laat de map ongemoeid.
 
 This tab already has text. Clear it first or choose another agent.
 Dit tabblad bevat al tekst. Wis die eerst of kies een andere agent.
-
-This tab changed. Choose another agent.
-Dit tabblad is gewijzigd. Kies een andere agent.
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Schakel “Door laten gaan” en “Automatisch goedkeuren” voor dit paneel uit of kopieer de aanvraag.
@@ -55519,6 +55693,15 @@ Rex verifieert het SSH-account…
 
 Turn on “{}” in Host Permissions.
 Schakel ‘{}’ in bij ‘Hostrechten’.
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+‘{}’ staat aan bij ‘Hostrechten’. Passwords vraagt om toestemming voordat programma’s op deze host uw sleutels kunnen gebruiken.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+‘{}’ staat aan bij ‘Hostrechten’. U hebt voor dit account ‘Altijd toestaan’ gekozen, dus Passwords vraagt niets. U kunt de toestemming intrekken via ‘Toegang controleren’.
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Doorsturen is gestopt totdat Rex weer verbinding maakt met deze host. Als het uit moet blijven, schakelt u ‘{}’ uit bij ‘Hostrechten’.
 
 SSH agent forwarding is unavailable in this window.
 U kunt de SSH-agent in dit venster niet doorsturen.

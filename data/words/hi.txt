@@ -1208,6 +1208,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 {} पर एजेंट स्क्रीन सेट अप नहीं हैं
 
+Agent screens aren’t set up on {}.
+{} पर एजेंट स्क्रीन सेट अप नहीं हैं।
+
 Agent Screens can use items shared with their project.
 एजेंट स्क्रीन अपने प्रोजेक्ट के साथ साझा आइटम इस्तेमाल कर सकती हैं।
 
@@ -1526,6 +1529,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 स्लीप की अनुमति दें ({} तक जागता रहेगा)
 
+Allow This Host
+इस होस्ट को अनुमति दें
+
 Allow This Session
 इस सत्र को अनुमति दें
 
@@ -1535,8 +1541,14 @@ Allow This Terminal
 Allow it on the phone
 फ़ोन पर अनुमति दें
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+“{}” पर सिर्फ़ एक op कमांड को आपके पासवर्ड इस्तेमाल करने दें? यह अनुरोध {} के ज़रिए आया है।
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 “{}” के प्रोग्राम को अपनी SSH कुंजियों से लॉगिन की अनुमति दें? वहाँ के एक टर्मिनल ने {} के ज़रिए यह अनुरोध किया है।
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+“{}” के प्रोग्राम को आपके पासवर्ड इस्तेमाल करने दें? वहाँ के एक प्रोग्राम ने op से {} के ज़रिए यह अनुरोध किया है।
 
 Allow rule
 अनुमति नियम
@@ -1585,6 +1597,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 “{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+“{0}” को {1}{2} का इस्तेमाल करने दें? Passwords यह नहीं जान सकता कि कौन-सा OTalk ऐप माँग रहा है, इसलिए वह हर बार पूछता है।
 
 Allowed with {}
 {} से अनुमति मिली
@@ -2401,6 +2416,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 “{0}” ने {1} से माँगा।
 
+Asked by “{}” through {}.
+“{}” ने {} के ज़रिए माँगा।
+
 Asked by “{}”.
 “{}” ने माँगा।
 
@@ -2634,6 +2652,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 अपने आप मंज़ूरी सिर्फ़ उसी बॉक्स का जवाब देती है जिसकी ख़बर उसके प्रोग्राम का अपना हुक देता है, और Pi में ऐसा कोई हुक नहीं है।
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+अपने आप मंज़ूरी पूरा सवाल नहीं देख सकती, इसलिए जवाब आपको देना है।
+
+Auto Approve can’t see this edit
+अपने आप मंज़ूरी को यह बदलाव नहीं दिखता
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+अपने आप मंज़ूरी यह बदलाव नहीं देख सकती, इसलिए जवाब आपको देना है।
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+अपने आप मंज़ूरी यह बदलाव नहीं देख सकती, इसलिए जवाब आपको देना है। बदलाव देखने के लिए Ctrl+A दबाएँ।
 
 Auto Approve disabled.
 अपने आप मंज़ूरी बंद की गई।
@@ -3485,6 +3515,9 @@ Can’t run
 Can’t sign in
 साइन इन नहीं हो सकता
 
+Can’t start a screen on {} right now.
+अभी {} पर स्क्रीन शुरू नहीं की जा सकती।
+
 Cap unwritten data in memory
 मेमोरी में बिना लिखे डेटा की सीमा तय करें
 
@@ -4207,6 +4240,9 @@ Client secret:
 Clients
 क्लाइंट
 
+Clipboard
+क्लिपबोर्ड
+
 Clock
 घड़ी
 
@@ -4575,6 +4611,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 इसे फिर से जोड़ें।
+
+Connect it in Olo Rex Client to browse its files.
+इसकी फ़ाइलें देखने के लिए इसे Olo Rex Client में कनेक्ट करें।
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 इसे कंप्यूटर के अपने पोर्ट से जोड़ें, या उसी हब पर लगा कोई दूसरा कैमरा हटाएँ।
@@ -5131,6 +5170,12 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 यह खाता स्थानांतरित नहीं किया जा सका
 
+Couldn’t open folder
+फ़ोल्डर नहीं खोला जा सका
+
+Couldn’t open folder on {}
+{} पर फ़ोल्डर नहीं खोला जा सका
+
 Couldn’t open that
 उसे खोला नहीं जा सका
 
@@ -5157,6 +5202,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 लॉगिन कीरिंग उपलब्ध नहीं: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Olo Rex Client में इस होस्ट तक नहीं पहुँचा जा सका।
 
 Couldn’t reach {}
 {} तक नहीं पहुँच सके
@@ -5232,6 +5280,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 दिखाया नहीं जा सका: {}।
+
+Couldn’t show {} in Olo Rex Client: {}
+{} को Olo Rex Client में नहीं दिखाया जा सका: {}
 
 Couldn’t sign out ({}).
 लॉगआउट नहीं कर सके ({})।
@@ -5864,6 +5915,9 @@ Desktop Background
 Desktop Color
 डेस्कटॉप का रंग
 
+Desktop Commands
+डेस्कटॉप कमांड
+
 Destination
 गंतव्य
 
@@ -6391,6 +6445,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 डाउनलोड ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+डाउनलोड ▸ Rex ▸ {} एक लिंक है, इसलिए Rex वहाँ फ़ाइलें नहीं सहेजता। इसकी जगह एक फ़ोल्डर रखें।
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+डाउनलोड ▸ Rex ▸ {} एक लिंक है। Rex इस लिंक पर तभी जाता है जब वरीयताओं में इस होस्ट के लिए “इस कंप्यूटर की कोई भी फ़ाइल पढ़ें” चालू हो।
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 किसी विंडो को उसके टैब से खींचते समय, उसे किसी जगह में छोड़ें या उस जगह का अक्षर दबाएँ, और विंडो वहाँ आ जाती है। दूसरी विंडो की जगह में छोड़ने पर दोनों की अदला-बदली होती है। Escape सब कुछ वापस रख देता है।
@@ -8838,6 +8898,9 @@ Host deprovisioned and restored cleanly.
 Host is disconnected
 होस्ट से कनेक्शन टूटा है
 
+Host reported more screens than Rex can publish.
+होस्ट ने जितनी स्क्रीन बताईं, Rex उतनी प्रकाशित नहीं कर सकता।
+
 Host {} Account
 होस्ट का {} खाता
 
@@ -9852,9 +9915,6 @@ Revoke Access
 Apply Mapping
 मैपिंग लागू करें
 
-Couldn’t open the agent picker
-एजेंट चुनने की विंडो नहीं खुल सकी
-
 Open Private Preview
 निजी पूर्वावलोकन खोलें
 
@@ -10138,6 +10198,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 यह आपके होस्ट के कनेक्शन संभालता है। यहाँ फ़ॉरवर्ड किए गए पोर्ट देखने और कोई पोर्ट फ़ॉरवर्ड करने के लिए इसे खोलें।
+
+It is being moved to {}.
+इसे {} पर ले जाया जा रहा है।
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 यह होस्ट से उसका इस्तेमाल करने वाले सभी लोगों के लिए हट जाता है; आपने इस कंप्यूटर पर जो सहेजा है, वह बना रहता है। इसे रखना और नज़र से हटाना हो, तो इसकी जगह इसे संग्रहित करें।
@@ -11404,6 +11467,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 टैब के मेनू में “काम जारी रखें” चुनने पर रुके हुए कोडिंग एजेंट को दो मिनट की चुप्पी के बाद यह संदेश भेजा जाता है। घंटे में ज़्यादा से ज़्यादा एक बार। खाली छोड़ने पर “Please continue” भेजा जाएगा।
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+काम जारी रखें: इसका संदेश एजेंट के इनपुट फ़ील्ड में है, पर भेजा नहीं गया
+
 Keep It Going: said once, waiting for {} to work
 काम जारी रखें: एक बार कहा गया, {} के काम करने का इंतज़ार है
 
@@ -12267,6 +12333,9 @@ Link-Local Only
 Link:
 कनेक्शन:
 
+Links
+लिंक
+
 Link’s rate
 कनेक्शन की दर
 
@@ -12317,6 +12386,9 @@ Loading picture…
 
 Local
 स्थानीय
+
+Local Servers
+स्थानीय सर्वर
 
 Local Unix socket
 लोकल Unix सॉकेट
@@ -14660,7 +14732,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 होस्ट ने {} को भेजे संदेश की पुष्टि नहीं की ({}): हो सकता है वह भेजा न गया हो।
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-कोई भी ऐप बिना पूछे आइटम नहीं ले सकता। अनुरोध आने पर “हमेशा मंज़ूर करें” चुनें तो उसे स्थायी अनुमति मिलेगी। यहाँ से अनुमति वापस ले सकते हैं।
+कोई भी ऐप बिना पूछे आइटम नहीं ले सकता। अनुरोध आने पर “हमेशा अनुमति दें” चुनें तो उसे स्थायी अनुमति मिलेगी। यहाँ से अनुमति वापस ले सकते हैं।
 
 No app opens these
 इन्हें खोलने वाला कोई ऐप नहीं
@@ -15780,8 +15852,17 @@ Olo Rex Client होस्ट से “{}” बंद करने का अ
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client पुष्टि नहीं कर सका कि कौन से टैब बंद हुए।
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client इसे नहीं खोल सका।
+
+Olo Rex Client couldn’t start.
+Olo Rex Client शुरू नहीं हो सका।
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client में इस होस्ट के लिए ऐसी कोई विंडो नहीं है।
+
+Olo Rex Client isn’t installed.
+Olo Rex Client इंस्टॉल नहीं है।
 
 Olo Rex Client isn’t running
 Olo Rex Client चल नहीं रहा है
@@ -16101,8 +16182,8 @@ Olo की भाषा:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo का मॉड्यूल लोड होते समय कर्नेल को जाँचता है, और वह इस कर्नेल से बाहर रहा। कारण Olo Doctor बताता है।
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-इसके बाद Olo के अपने ऐप उनसे लॉगिन कर सकते हैं—Passwords लॉक होने तक या आखिरी उपयोग के 10 मिनट बाद तक। कुंजियाँ यहीं रहती हैं।
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+इसके बाद {} उनसे लॉगिन कर सकता है, Passwords लॉक होने तक या आखिरी उपयोग के 10 मिनट बाद तक। कुंजियाँ यहीं रहती हैं।
 
 Olo’s own copy
 Olo की अपनी कॉपी
@@ -16974,6 +17055,9 @@ Password Item:
 Password lock
 पासवर्ड लॉक
 
+Password sharing for remote host screens isn’t available yet.
+रिमोट होस्ट की स्क्रीन के साथ पासवर्ड साझा करना अभी उपलब्ध नहीं है।
+
 Password:
 पासवर्ड:
 
@@ -17009,6 +17093,9 @@ Passwords से संपर्क नहीं हो सका ({})।
 
 Passwords can’t be reached ({}). Is it running?
 Passwords से संपर्क नहीं हो सका ({})। क्या वह चल रहा है?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords इस होस्ट की पहचान की पुष्टि नहीं कर सकता, इसलिए हर अनुरोध के लिए अलग अनुमति चाहिए।
 
 Passwords couldn’t give its logins: {}
 Passwords लॉगिन जानकारी नहीं दे सका: {}
@@ -17964,6 +18051,9 @@ Question reaction
 Read
 पढ़ें
 
+Read Any File
+कोई भी फ़ाइल पढ़ना
+
 Read Quota Now
 अभी कोटा पढ़ें
 
@@ -17972,6 +18062,9 @@ Read Settings
 
 Read and set the clipboard
 क्लिपबोर्ड पढ़ें और बदलें
+
+Read any file on this computer
+इस कंप्यूटर की कोई भी फ़ाइल पढ़ें
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 चुने बैकअप के लिए ज़रूरी हर बाइट को भंडार से वापस पढ़कर हर हिस्से की जाँच करें, जैसे बहाली में होता है
@@ -18131,6 +18224,9 @@ Reconnect
 
 Reconnect Local Clients
 लोकल क्लाइंट फिर जोड़ें
+
+Reconnect to it in Olo Rex Client to see its screens again.
+इसकी स्क्रीन फिर से देखने के लिए Olo Rex Client में होस्ट से दोबारा जुड़ें।
 
 Reconnect to it in Olo Rex Client to see this screen again.
 यह स्क्रीन फिर से देखने के लिए Olo Rex Client में होस्ट से दोबारा जुड़ें।
@@ -19091,6 +19187,9 @@ Rex and Olo on this host.
 Rex and Olo there:
 वहाँ Rex और Olo:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex के पास इस होस्ट की सत्यापित SSH कुंजी नहीं है, इसलिए Rex के इससे डिस्कनेक्ट होने पर भी पहुँच समाप्त हो जाती है।
+
 Rex isn’t installed
 Rex इंस्टॉल नहीं है
 
@@ -19611,6 +19710,9 @@ Screens
 Screens on this computer
 इस कंप्यूटर पर स्क्रीन
 
+Screens on this host will appear once it’s connected.
+कनेक्ट होते ही इस होस्ट की स्क्रीन यहाँ दिखेंगी।
+
 Screens on {}
 {} पर स्क्रीन
 
@@ -19830,6 +19932,9 @@ Send
 Send Code
 कोड भेजें
 
+Send Files
+फ़ाइलें भेजना
+
 Send Key
 कुंजी भेजें
 
@@ -19848,8 +19953,8 @@ Send after:
 Send at the pace the network can carry
 उतनी गति से भेजें जितना नेटवर्क संभाल सके
 
-Send files to Downloads on this computer
-इस कंप्यूटर के डाउनलोड में फ़ाइलें भेजना
+Send and sync files in Downloads on this computer
+इस कंप्यूटर के डाउनलोड में फ़ाइलें भेजें और सिंक करें
 
 Send to Back
 सबसे पीछे भेजें
@@ -20106,6 +20211,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 पूरे कंप्यूटर के लिए {}{} ने सेट किया है।
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+इन्हें Olo Rex Client में सेट अप करें, फिर {} की स्क्रीन यहाँ दिखेंगी।
 
 Set up ({} looks).
 सेटअप पूरा (चेहरे के {} रूप)।
@@ -21573,6 +21681,12 @@ Stopped part way, {}
 Stopped the screen {}.
 स्क्रीन {} रोक दी गई।
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+जब तक वरीयताओं में इस होस्ट के लिए “उसके स्थानीय सर्वर तक पहुँचें” बंद है, तब तक यह रुका रहेगा।
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+जब तक वरीयताओं में इस होस्ट के लिए “इस कंप्यूटर के डाउनलोड में फ़ाइलें भेजें और सिंक करें” बंद है, तब तक यह रुका रहेगा।
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, एजेंट, सेवाएँ, टाइमर और crontab भी रुक जाते हैं। SSH चालू रहता है।
 
@@ -22713,6 +22827,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 यह फ़ोल्डर वहाँ आपके होम के भीतर एक जगह है (src/name)।
 
+The folder on this computer was removed.
+इस कंप्यूटर का फ़ोल्डर हटा दिया गया है।
+
 The hand-written ones: not fine-tuned yet
 हाथ से लिखे नियम: अभी अतिरिक्त प्रशिक्षण नहीं हुआ
 
@@ -22811,6 +22928,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 होस्ट ने अपनी स्क्रीन के बारे में बताना बंद कर दिया।
+
+The host you asked for isn’t in Olo Rex Client.
+आपने जो होस्ट माँगा, वह Olo Rex Client में नहीं है।
 
 The host’s answer wasn’t understood.
 होस्ट का जवाब समझ नहीं आया।
@@ -23623,6 +23743,9 @@ This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
 यह अनुमति इस टर्मिनल के अन्य कमांड पर भी लागू होती है।
 
+This approval covers that host only.
+यह अनुमति सिर्फ़ उसी होस्ट पर लागू होती है।
+
 This backup was made by a newer Olo.
 यह बैकअप Olo के नए संस्करण में बनाया गया था।
 
@@ -23831,6 +23954,9 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 इस होस्ट का Olo Agent Armada पुराना है: यहाँ से कौशल इंस्टॉल करने के लिए इसे {} से अपडेट करें।
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+एजेंट स्क्रीन सेट अप करने से पहले इस होस्ट पर Olo सहायक अपडेट करना होगा।
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 इस होस्ट की तिजोरी अभी अटैचमेंट या टैग नहीं रख सकती। उन्हें भी लाने के लिए, आयात करने से पहले “सेट अप करें…” से इसे सेट अप करें।
@@ -24598,6 +24724,9 @@ Told {}.
 Tomorrow
 कल
 
+Too long for Auto Approve
+अपने आप मंज़ूरी को सब कुछ नहीं दिखता
+
 Took
 लगा समय
 
@@ -25036,6 +25165,9 @@ Typing on Hosts
 Typing test:
 टाइपिंग परीक्षण:
 
+UI Remote Control
+इंटरफ़ेस का रिमोट नियंत्रण
+
 URL
 URL
 
@@ -25330,6 +25462,9 @@ Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 बीच में अंतर वाली कार्रवाइयाँ निर्यात करने के लिए इस होस्ट पर Olo अपडेट करें।
 
+Update Olo on this host to take control.
+नियंत्रण लेने के लिए इस होस्ट पर Olo अपडेट करें।
+
 Update Olo on {}
 {} पर Olo अपडेट करें
 
@@ -25622,8 +25757,8 @@ Usage credits: {}
 Use
 उपयोग
 
-Use Agent Screens
-एजेंट स्क्रीन इस्तेमाल करें
+Use Agent Screens and start programs on them without asking
+एजेंट स्क्रीन इस्तेमाल करें और उन पर बिना पूछे प्रोग्राम शुरू करें
 
 Use Battery Saver automatically
 बैटरी बचत अपने आप चालू करें
@@ -28039,6 +28174,9 @@ mirrored
 misses, the last 24 hours
 पिछले 24 घंटे में कैश मिस
 
+more than one Rex host is named “{}”
+“{}” नाम के एक से ज़्यादा Rex होस्ट हैं
+
 more than {} files in ~/.ssh Set Up didn’t look in
 ~/.ssh में {} से ज़्यादा फ़ाइलें जिन्हें सेट अप ने नहीं देखा
 
@@ -28063,6 +28201,9 @@ new session
 no
 नहीं
 
+no Rex host is named “{}”
+“{}” नाम का कोई Rex होस्ट नहीं है
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 कोई SSH एजेंट सॉकेट नहीं मिला (Olo Passwords, 1Password SSH agent या ssh-agent शुरू करें)
 
@@ -28074,6 +28215,9 @@ no agents
 
 no display ports
 कोई डिस्प्ले पोर्ट नहीं
+
+no folder here to keep it in
+इसे रखने के लिए यहाँ कोई फ़ोल्डर नहीं है
 
 no limit
 कोई सीमा नहीं
@@ -28837,6 +28981,9 @@ other: इन {n} बैकअप के लिए ज़रूरी
 this computer
 यह कंप्यूटर
 
+this computer has no screen named “{}”
+इस कंप्यूटर पर “{}” नाम की कोई स्क्रीन नहीं है
+
 this connection still uses it
 यह कनेक्शन अभी भी इसे इस्तेमाल करता है
 
@@ -29193,6 +29340,10 @@ other: {n} एजेंटों को आपकी ज़रूरत है: 
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 one: {n} एजेंट के सॉकेट एक लॉगिन के रनटाइम फ़ोल्डर में हैं, और इस खाते की लिंगरिंग बंद है: इसका आख़िरी लॉगिन ख़त्म होने पर वे खो जाएँगे, और वह एजेंट कट जाएगा। होस्ट पर, इसी खाते से: {} (या उसे फिर से शुरू करें: नए रन के सॉकेट डेमन के अपने फ़ोल्डर में होते हैं)।
 other: {n} एजेंटों के सॉकेट एक लॉगिन के रनटाइम फ़ोल्डर में हैं, और इस खाते की लिंगरिंग बंद है: इसका आख़िरी लॉगिन ख़त्म होने पर वे खो जाएँगे, और वे एजेंट कट जाएँगे। होस्ट पर, इसी खाते से: {} (या उन्हें फिर से शुरू करें: नए रन के सॉकेट डेमन के अपने फ़ोल्डर में होते हैं)।
+
+{n} archived
+one: {n} संग्रहित
+other: {n} संग्रहित
 
 {n} archived items aren’t
 one: {n} संग्रहित आइटम शामिल नहीं है
@@ -29604,6 +29755,10 @@ other: {n} स्क्रीन दूसरे प्रोजेक्टो�
 one: किसी दूसरे प्रोजेक्ट में {n} स्क्रीन
 other: दूसरे प्रोजेक्टों में {n} स्क्रीन
 
+{n} screens last seen
+one: पिछली बार {n} स्क्रीन
+other: पिछली बार {n} स्क्रीन
+
 {n} screens reloaded.
 one: {n} स्क्रीन फिर से लोड हुई।
 other: {n} स्क्रीन फिर से लोड हुईं।
@@ -29643,6 +29798,10 @@ other: {n} साझाकरण चालू हैं, नियंत्र�
 {n} slots
 one: {n} स्लॉट
 other: {n} स्लॉट
+
+{n} stopped
+one: {n} रुकी हुई
+other: {n} रुकी हुई
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: {n} रुकी हुई स्क्रीन छिपी है। इसे देखने के लिए रुके हुए दिखाएँ चुनें।
@@ -30233,6 +30392,9 @@ Armada के पढ़ने के बाद {} बदल गई है। इ
 
 {} has no releases.
 {} में कोई संस्करण नहीं है।
+
+{} has no screen named “{}”
+{} पर “{}” नाम की कोई स्क्रीन नहीं है
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} के इनबॉक्स में यह है: यह उसे उसके प्रॉम्प्ट पर दिया जाएगा।
@@ -31687,11 +31849,17 @@ other: “{}” और {n} अन्य प्रोग्राम अब भ�
 one: इस विंडो में “{}” और {n} अन्य प्रोग्राम अब भी चल रहे हैं। फिर भी बंद करें?
 other: इस विंडो में “{}” और {n} अन्य प्रोग्राम अब भी चल रहे हैं। फिर भी बंद करें?
 
+“{}” can change your passwords.
+“{}” आपके पासवर्ड बदल सकता है।
+
 “{}” can sign in with your SSH keys.
 “{}” आपकी SSH कुंजियों से साइन इन कर सकता है।
 
 “{}” can use the requested item.
 “{}” माँगे गए आइटम का इस्तेमाल कर सकता है।
+
+“{}” can use your passwords.
+“{}” आपके पासवर्ड इस्तेमाल कर सकता है।
 
 “{}” can’t be found.
 “{}” नहीं मिला।
@@ -31863,6 +32031,9 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 
 “{}” isn’t known
 “{}” की पहचान नहीं हुई
+
+“{}” isn’t reachable.
+“{}” तक नहीं पहुँचा जा सकता।
 
 “{}” isn’t there any more
 “{}” अब वहाँ नहीं है
@@ -42654,6 +42825,9 @@ signals
 Allow {} to sign this release?
 क्या {} को इस रिलीज़ पर हस्ताक्षर करने दें?
 
+Approve Always
+हमेशा अनुमति दें
+
 Approve Once
 एक बार अनुमति दें
 
@@ -47070,8 +47244,26 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 सत्र बंद करने के अनुरोध में प्रोग्राम या कनेक्शन की जानकारी मौजूदा स्थिति से मेल नहीं खाती। बंद करने से पहले सत्र के पैनल और पोर्ट फ़ॉरवर्ड जाँचें।
 
+This Rex link is incomplete or invalid.
+Rex का यह लिंक अधूरा या अमान्य है।
+
+This Rex session link is incomplete or invalid.
+Rex सत्र का यह लिंक अधूरा या अमान्य है।
+
 This saved host link is incomplete or invalid.
 सहेजे गए होस्ट का यह लिंक अधूरा या अमान्य है।
+
+The linked Rex session, tab or pane is no longer available.
+लिंक वाला Rex सत्र, टैब या पैनल अब उपलब्ध नहीं है।
+
+Rex has too many pending requests. Try again after the current ones finish.
+Rex के पास बहुत सारे अनुरोध लंबित हैं। मौजूदा अनुरोध पूरे होने पर फिर कोशिश करें।
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex माँगी गई विंडो या कनेक्शन समय पर नहीं ढूँढ सका।
+
+The workspace closed before it appeared.
+Rex की विंडो दिखने से पहले ही बंद हो गई।
 
 Blocks
 प्रोग्राम ब्लॉक
@@ -47148,9 +47340,6 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Droid का इनपुट खाली है या नहीं, इसकी पुष्टि नहीं हो सकी। प्रॉम्प्ट कॉपी करके वहाँ पेस्ट करें।
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-दोबारा कोशिश करने से पहले Olo Rex Client में “otalk” सत्र जाँचें। हो सकता है टैब खुल गया हो।
-
 Checking the selected tab…
 चुना हुआ टैब जाँचा जा रहा है…
 
@@ -47223,9 +47412,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 पहले वरीयताएँ ▸ प्रायोगिक में OTalk चालू करें।
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Olo Rex Client में खुला अनुरोध पूरा करें और एजेंट फिर चुनें।
-
 Import Terminal Settings
 टर्मिनल की सेटिंग आयात करें
 
@@ -47262,12 +47448,6 @@ Olo Rex Client को पुष्टि नहीं मिली। फिर 
 Open setup in the OTalk Rex client.
 OTalk के Rex क्लाइंट में सेटअप खोलें।
 
-Opening {} in a new tab…
-{} नए टैब में खुल रहा है…
-
-Place in Tab
-टैब में डालें
-
 Place the prompt, then press Return in the terminal to send it.
 प्रॉम्प्ट डालें और भेजने के लिए टर्मिनल में Enter दबाएँ।
 
@@ -47298,8 +47478,11 @@ Rex नए नाम से कौशल नहीं जोड़ सका।
 Timed out waiting for Rex.
 Rex ने समय पर जवाब नहीं दिया।
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex नहीं चल रहा है। रिमोट होस्ट की फ़ाइलें देखने के लिए Rex खोलें।
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client नहीं चल रहा है। रिमोट होस्ट की फ़ाइलें देखने के लिए इसे खोलें।
+
+Open it to browse files on remote hosts.
+रिमोट होस्ट की फ़ाइलें देखने के लिए इसे खोलें।
 
 Rex couldn’t find your home folder.
 Rex को आपका होम फ़ोल्डर नहीं मिला।
@@ -47331,20 +47514,17 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 कस्टम SSH एजेंट चुनने से पहले सॉकेट का पथ दर्ज करें।
 
-Show exact text
-पूरा पाठ दिखाएँ
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 चुना हुआ पैनल दिखाएँ और “सभी पैनल में टाइप करें” बंद करें या अनुरोध कॉपी करें।
 
 Start in a new “otalk” tab
 “otalk” के नए टैब में शुरू करें
 
-Switch Agent…
-एजेंट बदलें…
-
 That SSH agent is not available on this desktop.
 यह SSH एजेंट इस डेस्कटॉप पर उपलब्ध नहीं है।
+
+The clipboard didn’t accept the prompt.
+क्लिपबोर्ड ने प्रॉम्प्ट स्वीकार नहीं किया।
 
 The configuration exceeds 2 MiB.
 कॉन्फ़िगरेशन का आकार 2 MiB से ज़्यादा है।
@@ -47357,9 +47537,6 @@ SSH एजेंट का कस्टम सॉकेट उपलब्ध �
 
 The iTerm2 file has no preferences.
 iTerm2 की फ़ाइल में कोई वरीयता नहीं है।
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-प्रॉम्प्ट में otalk कौशल का पथ और आपका अनुरोध है। आप इसे डालने से पहले बदल सकते हैं।
 
 The selected pane changed. Check the tab before placing the prompt.
 चुना हुआ पैनल बदल गया है। प्रॉम्प्ट डालने से पहले टैब जाँचें।
@@ -47387,9 +47564,6 @@ This folder is already in use or linked. Rex will leave it alone.
 
 This tab already has text. Clear it first or choose another agent.
 इस टैब में पहले से पाठ है। इसे मिटाएँ या कोई दूसरा एजेंट चुनें।
-
-This tab changed. Choose another agent.
-यह टैब बदल गया है। कोई दूसरा एजेंट चुनें।
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 इस पैनल के लिए “काम जारी रखें” और “अपने आप मंज़ूर करें” बंद करें या अनुरोध कॉपी करें।
@@ -55519,6 +55693,15 @@ Rex SSH खाते की पुष्टि कर रहा है…
 
 Turn on “{}” in Host Permissions.
 “होस्ट की अनुमतियाँ” में “{}” चालू करें।
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+“होस्ट की अनुमतियाँ” में “{}” चालू है। इस होस्ट के प्रोग्राम आपकी कुंजियाँ इस्तेमाल करें, उससे पहले Passwords पूछता है।
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+“होस्ट की अनुमतियाँ” में “{}” चालू है। आपने इस खाते के लिए “हमेशा अनुमति दें” चुना है, इसलिए Passwords नहीं पूछता। आप “ऐक्सेस की समीक्षा करें” में अनुमति वापस ले सकते हैं।
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Rex के इस होस्ट से फिर कनेक्ट होने तक फ़ॉरवर्डिंग रुकी रहेगी। इसे बंद ही रखने के लिए “होस्ट की अनुमतियाँ” में “{}” बंद करें।
 
 SSH agent forwarding is unavailable in this window.
 इस विंडो में SSH एजेंट फ़ॉरवर्डिंग उपलब्ध नहीं है।

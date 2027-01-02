@@ -1201,6 +1201,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 {} にエージェント画面が設定されていません
 
+Agent screens aren’t set up on {}.
+{} にエージェント画面が設定されていません。
+
 Agent Screens can use items shared with their project.
 エージェント画面ではプロジェクトと共有された項目を使えます。
 
@@ -1519,6 +1522,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 スリープを許可（{}までスリープしない）
 
+Allow This Host
+このホストを許可
+
 Allow This Session
 このセッションを許可
 
@@ -1528,8 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 電話で許可
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+「{}」上のopコマンド1回に限り、パスワードの使用を許可しますか？ {}経由で要求しています。
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 「{}」上のプログラムにSSH鍵でのサインインを許可しますか？ リモートの端末が{}経由で要求しています。
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+「{}」上のプログラムにパスワードの使用を許可しますか？ リモートのプログラムがopを使い、{}経由で要求しています。
 
 Allow rule
 許可ルール
@@ -1578,6 +1590,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 「{}」に{}{}の使用を許可しますか？「常に許可」を選ぶと、「ファイル」▸「許可したアプリ…」で取り消すまでアクセスできます。
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+「{}」に{}{}の使用を許可しますか？PasswordsはどのOTalkアプリからの要求かを判別できないため、毎回確認します。
 
 Allowed with {}
 {}で許可済み
@@ -2392,6 +2407,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 {1}から「{0}」が要求しました。
 
+Asked by “{}” through {}.
+「{}」が{}経由で要求しました。
+
 Asked by “{}”.
 「{}」が要求しました。
 
@@ -2625,6 +2643,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 自動承認が応答するのは、そのプログラム自身のフックが知らせるボックスだけです。Piにはそのようなフックがありません。
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+自動承認は質問の全体を確認できないため、ご自身で回答してください。
+
+Auto Approve can’t see this edit
+自動承認はこの編集を確認できません
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+自動承認はこの編集を確認できないため、ご自身で回答してください。
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+自動承認はこの編集を確認できないため、ご自身で回答してください。Ctrl+A で表示できます。
 
 Auto Approve disabled.
 自動承認をオフにしました。
@@ -3466,6 +3496,9 @@ Can’t run
 Can’t sign in
 サインインできません
 
+Can’t start a screen on {} right now.
+現在、{} で画面を起動できません。
+
 Cap unwritten data in memory
 メモリ内の未書き込みデータを制限する
 
@@ -4171,6 +4204,9 @@ Client secret:
 Clients
 クライアント
 
+Clipboard
+クリップボード
+
 Clock
 時計
 
@@ -4539,6 +4575,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 もう一度接続してください。
+
+Connect it in Olo Rex Client to browse its files.
+Olo Rex Client で接続すると、ファイルを参照できます。
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 コンピュータ本体のポートに接続するか、同じハブの別のカメラを外してください。
@@ -5089,6 +5128,12 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 そのアカウントを移動できませんでした
 
+Couldn’t open folder
+フォルダーを開けませんでした
+
+Couldn’t open folder on {}
+{} のフォルダーを開けませんでした
+
 Couldn’t open that
 開けませんでした
 
@@ -5115,6 +5160,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 ログインキーリングに接続できません：{}
+
+Couldn’t reach this host in Olo Rex Client.
+Olo Rex Client でこのホストに接続できませんでした。
 
 Couldn’t reach {}
 {}に接続できませんでした
@@ -5190,6 +5238,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 表示できませんでした：{}。
+
+Couldn’t show {} in Olo Rex Client: {}
+{} を Olo Rex Client に表示できませんでした：{}
 
 Couldn’t sign out ({}).
 サインアウトできませんでした（{}）。
@@ -5812,6 +5863,9 @@ Desktop Background
 Desktop Color
 デスクトップの色
 
+Desktop Commands
+デスクトップコマンド
+
 Destination
 保存先
 
@@ -6333,6 +6387,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 ダウンロード ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+ダウンロード ▸ Rex ▸ {} はリンクなので、Rex はそこにファイルを保存しません。フォルダーに置き換えてください。
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+ダウンロード ▸ Rex ▸ {} はリンクです。Rex がリンクをたどるのは、環境設定でこのホストの「このコンピューターの任意のファイルを読み取る」がオンの間だけです。
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 ウィンドウをタブでドラッグ中に、場所の上で放すか、その文字キーを押すと、ウィンドウがそこに移動します。ほかのウィンドウの場所で放すと、2つが入れ替わります。Escapeですべて元に戻ります。
@@ -8770,6 +8830,9 @@ Host deprovisioned and restored cleanly.
 Host is disconnected
 ホストは切断されています
 
+Host reported more screens than Rex can publish.
+ホストから通知された画面の数が、Rex が公開できる上限を超えています。
+
 Host {} Account
 ホストの {} アカウント
 
@@ -9772,9 +9835,6 @@ Revoke Access
 Apply Mapping
 マッピングを適用
 
-Couldn’t open the agent picker
-エージェントの選択画面を開けませんでした
-
 Open Private Preview
 プライベートプレビューを開く
 
@@ -10056,6 +10116,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 ホストへの接続を保持するアプリです。開くと、ここに転送されたポートの確認やポートの転送ができます。
+
+It is being moved to {}.
+{}に移動中です。
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 ホストを使う全員から削除されます。このコンピューターに保存したものは残ります。残したまま目の前から片付けるには、代わりにアーカイブしてください。
@@ -11302,6 +11365,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 タブのメニューで「作業を続けさせる」を選ぶと、エージェントが2分間停止したときにこの指示を送ります。送信は1時間に1回までです。空欄なら「Please continue」を送ります。
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+作業を続けさせる：メッセージはエージェントの入力欄にありますが、送信されていません
+
 Keep It Going: said once, waiting for {} to work
 作業を続けさせる：1回送信、{}が作業するのを待っています
 
@@ -12160,6 +12226,9 @@ Link-Local Only
 Link:
 リンク:
 
+Links
+リンク
+
 Link’s rate
 リンク速度
 
@@ -12210,6 +12279,9 @@ Loading picture…
 
 Local
 ローカル
+
+Local Servers
+ローカルサーバー
 
 Local Unix socket
 ローカルの Unix ソケット
@@ -15655,8 +15727,17 @@ Olo Rex Client はホストに「{}」を閉じるよう要求できませんで
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client はどのタブが閉じたかを確認できませんでした。
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client で開けませんでした。
+
+Olo Rex Client couldn’t start.
+Olo Rex Client を起動できませんでした。
+
 Olo Rex Client has no such window for this host.
 Olo Rex Clientには、このホスト用のそのウィンドウはありません。
+
+Olo Rex Client isn’t installed.
+Olo Rex Client がインストールされていません。
 
 Olo Rex Client isn’t running
 Olo Rex Clientは起動していません
@@ -15976,8 +16057,8 @@ Oloの言語:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Oloのモジュールは読み込み時にカーネルを確認し、このカーネルには入りませんでした。理由はOlo Doctorでわかります。
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Passwordsがロックされるか、最後の使用から10分経つまで、Oloのアプリがこれらの鍵でサインインできます。鍵自体はこのコンピューターに残ります。
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+Passwordsがロックされるか、最後の使用から10分経つまで、{}がこれらの鍵でサインインできます。鍵自体はこのコンピューターに残ります。
 
 Olo’s own copy
 Olo独自のコピー
@@ -16846,6 +16927,9 @@ Password Item:
 Password lock
 パスワードロック
 
+Password sharing for remote host screens isn’t available yet.
+リモートホストの画面とのパスワード共有は、まだ利用できません。
+
 Password:
 パスワード:
 
@@ -16881,6 +16965,9 @@ Passwordsに接続できません（{}）。
 
 Passwords can’t be reached ({}). Is it running?
 Passwordsに接続できません（{}）。起動していますか？
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwordsはこのホストの識別情報を確認できないため、要求ごとに許可が必要です。
 
 Passwords couldn’t give its logins: {}
 Passwordsからログイン情報を取得できません：{}
@@ -17833,6 +17920,9 @@ Question reaction
 Read
 既読
 
+Read Any File
+任意のファイルの読み取り
+
 Read Quota Now
 利用枠を今すぐ取得
 
@@ -17841,6 +17931,9 @@ Read Settings
 
 Read and set the clipboard
 クリップボードの読み書き
+
+Read any file on this computer
+このコンピューターの任意のファイルを読み取る
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 選択したバックアップに必要なデータを保存先からすべて読み戻し、復元時と同じ手順で個別に検証します
@@ -18000,6 +18093,9 @@ Reconnect
 
 Reconnect Local Clients
 ローカルクライアントを再接続
+
+Reconnect to it in Olo Rex Client to see its screens again.
+画面を再表示するには、Olo Rex Client でホストに再接続してください。
 
 Reconnect to it in Olo Rex Client to see this screen again.
 この画面を再表示するには、Olo Rex Client でホストに再接続してください。
@@ -18958,6 +19054,9 @@ Rex and Olo on this host.
 Rex and Olo there:
 ホストのRexとOlo:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rexにはこのホストの確認済みのSSH鍵がないため、Rexがホストから切断されたときもアクセスできなくなります。
+
 Rex isn’t installed
 Rexがインストールされていません
 
@@ -19474,6 +19573,9 @@ Screens
 Screens on this computer
 このコンピューターの画面
 
+Screens on this host will appear once it’s connected.
+接続されると、このホストの画面が表示されます。
+
 Screens on {}
 {} の画面
 
@@ -19693,6 +19795,9 @@ Send
 Send Code
 コードを送信
 
+Send Files
+ファイル送信
+
 Send Key
 キーを送信
 
@@ -19711,8 +19816,8 @@ Send after:
 Send at the pace the network can carry
 ネットワークが流せる速度で送信
 
-Send files to Downloads on this computer
-このコンピュータのダウンロードにファイルを送る
+Send and sync files in Downloads on this computer
+このコンピューターのダウンロードにファイルを送信・同期する
 
 Send to Back
 最背面に移動
@@ -19968,6 +20073,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 {}{}がコンピューター全体に設定しました。
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Olo Rex Client で設定すると、{} の画面がここに表示されます。
 
 Set up ({} looks).
 設定済み（{}回読み取り）。
@@ -21427,6 +21535,12 @@ Stopped part way, {}
 Stopped the screen {}.
 画面 {} を停止しました。
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+環境設定でこのホストの「ローカルサーバーに接続する」がオフの間は停止しています。
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+環境設定でこのホストの「このコンピューターのダウンロードにファイルを送信・同期する」がオフの間は停止しています。
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex、エージェント、サービス、タイマー、crontab も停止します。SSH は接続を維持します。
 
@@ -22561,6 +22675,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 リモートのホームフォルダー内の場所を指定します（例：src/name）。
 
+The folder on this computer was removed.
+このコンピューターのフォルダーが削除されました。
+
 The hand-written ones: not fine-tuned yet
 手書きの初期設定（未調整）
 
@@ -22659,6 +22776,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 ホストは画面について伝えるのをやめました。
+
+The host you asked for isn’t in Olo Rex Client.
+指定したホストは Olo Rex Client にありません。
 
 The host’s answer wasn’t understood.
 ホストの応答を理解できませんでした。
@@ -23470,6 +23590,9 @@ This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
 この許可はこの端末の他のコマンドにも適用されます。
 
+This approval covers that host only.
+この許可はそのホストにのみ適用されます。
+
 This backup was made by a newer Olo.
 このバックアップは新しいバージョンのOloで作成されています。
 
@@ -23667,6 +23790,9 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 このホストの Olo Agent Armada は古いため、{} で更新すると、ここからスキルをインストールできます。
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+エージェント画面を設定する前に、このホストの Olo ヘルパーを更新する必要があります。
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 このホストの保管庫は、添付項目とタグをまだ保存できません。これらも取り込むには、読み込む前に「設定する…」で設定してください。
@@ -24433,6 +24559,9 @@ Told {}.
 Tomorrow
 明日
 
+Too long for Auto Approve
+自動承認は全体を確認できません
+
 Took
 所要時間
 
@@ -24871,6 +25000,9 @@ Typing on Hosts
 Typing test:
 入力テスト:
 
+UI Remote Control
+UIのリモート操作
+
 URL
 URL
 
@@ -25165,6 +25297,9 @@ Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 連続していない操作を書き出すには、このホストの Olo を更新してください。
 
+Update Olo on this host to take control.
+操作を引き継ぐには、このホストの Olo をアップデートしてください。
+
 Update Olo on {}
 {}の Olo を更新してください
 
@@ -25456,8 +25591,8 @@ Usage credits: {}
 Use
 使用
 
-Use Agent Screens
-エージェント画面を使用
+Use Agent Screens and start programs on them without asking
+エージェント画面を使用し、確認なしでプログラムを起動する
 
 Use Battery Saver automatically
 バッテリー節約を自動で有効にする
@@ -27862,6 +27997,9 @@ mirrored
 misses, the last 24 hours
 過去24時間のキャッシュミス
 
+more than one Rex host is named “{}”
+「{}」という名前の Rex ホストが複数あります
+
 more than {} files in ~/.ssh Set Up didn’t look in
 設定が確認しなかった ~/.ssh 内の {}個を超えるファイル
 
@@ -27886,6 +28024,9 @@ new session
 no
 いいえ
 
+no Rex host is named “{}”
+「{}」という名前の Rex ホストはありません
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 SSHエージェントのソケットが見つかりません（Olo Passwords、1Password SSH agent、または ssh-agent を起動してください）
 
@@ -27897,6 +28038,9 @@ no agents
 
 no display ports
 映像出力ポートなし
+
+no folder here to keep it in
+ここに保存先のフォルダーがありません
 
 no limit
 制限なし
@@ -28648,6 +28792,9 @@ other: 選択した{n}件のバックアップ
 this computer
 このコンピューター
 
+this computer has no screen named “{}”
+このコンピューターに「{}」という画面はありません
+
 this connection still uses it
 この接続でまだ使用中
 
@@ -28981,6 +29128,9 @@ other: {n}個のエージェントがあなたを待っています：承認、�
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 other: エージェント{n}件のソケットがログインのランタイムフォルダーにあり、このアカウントはlingeringが無効です。最後のログインが終わるとソケットは失われ、それらのエージェントは切り離されます。ホストでこのアカウントとして実行：{}（または再起動してください。新しい実行のソケットはデーモン専用のフォルダーに置かれます）。
 
+{n} archived
+other: {n} アーカイブ
+
 {n} archived items aren’t
 other: アーカイブ済みの{n}件はコピー対象外です
 
@@ -29290,6 +29440,9 @@ other: ほかのプロジェクトに {n}個の画面があります。
 {n} screens in other projects
 other: 別のプロジェクトの画面 {n}個
 
+{n} screens last seen
+other: 最終確認時は {n} 画面
+
 {n} screens reloaded.
 other: {n}個の画面を再読み込みしました。
 
@@ -29319,6 +29472,9 @@ other: 操作を許可した共有を含め{n}件の共有中です。クリッ�
 
 {n} slots
 other: {n}枠
+
+{n} stopped
+other: {n} 停止中
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 other: 停止中の画面 {n}件が非表示です。「停止中を表示」を選ぶと表示されます。
@@ -29892,6 +30048,9 @@ Armadaが読み込んだ後に{}が変更されました。読み込むにはArm
 
 {} has no releases.
 {}にはリリースがありません。
+
+{} has no screen named “{}”
+{} に「{}」という画面はありません
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} の受信箱にあります。プロンプトで渡されます。
@@ -31336,11 +31495,17 @@ other: 「{}」とほか{n}個のプログラムがまだ実行中です。閉�
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: このウィンドウで「{}」とほか{n}個のプログラムが実行中です。それでも閉じますか？
 
+“{}” can change your passwords.
+「{}」はパスワードを変更できます。
+
 “{}” can sign in with your SSH keys.
 「{}」は SSH 鍵でサインインできます。
 
 “{}” can use the requested item.
 「{}」は要求した項目を使用できます。
+
+“{}” can use your passwords.
+「{}」はパスワードを使用できます。
 
 “{}” can’t be found.
 「{}」が見つかりません。
@@ -31512,6 +31677,9 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 
 “{}” isn’t known
 「{}」は不明です
+
+“{}” isn’t reachable.
+「{}」に接続できません。
 
 “{}” isn’t there any more
 「{}」はもうこの場所にありません
@@ -42229,6 +42397,9 @@ signals
 Allow {} to sign this release?
 {} にこのリリースへの署名を許可しますか？
 
+Approve Always
+常に許可
+
 Approve Once
 今回のみ許可
 
@@ -46600,8 +46771,26 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 実行中のプログラムまたは接続が、終了要求の内容と一致しません。セッションを閉じる前に、ペインとポート転送を確認してください。
 
+This Rex link is incomplete or invalid.
+この Rex リンクは不完全か、無効です。
+
+This Rex session link is incomplete or invalid.
+Rex セッションへのリンクが不完全か、無効です。
+
 This saved host link is incomplete or invalid.
 保存済みホストへのリンクが不完全か、無効です。
+
+The linked Rex session, tab or pane is no longer available.
+リンク先の Rex セッション、タブ、またはペインは利用できなくなりました。
+
+Rex has too many pending requests. Try again after the current ones finish.
+Rex に保留中の要求が多すぎます。現在の要求が終わってからもう一度お試しください。
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex は制限時間内に、要求されたウィンドウまたは接続を見つけられませんでした。
+
+The workspace closed before it appeared.
+Rex のウィンドウは表示される前に閉じられました。
 
 Blocks
 プログラムブロック
@@ -46678,9 +46867,6 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Droid の入力欄が空か確認できません。プロンプトをコピーして Droid に貼り付けてください。
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-再試行の前に Olo Rex Client の「otalk」セッションを確認してください。タブはすでに開いている可能性があります。
-
 Checking the selected tab…
 選択したタブを確認中…
 
@@ -46753,9 +46939,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 先に「環境設定 ▸ 実験的な機能」で OTalk を有効にしてください。
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Olo Rex Client で開いているリクエストを完了してから、エージェントを選び直してください。
-
 Import Terminal Settings
 ターミナル設定を読み込む
 
@@ -46792,12 +46975,6 @@ Olo Rex Client に確認が届きませんでした。再度貼り付ける前�
 Open setup in the OTalk Rex client.
 OTalk 版 Rex クライアントで設定を開いてください。
 
-Opening {} in a new tab…
-{} を新しいタブで開いています…
-
-Place in Tab
-タブに挿入
-
 Place the prompt, then press Return in the terminal to send it.
 プロンプトを挿入し、ターミナルで Return キーを押して送信してください。
 
@@ -46828,8 +47005,11 @@ Rex は新しい名前でスキルを追加できませんでした。
 Timed out waiting for Rex.
 Rex からの応答がタイムアウトしました。
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex が起動していません。リモートホストのファイルを参照するには Rex を開いてください。
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client が起動していません。開くと、リモートホストのファイルを参照できます。
+
+Open it to browse files on remote hosts.
+開くと、リモートホストのファイルを参照できます。
 
 Rex couldn’t find your home folder.
 Rex がホームフォルダーを見つけられませんでした。
@@ -46861,20 +47041,17 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 カスタム SSH エージェントを選ぶ前に、ソケットのパスを指定してください。
 
-Show exact text
-原文を表示
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 選択したペインを表示して「すべてのペインに入力」をオフにするか、リクエストをコピーしてください。
 
 Start in a new “otalk” tab
 「otalk」の新しいタブで開始
 
-Switch Agent…
-エージェントを変更…
-
 That SSH agent is not available on this desktop.
 このデスクトップではその SSH エージェントを使用できません。
+
+The clipboard didn’t accept the prompt.
+プロンプトをクリップボードにコピーできませんでした。
 
 The configuration exceeds 2 MiB.
 設定が 2 MiB を超えています。
@@ -46887,9 +47064,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 iTerm2 のファイルに環境設定がありません。
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-プロンプトには otalk スキルのパスとリクエストが含まれます。挿入前に編集できます。
 
 The selected pane changed. Check the tab before placing the prompt.
 選択したペインが変わりました。プロンプトを挿入する前にタブを確認してください。
@@ -46917,9 +47091,6 @@ This folder is already in use or linked. Rex will leave it alone.
 
 This tab already has text. Clear it first or choose another agent.
 このタブにはすでにテキストがあります。消去するか別のエージェントを選んでください。
-
-This tab changed. Choose another agent.
-このタブが変わりました。別のエージェントを選んでください。
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 このペインの「作業を続けさせる」と「自動承認」をオフにするか、リクエストをコピーしてください。
@@ -55038,6 +55209,15 @@ Rex が SSH アカウントを確認しています…
 
 Turn on “{}” in Host Permissions.
 「ホストの権限」で「{}」をオンにしてください。
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+「ホストの権限」で「{}」がオンになっています。このホストのプログラムが鍵を使う前に、Passwords が確認します。
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+「ホストの権限」で「{}」がオンになっています。このアカウントには「常に許可」を選んだため、Passwords は確認しません。「アクセスを確認」で許可を取り消せます。
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Rex がこのホストに再接続するまで転送を停止しています。オフのままにするには、「ホストの権限」で「{}」をオフにしてください。
 
 SSH agent forwarding is unavailable in this window.
 このウィンドウでは SSH エージェント転送を利用できません。

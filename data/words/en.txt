@@ -398,6 +398,7 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
+Agent screens aren’t set up on {}.
 Agent Screens can use items shared with their project.
 Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.
 Agent Screens waits for running screens to stop: {}.
@@ -504,10 +505,13 @@ Allow Once
 Allow Realtime
 Allow Sleep
 Allow Sleep (awake until {})
+Allow This Host
 Allow This Session
 Allow This Terminal
 Allow it on the phone
+Allow one op command on “{}” to use your passwords? It asks through {}.
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
 Allow rule
 Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}, from {}.
 Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}.
@@ -524,6 +528,7 @@ Allow {}’s programs to keep running
 Allow “{}” to sign in with your SSH keys?
 Allow “{}” to use your passwords?
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
 Allowed with {}
 Along the Bottom
 Along the Top
@@ -795,6 +800,7 @@ Asked By
 Asked by
 Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
+Asked by “{}” through {}.
 Asked by “{}”.
 Asking
 Asking GitHub for Olo's releases…
@@ -873,6 +879,10 @@ Auto Approve
 Auto Approve answers No in {} s
 Auto Approve answers Yes in {} s
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
+Auto Approve can’t see all of this question, so it’s yours to answer.
+Auto Approve can’t see this edit
+Auto Approve can’t see this edit, so it’s yours to answer.
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
 Auto Approve disabled.
 Auto Approve enabled.
 Auto Approve in “{}”
@@ -1153,6 +1163,7 @@ Can’t move {} to {}
 Can’t reach {}
 Can’t run
 Can’t sign in
+Can’t start a screen on {} right now.
 Cap unwritten data in memory
 Caps Lock
 Caps Lock is another Control key
@@ -1388,6 +1399,7 @@ Clicks
 Client ID:
 Client secret:
 Clients
+Clipboard
 Clock
 Clone
 Clone {}
@@ -1511,6 +1523,7 @@ Connect automatically when you put them in near this computer
 Connect it again, or choose another in the Camera menu.
 Connect it again, or use another camera.
 Connect it again.
+Connect it in Olo Rex Client to browse its files.
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Connect it, or choose another in the Camera menu.
 Connect to a host before adding to its Vault.
@@ -1694,6 +1707,8 @@ Couldn’t look in ~/tmp: {} can’t enter the home of the agents’ account, ol
 Couldn’t make the key: {}
 Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
+Couldn’t open folder
+Couldn’t open folder on {}
 Couldn’t open that
 Couldn’t open the file.
 Couldn’t open the link: {}
@@ -1703,6 +1718,7 @@ Couldn’t open {}: {}.
 Couldn’t paste the picture.
 Couldn’t preview this file: {}.
 Couldn’t reach the login keyring: {}
+Couldn’t reach this host in Olo Rex Client.
 Couldn’t reach {}
 Couldn’t read 1Password’s copy to compare, so yours wasn’t sent. {}
 Couldn’t read the files pasted into {}: {}.
@@ -1728,6 +1744,7 @@ Couldn’t send it. {}
 Couldn’t send this account’s changes. {}
 Couldn’t set up the Vault. {}
 Couldn’t show it: {}.
+Couldn’t show {} in Olo Rex Client: {}
 Couldn’t sign out ({}).
 Couldn’t start
 Couldn’t sync this account. {}
@@ -1935,6 +1952,7 @@ Desktop
 Desktop (Preferences)
 Desktop Background
 Desktop Color
+Desktop Commands
 Destination
 Details
 Developer Tools
@@ -2109,6 +2127,8 @@ Downloads
 Downloads the release binary and SHA-256 file into a temporary directory, verifies the checksum, installs /usr/local/bin/olo-armadad, and links /usr/local/bin/oa.
 Downloads ▸ Rex ▸ {}
 Downloads ▸ Rex ▸ {} ▸ {}
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Drag a window by its tab and press a letter from the guide to place it or swap it with another window. Escape puts it back.
 Drag with:
@@ -2921,6 +2941,7 @@ Host List:
 Host Status:
 Host deprovisioned and restored cleanly.
 Host is disconnected
+Host reported more screens than Rex can publish.
 Host {} Account
 Host “{}”
 Hosts
@@ -3255,7 +3276,6 @@ Allow for 24 Hours
 Deny Access
 Revoke Access
 Apply Mapping
-Couldn’t open the agent picker
 Open Private Preview
 Remove Backup Service
 Run Command on This Computer
@@ -3350,6 +3370,7 @@ It has the active window: never lowered while it does.
 It hasn’t started yet: nothing reads what is typed.
 It holds the connections to your hosts. Open it to connect to them.
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
+It is being moved to {}.
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 It isn’t a WireGuard configuration: {}.
 It isn’t one of your installed applications, and it runs:
@@ -3765,6 +3786,7 @@ Leave this blank to use “{}” from {}.
 Keep It Going says
 Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
+Keep It Going: its message is in the agent’s field but wasn’t sent
 Keep It Going: said once, waiting for {} to work
 Keep It Going: said {} in a row, waiting for {} to work
 Keep It Going: said {} times in a row, waiting for the agent to work
@@ -4051,6 +4073,7 @@ Link
 Link to {}
 Link-Local Only
 Link:
+Links
 Link’s rate
 Link…
 Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
@@ -4068,6 +4091,7 @@ Load
 Load average
 Loading picture…
 Local
+Local Servers
 Local Unix socket
 Local or SSH+QUIC via op://
 Local socket
@@ -5216,7 +5240,10 @@ Olo Rex Client changes {} as {}:
 Olo Rex Client connects to a host once it has an address.
 Olo Rex Client couldn’t ask the host to close “{}”.
 Olo Rex Client couldn’t confirm which tabs closed.
+Olo Rex Client couldn’t open this.
+Olo Rex Client couldn’t start.
 Olo Rex Client has no such window for this host.
+Olo Rex Client isn’t installed.
 Olo Rex Client isn’t running
 Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.
 Olo Rex Client isn’t running. It asks the host how its account stands: open it, and this fills in.
@@ -5323,7 +5350,7 @@ Olo’s helper for hosts is being put there, under the account the daemon runs a
 Olo’s keyring isn’t running here; it starts with your session.
 Olo’s language:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
 Olo’s own copy
 Olo’s phone service isn’t running.
 Olo’s session isn’t answering.
@@ -5613,6 +5640,7 @@ Password
 Password Generator
 Password Item:
 Password lock
+Password sharing for remote host screens isn’t available yet.
 Password:
 Passwordless sudo is off for {}. Used once and never saved.
 Passwordless sudo is off for {}. Used once for setup and never saved.
@@ -5625,6 +5653,7 @@ Passwords answered something else.
 Passwords answered {}
 Passwords can’t be reached ({}).
 Passwords can’t be reached ({}). Is it running?
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
 Passwords couldn’t give its logins: {}
 Passwords didn’t allow this request.
 Passwords didn’t keep it.
@@ -5942,9 +5971,11 @@ Laugh reaction
 Emphasize reaction
 Question reaction
 Read
+Read Any File
 Read Quota Now
 Read Settings
 Read and set the clipboard
+Read any file on this computer
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Read from the screen (the harness’s hook didn’t report it).
 Read just now
@@ -5998,6 +6029,7 @@ Recommended by another package
 Recommended for it
 Reconnect
 Reconnect Local Clients
+Reconnect to it in Olo Rex Client to see its screens again.
 Reconnect to it in Olo Rex Client to see this screen again.
 Reconnecting (try {})…
 Reconnecting on this computer…
@@ -6317,6 +6349,7 @@ Rex Server on {}
 Rex Server…
 Rex and Olo on this host.
 Rex and Olo there:
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
 Rex isn’t installed
 Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
 Rex server
@@ -6489,6 +6522,7 @@ Screen name is too long (at most {} bytes).
 Screen status is unavailable. Select the screen again to retry.
 Screens
 Screens on this computer
+Screens on this host will appear once it’s connected.
 Screens on {}
 Screens running on this host: {}. Update Now reloads them.
 Screenshot
@@ -6562,13 +6596,14 @@ Select tool
 Selected {} to {}
 Send
 Send Code
+Send Files
 Send Key
 Send Signal
 Send Signal…
 Send Voice Message
 Send after:
 Send at the pace the network can carry
-Send files to Downloads on this computer
+Send and sync files in Downloads on this computer
 Send to Back
 Send to back
 Sending what changed  ·  {}
@@ -6654,6 +6689,7 @@ Set by {} {}
 Set by {}, and given under a line saying whose words they are.
 Set date and time automatically
 Set for the whole computer by {}{}.
+Set them up in Olo Rex Client and {}’s screens will show here.
 Set up ({} looks).
 Set up a dedicated Armada host to use elevation.
 Set up this host or open Hosts… above to connect.
@@ -7140,6 +7176,8 @@ Stopped before step {} of {}
 Stopped before step {} of {} ({}). No further changes were made.
 Stopped part way, {}
 Stopped the screen {}.
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Stopped {n} screens.
 Stopped · {}
@@ -7518,6 +7556,7 @@ The first look is two minutes after it starts.
 The first {} folders of more. Type a path to go further in.
 The folder can’t be written to.
 The folder is a place under your home there (src/name).
+The folder on this computer was removed.
 The hand-written ones: not fine-tuned yet
 The host answered something else than a folder’s listing.
 The host answered something else than the item.
@@ -7551,6 +7590,7 @@ The host release changed. Check Agent Screens again.
 The host said nothing for {} seconds.
 The host sent an unexpected upload answer. Start the upload again.
 The host stopped telling of its screens.
+The host you asked for isn’t in Olo Rex Client.
 The host’s answer wasn’t understood.
 The host’s helper failed.
 The icons on the desktop (Tracker).
@@ -7821,6 +7861,7 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
+This approval covers that host only.
 This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
@@ -7887,6 +7928,7 @@ This host’s Olo Agent Armada is older: to send files with a message, update it
 This host’s Olo Agent Armada is older: to send this as a reply, update it with {}. To send it as a message, close the reply.
 This host’s Olo Agent Armada is older: update it to see its files.
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
+This host’s Olo helper needs an update before Agent Screens can be set up.
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 This host’s Vault service is older and keeps only each item’s fields. To bring attachments, sections and tags too, update it with “Update…” before you import.
 This host’s daemon is older than Run Again: update Olo there.
@@ -8142,6 +8184,7 @@ Token Manager…
 Token:
 Told {}.
 Tomorrow
+Too long for Auto Approve
 Took
 Tool
 Tools
@@ -8288,6 +8331,7 @@ Typing
 Typing helper
 Typing on Hosts
 Typing test:
+UI Remote Control
 URL
 URL:
 USB input devices can miss events as they wake up. The smart-card rule can also put some security keys to sleep. Install the Rule writes /etc/udev/rules.d/95-olo-input.rules and applies it to devices already connected.
@@ -8386,6 +8430,7 @@ Update Olo on this computer to mark items read.
 Update Olo on this computer to place pins.
 Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
+Update Olo on this host to take control.
 Update Olo on {}
 Update Olo on {} to attach files to a pin.
 Update Olo on {} to change these here.
@@ -8483,7 +8528,7 @@ Urgent at
 Usage credits for {}: {}
 Usage credits: {}
 Use
-Use Agent Screens
+Use Agent Screens and start programs on them without asking
 Use Battery Saver automatically
 Use Credit
 Use Default
@@ -9285,6 +9330,7 @@ medium
 minimum and maximum both {}%
 mirrored
 misses, the last 24 hours
+more than one Rex host is named “{}”
 more than {} files in ~/.ssh Set Up didn’t look in
 more than {} other private keys in ~/.ssh
 more than {} packages
@@ -9293,10 +9339,12 @@ ms
 never
 new session
 no
+no Rex host is named “{}”
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 no SSH keys
 no agents
 no display ports
+no folder here to keep it in
 no limit
 no limit on blocks
 no limit on panes
@@ -9547,6 +9595,7 @@ then “{}” in front
 there isn’t one for {}
 these {n} backups need
 this computer
+this computer has no screen named “{}”
 this connection still uses it
 this event
 this host
@@ -9658,6 +9707,7 @@ your own picture
 {n} agents carried on where they left off.
 {n} agents need you: an approval, a question or a sign-in
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
+{n} archived
 {n} archived items aren’t
 {n} are new.
 {n} backups
@@ -9761,6 +9811,7 @@ Quiet by schedule
 {n} screens
 {n} screens are in other projects.
 {n} screens in other projects
+{n} screens last seen
 {n} screens reloaded.
 {n} screens shown on TVs. Click to pause or stop them.
 {n} seconds
@@ -9771,6 +9822,7 @@ Quiet by schedule
 {n} sessions there.
 {n} shares, control among them. Click to stop them.
 {n} slots
+{n} stopped
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 {n} stopped, hidden
 {n} stopped, hidden.
@@ -9962,6 +10014,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
 {} has no releases for {}.
 {} has no releases.
+{} has no screen named “{}”
 {} has this in its inbox: it’s given to it at its prompt.
 {} hasn’t answered for over a minute
 {} hasn’t answered for over {} minutes
@@ -10443,8 +10496,10 @@ It couldn’t be written: {}.
 “{}” already has a lead, {}: a project has one. For another lead, make another project.
 “{}” and {n} more are still running in them, and stop.
 “{}” and {n} other programs are still running in this window. Close it anyway?
+“{}” can change your passwords.
 “{}” can sign in with your SSH keys.
 “{}” can use the requested item.
+“{}” can use your passwords.
 “{}” can’t be found.
 “{}” can’t be imported. {}
 “{}” can’t go inside itself.
@@ -10502,6 +10557,7 @@ It couldn’t be written: {}.
 “{}” isn’t an IP address.
 “{}” isn’t in the Trash any more
 “{}” isn’t known
+“{}” isn’t reachable.
 “{}” isn’t there any more
 “{}” isn’t understood
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -14074,6 +14130,7 @@ processes
 seconds
 signals
 Allow {} to sign this release?
+Approve Always
 Approve Once
 Approved one signature for {} on {} {}.
 Ask Before Signing
@@ -15531,7 +15588,13 @@ Connect to “{}” ({}) at {}? The saved address is {}.
 Edit Host
 Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
+This Rex link is incomplete or invalid.
+This Rex session link is incomplete or invalid.
 This saved host link is incomplete or invalid.
+The linked Rex session, tab or pane is no longer available.
+Rex has too many pending requests. Try again after the current ones finish.
+Rex couldn’t find the requested workspace or connection in time.
+The workspace closed before it appeared.
 Blocks
 Control clients
 Data streams
@@ -15557,7 +15620,6 @@ Answer the folder question in the agent’s tab first.
 Answer the question in the agent’s tab first.
 Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
 Checking the selected tab…
 Checking the tab before placing your prompt…
 Choose Agent…
@@ -15582,7 +15644,6 @@ Copy Prompt
 Couldn’t check the otalk folder.
 Defer
 Enable OTalk in Preferences ▸ Experimental first.
-Finish the open request in Olo Rex Client, then choose an agent again.
 Import Terminal Settings
 Install Skill
 Install {} before starting it in Olo Rex Client.
@@ -15595,8 +15656,6 @@ No local agents are running.
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client didn’t receive confirmation. Check the tab for your prompt before pasting again.
 Open setup in the OTalk Rex client.
-Opening {} in a new tab…
-Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 Placing the prompt was canceled.
 Prompt
@@ -15607,7 +15666,8 @@ Review settings from “{}”.
 Review the skill below. Setup grants no access and starts no agent.
 Rex couldn’t add the skill under a new name.
 Timed out waiting for Rex.
-Rex isn’t running. Open Rex to browse files on remote hosts.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Open it to browse files on remote hosts.
 Rex couldn’t find your home folder.
 Rex found no Claude Code, Codex, Antigravity, OpenCode or Pi folder.
 Rex reloaded the selected preferences.
@@ -15618,16 +15678,14 @@ Saving preferences…
 Session and folder
 Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
-Show exact text
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Start in a new “otalk” tab
-Switch Agent…
 That SSH agent is not available on this desktop.
+The clipboard didn’t accept the prompt.
 The configuration exceeds 2 MiB.
 The custom SSH agent path doesn’t point to a socket.
 The custom SSH agent socket is unavailable. Check the path in Preferences.
 The iTerm2 file has no preferences.
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
 The selected pane changed. Check the tab before placing the prompt.
 The selected tab changed. Choose an agent again.
 The skill changed after setup. Rex left the file alone.
@@ -15637,7 +15695,6 @@ The skills folder changed. Review the destination again.
 This file has no supported settings that differ from Rex.
 This folder is already in use or linked. Rex will leave it alone.
 This tab already has text. Clear it first or choose another agent.
-This tab changed. Choose another agent.
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Undo Import
 Undo Setup
@@ -18344,6 +18401,9 @@ Choose a saved SSH host.
 Connect to this host to verify the SSH account.
 Rex is verifying the SSH account…
 Turn on “{}” in Host Permissions.
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
 SSH agent forwarding is unavailable in this window.
 Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
 Waiting for your choice in Passwords…

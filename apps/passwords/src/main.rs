@@ -2224,8 +2224,8 @@ impl Passwords {
         }
         if let Some(how) = how {
             tracing::info!(command = asked.command, how, "op allowed");
-            let what = if asked.ssh { "sign in with your SSH keys" } else { "use your passwords" };
-            quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), format!("“{}” can {what}.", asked.command));
+            let can = if asked.ssh { olo_kit::tr!("“{}” can sign in with your SSH keys.", asked.command) } else { olo_kit::tr!("“{}” can use your passwords.", asked.command) };
+            quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), can);
         }
         self.finish_cli(session, allow);
     }

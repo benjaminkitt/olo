@@ -1208,6 +1208,9 @@ Esta versão não inclui um instalador de telas de agente para {}.
 Agent Screens Aren’t Set Up on {}
 As telas de agente não estão configuradas em {}
 
+Agent screens aren’t set up on {}.
+As telas de agente não estão configuradas em {}.
+
 Agent Screens can use items shared with their project.
 As telas de agente podem usar itens compartilhados com o projeto.
 
@@ -1526,6 +1529,9 @@ Permitir suspensão
 Allow Sleep (awake until {})
 Permitir suspensão (ativo até {})
 
+Allow This Host
+Permitir este host
+
 Allow This Session
 Permitir esta sessão
 
@@ -1535,8 +1541,14 @@ Permitir este terminal
 Allow it on the phone
 Permita no celular
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+Permitir que um único comando op em “{}” use suas senhas? A solicitação foi feita pelo {}.
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Permitir que programas em “{}” entrem usando suas chaves SSH? Um terminal de lá solicitou isso pelo {}.
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+Permitir que programas em “{}” usem suas senhas? Um programa de lá solicitou isso com op, pelo {}.
 
 Allow rule
 Regra de permissão
@@ -1585,6 +1597,9 @@ Permitir que “{}” use suas senhas?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Permitir que “{}” use {}{}? Se escolher Sempre, o acesso continuará permitido até você revogá-lo em Arquivo ▸ Apps autorizados….
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+Permitir que “{}” use {}{}? O Passwords não consegue saber qual app OTalk está pedindo, então pergunta toda vez.
 
 Allowed with {}
 Permitido com {}
@@ -2401,6 +2416,9 @@ Pedido por “{}” a partir de {} em {}.
 Asked by “{}” from {}.
 Pedido por “{}” a partir de {}.
 
+Asked by “{}” through {}.
+Pedido por “{}” por meio do {}.
+
 Asked by “{}”.
 Pedido por “{}”.
 
@@ -2634,6 +2652,18 @@ Aprovação automática responde sim em {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 A Aprovação automática responde só a uma caixa que o próprio hook do programa informa, e o Pi não tem esse hook.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+A Aprovação automática não vê a pergunta inteira, então responda você.
+
+Auto Approve can’t see this edit
+Aprovação automática não vê esta edição
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+A Aprovação automática não vê esta edição, então responda você.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+A Aprovação automática não vê esta edição, então responda você. Ctrl+A mostra a edição.
 
 Auto Approve disabled.
 Aprovação automática desativada.
@@ -3485,6 +3515,9 @@ Não é possível executar
 Can’t sign in
 Não consegue entrar
 
+Can’t start a screen on {} right now.
+Não é possível iniciar uma tela em {} agora.
+
 Cap unwritten data in memory
 Limitar dados não gravados na memória
 
@@ -4207,6 +4240,9 @@ Segredo do cliente:
 Clients
 Clientes
 
+Clipboard
+Área de transferência
+
 Clock
 Relógio
 
@@ -4575,6 +4611,9 @@ Conecte-a de novo ou use outra câmera.
 
 Connect it again.
 Conecte-a de novo.
+
+Connect it in Olo Rex Client to browse its files.
+Conecte-o no Olo Rex Client para navegar pelos arquivos dele.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Conecte-a a uma porta do próprio computador ou desconecte outra câmera do mesmo hub.
@@ -5131,6 +5170,12 @@ Não foi possível criar este cofre no 1Password. Seus itens também não foram 
 Couldn’t move that account
 Não foi possível mover essa conta
 
+Couldn’t open folder
+Não foi possível abrir a pasta
+
+Couldn’t open folder on {}
+Não foi possível abrir a pasta em {}
+
 Couldn’t open that
 Não foi possível abrir isso
 
@@ -5157,6 +5202,9 @@ Não foi possível mostrar a prévia deste arquivo: {}.
 
 Couldn’t reach the login keyring: {}
 Não foi possível acessar o chaveiro de sessão: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Não foi possível alcançar este host no Olo Rex Client.
 
 Couldn’t reach {}
 Não foi possível alcançar {}
@@ -5232,6 +5280,9 @@ Não foi possível configurar o cofre. {}
 
 Couldn’t show it: {}.
 Não foi possível mostrar: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+Não foi possível mostrar {} no Olo Rex Client: {}
 
 Couldn’t sign out ({}).
 Não foi possível sair da conta ({}).
@@ -5864,6 +5915,9 @@ Plano de fundo
 Desktop Color
 Cor da área de trabalho
 
+Desktop Commands
+Comandos do desktop
+
 Destination
 Destino
 
@@ -6391,6 +6445,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 Downloads ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Downloads ▸ Rex ▸ {} é um link, então o Rex não salva arquivos ali. Substitua-o por uma pasta.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+Downloads ▸ Rex ▸ {} é um link. O Rex só o segue enquanto “Ler qualquer arquivo neste computador” estiver ativado para este host em Preferências.
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Enquanto arrasta uma janela pela aba, solte-a em um lugar, ou pressione a letra dele, para colocá-la ali. Solte-a no lugar de outra janela para trocar as duas. Escape deixa tudo como estava.
@@ -8838,6 +8898,9 @@ Host desprovisionado e restaurado sem pendências.
 Host is disconnected
 O host está desconectado
 
+Host reported more screens than Rex can publish.
+O host informou mais telas do que o Rex pode publicar.
+
 Host {} Account
 Conta {} do host
 
@@ -9852,9 +9915,6 @@ Revogar acesso
 Apply Mapping
 Aplicar mapeamento
 
-Couldn’t open the agent picker
-Não foi possível abrir o seletor de agentes
-
 Open Private Preview
 Abrir prévia privada
 
@@ -10138,6 +10198,9 @@ Ele mantém as conexões com seus hosts. Abra-o para se conectar a eles.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 Ele mantém as conexões com seus hosts. Abra-o para ver as portas encaminhadas para cá e para encaminhar uma.
+
+It is being moved to {}.
+Está sendo movido para {}.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Ele é apagado do host para todos que o usam; o que você salvou neste computador continua. Para mantê-lo e tirá-lo do caminho, arquive-o em vez disso.
@@ -11404,6 +11467,9 @@ Mensagem de Continuar tarefa:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 No menu da aba, Continuar tarefa envia esta mensagem ao agente de programação quando ele para. Aguarda dois minutos de inatividade e envia no máximo uma vez por hora. Em branco, usa “Please continue”.
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+Continuar tarefa: a mensagem está no campo do agente, mas não foi enviada
+
 Keep It Going: said once, waiting for {} to work
 Continuar tarefa: enviado uma vez, aguardando {} trabalhar
 
@@ -12267,6 +12333,9 @@ Apenas link-local
 Link:
 Conexão:
 
+Links
+Links
+
 Link’s rate
 Taxa da conexão
 
@@ -12317,6 +12386,9 @@ Carregando imagem…
 
 Local
 Local
+
+Local Servers
+Servidores locais
 
 Local Unix socket
 Socket Unix local
@@ -14660,7 +14732,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 O host não confirmou a mensagem a {} ({}): talvez ela não tenha sido enviada.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-Cada app precisa pedir permissão para acessar um item. Escolha Aprovar sempre para autorizar o acesso permanente. Você pode revogá-lo aqui.
+Cada app precisa pedir permissão para acessar um item. Escolha Permitir sempre para autorizar o acesso permanente. Você pode revogá-lo aqui.
 
 No app opens these
 Nenhum app abre estes arquivos
@@ -15780,8 +15852,17 @@ O Olo Rex Client não conseguiu pedir ao host que fechasse “{}”.
 Olo Rex Client couldn’t confirm which tabs closed.
 O Olo Rex Client não conseguiu confirmar quais abas foram fechadas.
 
+Olo Rex Client couldn’t open this.
+O Olo Rex Client não conseguiu abrir isto.
+
+Olo Rex Client couldn’t start.
+Não foi possível iniciar o Olo Rex Client.
+
 Olo Rex Client has no such window for this host.
 O Olo Rex Client não tem uma janela assim para este host.
+
+Olo Rex Client isn’t installed.
+O Olo Rex Client não está instalado.
 
 Olo Rex Client isn’t running
 O Olo Rex Client não está em execução
@@ -16101,8 +16182,8 @@ Idioma do Olo:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 O módulo do Olo verifica o kernel ao ser carregado e ficou de fora deste. O Olo Doctor diz por quê.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Os apps do Olo poderão usá-las para entrar até o Passwords ser bloqueado ou por 10 minutos após o último uso. As chaves permanecem aqui.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+O {} poderá usá-las para entrar até o Passwords ser bloqueado ou por 10 minutos após o último uso. As chaves permanecem aqui.
 
 Olo’s own copy
 Cópia própria do Olo
@@ -16974,6 +17055,9 @@ Item de senhas:
 Password lock
 Bloqueio por senha
 
+Password sharing for remote host screens isn’t available yet.
+O compartilhamento de senhas com telas de hosts remotos ainda não está disponível.
+
 Password:
 Senha:
 
@@ -17009,6 +17093,9 @@ Não foi possível acessar o Passwords ({}).
 
 Passwords can’t be reached ({}). Is it running?
 Não foi possível acessar o Passwords ({}). Ele está em execução?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+O Passwords não consegue confirmar a identidade deste host, então cada solicitação precisa de uma autorização própria.
 
 Passwords couldn’t give its logins: {}
 O Passwords não conseguiu fornecer os logins: {}
@@ -17964,6 +18051,9 @@ Perguntar
 Read
 Ler
 
+Read Any File
+Leitura de qualquer arquivo
+
 Read Quota Now
 Consultar cota agora
 
@@ -17972,6 +18062,9 @@ Ler configurações
 
 Read and set the clipboard
 Ler e alterar a área de transferência
+
+Read any file on this computer
+Ler qualquer arquivo neste computador
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Reler cada byte necessário aos backups selecionados e verificar cada parte, como em uma restauração
@@ -18131,6 +18224,9 @@ Reconectar
 
 Reconnect Local Clients
 Reconectar clientes locais
+
+Reconnect to it in Olo Rex Client to see its screens again.
+Reconecte o host no Olo Rex Client para voltar a ver as telas dele.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 Reconecte o host no Olo Rex Client para voltar a ver esta tela.
@@ -19091,6 +19187,9 @@ Rex e Olo neste host.
 Rex and Olo there:
 Rex e Olo lá:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+O Rex não tem uma chave SSH verificada deste host, então o acesso também termina quando o Rex se desconecta dele.
+
 Rex isn’t installed
 O Rex não está instalado
 
@@ -19611,6 +19710,9 @@ Telas
 Screens on this computer
 Telas neste computador
 
+Screens on this host will appear once it’s connected.
+As telas deste host aparecerão quando ele estiver conectado.
+
 Screens on {}
 Telas em {}
 
@@ -19830,6 +19932,9 @@ Enviar
 Send Code
 Enviar código
 
+Send Files
+Envio de arquivos
+
 Send Key
 Enviar tecla
 
@@ -19848,8 +19953,8 @@ Enviar após:
 Send at the pace the network can carry
 Enviar no ritmo que a rede suporta
 
-Send files to Downloads on this computer
-Enviar arquivos para Downloads neste computador
+Send and sync files in Downloads on this computer
+Enviar e sincronizar arquivos em Downloads neste computador
 
 Send to Back
 Enviar para trás
@@ -20106,6 +20211,9 @@ Definir data e hora automaticamente
 
 Set for the whole computer by {}{}.
 Definido para todo o computador por {}{}.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Configure-as no Olo Rex Client e as telas de {} aparecerão aqui.
 
 Set up ({} looks).
 Configurado ({} leituras).
@@ -21573,6 +21681,12 @@ Interrompido durante a execução, {}
 Stopped the screen {}.
 Tela {} parada.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Parado enquanto “Acessar seus servidores locais” estiver desativado para este host em Preferências.
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+Parado enquanto “Enviar e sincronizar arquivos em Downloads neste computador” estiver desativado para este host em Preferências.
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 O Rex, os agentes, os serviços, os temporizadores e o crontab também param. O SSH continua ativo.
 
@@ -22713,6 +22827,9 @@ Não é possível gravar na pasta.
 The folder is a place under your home there (src/name).
 A pasta fica dentro da sua pasta pessoal lá (src/name).
 
+The folder on this computer was removed.
+A pasta neste computador foi removida.
+
 The hand-written ones: not fine-tuned yet
 Os definidos à mão, ainda sem ajuste fino
 
@@ -22811,6 +22928,9 @@ O host respondeu de forma inesperada. Reinicie o envio.
 
 The host stopped telling of its screens.
 O host parou de contar sobre suas telas.
+
+The host you asked for isn’t in Olo Rex Client.
+O host solicitado não está no Olo Rex Client.
 
 The host’s answer wasn’t understood.
 A resposta do host não foi entendida.
@@ -23623,6 +23743,9 @@ Esta autorização também vale para outros comandos da mesma sessão.
 This approval also covers other commands in this terminal.
 Esta autorização também vale para outros comandos neste terminal.
 
+This approval covers that host only.
+Esta autorização vale apenas para esse host.
+
 This backup was made by a newer Olo.
 Este backup foi feito em uma versão mais recente do Olo.
 
@@ -23831,6 +23954,9 @@ O Olo Agent Armada deste host é mais antigo: atualize-o para ver os arquivos de
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 O Olo Agent Armada deste host é mais antigo: atualize-o com {} para instalar habilidades daqui.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+O auxiliar do Olo neste host precisa ser atualizado antes de configurar Telas de agente.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 O cofre deste host ainda não pode guardar anexos nem etiquetas. Para trazê-los também, configure-o com “Configurar…” antes de importar.
@@ -24598,6 +24724,9 @@ Told {}.
 Tomorrow
 Amanhã
 
+Too long for Auto Approve
+Aprovação automática não vê tudo
+
 Took
 Duração
 
@@ -25036,6 +25165,9 @@ Digitação nos hosts
 Typing test:
 Teste de digitação:
 
+UI Remote Control
+Controle remoto da interface
+
 URL
 URL
 
@@ -25330,6 +25462,9 @@ Atualize o Olo neste computador para pesquisar a atividade.
 Update Olo on this host to export non-adjacent actions.
 Atualize o Olo neste host para exportar ações não consecutivas.
 
+Update Olo on this host to take control.
+Atualize o Olo neste host para assumir o controle.
+
 Update Olo on {}
 Atualize o Olo em {}
 
@@ -25622,8 +25757,8 @@ Créditos de uso: {}
 Use
 Usar
 
-Use Agent Screens
-Usar telas de agente
+Use Agent Screens and start programs on them without asking
+Usar telas de agente e iniciar programas nelas sem perguntar
 
 Use Battery Saver automatically
 Ativar economia de bateria automaticamente
@@ -28039,6 +28174,9 @@ espelhado
 misses, the last 24 hours
 falhas de cache nas últimas 24 horas
 
+more than one Rex host is named “{}”
+mais de um host do Rex se chama “{}”
+
 more than {} files in ~/.ssh Set Up didn’t look in
 mais de {} arquivos em ~/.ssh que a configuração não examinou
 
@@ -28063,6 +28201,9 @@ nova sessão
 no
 não
 
+no Rex host is named “{}”
+nenhum host do Rex se chama “{}”
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 nenhum socket do agente SSH encontrado (inicie o Olo Passwords, o 1Password SSH agent ou o ssh-agent)
 
@@ -28074,6 +28215,9 @@ nenhum agente
 
 no display ports
 sem portas de vídeo
+
+no folder here to keep it in
+não há aqui uma pasta para guardá-la
 
 no limit
 sem limite
@@ -28837,6 +28981,9 @@ other: os {n} backups selecionados
 this computer
 este computador
 
+this computer has no screen named “{}”
+este computador não tem nenhuma tela chamada “{}”
+
 this connection still uses it
 esta conexão ainda o usa
 
@@ -29193,6 +29340,10 @@ other: {n} agentes precisam de você: uma aprovação, uma pergunta ou um login
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 one: Os sockets de {n} agente estão na pasta de execução de um login, e esta conta não tem lingering: serão perdidos quando o último login dela terminar, e esse agente ficará isolado. No host, como esta conta: {} (ou inicie-o de novo: os sockets de uma nova execução ficam na pasta própria do daemon).
 other: Os sockets de {n} agentes estão na pasta de execução de um login, e esta conta não tem lingering: serão perdidos quando o último login dela terminar, e esses agentes ficarão isolados. No host, como esta conta: {} (ou inicie-os de novo: os sockets de uma nova execução ficam na pasta própria do daemon).
+
+{n} archived
+one: {n} arquivada
+other: {n} arquivadas
 
 {n} archived items aren’t
 one: {n} item arquivado ficou de fora da cópia
@@ -29604,6 +29755,10 @@ other: {n} telas estão em outros projetos.
 one: {n} tela em outro projeto
 other: {n} telas em outros projetos
 
+{n} screens last seen
+one: {n} tela da última vez
+other: {n} telas da última vez
+
 {n} screens reloaded.
 one: {n} tela recarregada.
 other: {n} telas recarregadas.
@@ -29643,6 +29798,10 @@ other: {n} compartilhamentos, incluindo controle. Clique para parar.
 {n} slots
 one: {n} vaga
 other: {n} vagas
+
+{n} stopped
+one: {n} parada
+other: {n} paradas
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: {n} tela parada está oculta. Escolha Mostrar parados para exibi-la.
@@ -30233,6 +30392,9 @@ há {} h
 
 {} has no releases.
 {} não tem versões.
+
+{} has no screen named “{}”
+{} não tem nenhuma tela chamada “{}”
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} tem isto na caixa de entrada: será entregue a ele no prompt.
@@ -31687,11 +31849,17 @@ other: “{}” e mais {n} programas ainda estão em execução nessas abas e se
 one: “{}” e mais {n} programa ainda estão em execução nesta janela. Fechar mesmo assim?
 other: “{}” e mais {n} programas ainda estão em execução nesta janela. Fechar mesmo assim?
 
+“{}” can change your passwords.
+“{}” pode alterar suas senhas.
+
 “{}” can sign in with your SSH keys.
 “{}” pode entrar com suas chaves SSH.
 
 “{}” can use the requested item.
 “{}” pode usar o item solicitado.
+
+“{}” can use your passwords.
+“{}” pode usar suas senhas.
 
 “{}” can’t be found.
 Não foi possível encontrar “{}”.
@@ -31863,6 +32031,9 @@ O StyledEdit não consegue ler a imagem “{}”.
 
 “{}” isn’t known
 “{}” é desconhecido
+
+“{}” isn’t reachable.
+“{}” não está acessível.
 
 “{}” isn’t there any more
 “{}” já não está nesse local
@@ -42654,6 +42825,9 @@ sinais
 Allow {} to sign this release?
 Permitir que {} assine esta versão?
 
+Approve Always
+Permitir sempre
+
 Approve Once
 Permitir uma vez
 
@@ -47070,8 +47244,26 @@ Abrir as configurações de conexão salvas para “{}” ({}) no endereço {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 Os programas ou as conexões não correspondem à solicitação de fechamento. Antes de fechar a sessão, confira os painéis e os encaminhamentos de portas.
 
+This Rex link is incomplete or invalid.
+Este link do Rex está incompleto ou é inválido.
+
+This Rex session link is incomplete or invalid.
+Este link para a sessão do Rex está incompleto ou é inválido.
+
 This saved host link is incomplete or invalid.
 Este link para o host salvo está incompleto ou é inválido.
+
+The linked Rex session, tab or pane is no longer available.
+A sessão, a aba ou o painel do Rex indicado pelo link não está mais disponível.
+
+Rex has too many pending requests. Try again after the current ones finish.
+O Rex tem solicitações pendentes demais. Tente de novo quando as atuais terminarem.
+
+Rex couldn’t find the requested workspace or connection in time.
+O Rex não encontrou a tempo a janela ou a conexão solicitada.
+
+The workspace closed before it appeared.
+A janela do Rex foi fechada antes de aparecer.
 
 Blocks
 Blocos de programa
@@ -47148,9 +47340,6 @@ Pedir aos agentes para nomear novas sessões
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Não foi possível confirmar se o campo do Droid está vazio. Copie o prompt e cole no Droid.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-Verifique a sessão “otalk” no Olo Rex Client antes de tentar novamente. A aba pode já estar aberta.
-
 Checking the selected tab…
 Verificando a aba selecionada…
 
@@ -47223,9 +47412,6 @@ Adiar
 Enable OTalk in Preferences ▸ Experimental first.
 Primeiro, ative o OTalk em Preferências ▸ Experimental.
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Conclua a solicitação aberta no Olo Rex Client e escolha novamente um agente.
-
 Import Terminal Settings
 Importar configurações do terminal
 
@@ -47262,12 +47448,6 @@ O Olo Rex Client não recebeu confirmação. Verifique se o prompt já está na 
 Open setup in the OTalk Rex client.
 Abra a configuração no cliente Rex do OTalk.
 
-Opening {} in a new tab…
-Abrindo {} em uma nova aba…
-
-Place in Tab
-Inserir na aba
-
 Place the prompt, then press Return in the terminal to send it.
 Insira o prompt e pressione Enter no terminal para enviá-lo.
 
@@ -47298,8 +47478,11 @@ O Rex não conseguiu adicionar a habilidade com um novo nome.
 Timed out waiting for Rex.
 O Rex não respondeu a tempo.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-O Rex não está em execução. Abra o Rex para navegar pelos arquivos dos hosts remotos.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+O Olo Rex Client não está em execução. Abra-o para navegar pelos arquivos dos hosts remotos.
+
+Open it to browse files on remote hosts.
+Abra-o para navegar pelos arquivos dos hosts remotos.
 
 Rex couldn’t find your home folder.
 O Rex não encontrou sua pasta pessoal.
@@ -47331,20 +47514,17 @@ Configurar agentes de programação
 Set the custom socket path before choosing the custom SSH agent.
 Defina o caminho do socket antes de escolher o agente SSH personalizado.
 
-Show exact text
-Mostrar texto exato
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Mostre o painel selecionado e desative “Digitar em todos os painéis” ou copie a solicitação.
 
 Start in a new “otalk” tab
 Iniciar em uma nova aba de “otalk”
 
-Switch Agent…
-Trocar agente…
-
 That SSH agent is not available on this desktop.
 Esse agente SSH não está disponível nesta área de trabalho.
+
+The clipboard didn’t accept the prompt.
+Não foi possível copiar o prompt para a área de transferência.
 
 The configuration exceeds 2 MiB.
 A configuração excede 2 MiB.
@@ -47357,9 +47537,6 @@ O socket personalizado do agente SSH não está disponível. Confira o caminho e
 
 The iTerm2 file has no preferences.
 O arquivo do iTerm2 não contém preferências.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-O prompt inclui o caminho da habilidade otalk e sua solicitação. Você pode editá-lo antes de inseri-lo.
 
 The selected pane changed. Check the tab before placing the prompt.
 O painel selecionado mudou. Confira a aba antes de inserir o prompt.
@@ -47387,9 +47564,6 @@ Esta pasta já está em uso ou vinculada. O Rex não fará alterações nela.
 
 This tab already has text. Clear it first or choose another agent.
 Esta aba já contém texto. Apague o texto ou escolha outro agente.
-
-This tab changed. Choose another agent.
-Esta aba mudou. Escolha outro agente.
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Desative “Continuar tarefa” e “Aprovação automática” neste painel ou copie a solicitação.
@@ -55519,6 +55693,15 @@ O Rex está verificando a conta SSH…
 
 Turn on “{}” in Host Permissions.
 Ative “{}” em “Permissões do host”.
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+“{}” está ativado em “Permissões do host”. O Passwords pergunta antes que os programas deste host possam usar suas chaves.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+“{}” está ativado em “Permissões do host”. Você escolheu “Sempre permitir” para esta conta, então o Passwords não pergunta. Você pode revogar a permissão em “Revisar acesso”.
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+O encaminhamento fica parado até o Rex se conectar de novo a este host. Para mantê-lo desativado, desative “{}” em “Permissões do host”.
 
 SSH agent forwarding is unavailable in this window.
 O encaminhamento do agente SSH não está disponível nesta janela.

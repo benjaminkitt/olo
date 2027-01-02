@@ -1201,6 +1201,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 {} 上未設定代理螢幕
 
+Agent screens aren’t set up on {}.
+{} 上未設定代理螢幕。
+
 Agent Screens can use items shared with their project.
 代理螢幕可使用與所屬專案共享的項目。
 
@@ -1519,6 +1522,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 允許睡眠（保持喚醒至 {}）
 
+Allow This Host
+允許此主機
+
 Allow This Session
 允許此工作階段
 
@@ -1528,8 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 在手機上允許
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+要允許「{}」上的一個 op 指令使用您的密碼嗎？該指令透過 {} 提出此要求。
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 要允許「{}」上的程式使用您的 SSH 金鑰登入嗎？該主機上的終端機透過 {} 提出此要求。
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+要允許「{}」上的程式使用您的密碼嗎？該主機上的程式使用 op 透過 {} 提出此要求。
 
 Allow rule
 允許規則
@@ -1578,6 +1590,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允許「{0}」使用{1}{2}嗎？選擇「始終允許」後，此應用程式每次要求時都可使用。可在「檔案 ▸ 已獲准的應用程式…」中復原。
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+允許「{0}」使用{1}{2}嗎？Passwords 無法判斷是哪個 OTalk 應用程式提出的要求，因此每次都會詢問。
 
 Allowed with {}
 已透過{}授權
@@ -2392,6 +2407,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 由{1}中的「{0}」要求。
 
+Asked by “{}” through {}.
+由「{}」透過 {} 要求。
+
 Asked by “{}”.
 由「{}」要求。
 
@@ -2625,6 +2643,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 自動核准只回應其程式自己的掛鉤回報的方塊，而 Pi 沒有這樣的掛鉤。
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+自動核准看不到完整的問題，請您自行回答。
+
+Auto Approve can’t see this edit
+自動核准看不到此編輯
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+自動核准看不到此編輯，請您自行回答。
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+自動核准看不到此編輯，請您自行回答。按 Ctrl+A 可查看。
 
 Auto Approve disabled.
 已關閉自動核准。
@@ -3466,6 +3496,9 @@ Can’t run
 Can’t sign in
 無法登入
 
+Can’t start a screen on {} right now.
+目前無法在 {} 上啟動螢幕。
+
 Cap unwritten data in memory
 限制記憶體中未寫入的資料
 
@@ -4171,6 +4204,9 @@ Client secret:
 Clients
 用戶端
 
+Clipboard
+剪貼簿
+
 Clock
 時鐘
 
@@ -4539,6 +4575,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 請重新連接。
+
+Connect it in Olo Rex Client to browse its files.
+請在 Olo Rex Client 中連線至該主機以瀏覽其檔案。
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 請把它連接到電腦本身的連接埠，或中斷同一集線器上的另一台相機。
@@ -5089,6 +5128,12 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 無法移轉該帳號
 
+Couldn’t open folder
+無法開啟資料夾
+
+Couldn’t open folder on {}
+無法開啟 {} 上的資料夾
+
 Couldn’t open that
 無法開啟
 
@@ -5115,6 +5160,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 無法存取登入鑰匙圈：{}
+
+Couldn’t reach this host in Olo Rex Client.
+無法在 Olo Rex Client 中連線到此主機。
 
 Couldn’t reach {}
 無法連線到 {}
@@ -5190,6 +5238,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 無法顯示：{}。
+
+Couldn’t show {} in Olo Rex Client: {}
+無法在 Olo Rex Client 中顯示 {}：{}
 
 Couldn’t sign out ({}).
 無法登出（{}）。
@@ -5812,6 +5863,9 @@ Desktop Background
 Desktop Color
 桌面顏色
 
+Desktop Commands
+桌面指令
+
 Destination
 目標位置
 
@@ -6333,6 +6387,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 下載 ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+「下載 ▸ Rex ▸ {}」是連結，因此 Rex 不會在那裡儲存檔案。請將它換成資料夾。
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+「下載 ▸ Rex ▸ {}」是連結。只有在偏好設定中為此主機開啟「讀取這部電腦上的任何檔案」時，Rex 才會跟隨該連結。
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 按住標籤拖移視窗時，在某個位置放開，或按下該位置的字母，視窗就會移到那裡。在另一個視窗的位置放開，兩個視窗互換位置。按 Escape 可全部恢復原狀。
@@ -8770,6 +8830,9 @@ Host deprovisioned and restored cleanly.
 Host is disconnected
 主機已中斷連線
 
+Host reported more screens than Rex can publish.
+主機回報的螢幕數量超出 Rex 可發布的上限。
+
 Host {} Account
 主機的 {} 帳號
 
@@ -9772,9 +9835,6 @@ Revoke Access
 Apply Mapping
 套用映射
 
-Couldn’t open the agent picker
-無法開啟代理程式選擇器
-
 Open Private Preview
 開啟私密預覽
 
@@ -10056,6 +10116,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 它維持與各主機的連線。開啟它即可查看轉送到這裡的連接埠，也可轉送連接埠。
+
+It is being moved to {}.
+正在遷移到 {}。
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 它會從主機上刪除，對所有使用者生效；您在這台電腦上儲存的內容會保留。若想保留它又不礙眼，請改為封存。
@@ -11302,6 +11365,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 在分頁選單中啟用「繼續工作」後，如果程式設計代理停下來兩分鐘，便會向它輸入以下文字，每小時最多一次。留空時傳送「Please continue」。
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+繼續工作：訊息已在代理程式的輸入欄位中，但未傳送
+
 Keep It Going: said once, waiting for {} to work
 繼續工作：已傳送一次，正在等待 {} 開始工作
 
@@ -12160,6 +12226,9 @@ Link-Local Only
 Link:
 連線：
 
+Links
+連結
+
 Link’s rate
 連線速率
 
@@ -12210,6 +12279,9 @@ Loading picture…
 
 Local
 本機
+
+Local Servers
+本機伺服器
 
 Local Unix socket
 本機 Unix 通訊端
@@ -14543,7 +14615,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 主機沒有確認傳給 {} 的訊息（{}）：它可能沒有送出。
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-應用程式必須先要求授權才能存取項目。要求出現時，選擇「始終核准」即可長期授權，之後可在這裡復原。
+應用程式必須先要求授權才能存取項目。要求出現時，選擇「始終允許」即可長期授權，之後可在這裡復原。
 
 No app opens these
 沒有可開啟此類檔案的應用程式
@@ -15655,8 +15727,17 @@ Olo Rex Client 無法要求主機關閉「{}」。
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client 無法確認哪些分頁已關閉。
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client 無法開啟此項目。
+
+Olo Rex Client couldn’t start.
+無法啟動 Olo Rex Client。
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client 沒有適用於此主機的這種視窗。
+
+Olo Rex Client isn’t installed.
+尚未安裝 Olo Rex Client。
 
 Olo Rex Client isn’t running
 Olo Rex Client 未執行
@@ -15976,8 +16057,8 @@ Olo 語言：
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo 的模組在載入時會檢查核心，這次它沒有進入此核心。Olo Doctor 會說明原因。
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-之後 Olo 自己的應用程式就能使用這些金鑰登入，直到 Passwords 鎖定或最後一次使用滿 10 分鐘為止。金鑰本身仍保留在此處。
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+之後 {} 就能使用這些金鑰登入，直到 Passwords 鎖定或最後一次使用滿 10 分鐘為止。金鑰本身仍保留在此處。
 
 Olo’s own copy
 Olo 自己的副本
@@ -16846,6 +16927,9 @@ Password Item:
 Password lock
 密碼鎖
 
+Password sharing for remote host screens isn’t available yet.
+尚不支援與遠端主機的螢幕共用密碼。
+
 Password:
 密碼：
 
@@ -16881,6 +16965,9 @@ Passwords can’t be reached ({}).
 
 Passwords can’t be reached ({}). Is it running?
 無法連線 Passwords（{}）。它正在執行嗎？
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords 無法確認此主機的身分，因此每次要求都需要個別授權。
 
 Passwords couldn’t give its logins: {}
 Passwords 無法提供登入資料：{}
@@ -17833,6 +17920,9 @@ Question reaction
 Read
 讀取
 
+Read Any File
+讀取任何檔案
+
 Read Quota Now
 立即讀取額度
 
@@ -17841,6 +17931,9 @@ Read Settings
 
 Read and set the clipboard
 讀取與設定剪貼簿
+
+Read any file on this computer
+讀取這部電腦上的任何檔案
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 從儲存位置讀回所選備份所需的每個位元組，並像實際還原時一樣逐塊驗證
@@ -18000,6 +18093,9 @@ Reconnect
 
 Reconnect Local Clients
 重新連接本機用戶端
+
+Reconnect to it in Olo Rex Client to see its screens again.
+請在 Olo Rex Client 中重新連線至主機，以再次查看其螢幕。
 
 Reconnect to it in Olo Rex Client to see this screen again.
 請在 Olo Rex Client 中重新連線至主機，以再次查看此螢幕。
@@ -18958,6 +19054,9 @@ Rex and Olo on this host.
 Rex and Olo there:
 那裡的 Rex 與 Olo：
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex 沒有此主機已驗證的 SSH 金鑰，因此 Rex 與該主機中斷連線時，存取權限也會失效。
+
 Rex isn’t installed
 尚未安裝 Rex
 
@@ -19474,6 +19573,9 @@ Screens
 Screens on this computer
 這部電腦上的畫面
 
+Screens on this host will appear once it’s connected.
+此主機連線後，其螢幕會顯示在這裡。
+
 Screens on {}
 {} 上的螢幕
 
@@ -19693,6 +19795,9 @@ Send
 Send Code
 傳送驗證碼
 
+Send Files
+傳送檔案
+
 Send Key
 傳送按鍵
 
@@ -19711,8 +19816,8 @@ Send after:
 Send at the pace the network can carry
 依網路可承載的速率傳送
 
-Send files to Downloads on this computer
-傳送檔案到這部電腦的「下載」
+Send and sync files in Downloads on this computer
+傳送及同步檔案到這部電腦的下載資料夾
 
 Send to Back
 置於底層
@@ -19968,6 +20073,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 由 {}{} 為整台電腦設定。
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+在 Olo Rex Client 中設定後，{} 的螢幕會顯示在這裡。
 
 Set up ({} looks).
 已設定（已登錄 {} 種臉部）。
@@ -21427,6 +21535,12 @@ Stopped part way, {}
 Stopped the screen {}.
 已停止螢幕 {}。
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+已停止，直到您在偏好設定中為此主機開啟「存取其本機伺服器」。
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+已停止，直到您在偏好設定中為此主機開啟「傳送及同步檔案到這部電腦的下載資料夾」。
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex、代理程式、服務、計時器和 crontab 也會停止。SSH 連線會保持。
 
@@ -22561,6 +22675,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 資料夾位於該主機家目錄下（例如 src/name）。
 
+The folder on this computer was removed.
+這部電腦上的資料夾已被移除。
+
 The hand-written ones: not fine-tuned yet
 手寫規則：尚未微調
 
@@ -22659,6 +22776,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 主機不再告知其螢幕的情況。
+
+The host you asked for isn’t in Olo Rex Client.
+Olo Rex Client 中沒有您要開啟的主機。
 
 The host’s answer wasn’t understood.
 無法理解主機的回應。
@@ -23470,6 +23590,9 @@ This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
 這項授權也適用於這個終端機中的其他指令。
 
+This approval covers that host only.
+這項授權僅適用於該主機。
+
 This backup was made by a newer Olo.
 此備份由更新版本的 Olo 建立。
 
@@ -23667,6 +23790,9 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 此主機上的 Olo Agent Armada 版本較舊：請用 {} 更新，即可從這裡安裝技能。
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+需要先更新此主機上的 Olo 輔助程式，才能設定代理螢幕。
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 此主機的保險庫尚無法保留附件或標籤。若要一併匯入，請在匯入前用「設定…」設定保險庫。
@@ -24433,6 +24559,9 @@ Told {}.
 Tomorrow
 明天
 
+Too long for Auto Approve
+自動核准看不到全部內容
+
 Took
 用時
 
@@ -24871,6 +25000,9 @@ Typing on Hosts
 Typing test:
 打字測試：
 
+UI Remote Control
+介面遠端控制
+
 URL
 URL
 
@@ -25165,6 +25297,9 @@ Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 若要匯出不連續的操作，請更新此主機上的 Olo。
 
+Update Olo on this host to take control.
+請更新此主機上的 Olo，才能接管控制。
+
 Update Olo on {}
 在 {} 上更新 Olo
 
@@ -25456,8 +25591,8 @@ Usage credits: {}
 Use
 使用
 
-Use Agent Screens
-使用代理螢幕
+Use Agent Screens and start programs on them without asking
+使用代理螢幕，並在其中直接啟動程式而不詢問
 
 Use Battery Saver automatically
 自動啟用省電模式
@@ -27862,6 +27997,9 @@ mirrored
 misses, the last 24 hours
 過去 24 小時的未命中次數
 
+more than one Rex host is named “{}”
+有多台名為「{}」的 Rex 主機
+
 more than {} files in ~/.ssh Set Up didn’t look in
 ~/.ssh 中設定未查看的超過 {} 個檔案
 
@@ -27886,6 +28024,9 @@ new session
 no
 否
 
+no Rex host is named “{}”
+沒有名為「{}」的 Rex 主機
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 找不到 SSH 代理程式通訊端（請啟動 Olo Passwords、1Password SSH agent 或 ssh-agent）
 
@@ -27897,6 +28038,9 @@ no agents
 
 no display ports
 無顯示介面
+
+no folder here to keep it in
+這裡沒有可存放它的資料夾
 
 no limit
 無限制
@@ -28648,6 +28792,9 @@ other: 這 {n} 份備份所需的
 this computer
 這台電腦
 
+this computer has no screen named “{}”
+這部電腦上沒有名為「{}」的螢幕
+
 this connection still uses it
 此連線仍在使用
 
@@ -28981,6 +29128,9 @@ other: {n} 個代理需要您：審批、提問或登入
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 other: {n} 個代理的通訊端位於某個登入的執行階段資料夾中，且此帳號未開啟 lingering：其最後一次登入結束時，這些通訊端將遺失，這些代理也會被切斷。在主機上以此帳號執行：{}（或重新啟動它們：新執行的通訊端位於常駐程式自己的資料夾中）。
 
+{n} archived
+other: {n} 個已封存
+
 {n} archived items aren’t
 other: {n} 個封存項目
 
@@ -29290,6 +29440,9 @@ other: 其他專案中有 {n} 個螢幕。
 {n} screens in other projects
 other: 其他專案中的 {n} 個螢幕
 
+{n} screens last seen
+other: 上次查看時有 {n} 個螢幕
+
 {n} screens reloaded.
 other: 已重新載入 {n} 個螢幕。
 
@@ -29319,6 +29472,9 @@ other: 有 {n} 項共享，其中包括遠程控制。點按停止。
 
 {n} slots
 other: {n} 個插槽
+
+{n} stopped
+other: {n} 個已停止
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 other: 已隱藏 {n} 個已停止的螢幕。選擇「顯示已停止」以列出它們。
@@ -29892,6 +30048,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} has no releases.
 {} 尚未有發行版本。
+
+{} has no screen named “{}”
+{} 上沒有名為「{}」的螢幕
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} 的收件箱中已有此項：將在其提示字元處交給它。
@@ -31336,11 +31495,17 @@ other: 「{}」和另外 {n} 個程式仍在執行，關閉後將停止。
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎？
 
+“{}” can change your passwords.
+「{}」可以更改您的密碼。
+
 “{}” can sign in with your SSH keys.
 「{}」可以使用你的 SSH 金鑰登入。
 
 “{}” can use the requested item.
 「{}」可以使用要求的項目。
+
+“{}” can use your passwords.
+「{}」可以使用您的密碼。
 
 “{}” can’t be found.
 找不到「{}」。
@@ -31512,6 +31677,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 
 “{}” isn’t known
 無法辨識「{}」
+
+“{}” isn’t reachable.
+無法連線到「{}」。
 
 “{}” isn’t there any more
 「{}」已不在原處
@@ -42229,6 +42397,9 @@ signals
 Allow {} to sign this release?
 允許 {} 為此版本簽署嗎？
 
+Approve Always
+始終允許
+
 Approve Once
 僅允許一次
 
@@ -46600,8 +46771,26 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 程式或連線與關閉要求不符。關閉工作階段前，請檢查工作階段中的窗格和連接埠轉送。
 
+This Rex link is incomplete or invalid.
+此 Rex 連結不完整或無效。
+
+This Rex session link is incomplete or invalid.
+指向 Rex 工作階段的連結不完整或無效。
+
 This saved host link is incomplete or invalid.
 指向已儲存主機的連結不完整或無效。
+
+The linked Rex session, tab or pane is no longer available.
+連結指向的 Rex 工作階段、分頁或窗格已無法使用。
+
+Rex has too many pending requests. Try again after the current ones finish.
+Rex 有太多待處理的要求。請等目前的要求完成後再試一次。
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex 未能及時找到所要求的視窗或連線。
+
+The workspace closed before it appeared.
+Rex 視窗在顯示之前就關閉了。
 
 Blocks
 程式區塊
@@ -46678,9 +46867,6 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 無法確認 Droid 的輸入欄位是否空白。請複製提示詞並貼到 Droid 中。
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-重試前請檢查 Olo Rex Client 中的「otalk」工作階段。分頁可能已開啟。
-
 Checking the selected tab…
 正在檢查所選的分頁…
 
@@ -46753,9 +46939,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 請先在「偏好設定 ▸ 實驗性功能」中啟用 OTalk。
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-請先完成 Olo Rex Client 中已開啟的要求，再選擇代理程式。
-
 Import Terminal Settings
 匯入終端機設定
 
@@ -46792,12 +46975,6 @@ Olo Rex Client 未收到確認。再次貼上前，請檢查分頁中是否已�
 Open setup in the OTalk Rex client.
 請在 OTalk 版 Rex 用戶端開啟設定。
 
-Opening {} in a new tab…
-正在新分頁中開啟 {}…
-
-Place in Tab
-插入分頁
-
 Place the prompt, then press Return in the terminal to send it.
 插入提示詞後，在終端機中按 Return 鍵傳送。
 
@@ -46828,8 +47005,11 @@ Rex 無法以新名稱加入技能。
 Timed out waiting for Rex.
 等候 Rex 回應逾時。
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex 未執行。請開啟 Rex 以瀏覽遠端主機上的檔案。
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client 未執行。請開啟程式以瀏覽遠端主機上的檔案。
+
+Open it to browse files on remote hosts.
+請開啟程式以瀏覽遠端主機上的檔案。
 
 Rex couldn’t find your home folder.
 Rex 找不到您的個人資料夾。
@@ -46861,20 +47041,17 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 請先設定通訊端路徑，再選擇自訂 SSH 代理程式。
 
-Show exact text
-顯示原文
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 請顯示所選的窗格並關閉「在所有窗格中輸入」，或複製要求。
 
 Start in a new “otalk” tab
 在新的「otalk」分頁中啟動
 
-Switch Agent…
-切換代理程式…
-
 That SSH agent is not available on this desktop.
 此桌面上無法使用該 SSH 代理程式。
+
+The clipboard didn’t accept the prompt.
+無法將提示詞複製到剪貼簿。
 
 The configuration exceeds 2 MiB.
 設定超過 2 MiB。
@@ -46887,9 +47064,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 iTerm2 檔案不含偏好設定。
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-提示詞包含 otalk 技能的路徑和您的要求。您可以在插入前編輯。
 
 The selected pane changed. Check the tab before placing the prompt.
 所選的窗格已更改。插入提示詞前請檢查分頁。
@@ -46917,9 +47091,6 @@ This folder is already in use or linked. Rex will leave it alone.
 
 This tab already has text. Clear it first or choose another agent.
 此分頁已有文字。請先清空或選擇其他代理程式。
-
-This tab changed. Choose another agent.
-這個分頁已更改。請選擇其他代理程式。
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 請關閉這個窗格的「繼續工作」和「自動核准」，或複製要求。
@@ -55038,6 +55209,15 @@ Rex 正在驗證 SSH 帳號…
 
 Turn on “{}” in Host Permissions.
 請在「主機權限」中開啟「{}」。
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+「主機權限」中的「{}」已開啟。此主機上的程式使用您的金鑰之前，Passwords 會先詢問。
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+「主機權限」中的「{}」已開啟。您已為此帳號選擇「永遠允許」，因此 Passwords 不會詢問。您可以在「檢查存取權限」中撤銷許可。
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+轉送已停止，直到 Rex 再次連線到此主機。若要保持關閉，請在「主機權限」中關閉「{}」。
 
 SSH agent forwarding is unavailable in this window.
 此視窗無法使用 SSH 代理程式轉送。

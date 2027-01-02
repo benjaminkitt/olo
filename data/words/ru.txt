@@ -1222,6 +1222,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 Экраны агентов не настроены на {}
 
+Agent screens aren’t set up on {}.
+Экраны агентов не настроены на {}.
+
 Agent Screens can use items shared with their project.
 На экранах агентов доступны элементы, общие для их проекта.
 
@@ -1540,6 +1543,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 Разрешить сон (не засыпать до {})
 
+Allow This Host
+Разрешить этот узел
+
 Allow This Session
 Разрешить этот сеанс
 
@@ -1549,8 +1555,14 @@ Allow This Terminal
 Allow it on the phone
 Разрешите доступ на телефоне
 
+Allow one op command on “{}” to use your passwords? It asks through {}.
+Разрешить одной команде op на «{}» использовать ваши пароли? Запрос поступил через {}.
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Разрешить программам на «{}» входить с вашими ключами SSH? Запрос поступил из терминала там через {}.
+
+Allow programs on “{}” to use your passwords? A program there asks with op, through {}.
+Разрешить программам на «{}» использовать ваши пароли? Программа на этом узле запрашивает доступ с помощью op через {}.
 
 Allow rule
 Правило разрешения
@@ -1599,6 +1611,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+Разрешить приложению «{0}» доступ к {1}{2}? Passwords не может определить, какое приложение OTalk отправило запрос, поэтому спрашивает каждый раз.
 
 Allowed with {}
 Разрешено с помощью {}
@@ -2419,6 +2434,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 Запрошено «{}» из {}.
 
+Asked by “{}” through {}.
+Запрошено «{}» через {}.
+
 Asked by “{}”.
 Запрошено «{}».
 
@@ -2652,6 +2670,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 Автоодобрение отвечает только на окно, о котором сообщает собственный хук его программы, а у Pi такого хука нет.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+Автоодобрение видит вопрос не полностью, ответьте сами.
+
+Auto Approve can’t see this edit
+Автоодобрение не видит эту правку
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+Автоодобрение не видит эту правку, ответьте сами.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+Автоодобрение не видит эту правку, ответьте сами. Ctrl+A покажет её.
 
 Auto Approve disabled.
 Автоодобрение выключено.
@@ -3523,6 +3553,9 @@ Can’t run
 Can’t sign in
 Не удаётся войти
 
+Can’t start a screen on {} right now.
+Сейчас нельзя запустить экран на {}.
+
 Cap unwritten data in memory
 Ограничить объём незаписанных данных в памяти
 
@@ -4279,6 +4312,9 @@ Client secret:
 Clients
 Клиенты
 
+Clipboard
+Буфер обмена
+
 Clock
 Часы
 
@@ -4647,6 +4683,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 Подключите её снова.
+
+Connect it in Olo Rex Client to browse its files.
+Подключите его в Olo Rex Client, чтобы просматривать его файлы.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Подключите её к порту самого компьютера или отключите другую камеру от того же концентратора.
@@ -5215,6 +5254,12 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 Не удалось перенести эту учётную запись
 
+Couldn’t open folder
+Не удалось открыть папку
+
+Couldn’t open folder on {}
+Не удалось открыть папку на {}
+
 Couldn’t open that
 Не удалось открыть
 
@@ -5241,6 +5286,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 Связка ключей для входа недоступна: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Не удалось связаться с этим хостом в Olo Rex Client.
 
 Couldn’t reach {}
 Не удалось связаться с {}
@@ -5316,6 +5364,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 Не удалось показать: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+Не удалось показать {} в Olo Rex Client: {}
 
 Couldn’t sign out ({}).
 Не удалось выйти ({}).
@@ -5968,6 +6019,9 @@ Desktop Background
 Desktop Color
 Цвет рабочего стола
 
+Desktop Commands
+Команды рабочего стола
+
 Destination
 Назначение
 
@@ -6507,6 +6561,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 Загрузки ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Загрузки ▸ Rex ▸ {} является ссылкой, поэтому Rex не сохраняет туда файлы. Замените её папкой.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+Загрузки ▸ Rex ▸ {} является ссылкой. Rex переходит по ней, только пока в настройках для этого узла включено «Читать любые файлы на этом компьютере».
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Перетаскивая окно за заголовок, отпустите его в нужном месте или нажмите букву этого места, и окно встанет туда. Отпустите его на месте другого окна, чтобы поменять их местами. Escape возвращает всё как было.
@@ -8974,6 +9034,9 @@ Host deprovisioned and restored cleanly.
 Host is disconnected
 Нет связи с хостом
 
+Host reported more screens than Rex can publish.
+Хост сообщил о большем числе экранов, чем Rex может показать.
+
 Host {} Account
 Учётная запись {} на хосте
 
@@ -10012,9 +10075,6 @@ Revoke Access
 Apply Mapping
 Применить сопоставление
 
-Couldn’t open the agent picker
-Не удалось открыть окно выбора агента
-
 Open Private Preview
 Открыть приватный предпросмотр
 
@@ -10302,6 +10362,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 Он держит подключения к вашим узлам. Откройте его, чтобы увидеть перенаправленные сюда порты и перенаправить ещё один.
+
+It is being moved to {}.
+Выполняется перенос на {}.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Он удаляется с хоста для всех, кто им пользуется; то, что вы сохранили на этом компьютере, останется. Чтобы сохранить его и убрать с глаз, лучше архивируйте его.
@@ -11608,6 +11671,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 Команда «Продолжать работу» в меню вкладки отправляет агенту этот текст после двух минут бездействия, не чаще раза в час. Если оставить поле пустым, будет отправлено «Please continue».
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+Продолжать работу: сообщение в поле ввода агента, но не отправлено
+
 Keep It Going: said once, waiting for {} to work
 Продолжать работу: сказано один раз, ждём, когда {} начнёт работать
 
@@ -12481,6 +12547,9 @@ Link-Local Only
 Link:
 Соединение:
 
+Links
+Ссылки
+
 Link’s rate
 Скорость соединения
 
@@ -12531,6 +12600,9 @@ Loading picture…
 
 Local
 Локальный
+
+Local Servers
+Локальные серверы
 
 Local Unix socket
 Локальный сокет Unix
@@ -16030,8 +16102,17 @@ Olo Rex Client не удалось попросить хост закрыть «
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client не удалось подтвердить, какие вкладки закрыты.
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client не удалось это открыть.
+
+Olo Rex Client couldn’t start.
+Не удалось запустить Olo Rex Client.
+
 Olo Rex Client has no such window for this host.
 В Olo Rex Client нет такого окна для этого узла.
+
+Olo Rex Client isn’t installed.
+Olo Rex Client не установлен.
 
 Olo Rex Client isn’t running
 Olo Rex Client не запущен
@@ -16351,8 +16432,8 @@ Olo’s language:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Модуль Olo проверяет ядро при загрузке и в это ядро не вошёл. Olo Doctor объясняет почему.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Собственные приложения Olo смогут входить с их помощью, пока Passwords не заблокируется или в течение 10 минут после последнего использования. Сами ключи остаются здесь.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+{} сможет входить с их помощью, пока Passwords не заблокируется или в течение 10 минут после последнего использования. Сами ключи остаются здесь.
 
 Olo’s own copy
 Собственная копия Olo
@@ -17230,6 +17311,9 @@ Password Item:
 Password lock
 Блокировка паролем
 
+Password sharing for remote host screens isn’t available yet.
+Делиться паролями с экранами удалённых хостов пока нельзя.
+
 Password:
 Пароль:
 
@@ -17265,6 +17349,9 @@ Passwords can’t be reached ({}).
 
 Passwords can’t be reached ({}). Is it running?
 Не удалось связаться с Passwords ({}). Приложение запущено?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords не может подтвердить подлинность этого узла, поэтому для каждого запроса нужно отдельное разрешение.
 
 Passwords couldn’t give its logins: {}
 Не удалось получить данные входа из Passwords: {}
@@ -18226,6 +18313,9 @@ Question reaction
 Read
 Чтение
 
+Read Any File
+Чтение любых файлов
+
 Read Quota Now
 Проверить квоту
 
@@ -18234,6 +18324,9 @@ Read Settings
 
 Read and set the clipboard
 Читать и изменять буфер обмена
+
+Read any file on this computer
+Читать любые файлы на этом компьютере
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Прочитать из хранилища каждый байт, необходимый для выбранных копий, и проверить каждый блок, как при восстановлении
@@ -18393,6 +18486,9 @@ Reconnect
 
 Reconnect Local Clients
 Переподключить локальные клиенты
+
+Reconnect to it in Olo Rex Client to see its screens again.
+Подключитесь к хосту в Olo Rex Client, чтобы снова увидеть его экраны.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 Подключитесь к хосту в Olo Rex Client, чтобы снова увидеть этот экран.
@@ -19357,6 +19453,9 @@ Rex и Olo на этом узле.
 Rex and Olo there:
 Rex и Olo на узле:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+У Rex нет проверенного ключа SSH этого узла, поэтому доступ прекращается и тогда, когда Rex отключается от него.
+
 Rex isn’t installed
 Rex не установлен
 
@@ -19885,6 +19984,9 @@ Screens
 Screens on this computer
 Экраны на этом компьютере
 
+Screens on this host will appear once it’s connected.
+Экраны этого хоста появятся, когда он подключится.
+
 Screens on {}
 Экраны на {}
 
@@ -20104,6 +20206,9 @@ Send
 Send Code
 Отправить код
 
+Send Files
+Отправка файлов
+
 Send Key
 Отправить клавишу
 
@@ -20122,8 +20227,8 @@ Send after:
 Send at the pace the network can carry
 Отправлять со скоростью, которую выдерживает сеть
 
-Send files to Downloads on this computer
-Отправлять файлы в «Загрузки» на этом компьютере
+Send and sync files in Downloads on this computer
+Отправлять и синхронизировать файлы в папке загрузок на этом компьютере
 
 Send to Back
 На задний план
@@ -20382,6 +20487,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 Настройка для всего компьютера задана через {}{}.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Настройте их в Olo Rex Client, и экраны {} появятся здесь.
 
 Set up ({} looks).
 Настроено (образцов лица: {}).
@@ -21865,6 +21973,12 @@ Stopped part way, {}
 Stopped the screen {}.
 Экран {} остановлен.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Остановлено, пока в настройках для этого узла отключено «Подключаться к его локальным серверам».
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+Остановлено, пока в настройках для этого узла отключено «Отправлять и синхронизировать файлы в папке загрузок на этом компьютере».
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, агенты, службы, таймеры и crontab тоже остановятся. SSH продолжит работать.
 
@@ -23017,6 +23131,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 Папка внутри вашей домашней папки на узле (src/name).
 
+The folder on this computer was removed.
+Папка на этом компьютере удалена.
+
 The hand-written ones: not fine-tuned yet
 Ручные правила, без дообучения
 
@@ -23115,6 +23232,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 Хост перестал сообщать о своих экранах.
+
+The host you asked for isn’t in Olo Rex Client.
+Запрошенного узла нет в Olo Rex Client.
 
 The host’s answer wasn’t understood.
 Ответ хоста не удалось понять.
@@ -23929,6 +24049,9 @@ This approval also covers other commands in the same session.
 This approval also covers other commands in this terminal.
 Это разрешение распространяется и на другие команды в этом терминале.
 
+This approval covers that host only.
+Это разрешение распространяется только на этот узел.
+
 This backup was made by a newer Olo.
 Копия создана в более новой версии Olo.
 
@@ -24159,6 +24282,9 @@ Olo Agent Armada на этом хосте устарел: обновите ег�
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 Olo Agent Armada на этом хосте старее: обновите его через {}, чтобы устанавливать навыки отсюда.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+Прежде чем настроить экраны агентов, обновите помощник Olo на этом хосте.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 Сейф на этом хосте пока не может хранить вложения и метки. Чтобы перенести и их, до импорта настройте его кнопкой «Настроить…».
@@ -24928,6 +25054,9 @@ Told {}.
 Tomorrow
 Завтра
 
+Too long for Auto Approve
+Автоодобрение видит не всё
+
 Took
 Затрачено
 
@@ -25366,6 +25495,9 @@ Typing on Hosts
 Typing test:
 Проверка набора:
 
+UI Remote Control
+Удалённое управление интерфейсом
+
 URL
 URL
 
@@ -25659,6 +25791,9 @@ Update Olo on this computer to search Activity.
 
 Update Olo on this host to export non-adjacent actions.
 Обновите Olo на этом хосте, чтобы экспортировать несмежные действия.
+
+Update Olo on this host to take control.
+Обновите Olo на этом хосте, чтобы взять управление.
 
 Update Olo on {}
 Обновите Olo на {}
@@ -25954,8 +26089,8 @@ Usage credits: {}
 Use
 Использовать
 
-Use Agent Screens
-Использовать экраны агентов
+Use Agent Screens and start programs on them without asking
+Использовать экраны агентов и запускать на них программы без запроса
 
 Use Battery Saver automatically
 Автоматически включать экономию заряда
@@ -28393,6 +28528,9 @@ mirrored
 misses, the last 24 hours
 промахи за последние 24 часа
 
+more than one Rex host is named “{}”
+есть несколько хостов Rex с именем «{}»
+
 more than {} files in ~/.ssh Set Up didn’t look in
 более {} файлов в ~/.ssh, в которые настройка не заглядывала
 
@@ -28417,6 +28555,9 @@ new session
 no
 нет
 
+no Rex host is named “{}”
+нет хоста Rex с именем «{}»
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 сокет SSH-агента не найден (запустите Olo Passwords, 1Password SSH agent или ssh-agent)
 
@@ -28428,6 +28569,9 @@ no agents
 
 no display ports
 нет видеовыходов
+
+no folder here to keep it in
+здесь нет папки для её хранения
 
 no limit
 без ограничения
@@ -29215,6 +29359,9 @@ other: для {n} выбранных копий нужно
 this computer
 этом компьютере
 
+this computer has no screen named “{}”
+на этом компьютере нет экрана с именем «{}»
+
 this connection still uses it
 это подключение ещё использует его
 
@@ -29619,6 +29766,12 @@ one: Сокеты {n} агента находятся в папке времен
 few: Сокеты {n} агентов находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
 many: Сокеты {n} агентов находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
 other: Сокеты {n} агента находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
+
+{n} archived
+one: {n} в архиве
+few: {n} в архиве
+many: {n} в архиве
+other: {n} в архиве
 
 {n} archived items aren’t
 one: Не удалось скопировать {n} запись из архива
@@ -30232,6 +30385,12 @@ few: {n} экрана в других проектах
 many: {n} экранов в других проектах
 other: {n} экрана в других проектах
 
+{n} screens last seen
+one: в последний раз {n} экран
+few: в последний раз {n} экрана
+many: в последний раз {n} экранов
+other: в последний раз {n} экрана
+
 {n} screens reloaded.
 one: Перезагружен {n} экран.
 few: Перезагружено {n} экрана.
@@ -30291,6 +30450,12 @@ one: {n} слот
 few: {n} слота
 many: {n} слотов
 other: {n} слота
+
+{n} stopped
+one: {n} остановлен
+few: {n} остановлены
+many: {n} остановлено
+other: {n} остановлено
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: Скрыт {n} остановленный экран. Выберите «Показать остановленные», чтобы показать его.
@@ -30915,6 +31080,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} has no releases.
 В {} нет выпусков.
+
+{} has no screen named “{}”
+на {} нет экрана с именем «{}»
 
 {} has this in its inbox: it’s given to it at its prompt.
 Это во входящих у {}: будет передано ему у подсказки ввода.
@@ -32389,11 +32557,17 @@ few: В этом окне работают «{}» и ещё {n} программ
 many: В этом окне работают «{}» и ещё {n} программ. Всё равно закрыть окно?
 other: В этом окне работают «{}» и ещё {n} программы. Всё равно закрыть окно?
 
+“{}” can change your passwords.
+«{}» может менять ваши пароли.
+
 “{}” can sign in with your SSH keys.
 «{}» может войти с помощью ваших ключей SSH.
 
 “{}” can use the requested item.
 «{}» может использовать запрошенную запись.
+
+“{}” can use your passwords.
+«{}» может использовать ваши пароли.
 
 “{}” can’t be found.
 Не удалось найти «{}».
@@ -32565,6 +32739,9 @@ StyledEdit не может прочитать изображение «{}».
 
 “{}” isn’t known
 Неизвестное имя «{}»
+
+“{}” isn’t reachable.
+«{}» недоступен.
 
 “{}” isn’t there any more
 «{}» больше нет
@@ -43504,6 +43681,9 @@ signals
 Allow {} to sign this release?
 Разрешить агенту {} подписать этот выпуск?
 
+Approve Always
+Разрешать всегда
+
 Approve Once
 Разрешить один раз
 
@@ -48010,8 +48190,26 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 Программы или подключения не совпадают с указанными в запросе на закрытие. Прежде чем закрыть сеанс, проверьте его панели и перенаправления портов.
 
+This Rex link is incomplete or invalid.
+Эта ссылка Rex неполная или недействительна.
+
+This Rex session link is incomplete or invalid.
+Ссылка на сеанс Rex неполная или недействительна.
+
 This saved host link is incomplete or invalid.
 Ссылка на сохранённый узел неполная или недействительна.
+
+The linked Rex session, tab or pane is no longer available.
+Сеанс, вкладка или панель Rex, на которые ведёт ссылка, больше недоступны.
+
+Rex has too many pending requests. Try again after the current ones finish.
+У Rex слишком много ожидающих запросов. Повторите попытку, когда текущие будут выполнены.
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex не удалось вовремя найти запрошенное окно или подключение.
+
+The workspace closed before it appeared.
+Окно Rex закрылось, не успев появиться.
 
 Blocks
 Программные блоки
@@ -48088,9 +48286,6 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Не удалось проверить, пусто ли поле ввода Droid. Скопируйте запрос и вставьте его в Droid.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-Перед повторной попыткой проверьте сеанс «otalk» в Olo Rex Client. Возможно, вкладка уже открыта.
-
 Checking the selected tab…
 Проверка выбранной вкладки…
 
@@ -48163,9 +48358,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 Сначала включите OTalk в разделе «Настройки ▸ Эксперименты».
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Завершите открытый запрос в Olo Rex Client и выберите агента ещё раз.
-
 Import Terminal Settings
 Импорт настроек терминала
 
@@ -48202,12 +48394,6 @@ Olo Rex Client не получил подтверждения. Перед пов
 Open setup in the OTalk Rex client.
 Откройте настройки в клиенте Rex для OTalk.
 
-Opening {} in a new tab…
-Открытие {} в новой вкладке…
-
-Place in Tab
-Вставить во вкладку
-
 Place the prompt, then press Return in the terminal to send it.
 Вставьте запрос и нажмите Enter в терминале для отправки.
 
@@ -48238,8 +48424,11 @@ Rex не смог добавить навык под новым именем.
 Timed out waiting for Rex.
 Rex не ответил вовремя.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex не запущен. Откройте Rex для просмотра файлов на удалённых узлах.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client не запущен. Откройте его, чтобы просматривать файлы на удалённых узлах.
+
+Open it to browse files on remote hosts.
+Откройте его, чтобы просматривать файлы на удалённых узлах.
 
 Rex couldn’t find your home folder.
 Rex не нашёл вашу домашнюю папку.
@@ -48271,20 +48460,17 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 Перед выбором своего SSH-агента укажите путь к сокету.
 
-Show exact text
-Точный текст
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Покажите выбранную панель и отключите «Вводить во все панели» или скопируйте запрос.
 
 Start in a new “otalk” tab
 Запустить в новой вкладке «otalk»
 
-Switch Agent…
-Сменить агента…
-
 That SSH agent is not available on this desktop.
 Этот SSH-агент недоступен на данном рабочем столе.
+
+The clipboard didn’t accept the prompt.
+Не удалось скопировать запрос в буфер обмена.
 
 The configuration exceeds 2 MiB.
 Размер конфигурации превышает 2 MiB.
@@ -48297,9 +48483,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 В файле iTerm2 нет настроек.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-Запрос содержит путь к навыку otalk и ваш текст. Перед вставкой его можно изменить.
 
 The selected pane changed. Check the tab before placing the prompt.
 Выбранная панель изменилась. Проверьте вкладку перед вставкой запроса.
@@ -48327,9 +48510,6 @@ This folder is already in use or linked. Rex will leave it alone.
 
 This tab already has text. Clear it first or choose another agent.
 Во вкладке уже есть текст. Удалите его или выберите другого агента.
-
-This tab changed. Choose another agent.
-Вкладка изменилась. Выберите другого агента.
 
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Отключите «Продолжать работу» и «Автоодобрение» для этой панели или скопируйте запрос.
@@ -56481,6 +56661,15 @@ Rex проверяет учётную запись SSH…
 
 Turn on “{}” in Host Permissions.
 В разделе «Разрешения узла» включите «{}».
+
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+«{}» включено в разделе «Разрешения узла». Passwords запрашивает подтверждение, прежде чем программы на этом узле смогут использовать ваши ключи.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+«{}» включено в разделе «Разрешения узла». Для этой учётной записи вы выбрали «Всегда разрешать», поэтому Passwords не спрашивает. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Перенаправление остановлено до следующего подключения Rex к этому узлу. Чтобы оно оставалось выключенным, отключите «{}» в разделе «Разрешения узла».
 
 SSH agent forwarding is unavailable in this window.
 В этом окне нельзя перенаправить SSH-агент.
