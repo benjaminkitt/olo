@@ -80,7 +80,7 @@ use olo_kit::{
     notify::{Note, Notifier},
     px,
     search::{self, Facet, Needle, Query},
-    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_app_alert, open_app_alert_escaping, paragraph},
+    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_access_alert, open_app_alert, open_app_alert_escaping, paragraph},
 };
 use olo_protocol::PasswordsSecurity;
 use onepassword::{Item, ItemCategory, ItemFieldType, ItemOverview, ItemState, VaultOverview, totp::Totp};
@@ -1910,7 +1910,12 @@ impl Passwords {
                 let buttons: &[&str] = if asked.unknown_app() { &["Deny", "Approve Once"] } else { &["Deny", "Approve Once", "Approve Always"] };
                 self.reference_waiting.push((asked.clone(), incoming));
                 if !shown {
-                    self.alert("Passwords", "warning", message, buttons, move |a, choice| {
+                    let question = self.questions.begin();
+                    let window = open_access_alert("Passwords", "warning", &message, buttons, 0, move |choice| {
+                        let mut a = app();
+                        if !a.questions.finish(question) {
+                            return;
+                        }
                         let answer = match choice {
                             Some(2) => Grant::Always,
                             Some(1) => Grant::Once,
@@ -1918,6 +1923,7 @@ impl Passwords {
                         };
                         a.answer_reference(&asked, answer)
                     });
+                    self.questions.watch(question, window);
                 }
                 return;
             }
@@ -2316,7 +2322,8 @@ impl Passwords {
                 }
             }
         });
-        if host.as_ref().is_some_and(|op| self.new_key(op)) {
+        let new_key = host.as_ref().is_some_and(|op| self.new_key(op));
+        if new_key {
             message.push_str("\n\n");
             message.push_str(another_key());
         }
@@ -2324,7 +2331,7 @@ impl Passwords {
         self.writing_shown.insert(session, question);
         let window = if asked.removes() {
             let button = if asked.kind == ChangeKind::Archive { "Archive" } else { "Delete" };
-            olo_kit::widgets::open_app_alert_escaping("Passwords", "stop", &message, &[button, "Deny"], 1, move |choice| {
+            open_access_alert("Passwords", "stop", &message, &[button, "Deny"], 1, move |choice| {
                 app().answer_write(question, session, if choice == Some(0) { WriteAnswer::Once } else { WriteAnswer::Deny })
             })
         } else {
@@ -2342,16 +2349,12 @@ impl Passwords {
             } else {
                 message.push_str(each_request());
             }
-            let buttons: Vec<&str> = ["Deny"].into_iter().chain(lasting).chain(["Allow Once"]).collect();
-            let once = buttons.len() - 1;
-            open_app_alert("Passwords", "warning", &message, &buttons, move |choice| {
-                let answer = match choice {
-                    Some(n) if n == once => WriteAnswer::Once,
-                    Some(1) => WriteAnswer::Terminal,
-                    _ => WriteAnswer::Deny,
-                };
-                app().answer_write(question, session, answer)
-            })
+            let mut offers: Vec<(&str, WriteAnswer)> = lasting.map(|button| (button, WriteAnswer::Terminal)).into_iter().chain([("Allow Once", WriteAnswer::Once)]).collect();
+            // (Another computer may answer in the host's place: Return denies.)
+            let deny = if new_key { offers.len() } else { 0 };
+            offers.insert(deny, ("Deny", WriteAnswer::Deny));
+            let (buttons, answers): (Vec<&str>, Vec<WriteAnswer>) = offers.into_iter().unzip();
+            open_access_alert("Passwords", "warning", &message, &buttons, deny, move |choice| app().answer_write(question, session, choice.map_or(WriteAnswer::Deny, |n| answers[n])))
         };
         self.questions.watch(question, window);
     }
@@ -2499,7 +2502,7 @@ impl Passwords {
         std::thread::spawn(move || proxy.send(Approval { question, session, ways: allow::Ways::find(&user) }));
     }
 
-    fn approval(&mut self, Approval { question, session, ways }: Approval) {
+    fn approval(&mut self, Approval { question, session, mut ways }: Approval) {
         if self.asking.get(&session) != Some(&question) {
             return;
         }
@@ -2512,6 +2515,9 @@ impl Passwords {
             Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i).unwrap_or(REX))),
             _ => None,
         });
+        // (A program on the host can ask at any time, and the person who
+        // types here looks at the screen anyway. A touch is meant.)
+        ways.face &= host.is_none() && op.is_none();
         let ssh = host.is_some() || self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. }));
         let own = if let cli::Session::Olo(app) = session { Some(app) } else { None };
         // Allowed by its button, or by what unlocks Passwords.
@@ -2526,7 +2532,9 @@ impl Passwords {
             }
         };
         let waits = allow::Waits::start(ways, self.lock.user(), session, question, &self.proxy);
-        let window = open_app_alert("Passwords", "warning", &message, &["Deny", "Allow"], move |choice| app().answer_cli(session, question, choice == Some(1), None));
+        // (Another computer may answer in the host's place: Return denies.)
+        let (buttons, allow) = if op.as_ref().is_some_and(|op| self.new_key(op)) { (["Allow", "Deny"], 0) } else { (["Deny", "Allow"], 1) };
+        let window = open_access_alert("Passwords", "warning", &message, &buttons, 1 - allow, move |choice| app().answer_cli(session, question, choice == Some(allow), None));
         self.allow_shown.insert(session, Allowing { question, window, _waits: waits, command, ssh });
     }
 
@@ -5737,7 +5745,7 @@ mod tests {
         };
         let show = |a: &mut Passwords, session: Session| {
             if let Some(question) = a.asking.get(&session).copied() {
-                a.approval(Approval { question, session, ways: Default::default() });
+                a.approval(Approval { question, session, ways: super::allow::Ways { face: true, ..Default::default() } });
             }
         };
 
@@ -5753,6 +5761,9 @@ mod tests {
                 test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
             }
             let text = said(test_app::everywhere(|n| n.role == "Button" || n.role == "Label"));
+            // (A key or click meant for another window finds no button.)
+            let allows = |n: &olo_kit::commands::UiNode| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|name| name.starts_with("Allow"));
+            assert!(test_app::everywhere(allows).is_empty(), "the buttons worked as the question opened: {text}");
             app().close_questions();
             text
         };
@@ -5766,6 +5777,7 @@ mod tests {
         let text = shown(&connected(1), change());
         assert!(text.contains("Allow This Host") && text.contains(ends), "{text}");
         let text = shown(&build, CliQuery::Vaults);
+        assert!(!text.contains("look at the camera"), "a look could allow a host: {text}");
         assert!(text.contains("Allow programs on “build” to use your passwords?") && text.contains("“op on build (sam@build.example)” through Olo Rex Client"), "{text}");
         let text = shown(&build, change());
         assert!(text.contains("Allow op on build to") && text.contains("“op on build (sam@build.example)” through Olo Rex Client") && text.contains("Allow This Host"), "{text}");
@@ -5862,6 +5874,8 @@ mod tests {
                 let text = shown(op, query);
                 assert!(text.contains("op on build"), "{text}");
                 assert_eq!(text.contains("isn’t the one you allowed before"), another, "{text}");
+                // (Return takes the last button.)
+                assert_eq!(text.contains("Allow Deny") || text.contains("Allow Once Deny"), another, "{text}");
             }
         }
     }
@@ -5899,7 +5913,13 @@ mod tests {
             };
             let question = asked.then(|| {
                 let text = said(test_app::everywhere(|n| n.role == "Button" || n.role == "Label"));
-                test_app::click_everywhere(test_app::named("Button", button));
+                // (A key or click meant for another window finds no button.)
+                let works = move |n: &olo_kit::commands::UiNode| test_app::named("Button", button)(n) && n.enabled;
+                assert!(test_app::everywhere(works).is_empty(), "{button} worked as the question opened");
+                olo_kit::all_windows(|cx| {
+                    cx.update_main_view(|alert: &mut super::Alert, cx| alert.hold(false, cx));
+                });
+                test_app::click_everywhere(works);
                 text
             });
             let reply = read_reply(&socket);

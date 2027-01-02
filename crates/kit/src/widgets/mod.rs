@@ -41,7 +41,8 @@ pub mod wrap_table;
 
 pub use alert::{
     ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertChain, AlertFrame, AppAlert, ChainPlaces, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title,
-    alert_width, ask_to_save, button_row, message_width, open_alert, open_alert_keeping, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height, paragraph_lines,
+    alert_width, ask_to_save, button_row, message_width, open_access_alert, open_alert, open_alert_keeping, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height,
+    paragraph_lines,
     save_all::{FailureWords, Goes, Kind, Reason, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, StopCheck, UnsavedDoc, WordedSaveAll, ask_to_save_all, halt_save_all},
     ways_in,
 };

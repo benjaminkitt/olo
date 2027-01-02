@@ -134,6 +134,9 @@ REX = ["/usr/bin/rex", "--server=" + ENDPOINT, "--autostart=false"]
 AGENTS = {"codex": "Codex", "claude": "Claude", "agy": "Antigravity", "pi": "Pi", "droid": "Droid"}
 THEMES = ("light", "dark", "night")
 SCALES = (1, 1.25, 1.5, 1.75, 2)
+# (The kit's HOLD: a question that another program asked takes no key
+# until it has been in front for a second.)
+HOLD = 1.1
 
 
 def check(test, message):
@@ -1993,6 +1996,7 @@ def exercise_commands(session, title, target, intent, sample, invoke):
             pending = worker.submit(intent, "RunRexCommandIntent", command=command, folder=str(sample),
                                     session=dict(host="local", id=target))
             dialog = wait_for("the private command question", lambda: protected("Run Command", previous))
+            time.sleep(HOLD)
             try:
                 # Alert orders Run first and Cancel last. Return takes
                 # Cancel. Tab focuses Run and Space presses that button.
@@ -2073,6 +2077,7 @@ def exercise_commands(session, title, target, intent, sample, invoke):
         check(session.menu(invoke_window=request)["ok"], "Studio declined the Auto Approve request.")
         question = wait_for("private Auto Approve consent", lambda: protected("Olo Rex Client", previous))
         check(not session.menu(menus_window=question["surface"])["entries"], "Consent exposed a command.")
+        time.sleep(HOLD)
         for code in keys:
             live = protected("Olo Rex Client", previous)
             check(live and all(live[k] == question[k] for k in ("id", "pid", "surface")),

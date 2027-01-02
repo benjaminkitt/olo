@@ -476,6 +476,7 @@ async fn approve(parent: olo_kit::WindowId, command: &str, host: &Host, folder: 
             let _ = reply.send(button == Some(0));
         }
     });
+    alert.update(|alert, cx| alert.hold(true, cx));
     permit.prompt(&alert)?;
     let approved = tokio::time::timeout(Duration::from_secs(120), receive).await;
     alert.close();

@@ -5292,6 +5292,16 @@ When a permission belongs to the person at the keyboard, use
 agent command socket. Return chooses the last button. Escape chooses
 Cancel when present. Put Cancel last so both keys decline the request.
 
+Another program's question can open while the person types or clicks
+in another window. Ask it with `widgets::alert::open_access_alert`, or
+with a protected alert that opens over no window of yours. Its buttons
+work once the question has been in front for a second with no key
+pressed. Each key starts that second again, and so does a question
+above it that closes. Return in a terminal once allowed another host to
+use Passwords. Call `Alert::hold(true, cx)` on any other alert that
+asks for a program, and `hold(false, cx)` on a protected alert that the
+person's own action opened.
+
 In a countdown, call `Alert::refresh_labels` with the original title and
 button keys before updating the message with `Alert::set_message`. The
 alert keeps its focus and button order when the language changes.
@@ -51802,10 +51812,11 @@ Rex server, as every Rex client offers its own
   (`WinRole::RunApprove`, `panels::render_run_approve_panel`: bold host
   name, BeOS sunken command well with column-0 soft wraps marked by
   right-inset `↩` and a 6-line cap scrolling inside `ScrollView`,
-  middle-elided folder, optional Touch ID / face unlock note inline with
-  the buttons, **default Deny** + Escape/Return deny + 0.5 s click/key
-  guard on Allow so a stray Return or click never approves a remote
-  command), unless
+  middle-elided folder, optional Touch ID note inline with the buttons
+  (never a look at the camera: whoever types looks at the screen
+  anyway), **default Deny** + Escape/Return deny + 0.5 s click/key guard
+  on Allow so a stray Return or click never approves a remote command),
+  unless
   Deskbar's *Approve Without Asking* is active (`Request::PowerStatus`
   `auto_approve_until`), in which case it runs immediately with a quiet
   notification (`Attention::quiet`). Stdout and stderr stream live via

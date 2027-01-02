@@ -36,6 +36,55 @@ fn protected_questions_stay_out_of_both_word_logs() {
     private.close();
 }
 
+/// Return in a terminal allowed another host to use Passwords: the
+/// question took the keyboard while the person typed.
+#[cfg(feature = "lint")]
+#[test]
+fn keys_meant_for_another_window_never_give_access() {
+    use crate::{
+        lint::{Lint, drawn},
+        widgets::{Alert, open_access_alert},
+    };
+    const WAIT: Duration = Duration::from_secs(30);
+
+    let _lint = Lint::new();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let question = open_access_alert("Passwords", "warning", "Allow “op” to use your passwords?", &["Deny", "Allow"], 0, move |choice| {
+        let _ = answer.send(choice);
+    });
+    let active = |window: &WindowHandle<Alert>, on| drawn(window, move |cx| cx.headless_active(on));
+    let press = |window: &WindowHandle<Alert>, key: &'static str| drawn(window, move |cx| cx.headless_key(key)).recv_timeout(WAIT).unwrap();
+    let ready = |window: &WindowHandle<Alert>| drawn(window, |cx| crate::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Allow") && n.enabled));
+    let wait = |window: &WindowHandle<Alert>| {
+        let until = Instant::now() + WAIT;
+        while !ready(window) {
+            assert!(Instant::now() < until, "the buttons never worked");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    active(&question, true);
+    // The rest of a line, typed for a second and a half.
+    for key in ["l", "s", "enter", "c", "d", "enter", "escape", "enter", "space", "enter"] {
+        press(&question, key);
+        assert!(!ready(&question), "{key} left the buttons working");
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    // A pause in the middle of a line.
+    wait(&question);
+    for key in ["x", "enter"] {
+        press(&question, key);
+    }
+    // A click on the question above this one closed it.
+    wait(&question);
+    active(&question, false);
+    active(&question, true);
+    press(&question, "enter");
+    assert!(answers.try_recv().is_err(), "a key meant for another window answered");
+    wait(&question);
+    press(&question, "enter");
+    assert_eq!(answers.recv_timeout(WAIT), Ok(Some(1)));
+}
+
 #[cfg(feature = "lint")]
 #[test]
 fn a_separate_dialog_follows_the_parent_it_was_opened_over() {

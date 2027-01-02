@@ -322,7 +322,12 @@ fn rename_alert(message: &str, ask: bool) -> WindowHandle<olo_kit::widgets::Aler
         let approval = (ask && choice == Some(0) && can_ask_rename()).then(|| Renaming::start(None, None));
         *open.0.lock().unwrap_or_else(|e| e.into_inner()) = RenameAnswer { answered: true, approval };
     };
-    if ask { olo_kit::widgets::alert::open_protected_alert("Tracker", "warning", message, &["Rename Anyway", "Cancel"], reply) } else { open_app_alert("Tracker", "warning", message, &["OK"], reply) }
+    if !ask {
+        return open_app_alert("Tracker", "warning", message, &["OK"], reply);
+    }
+    let alert = olo_kit::widgets::alert::open_protected_alert("Tracker", "warning", message, &["Rename Anyway", "Cancel"], reply);
+    alert.update(|alert, cx| alert.hold(false, cx));
+    alert
 }
 
 fn rename_risk(from: &Path, to: &Path, identity_uncertain: bool, destination_risk: bool) -> String {
