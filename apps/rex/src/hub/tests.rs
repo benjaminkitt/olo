@@ -3478,7 +3478,7 @@ fn find_stays_bound_to_the_restored_terminal() {
 fn what_was_let_go_of_is_kept_over_an_upgrade_and_what_was_kept_before_still_reads() {
     // (What Rex kept before there was a Disconnect has no such list.)
     let before: crate::ui::SavedAppState = serde_json::from_str(r#"{"workspaces":[]}"#).unwrap();
-    assert!(before.let_go.is_empty() && before.forwards.is_empty() && before.listeners.is_empty());
+    assert!(before.let_go.is_empty() && before.connected.is_none() && before.forwards.is_empty() && before.listeners.is_empty());
     let forward = SavedForward {
         host_key: "host-1".into(),
         session_id: "s".into(),
@@ -3492,6 +3492,7 @@ fn what_was_let_go_of_is_kept_over_an_upgrade_and_what_was_kept_before_still_rea
     let kept = serde_json::to_string(&crate::ui::SavedAppState {
         workspaces: Vec::new(),
         let_go: vec!["host-1".into()],
+        connected: Some(vec!["host-2".into()]),
         help: Vec::new(),
         forwards: vec![forward.clone()],
         listeners: Vec::new(),
@@ -3500,6 +3501,7 @@ fn what_was_let_go_of_is_kept_over_an_upgrade_and_what_was_kept_before_still_rea
     .unwrap();
     let read = serde_json::from_str::<crate::ui::SavedAppState>(&kept).unwrap();
     assert_eq!(read.let_go, ["host-1"]);
+    assert_eq!(read.connected.unwrap(), ["host-2"]);
     assert_eq!(read.forwards, [forward]);
 }
 
@@ -6582,13 +6584,29 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         tested.insert(id);
         hub.rt.block_on(hub.inner.handle_client_perform("Studio", None, id.to_owned(), Some(args), None, None, None, None))
     };
-    for id in ["olo.op", "olo.screen", "olo.get", "olo.ls", "olo.send", "olo.sync", "olo.forward", "olo.run", "olo.open"] {
-        let args = if id == "olo.open" { json!({"target":"fixture"}) } else { json!({"args":[]}) };
+    // (Each refusal names the permission that is off, as Preferences does.
+    // `olo` prints it as it is, so it ends its own line.)
+    for (id, args, permission) in [
+        ("olo.op", json!({"args":[]}), "Get items from Passwords"),
+        ("olo.screen", json!({"args":[]}), "Use Agent Screens and start programs on them without asking"),
+        ("olo.get", json!({"args":[]}), "Read any file on this computer"),
+        ("olo.ls", json!({"args":[]}), "Read any file on this computer"),
+        ("olo.send", json!({"args":[]}), "Send and sync files in Downloads on this computer"),
+        ("olo.sync", json!({"args":[]}), "Send and sync files in Downloads on this computer"),
+        ("olo.forward", json!({"args":[]}), "Reach its local servers"),
+        ("olo.run", json!({"args":[]}), "Ask to run commands on this computer"),
+        ("olo.open", json!({"target":"fixture"}), "Open links on this computer"),
+        ("olo.open", json!({"target":"/fixture"}), "Open links on this computer"),
+        ("olo.open", json!({"target":"file:///fixture"}), "Open links on this computer"),
+        ("olo.open", json!({"target":"rex://Studio/fixture"}), "Open links on this computer"),
+        ("olo.clipboard.get", json!({}), "Read and set the clipboard"),
+        ("olo.clipboard.set", json!({"text":"fixture"}), "Read and set the clipboard"),
+    ] {
         let answer = call(id, args).unwrap_or_else(|| panic!("{id} had no reply"));
         assert_eq!(answer["ok"], false, "{id} {answer}");
         assert_eq!(answer["data"]["code"], bridge::REFUSED, "{id} {answer}");
+        assert!(answer["stderr"].as_str().unwrap().ends_with(&format!("(Preferences ▸ Olo Rex Client: {permission})\n")), "{id} {answer}");
     }
-    assert_eq!(call("olo.open", json!({"target":"file:///fixture"})), None);
     // Only this isolated child substitutes a desktop opener. No request
     // in this test can start a desktop app or contact a running Tracker.
     let (launched, opened) = std::sync::mpsc::channel();
@@ -6626,8 +6644,6 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         let folder = host_here(label).unwrap();
         assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
     }
-    assert_eq!(call("olo.clipboard.get", json!({})), None);
-    assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     // Only the agent bridge can verify the sender on its live control
     // connection. The offline handler must leave both requests alone.
     assert_eq!(call("olo.targets", json!({"json":true})), None);

@@ -5611,6 +5611,22 @@ pub fn set_let_go(hosts: Vec<String>) {
     *LET_GO.lock().unwrap_or_else(|e| e.into_inner()) = hosts;
 }
 
+/// The hosts that were connected, or on their way, before an upgrade in
+/// place. Rex connects to them again, also to one that the person connected
+/// by hand and that isn't to be "as Rex starts".
+static WERE_CONNECTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// (As [`set_let_go`].)
+pub fn set_were_connected(hosts: Vec<String>) {
+    *WERE_CONNECTED.lock().unwrap_or_else(|e| e.into_inner()) = hosts;
+}
+
+/// The saved hosts that Rex connects to as it starts.
+fn connected_at_start(settings: &Settings) -> Vec<String> {
+    let (were_connected, let_go) = (WERE_CONNECTED.lock().unwrap_or_else(|e| e.into_inner()), let_go());
+    settings.saved_hosts.iter().filter(|h| (h.auto_connect || were_connected.contains(&h.id)) && !let_go.contains(&h.id)).map(|h| h.id.clone()).collect()
+}
+
 /// A transfer shown in the status bar. Stop applies only to this job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transfer {
@@ -6442,15 +6458,14 @@ impl RexHub {
         screens_service.start_publisher(rt.handle());
         {
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
-            let let_go_list = let_go();
-            let auto_set: HashSet<&str> = st.settings.saved_hosts.iter().filter(|h| h.auto_connect && !let_go_list.contains(&h.id)).map(|h| h.id.as_str()).collect();
+            let at_start = connected_at_start(&st.settings);
             let initial_hosts: Vec<(String, u64, String, olo_screen_pane::rex_sock::RexHostConn)> = st
                 .host_order
                 .iter()
                 .filter_map(|k| st.hosts.get(k))
                 .filter(|h| !h.is_local && crate::screens_sock::is_ssh_endpoint(&h.endpoint_raw))
                 .map(|h| {
-                    let init_conn = if auto_set.contains(h.key.as_str()) { olo_screen_pane::rex_sock::RexHostConn::Connecting } else { olo_screen_pane::rex_sock::RexHostConn::Disconnected };
+                    let init_conn = if at_start.contains(&h.key) { olo_screen_pane::rex_sock::RexHostConn::Connecting } else { olo_screen_pane::rex_sock::RexHostConn::Disconnected };
                     (h.key.clone(), h.host_instance_id, h.label.clone(), init_conn)
                 })
                 .collect();
@@ -6619,12 +6634,8 @@ impl RexHub {
         if !crate::alternate::personal() {
             hub.connect_host("local");
         }
-        let auto_hosts: Vec<String> = {
-            let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-            let let_go = let_go();
-            st.settings.saved_hosts.iter().filter(|h| h.auto_connect && !let_go.contains(&h.id)).map(|h| h.id.clone()).collect()
-        };
-        for hid in auto_hosts {
+        let at_start = connected_at_start(&hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings);
+        for hid in at_start {
             hub.connect_host(&hid);
         }
 
@@ -9491,6 +9502,14 @@ impl RexHub {
         {
             feedback.problem("Couldn’t forward the port.", "The Rex server is disconnected.");
         }
+    }
+
+    /// The hosts that are connected, or on their way, as kept over an
+    /// upgrade in place. (One that failed isn't asked again: the person can
+    /// have canceled its login.)
+    pub fn saved_connected(&self) -> Vec<String> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.hosts.values().filter(|h| h.key != "local" && h.retry.is_some()).map(|h| h.key.clone()).collect()
     }
 
     /// The forwards as kept over an upgrade in place: each one here (its
@@ -16796,26 +16815,21 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 (is_local, policy, reveal)
             };
             let done = Some(json!({ "ok": true }));
+            // (A host that may not open links here is told so by `bridge`,
+            // whatever it asked to open.)
+            let opens = action == "olo.open" && policy.allow_open_url;
             // A `rex://HOST/PATH` URI from a host (`olo open rex://…`): opened in Tracker.
-            if action == "olo.open"
-                && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| t.starts_with(olo_kit_base::tracker::REX_SCHEME))
-            {
-                if !policy.allow_open_url {
-                    return None;
-                }
+            if opens && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| t.starts_with(olo_kit_base::tracker::REX_SCHEME)) {
                 return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(target.to_owned())).await);
             }
             // A `file:` URI from a remote host (`olo open file:///PATH` or `file:/PATH`):
             // validate authority against that host and reveal in Tracker using its
             // immutable `id:KEY` authority (works for files & folders without requiring
             // a session/block, and never collides with a host labeled `Local`).
-            if action == "olo.open"
+            if opens
                 && !is_local
                 && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| crate::links::is_file_url(t))
             {
-                if !policy.allow_open_url {
-                    return None;
-                }
                 let (reachable, known_names) = {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if !st.settings.policy_for_host(host_key, false).allow_open_url {
@@ -16837,14 +16851,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             // A bare absolute path of a far host's (`xdg-open FILE`, `olo open /PATH`):
             // copied here and opened in its app as Quick Look does (falling back to
             // Tracker via `id:KEY` for directories).
-            if action == "olo.open"
+            if opens
                 && !is_local
                 && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str)
                 && target.starts_with('/')
             {
-                if !policy.allow_open_url {
-                    return None;
-                }
                 if target.contains('\0') {
                     return Some(json!({ "ok": false, "stderr": "olo: invalid file path\n" }));
                 }
@@ -17037,13 +17048,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     self.bridge_notice(host_key, session_id.as_deref(), block_id.as_deref(), args.as_ref().unwrap_or(&Value::Null));
                     return done;
                 }
+                "olo.clipboard.get" | "olo.clipboard.set" if !policy.allow_remote_control => {
+                    return Some(
+                        json!({ "ok": false, "stderr": "olo: this host may not read or set the clipboard of the Olo desktop (Preferences ▸ Olo Rex Client: Read and set the clipboard)\n", "data": { "code": bridge::REFUSED } }),
+                    );
+                }
                 // What's on this computer's clipboard, as text (a host's
                 // `wl-paste`, `xclip -o`, `olo paste`), where the host may
                 // read and set it.
                 "olo.clipboard.get" => {
-                    if !policy.allow_remote_control {
-                        return None;
-                    }
                     const TEXT: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"];
                     return clipboard?.read(&self.state, || olo_kit_base::clipboard::read(&TEXT)).await;
                 }
@@ -17053,7 +17066,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 "olo.clipboard.set" => {
                     let grant = clipboard?;
-                    if !policy.allow_remote_control || !grant.current(&self.state) {
+                    if !grant.current(&self.state) {
                         return None;
                     }
                     if let Some(text) = args.as_ref().and_then(|a| a.get("text")).and_then(Value::as_str) {

@@ -208,13 +208,18 @@ pub use ui::status_parts::StatusParts;
 pub use ui::vault_controls;
 pub use ui::{PaneControl, PaneHeader, PinnedWorkspace, TerminalLayout, TerminalSheet, TerminalSurface, WorkspaceArea, toggle_quick_terminal};
 
-fn restore_connections(restored: Option<&SavedAppState>) {
+/// `windows` are those that come back with what is restored.
+fn restore_connections(restored: Option<&SavedAppState>, windows: &[SavedWorkspaceState]) {
     // (Not connected to as Rex starts: what the person let go of before an
     // upgrade. A host that a move has stopped isn't connected to either,
     // but the hub shows why and brings it back if the move is undone.)
     let mut let_go = restored.map(|a| a.let_go.clone()).unwrap_or_default();
     let_go.retain(|host| moving::held(host).is_none());
     hub::set_let_go(let_go);
+    // (v2027.01.01 and earlier don't say which hosts were connected. The
+    // sessions that the windows show tell of some.)
+    let connected = restored.and_then(|a| a.connected.clone());
+    hub::set_were_connected(connected.unwrap_or_else(|| windows.iter().filter(|w| w.active_session.is_some()).map(|w| w.active_host.clone()).collect()));
     hub::set_helps(restored.map(|a| a.help.clone()).unwrap_or_default());
     hub::set_saved_forwards(restored.map(|a| a.forwards.clone()).unwrap_or_default());
     hub::listeners::restore(restored.map(|a| a.listeners.clone()).unwrap_or_default());
@@ -223,14 +228,9 @@ fn restore_connections(restored: Option<&SavedAppState>) {
 
 fn save_connections(workspaces: Vec<SavedWorkspaceState>) -> Option<String> {
     // (The hub taken from the app's lock before its own is.)
-    let (forwards, cached_host_screens, listeners) = ui::app_hub().map(|hub| (hub.saved_forwards(), hub.saved_host_screens(), hub.saved_listeners())).unwrap_or_default();
-    let let_go = hub::let_go();
-    let help = hub::helps();
-    if workspaces.is_empty() && let_go.is_empty() && help.is_empty() && forwards.is_empty() && cached_host_screens.is_empty() && listeners.is_empty() {
-        None
-    } else {
-        serde_json::to_string(&SavedAppState { workspaces, let_go, help, forwards, cached_host_screens, listeners }).ok()
-    }
+    let (connected, forwards, cached_host_screens, listeners) =
+        ui::app_hub().map(|hub| (hub.saved_connected(), hub.saved_forwards(), hub.saved_host_screens(), hub.saved_listeners())).unwrap_or_default();
+    serde_json::to_string(&SavedAppState { workspaces, let_go: hub::let_go(), connected: Some(connected), help: hub::helps(), forwards, cached_host_screens, listeners }).ok()
 }
 
 /// Launch the standalone Rex client.
@@ -259,9 +259,17 @@ pub fn run() {
     olo_screen_pane::screens::clear_controlled_by_me();
 
     let restored_raw = olo_kit::restored_state();
-    let restored: Option<SavedAppState> = restored_raw.as_deref().and_then(|s| serde_json::from_str::<SavedAppState>(s).ok());
-    restore_connections(restored.as_ref());
-    let restored_workspaces: Vec<SavedWorkspaceState> = restored.map(|a| a.workspaces).unwrap_or_default();
+    let fresh = restored_raw.is_none() && !one_client::again();
+    // (What this client had when it last ended for the other one.)
+    let mut kept = if fresh { one_client::windows() } else { Vec::new() };
+    let reopens = !kept.is_empty();
+    let restored: Option<SavedAppState> = match &restored_raw {
+        Some(state) => serde_json::from_str(state).ok(),
+        None => alternate::take_record(&mut kept),
+    };
+    let mut workspaces = restored.as_ref().map(|a| a.workspaces.clone()).unwrap_or_default();
+    workspaces.extend(kept.iter().filter_map(|window| serde_json::from_str::<SavedWorkspaceState>(window).ok()));
+    restore_connections(restored.as_ref(), &workspaces);
 
     // Register multi-window in-place upgrade hook so windows & sessions survive Olo upgrades!
     olo_kit::on_upgrade(|per_window| {
@@ -287,7 +295,7 @@ pub fn run() {
         settings.save();
     }
 
-    alternate::starts(restored_raw.is_some());
+    alternate::starts(!fresh);
     ui::restore_quick_terminal();
     olo_kit::run(APP_ID, move |app_cx| {
         instance::listen(APP_ID, olo_kit::proxy());
@@ -321,17 +329,13 @@ pub fn run() {
         // stops the next request.
         olo_kit_base::settings::watch(|s| ui::follow_desktop_settings(&s.rex));
 
-        let fresh = restored_raw.is_none() && !olo_kit::restore::restarted();
-        let kept = if fresh { one_client::windows() } else { Vec::new() };
-        let mut workspaces = restored_workspaces;
-        workspaces.extend(kept.iter().filter_map(|window| serde_json::from_str::<SavedWorkspaceState>(window).ok()));
         if workspaces.is_empty() {
             ui::open_workspace_window(None);
         }
         for ws in workspaces {
             ui::open_workspace_window(Some(ws));
         }
-        if !kept.is_empty() {
+        if reopens {
             one_client::windows_are_open();
         }
 

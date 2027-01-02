@@ -8,8 +8,8 @@
 //! - A link, a folder or a place on a host goes to the client that runs.
 //! - A person who only opened this one is told which one is open.
 //! - If Olo started it, at login or again for an upgrade, nobody asked for
-//!   a second one, and its log says so. The windows it had come back the
-//!   next time it opens.
+//!   a second one, and its log says so. The next time it opens, it has the
+//!   windows that it had, and its hosts are as the person left them.
 //!
 //! A second launch of one client goes to the copy that runs ([`forward`]).
 //! If that copy is stuck, the person is told so.
@@ -192,8 +192,8 @@ fn start(client: Client, args: &[String], places: Vec<Request>) -> Result<Only, 
 
 /// Whether Olo ran this client again, for an upgrade or a new app_server.
 /// It takes one to another display the same way, but there a person asked
-/// for that.
-fn again() -> bool {
+/// for that. (For before the kit runs, which claims what says so.)
+pub(crate) fn again() -> bool {
     !moving::claim() && [restore::RESTARTED_ENV, restore::ENV].iter().any(|set| std::env::var_os(set).is_some())
 }
 
@@ -334,20 +334,32 @@ fn kept_windows(client: Client) -> Vec<String> {
 }
 
 /// Keeps what Olo handed over when it ran this client again: its windows,
-/// each as it described itself. Says how many there were.
+/// each as it described itself, and which hosts were connected and which
+/// the person had disconnected. Says how many windows there were.
 fn keep_windows(client: Client) -> usize {
     let Some(state) = olo_kit::restored_state() else { return 0 };
-    let windows: Vec<String> = match client {
-        Client::Standalone => serde_json::from_str(&state).map(|app: SavedAppState| app.workspaces.iter().filter_map(|window| serde_json::to_string(window).ok()).collect()).unwrap_or_default(),
-        // (One row is about hosts. Like a client that quits, this one
-        // starts afresh with those.)
-        Client::Otalk => serde_json::from_str::<Vec<String>>(&state).unwrap_or_default().into_iter().filter(|row| !row.starts_with(HANDOFF)).collect(),
+    let (windows, record): (Vec<String>, _) = match client {
+        Client::Standalone => {
+            let app = serde_json::from_str::<SavedAppState>(&state).unwrap_or_default();
+            (app.workspaces.iter().filter_map(|window| serde_json::to_string(window).ok()).collect(), Some(app))
+        }
+        Client::Otalk => {
+            let mut rows: Vec<String> = serde_json::from_str(&state).unwrap_or_default();
+            let record = alternate::take_record(&mut rows);
+            (rows, record)
+        }
     };
-    if windows.is_empty() {
+    let count = windows.len();
+    let mut rows = kept_windows(client);
+    // (Only the last record says how the hosts are.)
+    alternate::take_record(&mut rows);
+    rows.extend(windows);
+    // (Its forwards and the rest end here, as when it quits.)
+    let hosts = record.map(|app| SavedAppState { let_go: app.let_go, connected: app.connected, ..SavedAppState::default() });
+    rows.extend(hosts.and_then(|hosts| serde_json::to_string(&hosts).ok()).map(|hosts| format!("{HANDOFF}{hosts}")));
+    if rows.is_empty() {
         return 0;
     }
-    let count = windows.len();
-    let rows = [kept_windows(client), windows].concat();
     let kept = serde_json::to_vec(&rows).map_err(io::Error::from).and_then(|rows| store::write_private(&windows_path(client), &rows));
     if let Err(why) = kept {
         tracing::warn!("Olo Rex Client couldn’t keep its windows: {why}");
@@ -355,8 +367,9 @@ fn keep_windows(client: Client) -> usize {
     count
 }
 
-/// The windows that this client had when it last ended for the other one.
-/// Once they are open again, [`windows_are_open`] drops them.
+/// The windows that this client had when it last ended for the other one,
+/// and the record of its hosts ([`alternate::take_record`]). Once they are
+/// open again, [`windows_are_open`] drops them.
 pub(crate) fn windows() -> Vec<String> {
     alternate::client().map(kept_windows).unwrap_or_default()
 }

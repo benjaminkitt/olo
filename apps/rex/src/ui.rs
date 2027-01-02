@@ -142,12 +142,16 @@ pub struct SavedWorkspaceState {
     pub(crate) host_filter: host_filter::HostFilter,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SavedAppState {
     pub workspaces: Vec<SavedWorkspaceState>,
     /// The hosts let go of (Hosts and Ports' Disconnect): they stay so.
     #[serde(default)]
     pub let_go: Vec<String>,
+    /// The hosts that were connected, or on their way: they are connected
+    /// to again. None: v2027.01.01 or an earlier release, which doesn't say.
+    #[serde(default)]
+    pub connected: Option<Vec<String>>,
     /// What each pane has on (Keep It Going, Auto Approve), by its host,
     /// session and pane.
     #[serde(default)]

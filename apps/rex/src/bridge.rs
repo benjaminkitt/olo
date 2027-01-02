@@ -179,8 +179,13 @@ pub struct Carried {
 }
 
 impl BridgeResponse {
+    /// (The host's `olo` prints this as it is, so it ends its own line.)
     pub fn err(msg: impl Into<String>) -> Self {
-        Self { ok: false, stdout: None, stderr: Some(msg.into()), data: None, carried: Vec::new() }
+        let mut said = msg.into();
+        if !said.ends_with('\n') {
+            said.push('\n');
+        }
+        Self { ok: false, stdout: None, stderr: Some(said), data: None, carried: Vec::new() }
     }
 
     /// Not something this host may do (its permission is off in
@@ -623,7 +628,7 @@ pub async fn handle_bridge_request(
     match req.cmd.as_str() {
         "open" => {
             if !policy.allow_open_url {
-                return BridgeResponse::refused(format!("Olo Bridge: URL opening is disabled for host '{host_label}' (see Preferences ▸ Olo Rex Client)"));
+                return may_not(host_label, "open links or files on the Olo desktop", "Open links on this computer");
             }
             let [target] = req.args.as_slice() else { return BridgeResponse::err("expected one URL or file path") };
             if target.contains('\0') || target.trim().is_empty() {
@@ -657,7 +662,7 @@ pub async fn handle_bridge_request(
         }
         "op" => {
             if !policy.allow_passwords_op {
-                return BridgeResponse::refused(format!("Olo Bridge: Passwords (`op`) forwarding is disabled for host '{host_label}'"));
+                return may_not(host_label, "get items from Passwords on the Olo desktop", "Get items from Passwords");
             }
             // Olo's `olo-op` answers it here, asking Passwords (which asks
             // the person, naming the host), with nothing of this
@@ -674,7 +679,7 @@ pub async fn handle_bridge_request(
         }
         "screen" => {
             if !policy.allow_agent_screens {
-                return BridgeResponse::refused(format!("Olo Bridge: Agent Screens (`olo-screen`) is disabled for host '{host_label}'"));
+                return may_not(host_label, "use Agent Screens on the Olo desktop", "Use Agent Screens and start programs on them without asking");
             }
             let Some(screen_bin) = program("olo-screen") else {
                 return BridgeResponse::err("olo-screen is not installed on this Olo desktop");
@@ -779,11 +784,17 @@ pub fn resolve_desktop_path(raw: &str) -> Result<PathBuf, String> {
     Err(format!("expected a `rex://local/…` URI or absolute path on the desktop, got `{raw}`"))
 }
 
+/// The answer to a host that asks for what it may not do. It says where
+/// the person can allow that, and names the permission as Preferences does.
+fn may_not(host_label: &str, what: &str, permission: &str) -> BridgeResponse {
+    BridgeResponse::refused(format!("Olo Bridge: host '{host_label}' may not {what} (Preferences ▸ Olo Rex Client: {permission})"))
+}
+
 /// The answer to a host that may not read files here. Leave to send them
 /// (`olo send`, `olo sync`) isn't leave to read: until 2027.01.01 it was,
 /// and nothing in Preferences said so.
 fn may_not_read(host_label: &str) -> BridgeResponse {
-    BridgeResponse::refused(format!("Olo Bridge: host '{host_label}' may not read files on the Olo desktop (Preferences ▸ Olo Rex Client: Read any file on this computer)"))
+    may_not(host_label, "read files on the Olo desktop", "Read any file on this computer")
 }
 
 async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args: &[String]) -> BridgeResponse {
@@ -1405,17 +1416,22 @@ mod tests {
         assert_eq!(delivered.try_recv().unwrap(), (Some("work".into()), Some("two".into()), payload));
     }
 
-    /// What isn't granted is refused, by name, and nothing is run; and
-    /// with the status the skill promises and the host's stand-ins wait
-    /// for (69: then the host's own program is run), not a plain failure.
+    /// What isn't granted is refused, and nothing is run. The answer names
+    /// the permission and ends its line. It has the status the skill
+    /// promises and the host's stand-ins wait for (69: then the host's own
+    /// program is run), not a plain failure's.
     #[tokio::test]
     async fn what_a_host_isnt_granted_is_refused() {
         let forward: LocalhostForwardFn = Arc::new(|_, _| Box::pin(async { unreachable!() }));
-        let refused = |answer: &BridgeResponse| !answer.ok && serde_json::to_value(answer).unwrap()["data"]["code"] == 69;
-        for (cmd, word) in [("open", "URL opening"), ("op", "Passwords"), ("screen", "Agent Screens")] {
+        let refused = |answer: &BridgeResponse, permission: &str| {
+            let said = answer.stderr.as_deref().unwrap_or_default();
+            let names = said.contains("'build'") && said.ends_with(&format!("(Preferences ▸ Olo Rex Client: {permission})\n"));
+            names && !answer.ok && serde_json::to_value(answer).unwrap()["data"]["code"] == 69
+        };
+        for (cmd, permission) in [("open", "Open links on this computer"), ("op", "Get items from Passwords"), ("screen", "Use Agent Screens and start programs on them without asking")] {
             let req = BridgeRequest { cmd: cmd.into(), args: vec!["x".into()], ..Default::default() };
             let answer = handle_bridge_request("build", &HostBridgePolicy::remote_default(), req, &forward, &|_| {}).await;
-            assert!(refused(&answer) && answer.stderr.as_deref().is_some_and(|e| e.contains(word) && e.contains("build")), "{cmd}: {answer:?}");
+            assert!(refused(&answer, permission), "{cmd}: {answer:?}");
         }
         // (Everything else is allowed here, sending files too. That is no
         // leave to read a file of this computer or to list a folder.)
@@ -1423,13 +1439,13 @@ mod tests {
         for (cmd, path) in [("get", "/etc/hostname"), ("ls", "/etc")] {
             let req = BridgeRequest { cmd: cmd.into(), args: vec![path.into()], ..Default::default() };
             let answer = handle_bridge_request("build", &all_but_reading, req, &forward, &|_| {}).await;
-            assert!(refused(&answer) && answer.stderr.as_deref().is_some_and(|e| e.contains("Read any file on this computer") && e.contains("build")), "{cmd}: {answer:?}");
+            assert!(refused(&answer, "Read any file on this computer"), "{cmd}: {answer:?}");
             assert!(answer.stdout.is_none() && answer.carried.is_empty(), "{cmd}: {answer:?}");
         }
         // (A failure that isn't a refusal stays one: the host's own program isn't its answer.)
         let allowed = HostBridgePolicy { allow_open_url: true, ..Default::default() };
         let answer = handle_bridge_request("build", &allowed, BridgeRequest { cmd: "open".into(), ..Default::default() }, &forward, &|_| {}).await;
-        assert!(!answer.ok && answer.data.is_none(), "{answer:?}");
+        assert!(!answer.ok && answer.data.is_none() && answer.stderr.as_deref().is_some_and(|e| e.ends_with('\n')), "{answer:?}");
     }
 
     /// A command that answers in time is answered at once; one that

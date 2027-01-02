@@ -241,12 +241,9 @@ impl HostedRex {
         }
         // The process record never enters a window draft. It includes
         // deliberate disconnects, which must take effect before connecting.
-        let state = saved.iter().position(|s| s.starts_with(HANDOFF)).and_then(|i| {
-            let row = saved.remove(i);
-            serde_json::from_str::<SavedAppState>(&row[HANDOFF.len()..]).ok()
-        });
+        let record = take_record(saved);
         if !personal() {
-            crate::restore_connections(state.as_ref());
+            crate::restore_connections(record.as_ref(), &workspaces(saved));
         }
         olo_screen_pane::screens::clear_controlled_by_me();
         // The kit sets the real application ID between prepare and start.
@@ -274,11 +271,7 @@ impl HostedRex {
     }
 
     pub fn handoff(mut windows: Vec<String>) -> Vec<String> {
-        if !windows.is_empty()
-            && let Some(record) = crate::save_connections(vec![])
-        {
-            windows.push(format!("{HANDOFF}{record}"));
-        }
+        windows.extend(crate::save_connections(vec![]).map(|record| format!("{HANDOFF}{record}")));
         windows
     }
 
@@ -316,7 +309,21 @@ fn launcher_choices_name_distinct_icons_and_retain_an_activation_target() {
     assert_eq!(launch("spook", "menu_bar_only").placement, Placement::Tray);
 }
 
+/// Of the rows that a client saves, each is a window's. One that begins so
+/// is the process record, which is about its hosts.
 pub(crate) const HANDOFF: &str = "rex-host-v1:";
+
+/// Takes the process record from the other rows.
+pub(crate) fn take_record(rows: &mut Vec<String>) -> Option<SavedAppState> {
+    let record = rows.remove(rows.iter().position(|row| row.starts_with(HANDOFF))?);
+    serde_json::from_str(&record[HANDOFF.len()..]).ok()
+}
+
+/// What the windows show whose rows OTalk saved.
+fn workspaces(rows: &[String]) -> Vec<crate::SavedWorkspaceState> {
+    let workspace = |row: &String| serde_json::from_str::<serde_json::Value>(row).ok()?["native"]["workspace"].as_str().map(str::to_owned);
+    rows.iter().filter_map(workspace).filter_map(|saved| serde_json::from_str(&saved).ok()).collect()
+}
 
 /// Which of the desktop's two clients this is. None: a personal app, an
 /// OTalk client in another profile or a demo. They serve only themselves.

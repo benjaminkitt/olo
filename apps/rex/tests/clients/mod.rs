@@ -20,7 +20,7 @@ use std::{
 
 use olo_kit::instance::Listener;
 use olo_rex_manage::{
-    open,
+    Ask, Do, Light, Page, Tell, open,
     serving::{self, Client, Role, Serving},
 };
 use serde_json::{Value, json};
@@ -88,6 +88,14 @@ impl Home {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.folder.path().join(name)
+    }
+
+    /// The person has added three hosts. Rex is to connect to one of them
+    /// as it starts. None of them answers, so it keeps trying.
+    pub fn save_hosts(&self) {
+        let host = |name: &str, at_start: bool| json!({"id": name, "label": name, "endpoint": format!("unix://{}", self.path(name).display()), "auto_connect": at_start});
+        fs::create_dir_all(self.path(".config/olo")).unwrap();
+        fs::write(self.path(".config/olo/rex.json"), json!({"saved_hosts": [host("quay", false), host("tides", true), host("harbor", false)]}).to_string()).unwrap();
     }
 
     /// Puts a program that Cargo built in this home.
@@ -221,6 +229,40 @@ impl Program<'_> {
         assert!(status.success(), "{status}\n{log}");
     }
 
+    /// The person connects one of the saved hosts by hand, and disconnects
+    /// the one that Rex connects to as it starts.
+    pub fn change_hosts(&self) {
+        for what in [Do::Disconnect { host: "tides".into() }, Do::Connect { host: "harbor".into() }] {
+            let ask = Ask::Do { id: 1, what };
+            while self.manage(&ask) != Some(Tell::Done { id: 1 }) {
+                self.waits_for("an answer about a host");
+            }
+        }
+        self.has_hosts_as_left();
+    }
+
+    /// Waits until the hosts are as [`Program::change_hosts`] left them.
+    pub fn has_hosts_as_left(&self) {
+        self.has_hosts(Light::Off, Light::Waiting);
+    }
+
+    /// Waits until they are as [`Home::save_hosts`] has them.
+    pub fn has_hosts_as_saved(&self) {
+        self.has_hosts(Light::Waiting, Light::Off);
+    }
+
+    fn has_hosts(&self, tides: Light, harbor: Light) {
+        loop {
+            let said = self.manage(&Ask::Show(vec![Page::Hosts]));
+            if let Some(Tell::Hosts(now)) = &said
+                && [("quay", Light::Off), ("tides", tides), ("harbor", harbor)].iter().all(|host| now.rows.iter().any(|row| (row.key.as_str(), row.light) == *host))
+            {
+                return;
+            }
+            self.waits_for(&format!("tides {tides:?} and harbor {harbor:?}, not {said:?}"));
+        }
+    }
+
     /// An upgrade replaces its program. It is told so, and runs itself again
     /// in the same process.
     pub fn upgrade(&self) {
@@ -258,14 +300,15 @@ impl Program<'_> {
         trees.as_array().into_iter().flatten().map(|tree| nodes(tree).iter().filter_map(|node| node["name"].as_str()).collect::<Vec<_>>().join("\n")).collect()
     }
 
-    /// None: it is starting.
+    /// What it answers an agent. None: it is starting.
     fn ask(&self, what: Value) -> Option<Value> {
-        let mut socket = UnixStream::connect(self.home.path(&format!("run/olo-menus-{}.sock", self.pid()))).ok()?;
-        socket.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
-        writeln!(socket, "{what}").ok()?;
-        let mut answer = String::new();
-        BufReader::new(socket).read_line(&mut answer).ok()?;
-        serde_json::from_str(&answer).ok()
+        answer(&self.home.path(&format!("run/olo-menus-{}.sock", self.pid())), &what, 0)
+    }
+
+    /// What it answers Preferences, which it greets first. None: it is
+    /// starting.
+    fn manage(&self, what: &Ask) -> Option<Tell> {
+        serde_json::from_value(answer(&self.home.path("run/olo-rex-manage.sock"), &json!(what), 1)?).ok()
     }
 
     fn log(&self) -> String {
@@ -278,6 +321,15 @@ impl Drop for Program<'_> {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// What a program says at `socket` once it is asked for `what`, after
+/// `first` other lines.
+fn answer(socket: &Path, what: &Value, first: usize) -> Option<Value> {
+    let mut socket = UnixStream::connect(socket).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+    writeln!(socket, "{what}").ok()?;
+    serde_json::from_str(&BufReader::new(socket).lines().nth(first)?.ok()?).ok()
 }
 
 /// The client that the package has no program of. To end it is to crash it.
