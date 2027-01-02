@@ -194,7 +194,8 @@ fn codex_at_work(lines: &[&str]) -> bool {
     // under it was a chooser.)
     let choice = numbered(lines[field].trim_start_matches(['›', '»']));
     let beside = |i: usize| lines.get(i).is_some_and(|l| !l.starts_with(['›', '»']) && numbered(l));
-    let foot = lines[field + 1..].iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_ascii_lowercase()).unwrap_or_default();
+    let last_row = lines[field + 1..].iter().rev().find(|l| !l.trim().is_empty()).map_or("", |l| l.trim());
+    let (foot, hints) = (last_row.to_ascii_lowercase(), without_codex_notes(last_row).to_ascii_lowercase());
     let asks = foot.contains("enter to confirm") || foot.contains("esc to cancel") || foot.contains("enter to select");
     if choice && asks && (beside(field + 1) || field.checked_sub(1).is_some_and(beside)) {
         return false;
@@ -203,8 +204,9 @@ fn codex_at_work(lines: &[&str]) -> bool {
     // to queue message" (its footer while something is typed there);
     // over it, "shift+← edit last queued message" under what was queued.
     // (Its footer: the screen's last line. Those words on a line of a
-    // message in the field are the person's.)
-    if foot == "tab to queue message" {
+    // message in the field are the person's. 0.180 says "esc to
+    // interrupt" there instead.)
+    if matches!(hints.as_str(), "tab to queue message" | "esc to interrupt") {
         return true;
     }
     // A tip above the field and two footer rows put the clock seven
@@ -217,7 +219,7 @@ fn codex_at_work(lines: &[&str]) -> bool {
         // Codex 0.177.4 can leave a blank row after the queue. During
         // a tool call the interrupt hint can be the only sign of work.
         let above = &lines[..top];
-        if without_codex_warning(&foot) == "← for agents · esc to interrupt"
+        if matches!(hints.as_str(), "← for agents · esc to interrupt" | "← for agents | esc to interrupt")
             || above.last().is_some_and(|l| l.trim() == EDIT_HINT)
             || matches!(above, [.., hint, gap] if gap.trim().is_empty() && hint.trim() == EDIT_HINT)
         {
@@ -380,6 +382,13 @@ fn agy_footer_has_tasks(footer: &[&str]) -> bool {
     has_count && has_cmd
 }
 
+/// Whether Antigravity's footer says that a command it put in the background still runs. Its
+/// turn can have ended meanwhile. It begins another when that command ends.
+pub fn agy_tasks_running(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    lines.iter().rposition(|l| agy_rule(l)).is_some_and(|rule| agy_footer_has_tasks(&lines[rule + 1..]))
+}
+
 /// Whether `inside` (rows between two Antigravity rules directly above a `N task(s) · /tasks`
 /// footer) has strictly the shape of Antigravity's background task box: one or more
 /// `● [HH:MM:SS] … <state>` rows (with optional indented wrapped continuations and an optional
@@ -442,15 +451,103 @@ fn agy_trailing_task_box(lines: &[&str]) -> Option<(usize, usize)> {
     agy_task_box_inside(&lines[top + 1..bottom]).then_some((top, bottom))
 }
 
-/// Rows used to read a prompt, dialog, or status. Antigravity's task commands
+/// How many cells of a terminal's row `text` takes, at least and at most. ASCII and the box
+/// drawings take one each. Any other character can take none (a mark on the letter before it),
+/// one or two, and some readings of a screen give the second cell of a wide one as a blank.
+fn cells(text: &str) -> (usize, usize) {
+    text.chars().fold((0, 0), |(least, most), c| if c.is_ascii() || ('\u{2500}'..='\u{259F}').contains(&c) { (least + 1, most + 1) } else { (least, most + 2) })
+}
+
+/// Where in `row` a rule "│" stands in the `column`th cell. It is the last one that can be in
+/// that cell, so nothing to the left of the rule is ever taken for what is beside it.
+fn rule_at(row: &str, column: usize) -> Option<usize> {
+    let rules = row.match_indices('│').map(|(at, _)| (at, cells(&row[..at])));
+    rules.take_while(|(_, (least, _))| *least <= column).filter(|(_, (_, most))| *most >= column).last().map(|(at, _)| at)
+}
+
+/// How many of `rows`, from the first down, have a rule "│" in the `column`th cell, where it
+/// runs to the last of them or to a rule as wide as the screen: the upper one of Claude Code's
+/// field, or the "▔" over a menu of its own.
+fn ruled_beside(rows: &[&str], column: usize) -> Option<usize> {
+    let n = rows.iter().take_while(|row| rule_at(row, column).is_some()).count();
+    (n > 0 && rows.get(n).is_none_or(|row| row.starts_with("────") || row.starts_with("▔▔▔▔"))).then_some(n)
+}
+
+/// Where Claude Code's diff panel stands among `rows`, a screen from its top: the cell that
+/// the panel's left edge "│" is in, and how many rows it takes. Claude Code 2.1.358 opens the
+/// panel by itself after an edit, at the right of a pane of 110 columns or more. Each row of a
+/// question then ended in the panel's text, and Auto Approve never counted down (Ben,
+/// 2027-01-01). The diff can also quote a question, an error or "esc to interrupt".
+///
+/// Only where it is certain, since Auto Approve says yes to what is left of the question. The
+/// panel's first row holds its "✕" and nothing else. Its edge runs down from there in one
+/// column, beside blank rows too, to the foot of the screen or to what is as wide as the
+/// screen. Nothing a command shows can pass for that. The rows that Claude Code draws under the
+/// command ("Do you want to proceed?" and the blank ones) would have to end in the edge as well.
+fn diff_panel(rows: &[&str]) -> Option<(usize, usize)> {
+    let (left, close) = rows.first()?.rsplit_once('│')?;
+    if close.trim() != "✕" {
+        return None;
+    }
+    let (least, most) = cells(left);
+    (least..=most).find_map(|column| ruled_beside(rows, column).map(|n| (column, n)))
+}
+
+/// Takes the diff panel out of `rows` ([`diff_panel`]).
+fn leave_out_panel(rows: &mut [&str]) {
+    let Some((column, beside)) = diff_panel(rows) else { return };
+    for row in &mut rows[..beside] {
+        if let Some(at) = rule_at(row, column) {
+            *row = row[..at].trim_end();
+        }
+    }
+}
+
+/// The rows of `screen` without Claude Code's diff panel. Whatever reads a screen that can be
+/// Claude Code's takes its rows from here.
+fn own_rows(screen: &str) -> Vec<&str> {
+    let mut rows: Vec<&str> = screen.lines().collect();
+    leave_out_panel(&mut rows);
+    rows
+}
+
+/// Whether `bottom`, the last rows of Claude Code's screen, may stand beside its diff panel
+/// with the panel's first row further up: a rule runs down beside all of them. Without that
+/// row nobody can say which words are the panel's, so the rest of the screen is to be read
+/// first. [`question_above`] says so as well. Where the screen's own top has no such row, the
+/// rule is another program's (tmux draws one between two panes).
+pub fn panel_above(bottom: &str) -> bool {
+    let rows = own_rows(bottom);
+    rows.first().is_some_and(|first| {
+        first.match_indices('│').any(|(at, _)| {
+            let (least, most) = cells(&first[..at]);
+            (least..=most).any(|column| ruled_beside(&rows, column).is_some())
+        })
+    })
+}
+
+/// Whether the diff panel may hide a part of the question `asked` beside it. Claude Code wraps
+/// the words of a question one cell short of the panel, so words that reach it would go on
+/// behind it. Only the rows of an edit wrap right at the panel.
+fn behind_panel(screen: &str, asked: &ApprovalPrompt) -> bool {
+    let all: Vec<&str> = screen.lines().collect();
+    let Some((column, beside)) = diff_panel(&all) else { return false };
+    let own = own_rows(screen);
+    let top = box_top(&own).map_or(0, |(top, _)| top);
+    let edit = if asked.tool.as_deref() == Some("Edit") { fenced(&own, top) } else { vec![false; own.len()] };
+    (top..beside).any(|i| rule_at(all[i], column) == Some(own[i].len()) && !drawn_only(own[i]) && !edit[i])
+}
+
+/// Rows used to read a prompt, dialog, or status, without Claude Code's diff
+/// panel beside them. Antigravity's task commands
 /// can contain the words of a chooser. Keep the field's lower rule and the
 /// real footer, skipping the task rows and their lower rule.
 pub fn foreground_rows(agent: Agent, screen: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = screen.lines().collect();
+    let mut lines = own_rows(screen);
     if agent == Agent::Codex
         && let Some(last) = lines.iter_mut().rev().find(|line| !line.trim().is_empty())
     {
-        *last = without_codex_warning(last);
+        *last = without_codex_notes(last);
     }
     if agent == Agent::Antigravity
         && let Some((top, bottom)) = agy_trailing_task_box(&lines)
@@ -536,7 +633,7 @@ pub fn field_rows(agent: Agent, screen: &str) -> Option<(usize, usize)> {
 /// harness's own lines (its hints and status line: Claude Code's "? for shortcuts", Codex's
 /// "← for agents"). None where its field isn't found.
 pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     // (The nearest row over the prompt's that isn't blank, where it is the field's edge:
     // a rule, or a box's top.)
     let edge_over = |row: usize| match lines[..row].iter().rposition(|l| !l.trim().is_empty()) {
@@ -880,6 +977,10 @@ fn is_canonical_trust_choice(label: &str, allow_codex_continue: bool) -> bool {
 const CODEX_TRUST_YES: &str = "trust and continue";
 const CODEX_TRUST_NO: &str = "back to agent command center";
 
+/// What a question about a folder to trust asks in older words: Claude Code's (2.1.339) and Antigravity's.
+const TRUST_ASKED: [&str; 4] =
+    ["is this a project you created or one you trust", "is this a directory you created or one you trust", "do you trust the contents of this project", "do you trust the files in this folder"];
+
 /// A trust dialog's choice that says yes: "Yes, …", or Codex 0.174's "Trust and continue".
 fn says_yes(label: &str) -> bool {
     let nl = normalize_choice_text(label);
@@ -899,7 +1000,7 @@ pub fn trust_says_no(label: &str) -> bool {
 /// none of them is one. For whoever is told of the box: "dialog redrawing"
 /// was all that was said of one that stood for minutes (BUG-45).
 pub fn unread_box_question(screen: &str) -> Option<String> {
-    unread_box_question_in(screen.lines().rev())
+    unread_box_question_in(own_rows(screen).into_iter().rev())
 }
 
 pub fn unread_box_question_for(agent: Agent, screen: &str) -> Option<String> {
@@ -949,12 +1050,13 @@ fn approval_fragment_in(agent: Agent, lines: &[&str]) -> bool {
     let dialog_top = lines.len().saturating_sub(14);
 
     // Note: on Antigravity, `esc to cancel` is the normal working footer, not chooser chrome.
+    // Under Claude Code's field it ends a wait for the usage limit.
     let has_footer_chrome = bottom6.contains("enter to select")
         || bottom6.contains("enter to confirm")
         || bottom6.contains("press enter to continue")
         || bottom6.contains("tab to amend")
         || bottom6.contains("↑/↓ navigate")
-        || (agent != Agent::Antigravity && bottom6.contains("esc to cancel"));
+        || (agent != Agent::Antigravity && bottom6.contains("esc to cancel") && !(agent == Agent::Claude && claude_waits_in(lines)));
 
     // Reject 3+-space indented tool-output continuations and lines belonging to
     // a contiguous `  ⎿  ...` tool-output block (Neon #8: streaming Claude Bash
@@ -1026,7 +1128,7 @@ fn approval_fragment_in(agent: Agent, lines: &[&str]) -> bool {
         let led = chars.next().is_some_and(|c| matches!(c, '✻' | '✽' | '✶' | '✳' | '✢' | '·')) && chars.next() == Some(' ');
         led && (t.contains('…') || t.contains("...") || t.to_ascii_lowercase().contains("esc to interrupt)"))
     };
-    let bottom_spinner_idx = lines.iter().enumerate().rev().find_map(|(i, l)| is_working_spinner(l).then_some(i));
+    let bottom_spinner_idx = (0..lines.len()).rev().find(|&i| is_working_spinner(lines[i]) || (agent == Agent::Claude && claude_spinner(lines, i)));
 
     let in_input_box = |i: usize| prompt_idxs.contains(&i) || line_in_spans(i, &input_spans) || agy_box.is_some_and(|(top, bottom, _)| i > top && i < bottom);
 
@@ -1192,7 +1294,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         let spinning = agy_spinner_above(&lines, top);
         return if hinted || spinning { State::Working } else { State::Idle };
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let non_empty: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
     let chooser_lines = if agent == Agent::Codex { codex_chooser_rows(&lines) } else { &lines };
     let scoped;
@@ -1259,11 +1361,12 @@ pub fn classify(agent: Agent, screen: &str) -> State {
     // working spinner line carrying `(…esc to interrupt)` or its own input
     // field above the `esc to interrupt` footer — never a bare footer or a
     // partial dialog repaint.)
+    let interrupts = bottom6.contains("esc to interrupt") || (live_field && claude_foot(&lines).is_some_and(|row| row.contains("esc to interrupt")));
     let at_work = match agent {
         Agent::Codex => non_empty.iter().rev().take(6).any(|l| codex_status(l)) || codex_at_work(&lines),
         _ => {
             !dialog_frag
-                && ((bottom6.contains("esc to interrupt")
+                && ((interrupts
                     && (live_field
                         || non_empty.iter().rev().take(6).any(|l| {
                             let t = l.trim_start();
@@ -1329,7 +1432,7 @@ fn codex_chooser_rows<'a, 'screen>(lines: &'a [&'screen str]) -> &'a [&'screen s
 /// back, the same words are part of the conversation.
 fn codex_model_menu(rows: &[&str]) -> Option<&'static str> {
     let mut lines = rows.iter().rev().map(|row| row.trim()).filter(|s| !s.is_empty());
-    let footer = without_codex_warning(lines.next()?);
+    let footer = without_codex_notes(lines.next()?);
     if !matches!(footer, "enter select · esc back" | "enter session · esc back") {
         return None;
     }
@@ -1417,39 +1520,118 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
         let t = l.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     };
+    let ruled = |mark: usize| {
+        let mark = claude_quoting_field(lines, mark).unwrap_or(mark);
+        let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
+        let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
+        let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
+        (ruled_above && footer_only).then_some(mark)
+    };
     let boxed = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with("│ >") || t.starts_with("│ ❯")
     });
-    let mark = boxed.or_else(|| lines.iter().rposition(|l| l.trim_start().starts_with('❯')))?;
-    let mark = match claude_quoting_field(lines, mark) {
-        Some(field) => field,
-        None if boxed.is_some() => return Some(mark),
-        None => mark,
-    };
-    let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
-    let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
-    let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
-    (ruled_above && footer_only).then_some(mark)
+    let marked = lines.iter().rposition(|l| l.trim_start().starts_with('❯'));
+    match boxed {
+        None => ruled(marked?),
+        Some(row) if claude_quoting_field(lines, row).is_some() => ruled(row),
+        // (A panel beside the conversation shows "│ >" where its text has a ">". The
+        // field between its rules is under it. 2.1.358.)
+        Some(row) => marked.filter(|&mark| mark > row).and_then(ruled).or(Some(row)),
+    }
+}
+
+/// The rows under Claude Code's field.
+fn claude_under_field<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
+    let below = &lines[claude_field_row(lines)? + 1..];
+    let lower = below.iter().position(|l| l.contains("────"))?;
+    Some(&below[lower + 1..])
+}
+
+/// The first row under Claude Code's field, where it says "esc to interrupt" during a turn.
+/// Its list of background agents follows, and five of them put this row out of the
+/// screen's last six (2.1.358).
+fn claude_foot<'a>(lines: &[&'a str]) -> Option<&'a str> {
+    claude_under_field(lines)?.iter().copied().find(|l| !l.trim().is_empty())
+}
+
+/// Whether Claude Code waits for its account's usage limit to reset and then goes on by
+/// itself. It says so under its field for as long as it waits: "⚠ Usage limit reached · limit
+/// resets 8:06pm" and "Continuing automatically at 8:06pm · esc to cancel", or "Continuing
+/// shortly" once the limit is reset (2.1.358). What types by itself has to leave it alone: a
+/// message in the wait meets the limit again. The same words over its field are history. They
+/// stay there when the wait was canceled, or ended with the program that waited.
+pub fn claude_goes_on_by_itself(screen: &str) -> bool {
+    claude_waits_in(&own_rows(screen))
+}
+
+/// [`claude_goes_on_by_itself`] of its own rows. A narrow pane wraps the words.
+fn claude_waits_in(lines: &[&str]) -> bool {
+    claude_under_field(lines).is_some_and(|under| {
+        let said = one_line(under);
+        (said.contains("Continuing automatically") || said.contains("Continuing shortly")) && said.contains("esc to cancel")
+    })
+}
+
+/// Whether `row` can go on with a row at the screen's left edge. Claude Code sets what it wraps
+/// in by two cells.
+fn claude_wrap(row: &str) -> bool {
+    row.strip_prefix("  ").is_some_and(|said| said.starts_with(|c: char| !c.is_whitespace() && c != '⎿'))
+}
+
+/// Row `i`, at the screen's left edge, and the rows Claude Code wraps it onto, as one line.
+fn claude_unwrapped(lines: &[&str], i: usize) -> String {
+    let wraps = lines[i + 1..].iter().take_while(|l| claude_wrap(l)).count();
+    one_line(&lines[i..=i + wraps])
+}
+
+/// What Claude Code says of itself on row `i`, unwrapped, and the row it starts on: "∷ API
+/// Error: 529 Overloaded. …", "∷ Usage limit reached · …" (2.1.358). `i` can be any of its
+/// rows. What a tool, the model or a person says is never taken for one: it is set in, or
+/// stands after another mark.
+fn claude_notice(lines: &[&str], i: usize) -> Option<(usize, String)> {
+    let head = i.checked_sub(lines[..=i].iter().rev().take_while(|l| claude_wrap(l)).count())?;
+    lines[head].starts_with("∷ ").then(|| (head, claude_unwrapped(lines, head).trim_start_matches(['∷', ' ']).to_owned()))
+}
+
+/// Whether `notice` ([`claude_notice`]) leaves Claude Code at its usage limit: "Usage limit
+/// reached · set to continue automatically at 8:06pm", "Automatic continue cancelled ·
+/// /rate-limit-options to wait again" (2.1.358). Two others say that it is past the limit:
+/// "Usage limit reset · Continuing automatically", and "Automatic continue stopped · your
+/// login changed or ended · send a prompt to continue", after another account signed in.
+fn claude_limit_notice(notice: &str) -> bool {
+    notice.starts_with("Usage limit reached") || (notice.starts_with("Automatic continue ") && !notice.contains("your login changed"))
+}
+
+/// Whether `notice` ([`claude_notice`]) says that the turn failed.
+fn claude_error_notice(notice: &str) -> bool {
+    notice.starts_with("API Error") || notice.starts_with("There's an issue with the selected model")
+}
+
+/// Whether row `i` is Claude Code's spinner: at the screen's left edge, one of its turning
+/// figures and a word ending "…" ("· Simmering… (0s · ↓ 23 tokens · thinking)",
+/// "* Determining…"), or why it sends a request again ("✻ 529 Overloaded · retrying in 4s ·
+/// attempt 4/10", 2.1.358). A finished turn's row is "✻ Brewed for 3s · done 7:09 AM", and the
+/// model's own words are never at the edge after a figure (its first line after "●", the rest
+/// set in).
+fn claude_spinner(lines: &[&str], i: usize) -> bool {
+    let Some(said) = lines[i].strip_prefix(['✻', '✽', '✶', '✳', '✢', '·', '*']).and_then(|l| l.strip_prefix(' ')) else { return false };
+    let word = said.split(' ').next().unwrap_or_default();
+    (word.chars().count() > 1 && word.ends_with('…')) || claude_unwrapped(lines, i).contains(" · retrying in ")
 }
 
 /// Claude Code at work, by its spinner's row over its field. It says "esc to interrupt"
 /// under its field only while the field is empty: with a person's words in it (Esc would
 /// clear them) its foot is its mode alone, "⏸ manual mode on" (2.1.339, read through a
 /// turn woken under a draft, 2026-12-08: no turn's end was ever told, the turn read idle
-/// from its start). The row then says it: at the screen's left edge, the last above the
-/// field's upper rule, one of its turning figures and a word ending "…" ("· Simmering…
-/// (0s · ↓ 23 tokens · thinking)", "* Determining…"). A finished turn's row is "✻ Brewed
-/// for 3s · done 7:09 AM", and the model's own words are never at the edge after a figure
-/// (its first line after "●", the rest set in).
+/// from its start). The row then says it, the last at the screen's left edge above the
+/// field's upper rule ([`claude_spinner`]). Under it 2.1.358 writes a tip or its tasks, set
+/// in ("  ⎿  Tip: …"), and a hint at the right end ("● high · /effort").
 fn claude_spinner_over_field(screen: &str) -> bool {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let Some(mark) = claude_field_row(&lines) else { return false };
     let Some(upper) = lines[..mark].iter().rposition(|l| !l.trim().is_empty()) else { return false };
-    let Some(row) = lines[..upper].iter().rev().find(|l| !l.trim().is_empty()) else { return false };
-    let mut chars = row.chars();
-    let turning = chars.next().is_some_and(|c| matches!(c, '✻' | '✽' | '✶' | '✳' | '✢' | '·' | '*')) && chars.next() == Some(' ');
-    turning && chars.as_str().split(' ').next().is_some_and(|word| word.chars().count() > 1 && word.ends_with('…'))
+    lines[..upper].iter().rposition(|l| !l.trim().is_empty() && !l.starts_with(' ')).is_some_and(|row| claude_spinner(&lines[..upper], row))
 }
 
 /// `agent`'s own prompt is on `screen`, waiting for a message: what Keep
@@ -1469,7 +1651,7 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     if feedback_draft(agent, screen).is_some() {
         return false;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     if agent == Agent::Claude {
         return claude_field_row(&lines).is_some();
     }
@@ -1711,12 +1893,13 @@ fn claude_limit_words(line: &str) -> Option<&str> {
 }
 
 /// The limit's words on `lines[i]`, and on the rows Claude Code wrapped them onto under it
-/// in a narrow terminal (set in under its `⎿`: "     12am (UTC)"), as one line.
+/// in a narrow terminal (set in under its `⎿`: "     12am (UTC)"), as one line. What 2.1.358
+/// offers under them is no part of it ("     /upgrade to increase your usage limit.").
 fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
     let mut said = claude_limit_words(lines[i])?.to_owned();
     for l in &lines[i + 1..] {
         let t = l.trim();
-        if t.is_empty() || !l.starts_with("     ") || t.starts_with(['⎿', '●', '❯', '─']) {
+        if t.is_empty() || !l.starts_with("     ") || t.starts_with(['⎿', '●', '❯', '─', '/']) {
             break;
         }
         said.push(' ');
@@ -1726,10 +1909,11 @@ fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
 }
 
 /// Claude Code's menu at its account's usage limit, standing at the foot of `screen` as a
-/// live box: the last rule (`─` alone), numbered choices under it, and its foot ("Enter to
-/// confirm · Esc to cancel") the last line with words. Named by either of two signs, so that
-/// a change to the other leaves it named: the `❯ /rate-limit-options` its harness types for
-/// it, standing right above the rule, whatever its choices; or its own choices
+/// live box: the last rule (`─` alone, or `▔` since 2.1.358), numbered choices under it, and
+/// its foot ("Enter to confirm · Esc to cancel") the last line with words. Named by either of
+/// two signs, so that a change to the other leaves it named: the `❯ /rate-limit-options` its
+/// harness types for it, standing right above the rule, whatever its choices (2.1.358 opens it
+/// with no command in sight, for a limit a day or more away); or its own choices
 /// ([`CLAUDE_LIMIT_CHOICES`]: two kinds of them, or one with the limit's line in sight above,
 /// or [`CLAUDE_LIMIT_CHOICE_ALONE`]), whatever else stands above. Its 3 in 2.1.339 spends the
 /// account's usage credits: a person's to answer, never an agent's. Its words: the limit's
@@ -1737,10 +1921,10 @@ fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
 /// else its question. Never the words alone: a turn that quotes the screen has its prompt
 /// under it, a draft its field, and neither has a box at the foot.
 pub fn claude_limit_menu(screen: &str) -> Option<String> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let rule = |l: &str| {
         let t = l.trim();
-        t.chars().count() >= 4 && t.chars().all(|c| c == '─')
+        t.chars().count() >= 4 && ['─', '▔'].iter().any(|edge| t.chars().all(|c| c == *edge))
     };
     let foot = lines.iter().rposition(|l| !l.trim().is_empty())?;
     let footed = normalize_choice_text(lines[foot]);
@@ -1782,47 +1966,54 @@ pub fn claude_limit_menu(screen: &str) -> Option<String> {
 
 /// Claude Code at its prompt with its account's usage limit the last thing it said, its menu
 /// gone (a person answered it): its line ("⎿  You've hit your weekly limit · resets …")
-/// under the message it answered, nothing after it but that menu's own command
-/// (`❯ /rate-limit-options`) and what it said under it, then its field. Its words. Never a
-/// tool's output that quotes them (its `⎿` is under a "●" call), nor the model's prose.
+/// under the message it answered or, in the middle of a turn, under its tools. Nothing after
+/// it but that menu's own command (`❯ /rate-limit-options`) with what it said under it, and
+/// its notices of the limit, then its field. Its words. Never a tool's output that quotes
+/// them (its `⎿` is under a "●" call), nor the model's prose.
 pub fn claude_limit_line(screen: &str) -> Option<String> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let field = claude_field_row(&lines)?;
-    let upper = lines[..field].iter().rposition(|l| !l.trim().is_empty())?;
-    // (Up from the field's upper rule: the menu's command and its answers, passed over.)
-    let mut i = upper;
-    let mut at = None;
-    while i > 0 {
-        i -= 1;
-        let t = lines[i].trim();
-        if t.is_empty() {
-            continue;
+    let mut over = &lines[..lines[..field].iter().rposition(|l| !l.trim().is_empty())?];
+    // (While it waits its foot says so, whatever a person has looked at since, as with /usage.)
+    if claude_waits_in(&lines) {
+        return (0..over.len()).rev().filter(|&i| over[i].starts_with("  ⎿")).find_map(|i| claude_limit_said(over, i));
+    }
+    let mut own = false;
+    loop {
+        // (The last row at the screen's edge, and the rows set in under it.)
+        let edge = over.iter().rposition(|l| l.starts_with(|c: char| !c.is_whitespace()));
+        let (head, under) = edge.map_or(("", over), |edge| (over[edge], &over[edge + 1..]));
+        let menus = head.strip_prefix('❯').map(str::trim).is_some_and(|c| c.starts_with("/rate-limit-options"));
+        let notice = edge.and_then(|edge| claude_notice(over, edge)).is_some_and(|(_, said)| claude_limit_notice(&said));
+        own |= notice;
+        if !menus && let Some(at) = under.iter().rposition(|l| l.starts_with("  ⎿")) {
+            let said = claude_limit_said(under, at)?;
+            // (Under its tools: right after the output of the last one, which has a "⎿" of its
+            // own, or under the row that stands for them and shows no output: "  Read 1 file",
+            // "  Called github (ctrl+o to expand)". Words that lead up to a quotation end in ":".)
+            let printed = under[..at].iter().any(|l| l.starts_with("  ⎿"));
+            let row = under[..at].rsplit(|l| l.trim().is_empty()).next().unwrap_or_default();
+            let unprinted = row.len() < at
+                && row.iter().all(|l| l.strip_prefix("  ").is_some_and(|said| said.starts_with(char::is_alphanumeric)))
+                && row.last().is_some_and(|l| l.trim_end().ends_with(|c: char| c.is_alphanumeric() || c == ')'));
+            return (own || head.starts_with('❯') || printed || unprinted).then_some(said);
         }
-        if t.starts_with('⎿')
-            && let Some(said) = claude_limit_said(&lines[..upper], i)
-        {
-            at = Some((i, said));
-            break;
-        }
-        let menus = t.strip_prefix('❯').map(str::trim).is_some_and(|c| c.starts_with("/rate-limit-options"));
-        // (A row its line, or what the menu's command said, was wrapped onto.)
-        let wrapped = lines[i].starts_with("     ") && !t.starts_with('●');
-        if !(menus || t.starts_with('⎿') || wrapped) {
+        if !(menus || notice) {
             return None;
         }
+        over = &over[..edge?];
     }
-    let (at, said) = at?;
-    // (The message it answered, above: its lines set in under its "❯".)
-    for l in lines[..at].iter().rev() {
-        let t = l.trim_start();
-        if t.starts_with('❯') {
-            return Some(said);
-        }
-        if l.trim().is_empty() || !l.starts_with("  ") || t.starts_with('●') || t.starts_with('⎿') {
-            return None;
-        }
-    }
-    None
+}
+
+/// Whether Claude Code is past its account's usage limit with the limit's words still in
+/// sight: "∷ Usage limit reset · Continuing automatically", or "∷ Automatic continue stopped ·
+/// your login changed or ended · send a prompt to continue", after another account signed in
+/// (2.1.358). The limit's line stays over that, as does its word that it would go on by itself.
+pub fn claude_past_its_limit(screen: &str) -> bool {
+    let lines = own_rows(screen);
+    let over = &lines[..claude_field_row(&lines).unwrap_or(lines.len())];
+    let mut notices = (0..over.len()).rev().filter(|&i| over[i].starts_with('∷')).filter_map(|i| claude_notice(over, i));
+    notices.find(|(_, said)| said.starts_with("Usage limit ") || said.starts_with("Automatic continue ")).is_some_and(|(_, said)| !claude_limit_notice(&said))
 }
 
 /// Codex stopped on OpenAI's cybersecurity/Daybreak content banner immediately
@@ -1925,16 +2116,40 @@ fn codex_warnings_open(screen: &str) -> bool {
     tail.next().is_some_and(|line| line.contains("esc dismiss & close") && line.contains("keep & next")) && tail.take(20).any(|line| line.starts_with("Warnings · "))
 }
 
-/// Remove the passive warning count from the right side of a footer.
-fn without_codex_warning(line: &str) -> &str {
-    let Some((left, warning)) = line.rsplit_once('⚠') else { return line };
-    if !left.trim().is_empty() && !left.ends_with("  ") {
-        return line;
+/// Whether `text` is only what Codex notes at the right of its last row, such as
+/// "∞ Persistent · ⚠ 3 warnings · f2 to view". A narrow pane shortens it ("⚠ 3 · f2").
+/// During a turn 0.180 writes "|" between the parts and a clock after "Persistent".
+fn codex_notes(text: &str) -> bool {
+    const KNOWN: [&str; 7] = ["Persistent (", "Plan mode", "Pursuing goal (", "Goal achieved (", "Goal hit usage limits (", "Goal paused (", "Goal stalled ("];
+    let count = |n: &str| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit());
+    text.split(['·', '|']).map(str::trim).all(|note| {
+        matches!(note, "∞ Persistent" | "f2" | "f2 to view")
+            || KNOWN.iter().any(|known| note.starts_with(known))
+            || note.strip_suffix("% context left").is_some_and(count)
+            || note.strip_prefix("⚠ ").is_some_and(|n| count(n.strip_suffix(" warnings").or_else(|| n.strip_suffix(" warning")).unwrap_or(n)))
+    })
+}
+
+/// Remove Codex's notes from the right side of a footer.
+fn without_codex_notes(line: &str) -> &str {
+    let mut left = line.trim_end();
+    while let Some((rest, notes)) = left.rsplit_once("  ")
+        && codex_notes(notes)
+    {
+        left = rest.trim_end();
     }
-    let Some(count) = warning.trim().strip_suffix(" · f2 to view").and_then(|text| text.strip_suffix(" warning").or_else(|| text.strip_suffix(" warnings"))) else {
-        return line;
-    };
-    if !count.is_empty() && count.bytes().all(|c| c.is_ascii_digit()) { left.trim_end() } else { line }
+    if codex_notes(left) {
+        ""
+    } else if left.len() == line.trim_end().len() {
+        line
+    } else {
+        left
+    }
+}
+
+/// Whether `text` is only Codex's key hints, as they stand at the left of its last row.
+fn codex_hints(text: &str) -> bool {
+    text.split(['·', '|']).map(str::trim).all(|hint| matches!(hint, "← for agents" | "? for shortcuts" | "esc to interrupt" | "tab to queue message"))
 }
 
 /// Codex 0.174's field: the two rules it draws at its foot (rows of `─` alone), the first
@@ -1955,7 +2170,7 @@ pub fn codex_quota_footer(screen: &str) -> Option<(u8, u8)> {
     let rows = foreground_rows(Agent::Codex, screen);
     let (_, bottom) = codex_ruled_field(&rows)?;
     let (line, tail) = rows[bottom + 1..].split_first()?;
-    if tail.iter().any(|s| !matches!(s.trim(), "" | "← for agents · ? for shortcuts" | "? for shortcuts")) {
+    if tail.iter().any(|s| !s.trim().is_empty() && !codex_hints(s.trim())) {
         return None;
     }
     let mut parts = line.trim().split(" · ");
@@ -1989,28 +2204,49 @@ fn codex_ready_under(lines: &[&str], bottom: usize) -> bool {
     lines[bottom + 1..].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).take(3).any(|line| line.contains("← for agents") || line.split(" · ").any(|part| folder(part.trim())))
 }
 
-/// Where Codex's chat field ends, read down from its "›" row: its own status line ("…%
-/// left", "? for shortcuts"), or, from 0.174, the rule it draws under the field, with its
-/// model's line ("GPT-5.5 default · …") and then its status line below that. Read as the
-/// status line alone, 0.174's empty field had a rule and a line of words in it: a
-/// draft, so nothing that waits for an empty field typed into it.
+/// Wrapped rows as the line they were.
+fn one_line(rows: &[&str]) -> String {
+    rows.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `rows` are Codex's status line, by its model and folder or its context meter.
+/// A narrow pane wraps it.
+fn codex_status_line(rows: &[&str]) -> bool {
+    let line = one_line(rows);
+    line.contains("% left") || codex_footer_parts(&line, true).is_some()
+}
+
+/// Where Codex's footer starts among `rows`, what stands under its unruled field's "›"
+/// row. Codex leaves a blank row under the words typed. Its status line follows, and
+/// then one row with its key hints on the left and its notes on the right. The hints
+/// stand there only while the field is empty. Read by the hint alone, 0.180's footer
+/// under a typed message was part of the message, and Keep It Going never pressed Return
+/// on it (Ben, 2027-01-01).
+fn codex_footer(rows: &[&str]) -> Option<usize> {
+    let last = rows.iter().rposition(|l| !l.trim().is_empty())?;
+    let first = rows[..last].iter().rposition(|l| l.trim().is_empty())? + 1;
+    let foot = without_codex_notes(rows[last].trim());
+    (foot.is_empty() || codex_hints(foot) || foot.contains("for shortcuts") || codex_status_line(&rows[first..=last])).then_some(first)
+}
+
+/// Where Codex's chat field ends, read down from its "›" row: the rule 0.174 draws under
+/// the field, or with no rule its own footer ([`codex_footer`]), which an older Codex can
+/// draw right under the field.
 fn codex_field_len(rows: &[&str]) -> Option<usize> {
     // A draft can quote the model line. Use the lower rule when present.
-    // For an unruled field the model sits directly above the shortcut hint.
     if let Some(at) = rows.iter().position(|row| {
         let t = row.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     }) {
         return Some(at);
     }
-    let end = rows.iter().rposition(|l| l.contains("for shortcuts"));
-    if let Some(last) = rows[..end.unwrap_or(rows.len())].iter().rposition(|l| !l.trim().is_empty()) {
-        let line = rows[last].trim();
-        if line.contains("% left") || codex_footer_parts(line, true).is_some() {
-            return Some(last);
-        }
+    let end = codex_footer(rows).or_else(|| rows.iter().rposition(|l| l.contains("for shortcuts")));
+    if end.is_some_and(|at| !rows[at].contains("for shortcuts")) {
+        return end;
     }
-    end
+    // The model sits directly above the shortcut hint.
+    let above = rows[..end.unwrap_or(rows.len())].iter().rposition(|l| !l.trim().is_empty());
+    above.filter(|&last| codex_status_line(&rows[last..=last])).or(end)
 }
 
 fn codex_later_mark(lines: &[&str], bottom: usize) -> bool {
@@ -2050,18 +2286,14 @@ fn codex_field(lines: &[&str]) -> Option<CodexField> {
         // A redraw or a chooser below the old field can leave an incomplete
         // prompt. Never use the old hint as proof the new field is empty.
         let footer = end?;
-        let status = without_codex_warning(lines[footer].trim());
-        let hint = "← for agents · ? for shortcuts";
-        if status != hint && !status.contains("% left") && codex_footer_parts(status, true).is_none() {
+        let last = footer + lines[footer..].iter().rposition(|l| !l.trim().is_empty())?;
+        let foot = without_codex_notes(lines[last].trim());
+        let whole = last == footer || foot.is_empty() || codex_hints(foot);
+        if !foot.starts_with("← for agents") && !(whole && codex_status_line(&lines[footer..=last])) {
             return None;
         }
         let margin = lines[row].len() - lines[row].trim_start().len();
-        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin)
-            || lines[footer + 1..].iter().any(|line| {
-                let text = without_codex_warning(line.trim());
-                !text.is_empty() && text != hint && text != "? for shortcuts"
-            })
-        {
+        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin) {
             return None;
         }
     }
@@ -2089,7 +2321,7 @@ pub fn field_empty(agent: Agent, screen: &str) -> bool {
     if !at_prompt(agent, screen) {
         return false;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     match agent {
         Agent::Antigravity => {
             let Some((top, bottom, true)) = agy_input_box(&lines) else { return false };
@@ -2106,7 +2338,9 @@ pub fn field_empty(agent: Agent, screen: &str) -> bool {
             // `Try "refactor <filepath>"`: a draft that begins "Try" is a
             // draft. Round 2.)
             let suggestion = typed.starts_with("Try \"") && typed.ends_with('"') && typed.find('<').is_some_and(|a| typed[a..].contains('>'));
-            below && (typed.is_empty() || suggestion)
+            // (What it writes there once a turn has failed, 2.1.358.)
+            let failed = ["Send a message to try again", "Once fixed, send a message"].contains(&typed);
+            below && (typed.is_empty() || suggestion || failed)
         }),
         Agent::Codex => codex_input(&lines).is_some_and(|(i, end)| {
             // (And every row under its mark blank down to the field's end: a
@@ -2140,7 +2374,7 @@ pub fn field_text(agent: Agent, screen: &str) -> Option<String> {
     if !at_prompt(agent, screen) {
         return None;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let rows: Vec<String> = match agent {
         Agent::Claude => {
             let i = claude_field_row(&lines)?;
@@ -2179,7 +2413,10 @@ pub fn field_text(agent: Agent, screen: &str) -> Option<String> {
 /// (`Try "…"`) and its suggestion of a next prompt faint, and a person's words plain
 /// (2.1.339, its bytes recorded: `❯\u{a0}ESC[2mTry … ESC[22m`; "abc" typed is drawn plain).
 /// So its field is empty where nothing plain is in it, whatever the hint says: a person
-/// who types the hint's own words, or the words of a suggestion, has typed something.
+/// who types the hint's own words, or the words of a suggestion, has typed something. In a
+/// terminal with the focus its cursor stands on the hint's first letter and draws that one
+/// plain (2.1.358: `❯\u{a0}ESC[7mSESC[0;2mend a message to try againESC[0m`). No faint words
+/// follow a letter that a person typed.
 /// Codex and Antigravity as [`field_empty`] reads them (how they draw their hints is
 /// read in C2).
 pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
@@ -2189,7 +2426,10 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     if !at_prompt(agent, screen) {
         return false;
     }
-    let lines: Vec<&str> = screen.split('\n').collect();
+    // (The diff panel's edge is drawn faint, so `unfaint` can't tell where the panel is. Nothing
+    // of the panel is beside the field or under it.)
+    let mut lines: Vec<&str> = screen.split('\n').collect();
+    leave_out_panel(&mut lines);
     let drawn: Vec<&str> = unfaint.split('\n').collect();
     // (Rows of another screen than `screen`'s: nobody can say.)
     if lines.len() != drawn.len() {
@@ -2200,45 +2440,74 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     let prefix = ["│ >", "│ ❯", "❯"].into_iter().find(|p| rest.starts_with(p)).unwrap_or("");
     let skip = lines[i].chars().count() - rest.chars().count() + prefix.chars().count();
     let plain = |l: &str| l.trim_matches(|c: char| c == '│' || c.is_whitespace()).is_empty();
-    let typed: String = drawn[i].chars().skip(skip).collect();
+    let [shown, typed]: [String; 2] = [lines[i], drawn[i]].map(|l| l.chars().skip(skip).collect());
+    let hinted = {
+        let mut letters = typed.trim().chars();
+        let first = letters.next().filter(|c| c.is_alphanumeric() && letters.next().is_none());
+        first.and_then(|first| shown.trim_start().strip_prefix(first)).is_some_and(|rest| !rest.trim().is_empty())
+    };
     // (And the field's rows under it, to its lower rule: a draft begun with Shift+Enter
     // has its words there.)
     let rule = |l: &str| l.contains("────") && (l.trim().starts_with('─') || l.trim().ends_with('─') || l.trim().starts_with('╰') || l.trim().starts_with('╭'));
     let below = lines[i + 1..].iter().zip(&drawn[i + 1..]).take_while(|(l, _)| !rule(l)).all(|(_, d)| plain(d));
-    plain(&typed) && below
+    (plain(&typed) || hinted) && below
 }
 
-/// Keep It Going sends Return after the message to avoid pasting a
-/// newline. In the meantime a chooser, a feedback box or another draft
-/// can take the keyboard without a change of foreground process.
-/// `before` is the screen whose empty field accepted the message.
-pub fn can_submit_continuation(agent: Agent, before: &str, screen: &str, message: &str) -> bool {
-    if message.trim().is_empty()
-        || classify(agent, screen) != State::Idle
-        || parse_question(agent, screen).is_some()
-        || has_survey_fragment(agent, screen)
-        || parse_survey(agent, screen).is_some()
-        || parse_full_permissions_warning(screen).is_some()
-        || (agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
-    {
+/// Whether nothing on `screen` would take a Return meant for `agent`'s field: no work, no
+/// question or chooser, no survey, no warning.
+fn return_reaches_field(agent: Agent, screen: &str) -> bool {
+    classify(agent, screen) == State::Idle
+        && parse_question(agent, screen).is_none()
+        && !has_survey_fragment(agent, screen)
+        && parse_survey(agent, screen).is_none()
+        && parse_full_permissions_warning(screen).is_none()
+        && !(agent == Agent::Codex && codex_faster_model_picker(screen).is_some())
+}
+
+/// The words in Codex's field on `screen` where only `before`, the screen with the field
+/// empty, can tell its footer: a status line can show anything its person chose
+/// (`tui.status_line`), and its key hints leave once something is typed.
+fn codex_text_over_old_footer(before: &str, screen: &str) -> Option<String> {
+    let (was, lines): (Vec<&str>, Vec<&str>) = (before.lines().collect(), screen.lines().collect());
+    let (from, row) = (codex_input(&was)?.0, codex_input(&lines)?.0);
+    let below = &lines[row + 1..];
+    let last = below.iter().rposition(|l| !l.trim().is_empty())?;
+    let first = below[..last].iter().rposition(|l| l.trim().is_empty())? + 1;
+    // (A clock or a meter in it can have moved on.)
+    let same = |a: &str, b: &str| a.trim().split(|c: char| c.is_ascii_digit()).filter(|s| !s.is_empty()).eq(b.trim().split(|c: char| c.is_ascii_digit()).filter(|s| !s.is_empty()));
+    let old = below[first..=last].iter().all(|l| was[from + 1..].iter().any(|w| same(w, l)));
+    let mark = lines[row].trim_start().trim_start_matches(['›', '»']);
+    old.then(|| format!("{mark}\n{}", below[..first].join("\n")))
+}
+
+/// Whether `agent`'s field holds `message`, typed there for the person, and nothing else,
+/// with nothing on the screen that would take its Return. Two desktops can each have typed
+/// it, one copy after the other. `before` is the screen whose empty field took the
+/// message, where that is known. With it a long message counts as the agent folds it
+/// ("[Pasted Content 1248 chars]").
+pub fn field_holds(agent: Agent, before: Option<&str>, screen: &str, message: &str) -> bool {
+    // (The agent wraps the message at the field's edge. Codex can take the "@" off a file's name.)
+    let words = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace() && !(agent == Agent::Codex && *c == '@')).collect() };
+    let whole = words(message);
+    if whole.is_empty() || !return_reaches_field(agent, screen) {
         return false;
     }
-    let Some(echo) = field_text(agent, screen) else { return false };
-    // A remote pane may still show the original prompt. Once anything
-    // changes, the field must show the entire message, including any
-    // text that wrapped at the right edge.
-    if screen == before {
+    let same = |field: &str| {
+        let field = words(field);
+        !field.is_empty() && field.replace(&whole, "").is_empty()
+    };
+    let Some(field) = field_text(agent, screen) else { return false };
+    if same(&field) {
         return true;
     }
-    let mut rest = message.trim();
-    for row in echo.lines() {
-        if row.is_empty() {
-            return false;
-        }
-        let Some(tail) = rest.strip_prefix(row) else { return false };
-        rest = tail.trim_start();
+    let Some(before) = before else { return false };
+    let count = message.chars().count();
+    match agent {
+        Agent::Codex => field == format!("[Pasted Content {count} chars]") || codex_text_over_old_footer(before, screen).is_some_and(|field| same(&field)),
+        // (It folds what is longer than 800 characters.)
+        Agent::Claude => count > 800 && field.strip_prefix("[Pasted text #").and_then(|rest| rest.strip_suffix(']')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())),
+        Agent::Antigravity => false,
     }
-    rest.is_empty()
 }
 
 /// A question its agent asks that Auto Approve may answer Yes to: one
@@ -2298,6 +2567,14 @@ impl ApprovalPrompt {
 }
 
 impl FolderTrustPrompt {
+    /// The root of a repository that the question names without the folder in it that the
+    /// agent was started in: "Trust this repository?" (Claude Code 2.1.358). Whoever started
+    /// the agent knows that folder.
+    pub fn repository_alone(&self) -> Option<&str> {
+        let alone = self.whole && self.folder.is_none() && self.choices.get(self.trust_index).is_some_and(|yes| normalize_choice_text(yes) == "yes, i trust this repository");
+        self.repository.as_deref().filter(|root| alone && !root.is_empty())
+    }
+
     pub fn request_key(&self, agent: Agent) -> u64 {
         approval_key(("trust", agent, &self.folder, self.is_add_dir, &self.repository))
     }
@@ -2322,7 +2599,7 @@ impl FolderTrustPrompt {
 /// that answer is the person's.
 pub fn approvable(screen: &str) -> Option<Ask> {
     // (Without its countdown's rows: see [`AutoBlock`].)
-    let all: Vec<&str> = screen.lines().collect();
+    let all = own_rows(screen);
     let (lines, _) = without_auto_block(&all);
     // (Antigravity's chooser is a plain ">", which is also where a
     // message is typed: taken for a chooser only on a screen that has
@@ -2402,8 +2679,9 @@ pub fn approvable(screen: &str) -> Option<Ask> {
 /// The permission question an agent asks, whatever its shape, as Auto
 /// Approve may answer it (Ben, 2026-11-26, of a read outside the working
 /// directories that never counted down: "when it's on it should auto
-/// approve everything after a 30s countdown"). Claude Code must
-/// finish drawing the command before the countdown starts. Of the
+/// approve everything after a 30s countdown"). All that it asks
+/// about must be on the screen before the countdown starts
+/// ([`ApprovalPrompt::seen_whole`]). Of the
 /// choices [`parse_approval`] reads, use the yes for this once,
 /// wherever it stands, or the one for this conversation alone if
 /// there is no one-time choice. Never a yes that is kept in settings or switches
@@ -2421,7 +2699,7 @@ pub fn approvable(screen: &str) -> Option<Ask> {
 pub fn approvable_for(agent: Agent, screen: &str) -> Option<Ask> {
     match countdown_reading(agent, screen)? {
         Countdown::Ready(ask) => Some(ask),
-        Countdown::DrawingChoice(_) => None,
+        Countdown::DrawingChoice(_) | Countdown::Unseen(_) => None,
     }
 }
 
@@ -2430,6 +2708,19 @@ pub fn approvable_for(agent: Agent, screen: &str) -> Option<Ask> {
 pub enum Countdown {
     Ready(Ask),
     DrawingChoice(usize),
+    /// A question Auto Approve would answer if all that it asks about
+    /// were on the screen ([`ApprovalPrompt::seen_whole`]). It is the
+    /// person's, and they are told so.
+    Unseen(Unseen),
+}
+
+/// What is missing from a question that Auto Approve leaves to the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unseen {
+    /// A part of it, such as the top of a long command.
+    Part,
+    /// The edit that Codex asks about.
+    Edit,
 }
 
 pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
@@ -2447,19 +2738,22 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
-        let mut ask = trust_ask(agent, &trust)?;
+        let Some(mut ask) = trust_ask(agent, &trust) else {
+            return (!trust.whole).then_some(Countdown::Unseen(Unseen::Part));
+        };
         if !menu.inserted.is_empty() {
             ask.choices_key = approval_key((ask.choices_key, &menu.inserted));
             ask.key = approval_key((ask.key, &menu.inserted));
         }
         return Some(Countdown::Ready(ask));
     }
-    let asked = tool_choices(agent, &lines, true)?;
+    let Some(asked) = tool_choices(agent, &lines, true) else {
+        // (In a small pane Codex cuts its answers as well, its No the first of them.)
+        let cut = lines.windows(2).any(|rows| codex_rows_in_all(rows[0]).is_some() && rows[1].trim_start().starts_with("› 1. "));
+        return (agent == Agent::Codex && cut).then_some(Countdown::Unseen(Unseen::Part));
+    };
     if asked.drawing_choice {
         return Some(Countdown::DrawingChoice(asked.selected_index?));
-    }
-    if agent == Agent::Claude && !asked.command_whole {
-        return None;
     }
     let of_kind = |kind: ChoiceKind| -> Vec<usize> { asked.choices.iter().filter(|c| c.kind == kind).map(|c| c.index).collect() };
     let (once, session) = (of_kind(ChoiceKind::Once), of_kind(ChoiceKind::AllowSession));
@@ -2476,6 +2770,9 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         0 => yes,
         _ => return None,
     };
+    if !asked.seen_whole() || behind_panel(screen, &asked) {
+        return Some(Countdown::Unseen(if codex_edit(agent, &asked.question) { Unseen::Edit } else { Unseen::Part }));
+    }
     Some(Countdown::Ready(Ask { key: asked.key, request_key: asked.request_key(agent), choices_key: asked.choices_key(), was: asked.key_was, question: asked.question, down, selected: at_mark }))
 }
 
@@ -2489,9 +2786,17 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
 /// the screen goes): two wrapped answers put Claude Code's question 35
 /// rows over its footer in a 60-row pane, and the 30 rows read held its
 /// answers alone, so Auto Approve never saw it (a code review's 19,
-/// 2026-11-27). One pass over the rows and nothing parsed: asked of every
-/// reading, it costs that (`the_cost_of_reading_a_box`).
+/// 2026-11-27). For Claude Code, the rest of the box counts as well, up to
+/// the rule it begins with: a command of 28 lines put that rule and the
+/// command's first rows above the 30 read, and no countdown began for a
+/// command seen in part (v2027.01.01). One pass over the rows and nothing
+/// parsed: asked of every reading, it costs that
+/// (`the_cost_of_reading_a_box`). Beside Claude Code's diff panel all of the
+/// screen is to be read, a question on it or not ([`panel_above`]).
 pub fn question_above(agent: Agent, bottom: &str) -> bool {
+    if agent == Agent::Claude && panel_above(bottom) {
+        return true;
+    }
     let lines = foreground_rows(agent, bottom);
     let answer = |l: &str| {
         let t = l.trim_start().trim_start_matches(['❯', '›', '>']).trim_start();
@@ -2531,19 +2836,30 @@ pub fn question_above(agent: Agent, bottom: &str) -> bool {
             t.ends_with('?') && !t.starts_with("Reason:")
         });
     }
-    box_question_at(&lines[..first]).is_none()
+    let Some((asked, _)) = box_question_at(&lines[..first]) else { return true };
+    // (What a box quotes stands between dashed rows or behind a bar.)
+    let quotes = |l: &&str| l.trim_start().starts_with(['╌', '│']);
+    agent == Agent::Claude && lines[..asked].iter().any(quotes) && !lines[..asked].iter().any(|l| box_rule(l))
+}
+
+/// The solid rule a Claude Code box begins with.
+fn box_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with("────────") && t.chars().all(|c| c == '─')
 }
 
 /// A folder an agent asks to trust before it begins, as Auto Approve
 /// answers it: with its yes ("Yes, I trust this folder"; Codex's "Yes,
-/// continue"; "Yes, add it" for a folder added), wherever it stands.
+/// continue"), wherever it stands.
 /// Claude Code puts the mark on "No, exit" above it, Antigravity on the
 /// yes (both read from the programs, 2026-11-26). As for any question:
 /// a mark must be seen, on the first answer or on the yes; anywhere
 /// else it was moved, and is theirs.
 fn trust_ask(agent: Agent, trust: &FolderTrustPrompt) -> Option<Ask> {
-    // (Never one read in part: what its yes trusts may be in the rows cut off.)
-    if !trust.marked || !trust.whole {
+    // (Never one read in part: what its yes trusts may be in the rows cut off.
+    // A folder added is outside the one the agent works in: a person's, in any
+    // version's words. Ben, 2027-01-01: "yeah thats fine as is".)
+    if !trust.marked || !trust.whole || trust.is_add_dir {
         return None;
     }
     // (A yes that trusts a repository besides the folder is the person's: its
@@ -2607,7 +2923,7 @@ pub struct Survey {
 /// after the other at the screen's foot, each from its line's start. (A
 /// message that quotes the survey in its prose isn't one.)
 pub fn parse_survey(agent: Agent, screen: &str) -> Option<Survey> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     if agent == Agent::Antigravity {
         return parse_agy_survey(&lines).map(|(_, survey)| survey);
     }
@@ -2781,7 +3097,7 @@ pub fn feedback_draft(agent: Agent, screen: &str) -> Option<String> {
 /// Return into the foreground draft.")
 pub fn feedback_draft_in_front(agent: Agent, screen: &str) -> bool {
     let Some((at, _)) = feedback_draft_at(agent, screen) else { return false };
-    let below = screen.lines().skip(at).collect::<Vec<_>>().join("\n");
+    let below = own_rows(screen)[at..].join("\n");
     parse_folder_trust(&below).is_none() && parse_approval(agent, &below).is_none()
 }
 
@@ -2790,7 +3106,7 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
     if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
-    feedback_draft_rows(&screen.lines().collect::<Vec<_>>())
+    feedback_draft_rows(&own_rows(screen))
 }
 
 fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
@@ -2809,7 +3125,7 @@ fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
 /// field. Use this only for an offer already seen above its field.
 /// A quoted legend alone must never announce a new offer.
 pub fn trailing_feedback_keys(screen: &str) -> Option<String> {
-    let lines = screen.lines().collect::<Vec<_>>();
+    let lines = own_rows(screen);
     feedback_keys_above(&lines, lines.len()).map(|(_, keys)| keys)
 }
 
@@ -2920,18 +3236,66 @@ pub struct ApprovalPrompt {
     /// shows part of is nobody's to allow unread (a code review's 3,
     /// 2026-11-27: `cargo test &&` on one row, `cargo fmt` on the next,
     /// once read as the first alone). A question that needs no command
-    /// can be complete. Empty command fences cannot.
+    /// can be complete. Empty command fences cannot. Nor can a box whose
+    /// top is out of sight, or one that leaves a part out, as Codex's
+    /// does with an edit.
     pub command_whole: bool,
+}
+
+impl ApprovalPrompt {
+    /// Whether Auto Approve may say yes to it: all that it asks about is on the screen. What
+    /// the person can't see could be what they would say no to. The rule stands here alone,
+    /// and is the same for every agent. (A taller pane shows all of a long command of Claude
+    /// Code's or Codex's. Antigravity folds one however tall its pane is, and Codex's question
+    /// about an edit never shows the change, so the person answers those.)
+    pub fn seen_whole(&self) -> bool {
+        self.command_whole
+    }
+}
+
+/// How many rows of its box Claude Code says are out of sight above the screen: "↑ 12 more
+/// lines", right under the last answer (2.1.358). On its full screen they are nowhere in the
+/// terminal. On the main screen they have gone into the scrollback.
+fn rows_out_of_sight(line: &str) -> Option<usize> {
+    let said = line.trim().strip_prefix("↑ ")?;
+    said.strip_suffix(" more lines").or_else(|| said.strip_suffix(" more line"))?.parse().ok()
+}
+
+/// Codex's word that its box has no room for all of a command: "[… 66 lines] ^a view all"
+/// (0.180). It counts every row the box would take, its question and its reason too.
+fn codex_rows_in_all(line: &str) -> Option<usize> {
+    let (count, rest) = line.trim().strip_prefix("[… ")?.split_once(' ')?;
+    (rest.starts_with("lines]") || rest.starts_with("line]")).then(|| count.parse().ok()).flatten()
+}
+
+/// Whether `question` is Codex's about an edit: "Would you like to make the following edits?"
+/// More can follow. Where its sandbox refused the edit, the row under that ends with "?" too
+/// ("Description: command failed; retry without sandbox?") and is read as a part of it.
+pub fn codex_edit(agent: Agent, question: &str) -> bool {
+    agent == Agent::Codex && question.contains(" edits?")
+}
+
+/// Whether Claude Code says among `rows` of its box that it leaves a part out. It writes "deny
+/// unless expected" beside an MCP argument, an edit or a file that it has no room to show, or
+/// that it "cannot be shown in full" (2.1.358). A narrow pane wraps the sentence, behind the bar
+/// of what the box quotes.
+fn leaves_part_out(rows: &[&str]) -> bool {
+    let said = rows.iter().flat_map(|l| l.trim().trim_start_matches('│').split_whitespace()).collect::<Vec<_>>().join(" ");
+    said.contains("deny unless expected") || said.contains("cannot be shown in full")
 }
 
 /// Whether `command`, as a box shows it, is all of it: not cut with an
 /// ellipsis and not hanging on an operator at its end ([`ApprovalPrompt::command_whole`]).
+/// The dots of `go test ./...` are its own: Go's word for a folder and all below it.
 fn shows_whole(command: Option<&str>, folded: Option<usize>) -> bool {
     if folded.is_some() {
         return false;
     }
     let Some(command) = command else { return true };
     let last = command.lines().rev().map(str::trim_end).find(|l| !l.trim().is_empty()).unwrap_or_default();
+    if last.split_whitespace().next_back().is_some_and(|word| word.starts_with("./") && word.ends_with("/...")) {
+        return true;
+    }
     !(last.ends_with('…') || last.ends_with("...") || last.ends_with("&&") || last.ends_with("||") || last.ends_with('|') || last.ends_with('\\'))
 }
 
@@ -3134,8 +3498,7 @@ fn indent_of(line: &str) -> usize {
 /// ([`AutoBlock`]), the last on `screen`: where it stands among the
 /// screen's lines and the seconds it says are left.
 pub fn auto_block(screen: &str) -> Option<AutoBlock> {
-    let lines: Vec<&str> = screen.lines().collect();
-    auto_blocks(&lines).pop()
+    auto_blocks(&own_rows(screen)).pop()
 }
 
 /// `lines` without the rows of the countdown of the box asking now
@@ -3160,8 +3523,10 @@ fn without_auto_block<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Option<u32>) {
 /// Startup folder-trust safety dialog (Claude Code workspace/`--add-dir` trust or Codex directory trust).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderTrustPrompt {
+    /// The folder that it asks about, where the question names one and it was read whole.
     pub folder: Option<String>,
-    /// True when Claude Code is asking about a secondary `--add-dir` directory rather than the primary workspace.
+    /// True when Claude Code is asking about a secondary `--add-dir` directory rather than the primary workspace
+    /// (or about one to move to, `/cd`).
     pub is_add_dir: bool,
     /// 0-based index of the currently highlighted choice (`❯` / `›`).
     pub selected_index: usize,
@@ -3171,7 +3536,8 @@ pub struct FolderTrustPrompt {
     pub selected_trust: bool,
     /// Its question was read: false in a terminal too short for the dialog's head, where
     /// its choices and foot alone stand (and its folder, and what else its yes trusts, are
-    /// unread). Only a whole one is ever Auto Approve's ([`trust_ask`]).
+    /// unread), or too short for its folder's path, the middle of it left out. Only a whole
+    /// one is ever Auto Approve's ([`trust_ask`]).
     pub whole: bool,
     /// A mark was seen on one of its choices (without one,
     /// `selected_index` is the first by default and nothing is known of
@@ -3187,13 +3553,15 @@ pub struct FolderTrustPrompt {
     /// Code 2.1.33x: "This folder is part of the repository at: /var/tmp.
     /// Saying yes trusts that whole repository, including anything added
     /// there later, and its settings can run commands."), as it names it;
-    /// empty where it says so and its root couldn't be read. A yes to more
+    /// empty where it says so and its root couldn't be read, and where the
+    /// question says more than is known here (2.1.358: "Yes lets it
+    /// pre-approve tools, add folders and run header commands."). A yes to more
     /// than the folder is never Auto Approve's ([`trust_ask`]): on one host
     /// an empty `/var/tmp/.git`, not its account's, made every folder under
     /// `/var/tmp` part of one world-writable "repository" (2026-12-07).
     pub repository: Option<String>,
-    /// Its words of what else it trusts, as one line, where it names a
-    /// repository: what the person is to read before saying yes.
+    /// Its words of what else it trusts, as one line, where `repository`
+    /// is there: what the person is to read before saying yes.
     pub repository_said: Option<String>,
 }
 
@@ -3302,6 +3670,12 @@ pub fn classify_choice_kind(label: &str) -> ChoiceKind {
     }
     if whole.starts_with("yes, and always allow for commands that start with ") || (whole.starts_with("yes, and always allow access to ") && whole.ends_with(" from this project")) {
         return ChoiceKind::DontAskAgain;
+    }
+    // (Codex's answers before an MCP tool runs, each with what it does in a second column.)
+    match whole.as_str() {
+        "allow run the tool and continue" => return ChoiceKind::Once,
+        "allow for this session run the tool and remember this choice for this session" => return ChoiceKind::AllowSession,
+        _ => {}
     }
     let lower = own_words(&whole);
     if lower.contains("switch to auto")
@@ -3435,7 +3809,7 @@ pub struct FullPermissionsWarning {
 /// draft under its prompt, nor one with a prompt drawn below it (gone by, in its
 /// scrollback).
 pub fn parse_full_permissions_warning(screen: &str) -> Option<FullPermissionsWarning> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let input_spans = ruled_input_box_spans(&lines);
     let in_draft = |i: usize| {
         let t = lines[i].trim();
@@ -3487,8 +3861,7 @@ fn trust_footer(line: &str) -> bool {
 /// Detects Claude Code's startup folder-trust / `--add-dir` trust dialog or Codex's
 /// directory-trust safety dialog and reports exact cursor & trust indices.
 pub fn parse_folder_trust(screen: &str) -> Option<FolderTrustPrompt> {
-    let lines: Vec<&str> = screen.lines().collect();
-    parse_folder_trust_rows(&lines)
+    parse_folder_trust_rows(&own_rows(screen))
 }
 
 /// Read a folder-trust dialog in the foreground of a known harness.
@@ -3552,7 +3925,151 @@ enum TrustReading {
     ExtraMark(usize),
 }
 
+/// A question about a folder to trust in the words of Claude Code 2.1.358: "Trust this
+/// folder?" and the folder, or "Trust this repository?" and the repository's root, where it
+/// was started further down or in a worktree. A folder added or moved to stands under "Adding
+/// a new directory:" or "Moving to a new directory:". Then come what else the yes does, a no
+/// and a yes without numbers, and the keys, with nothing under them.
+///
+/// Only where every word of it is known here does the yes trust that folder or repository and
+/// nothing more. Any other question is the person's ([`FolderTrustPrompt::repository`]).
+fn claude_trust(lines: &[&str]) -> Option<FolderTrustPrompt> {
+    let drawn = |to: usize| lines[..to].iter().rposition(|l| !l.trim().is_empty()).map(|i| i + 1);
+    let mut end = drawn(lines.len())?;
+    // (In a terminal too short for the question, its folder has a row under the keys as well.)
+    if lines[end - 1].trim_start().starts_with("Trusting:") {
+        end = drawn(end - 1)?;
+    }
+    let confirms = |l: &str| l.trim_start().get(..16).is_some_and(|t| t.eq_ignore_ascii_case("enter to confirm"));
+    let keys = (end.saturating_sub(3)..end).find(|&i| confirms(lines[i]))?;
+    if !["enter to confirm · esc to cancel", "enter to confirm · esc to exit"].contains(&normalize_choice_text(&lines[keys..end].join(" ")).as_str()) {
+        return None;
+    }
+    // Its answers, one under the other. The rest of a wrapped one is set in as far as its start.
+    let under = drawn(keys)?;
+    let first = (0..under).rev().take_while(|&i| lines[i].trim_start().starts_with('❯') || (indent_of(lines[i]) > 2 && !lines[i].trim().is_empty())).last()?;
+    let (mut choices, mut marked) = (Vec::<String>::new(), Vec::new());
+    for l in &lines[first..under] {
+        let (mark, label) = l.trim().strip_prefix('❯').map_or((false, l.trim()), |label| (true, label.trim_start()));
+        match choices.last_mut() {
+            Some(answer) if !mark && !label.starts_with("Yes,") && !label.starts_with("No,") => {
+                answer.push(' ');
+                answer.push_str(label);
+            }
+            _ => {
+                marked.extend(mark.then_some(choices.len()));
+                choices.push(label.to_owned());
+            }
+        }
+    }
+    let [selected_index] = marked[..] else { return None };
+    let trust_index = choices.iter().position(|c| says_yes(c))?;
+    let yes = normalize_choice_text(&choices[trust_index]);
+    let no = normalize_choice_text(choices.iter().find(|c| trust_says_no(c))?);
+
+    // Its words, under the rule that it begins with. None of them where that is out of sight.
+    let rule = (first.saturating_sub(40)..first).rev().find(|&i| box_rule(lines[i]));
+    let words: Vec<&str> = lines[rule.map_or(first, |i| i + 1)..first].iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let asks = (1..=words.len().min(3)).find(|&n| words[n - 1].ends_with(['?', ':'])).unwrap_or(0);
+    let asked = words[..asks].join(" ");
+    let head = asked.to_ascii_lowercase();
+    let is_add_dir = ["no, start without it", "no, leave it out", "no, stay put"].contains(&no.as_str());
+    if !is_add_dir && !head.starts_with("trust ") {
+        // (An older version's question, and one with its top out of sight, are read as ever.
+        // Any other yes that trusts something is asked for in words not known here.)
+        let said = normalize_choice_text(&words.join(" "));
+        let older = head == "accessing workspace:" || TRUST_ASKED.iter().any(|q| said.contains(q));
+        let out_of_sight = rule.is_none() && no == "no, exit" && yes.starts_with("yes, i trust this folder");
+        if older || out_of_sight || !(yes.starts_with("yes, i trust ") || yes.starts_with("yes, trust ")) {
+            return None;
+        }
+    }
+
+    // The path it names, on one row, or behind a bar on as many as it needs. Under that comes
+    // the folder it was started in, where it is outside the repository.
+    let words = &words[asks..];
+    let rows = match words.first() {
+        Some(l) if l.starts_with(['/', '~', '│']) => 1 + words[1..].iter().take_while(|l| l.starts_with('│') || l.starts_with("Opened from")).count(),
+        _ => 0,
+    };
+    let (named, more) = words.split_at(rows);
+    let (named, more) = (named.iter().map(|l| unquoted(l)).collect::<Vec<_>>(), more.join(" "));
+    let (path, from) = named.split_at(named.iter().position(|l| l.starts_with("Opened from")).unwrap_or(rows));
+    // (The bar, the blanks beside it and the last column take four.)
+    let room = rule.map_or(0, |i| lines[i].trim().chars().count().saturating_sub(4));
+    let (path, from) = (unwrapped_path(path, room), unwrapped_path(from, room));
+    // (Too long for a short terminal, a path has its middle left out: "/home/sam… [+65 chars] …uter-most".)
+    let cut = |path: &str| path.contains("… [+");
+    let read = |path: &str| (path.starts_with(['/', '~']) && !cut(path)).then(|| path.to_owned());
+    let (named, opened) = (read(&path), from.strip_prefix("Opened from ").and_then(read));
+
+    // What else it says, apart from its link. (Compared without blanks. A row wraps at one,
+    // and a terminal made narrower breaks it anywhere until the next draw.)
+    let close = |text: &str| normalize_choice_text(text).replace(' ', "");
+    let more = match more.rsplit_once("Learn more") {
+        Some((more, link)) if ["", ":https://code.claude.com/docs/en/permissions"].contains(&close(link).as_str()) => more,
+        _ => more.as_str(),
+    };
+    let said = close(more);
+    let said = said.strip_prefix(&close("This is your home folder, so Yes lasts for this session only.")).unwrap_or(&said);
+    let known = said == close("Files here can run code without asking.");
+    let answers = |trusts: &str| known && choices.len() == 2 && no == "no, exit" && yes == trusts;
+    let (folder, repository) = match head.as_str() {
+        "trust this folder?" if answers("yes, i trust this folder") && from.is_empty() && (named.is_some() || cut(&path)) => (named, None),
+        "trust this repository?" if answers("yes, i trust this repository") => (opened, Some(named.unwrap_or_default())),
+        _ if head.starts_with("trust this repository") => (opened, Some(String::new())),
+        _ => (named, Some(String::new())),
+    };
+    let question = match (&folder, head.as_str()) {
+        (Some(folder), "trust this folder?") => format!("Trust {folder}?"),
+        (Some(folder), "adding a new directory:") => format!("Add and trust {folder}?"),
+        (Some(folder), "moving to a new directory:") => format!("Move to {folder} and trust it?"),
+        _ if head.ends_with('?') => asked,
+        _ if speaks_of_a_repository(&yes) => "Trust this repository?".to_owned(),
+        _ => "Trust this folder?".to_owned(),
+    };
+    // (For the person, with its path where the question leaves that out.)
+    let repository_said = repository.as_ref().map(|_| {
+        let path = if question.contains(&path) { "" } else { path.as_str() };
+        [path, from.as_str(), more].iter().map(|t| t.trim().trim_end_matches('.')).filter(|t| !t.is_empty()).map(|t| format!("{t}.")).collect::<Vec<_>>().join(" ")
+    });
+    Some(FolderTrustPrompt {
+        whole: rule.is_some() && !cut(&path) && !cut(&from),
+        folder,
+        is_add_dir,
+        selected_index,
+        trust_index,
+        selected_trust: selected_index == trust_index,
+        marked: true,
+        question,
+        choices,
+        repository,
+        repository_said: repository_said.filter(|said| !said.is_empty()),
+    })
+}
+
+/// A path that Claude Code wrapped onto `rows`, `room` cells wide: at a blank, or within a word
+/// where that is wider than a row.
+fn unwrapped_path(rows: &[&str], room: usize) -> String {
+    // (From the Chinese, Japanese and Korean characters on, each takes two cells.)
+    let wide = |c: char| c >= '\u{2E80}';
+    let width = |text: Option<&str>| text.unwrap_or_default().chars().map(|c| 1 + usize::from(wide(c))).sum::<usize>();
+    let mut path = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        let word = width(path.rsplit(' ').next()) + width(row.split(' ').next());
+        // (A row that ends within a word has no room for the next one's first character.)
+        if i > 0 && (word <= room || width(rows.get(i - 1).copied()) + usize::from(row.starts_with(wide)) < room) {
+            path.push(' ');
+        }
+        path.push_str(row);
+    }
+    path
+}
+
 fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading> {
+    if let Some(trust) = claude_trust(lines) {
+        return Some(TrustReading::Prompt(trust, TrustMenu::default()));
+    }
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3568,13 +4085,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     // Center" over "enter continue · esc back · ^c quit". Seen, on the mock.)
     let is_codex_access = lower.contains("folder access") && (lower.contains(CODEX_TRUST_YES) || lower.contains(CODEX_TRUST_NO));
     let is_codex_trust = (lower.contains("do you trust the contents of this directory") && lower.contains("yes, continue")) || is_codex_access;
-    let is_folder_trust = has_add_dir_header
-        || is_codex_trust
-        || lower.contains("trust this folder")
-        || lower.contains("is this a project you created or one you trust")
-        || lower.contains("is this a directory you created or one you trust")
-        || lower.contains("do you trust the contents of this project")
-        || lower.contains("do you trust the files in this folder");
+    let is_folder_trust = has_add_dir_header || is_codex_trust || lower.contains("trust this folder") || TRUST_ASKED.iter().any(|q| lower.contains(q));
     // (In a terminal too short for its head, only its choices and foot stand: still the
     // dialog, by them alone below.)
     if !is_folder_trust && !lower.contains("yes, i trust this folder") {
@@ -3633,12 +4144,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     if dialog_codex_trust && codex_dialog_ended(&lines[last_choice_idx + 1..]) {
         return None;
     }
-    let asked = dialog_add_dir_header
-        || dialog_codex_trust
-        || dialog_lower.contains("is this a project you created or one you trust")
-        || dialog_lower.contains("is this a directory you created or one you trust")
-        || dialog_lower.contains("do you trust the contents of this project")
-        || dialog_lower.contains("do you trust the files in this folder");
+    let asked = dialog_add_dir_header || dialog_codex_trust || TRUST_ASKED.iter().any(|q| dialog_lower.contains(q));
     // (Its question cut off above, in a terminal shorter than the dialog (the app's pane at
     // 2x, under its banner, 2026-12-08): its own choices, its yes trusting a folder, and
     // its foot right under them, are the dialog, read less: with no folder, never one the
@@ -3850,7 +4356,9 @@ pub fn parse_approval(agent: Agent, screen: &str) -> Option<ApprovalPrompt> {
     if parse_folder_trust_rows(&lines).is_some() {
         return None;
     }
-    parse_tool_approval_rows(agent, &lines)
+    let mut asked = parse_tool_approval_rows(agent, &lines)?;
+    asked.command_whole &= !behind_panel(screen, &asked);
+    Some(asked)
 }
 
 fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalPrompt> {
@@ -3905,6 +4413,7 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
             || tl.starts_with("press enter to continue")
             || tl.starts_with("↑/↓ navigate")
             || tl.starts_with("enter to select")
+            || tl.starts_with("enter to submit")
             || tl.starts_with("tab to amend")
             || tl.starts_with("ctrl+")
     };
@@ -4048,8 +4557,18 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // continuation lines up with the label.
     let mut drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
     let mut disputed = None;
-    let is_rule_or_chrome =
-        |t: &str| t.starts_with('─') || t.starts_with('╌') || t.starts_with('═') || t.starts_with('━') || t.starts_with('❯') || t.starts_with('›') || t.starts_with("> ") || t.starts_with("? for ");
+    let out_of_sight = region[last_answer + 1..].iter().find_map(|l| rows_out_of_sight(l)).filter(|_| agent == Agent::Claude);
+    let is_rule_or_chrome = |t: &str| {
+        t.starts_with('─')
+            || t.starts_with('╌')
+            || t.starts_with('═')
+            || t.starts_with('━')
+            || t.starts_with('❯')
+            || t.starts_with('›')
+            || t.starts_with("> ")
+            || t.starts_with("? for ")
+            || (out_of_sight.is_some() && rows_out_of_sight(t).is_some())
+    };
     let mut choices: Vec<ApprovalChoice> = Vec::with_capacity(answers.len());
     for (index, a) in answers.iter().enumerate() {
         let mut label = a.3.clone();
@@ -4131,13 +4650,14 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
 
     // Extract tool name, full command/arguments, and folded-line indicator from the dialog body above `q_start_idx`
     // (and between `q_idx` and `first_choice_rel` for Codex).
-    let dialog_start = lines[..q_start_idx]
-        .iter()
-        .rposition(|l| {
-            let t = l.trim();
-            t.starts_with("────────") && t.chars().all(|c| c == '─')
-        })
-        .unwrap_or_else(|| q_start_idx.saturating_sub(24));
+    let rule = lines[..q_start_idx].iter().rposition(|l| box_rule(l));
+    // (A box taller than its screen has lost its rule, and every row
+    // above its question is its own.)
+    let dialog_start = rule.unwrap_or_else(|| if out_of_sight.is_some() { 0 } else { q_start_idx.saturating_sub(24) });
+    // With only its rule and the row under that out of sight ("Bash
+    // command", "Tool use"), what it asks about can still be read. A
+    // third row could be the name of the tool.
+    let top_seen = rule.is_some() || out_of_sight.is_none_or(|rows| rows <= 2);
     let header_slice = &lines[dialog_start..q_start_idx];
     let between_slice = &rest[..first_choice_rel];
 
@@ -4250,19 +4770,25 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
         }
     }
 
-    // Codex puts `$ command` between the question and `1. Yes`.
-    let reasons = reason_rows(between_slice);
-    for (l, in_reason) in between_slice.iter().zip(reasons) {
+    // Codex puts `$ command` between the question and `1. Yes`. Its
+    // environment and its reason stand above that row, so all below it is
+    // the command's. A line of the command can begin "Reason:" as well, in
+    // a commit's message, and Codex draws it at the same column as its own.
+    for (i, l) in between_slice.iter().enumerate() {
         let t = l.trim();
         if let Some(n) = parse_folded(t) {
             folded_lines = Some(n);
+        }
+        if let Some(all) = codex_rows_in_all(t).filter(|_| agent == Agent::Codex) {
+            folded_lines = Some(all.saturating_sub(q_idx - q_start_idx + 1 + i).max(1));
+            continue;
         }
         if let Some(c) = t.strip_prefix("$ ") {
             if tool.is_none() && names_tools {
                 tool = Some("Bash".into());
             }
             cmd_lines.push(c.trim().to_owned());
-        } else if !cmd_lines.is_empty() && !t.is_empty() && !t.starts_with("Environment:") && !in_reason {
+        } else if !cmd_lines.is_empty() && !t.is_empty() {
             cmd_lines.push(t.to_owned());
         }
     }
@@ -4342,11 +4868,21 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // `a_question_is_answered_when_its_time_comes` said so from the day
     // the key was made of the box's parts alone; found 2026-11-29.)
     let mut subject = Vec::new();
+    // Codex's question before an MCP tool runs. It shows three arguments
+    // at most, cuts each at 60 characters, and doesn't say that there are
+    // more (0.180). Only fewer than three are sure to be all of them.
+    let mcp = agent == Agent::Codex && question_text.contains(" to run tool ");
+    let mut part_left_out = agent == Agent::Claude && (leaves_part_out(header_slice) || leaves_part_out(between_slice));
+    if mcp {
+        let shown: Vec<&str> = between_slice.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        part_left_out = shown.len() >= 3 || shown.iter().any(|l| l.ends_with("...") || l.ends_with('…'));
+    }
+    // An edit of Codex's waits for the person, and this condition alone says so. Its
+    // question names the files and doesn't show the change. In its default sandbox Codex
+    // asks only about a file outside its folder, its own settings, a Git hook or a file
+    // behind a link (0.180), and nobody should approve those unseen.
+    part_left_out |= codex_edit(agent, &question_text);
     if command.is_none() || (agent == Agent::Claude && tool.is_none()) {
-        let ruled = |l: &str| {
-            let t = l.trim();
-            t.starts_with("────────") && t.chars().all(|c| c == '─')
-        };
         // (The mark before a call blinks while the agent waits, a dot and
         // then a space: no part of the call. A key that changed with it
         // never came to its time.)
@@ -4358,12 +4894,12 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
             }
         }
         let named = |t: &str| t.split_once('(').is_some_and(|(name, _)| !name.is_empty() && name.len() <= 40 && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-'));
-        let has_rule = header_slice.first().is_some_and(|l| ruled(l));
+        let has_rule = header_slice.first().is_some_and(|l| box_rule(l));
         if has_rule || claude_fences {
             // A short pane can clip the rule above an MCP call. Keep
             // the heading with its fenced arguments even then. With
             // no visible heading we cannot tell read from delete.
-            if claude_fences && !header_slice[..dash_positions[0]].iter().any(|l| !l.trim().is_empty() && !ruled(l)) {
+            if claude_fences && !header_slice[..dash_positions[0]].iter().any(|l| !l.trim().is_empty() && !box_rule(l)) {
                 complete_fences = false;
             }
             // (A warning left standing, where its countdown wasn't taken
@@ -4399,10 +4935,12 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
                 }
             }
         }
-        // Codex puts the destination below its edit question. Include
-        // every continuation row so a different file gets its own timer.
+        // Below its question Codex says what it is about: an edit's
+        // destination, the text for a terminal, an MCP tool's arguments.
+        // Include every continuation row so a different file or argument
+        // gets its own timer.
         if agent == Agent::Codex
-            && let Some(at) = between_slice.iter().position(|l| l.trim_start().starts_with("Destination:"))
+            && let Some(at) = between_slice.iter().position(|l| mcp || ["Destination:", "Input:"].iter().any(|said| l.trim_start().starts_with(said)))
         {
             for row in between_slice[at..].iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
                 subject.push(row);
@@ -4415,7 +4953,7 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // An older Claude Code can paint the Bash heading and choices
     // before the command. A complete Bash(...) call needs no heading.
     let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
-    let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
+    let command_whole = top_seen && complete_fences && !part_left_out && !missing_body && shows_whole(command.as_deref(), folded_lines);
     Some(ApprovalPrompt {
         key: h.finish(),
         key_was,
@@ -4432,24 +4970,27 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     })
 }
 
-/// Codex 0.177.1 may draw a folder and a title in place of a context meter.
-fn codex_footer_parts(line: &str, below_field: bool) -> Option<(&str, &str)> {
+/// The model and effort in Codex's status line, in lowercase. Codex 0.177.1 may draw a
+/// folder and a title in place of a context meter. 0.180 writes a space in a model's name
+/// ("GPT-6.3 Astra persistent"), given here with the hyphen its ID has. Only the effort
+/// begins with a lowercase letter.
+fn codex_footer_parts(line: &str, below_field: bool) -> Option<(String, String)> {
     let mut parts = line.split(" · ");
     let first = parts.next()?;
     let folder = |part: &str| part == "~" || part.starts_with("~/") || part.starts_with('/');
     let model_part = if below_field && folder(first) { parts.next()? } else { first };
-    let mut words = model_part.split_whitespace();
-    let model = words.next()?;
-    let effort = words.next().unwrap_or_default();
-    if words.next().is_some()
-        || !model.contains('-')
+    let mut words: Vec<&str> = model_part.split_whitespace().collect();
+    let effort = if words.len() > 1 && words[words.len() - 1].starts_with(|c: char| c.is_ascii_lowercase()) { words.pop()? } else { "" };
+    let model = words.join("-").to_ascii_lowercase();
+    if words.len() > 3
+        || !words.first()?.contains('-')
         || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.'))
-        || !(model.bytes().any(|c| c.is_ascii_digit()) || model.starts_with("codex-"))
+        || !(model.bytes().any(|c| c.is_ascii_digit()) || model.starts_with("codex-") || model.starts_with("gpt-"))
     {
         return None;
     }
     let meter = |part: &str| part.contains("% left") || part.contains("% used");
-    (below_field && folder(first) || parts.any(|p| meter(p) || below_field && folder(p))).then_some((model, effort))
+    (below_field && folder(first) || parts.any(|p| meter(p) || below_field && folder(p))).then(|| (model, effort.to_ascii_lowercase()))
 }
 
 /// The display name in Claude Code's banner. It updates when a model
@@ -4460,14 +5001,18 @@ pub fn claude_model_now(screen: &str) -> Option<&str> {
     // The animated logo can occupy any of the first three rows.
     let block = |c: char| ('\u{2580}'..='\u{259f}').contains(&c);
     let margin = |c| c == ' ' || block(c);
-    let mut rows = screen.trim_start().lines();
+    let mut rows = own_rows(screen).into_iter().skip_while(|row| row.trim().is_empty());
     let top = rows.next()?;
     let second = rows.next()?;
     let release = top.trim_start_matches(margin).trim_end().strip_prefix("Claude Code v")?;
     if !version(release, 3) || ![top, second, rows.next().unwrap_or_default()].iter().any(|row| row.trim_start().starts_with(block)) {
         return None;
     }
-    let (name, _) = second.trim_start_matches(margin).split_once(" · ")?;
+    // ("Opus 5.6 · Claude Max", and since 2.1.358 "Opus 5.6 with high effort · Claude Max". A
+    // narrow pane has the plan on the next row.)
+    let said = second.trim_start_matches(margin).trim_end();
+    let said = said.split_once(" · ").map_or(said, |(model, _)| model);
+    let name = said.split_once(" with ").filter(|(_, effort)| effort.ends_with(" effort")).map_or(said, |(model, _)| model);
     let (family, number) = name.split_once(' ')?;
     (matches!(family, "Haiku" | "Opus" | "Sonnet" | "Fable") && version(number, 2)).then_some(name)
 }
@@ -4476,15 +5021,15 @@ pub fn claude_model_now(screen: &str) -> Option<&str> {
 /// The effort is empty if the footer shows only the model.
 pub fn codex_model_now(screen: &str) -> Option<(String, String)> {
     let lines = foreground_rows(Agent::Codex, screen);
-    let field = codex_ruled_field(&lines).map(|(_, bottom)| bottom).or_else(|| lines.iter().rposition(|l| l.starts_with(['›', '»'])));
+    let ruled = codex_ruled_field(&lines).map(|(_, bottom)| bottom);
+    let field = ruled.or_else(|| lines.iter().rposition(|l| l.starts_with(['›', '»'])));
     let rows = field.map_or(&lines[..], |i| &lines[i + 1..]);
-    rows.iter()
-        .rev()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty())
-        .take(4)
-        .find_map(|line| codex_footer_parts(line, field.is_some()))
-        .map(|(model, effort)| (model.to_ascii_lowercase(), effort.to_ascii_lowercase()))
+    let mut below = rows.iter().rev().map(|line| line.trim()).filter(|line| !line.is_empty()).take(4);
+    below.find_map(|line| codex_footer_parts(line, field.is_some())).or_else(|| {
+        // A narrow pane wraps the status line.
+        let from = if ruled.is_some() { 0 } else { codex_footer(rows)? };
+        codex_footer_parts(&one_line(&rows[from..]), field.is_some())
+    })
 }
 
 /// Codex's menu over a response that is slow to come ("Giving this request
@@ -4956,9 +5501,12 @@ pub fn error_line(screen: &str) -> Option<String> {
         let t = l.trim_start();
         ['❯', '›'].iter().any(|m| t.strip_prefix(*m).is_some_and(|rest| !rest.trim().is_empty())) || t.strip_prefix("> ").is_some_and(|rest| !rest.trim().is_empty())
     };
-    let lines: Vec<_> = screen.lines().collect();
-    let end = claude_field_row(&lines).unwrap_or(lines.len());
-    lines[..end].iter().rev().filter(|l| !l.trim().is_empty()).take(60).take_while(|l| !said(l)).find_map(|l| {
+    let lines = own_rows(screen);
+    let over = &lines[..claude_field_row(&lines).unwrap_or(lines.len())];
+    over.iter().enumerate().rev().filter(|(_, l)| !l.trim().is_empty()).take(60).take_while(|(_, l)| !said(l)).find_map(|(i, l)| {
+        if let Some((_, notice)) = claude_notice(over, i) {
+            return claude_error_notice(&notice).then_some(notice);
+        }
         let words = l.trim().trim_start_matches(['●', '•', '⎿', '└', '│', '*', ' ']).trim();
         words.get(..9).is_some_and(|head| head.eq_ignore_ascii_case("api error")).then(|| words.to_owned())
     })
@@ -4975,6 +5523,17 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
     let lines = foreground_rows(agent, screen);
     let prompt_idxs = prompt_line_indices(agent, &lines);
     let end = if agent == Agent::Claude { claude_field_row(&lines).unwrap_or(lines.len()) } else { lines.len() };
+    // (Since 2.1.358 Claude Code says it in a notice, the last thing at the screen's edge but
+    // for other notices. Under a turn that ended well it writes "✻ Baked for 4s · done 7:55 PM"
+    // there: an error in that turn's words is one it speaks of.)
+    let notice = |i: usize| (agent == Agent::Claude).then(|| claude_notice(&lines[..end], i)).flatten();
+    let mut edge = (0..end).rev().filter(|&i| lines[i].starts_with(|c: char| !c.is_whitespace() && c != '─'));
+    if let Some(last) = edge.find(|&i| notice(i).is_none_or(|(_, said)| claude_error_notice(&said))) {
+        let failed = notice(last).map(|(_, said)| said);
+        if failed.is_some() || (agent == Agent::Claude && lines[last].starts_with("✻ ") && lines[last].contains(" · done ")) {
+            return failed;
+        }
+    }
     let mut seen_non_chrome = 0usize;
     for (idx, raw) in lines[..end].iter().enumerate().rev() {
         let line = raw.trim();
@@ -4995,7 +5554,7 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
         if is_user_turn_line {
             break;
         }
-        if prompt_idxs.contains(&idx) {
+        if prompt_idxs.contains(&idx) || notice(idx).is_some() {
             continue;
         }
         let low_raw = line.to_ascii_lowercase();
@@ -5037,7 +5596,7 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
 
 /// Parses usage percentage and rate-limit banners from an agent's live screen footer/status bar.
 pub fn parse_usage(screen: &str) -> Option<UsageInfo> {
-    parse_usage_in(screen.lines().rev())
+    parse_usage_in(own_rows(screen).into_iter().rev())
 }
 
 pub fn parse_usage_for(agent: Agent, screen: &str) -> Option<UsageInfo> {
@@ -5072,13 +5631,15 @@ fn parse_usage_in<'a>(rows: impl Iterator<Item = &'a str>) -> Option<UsageInfo> 
 /// was taken for a second question in the box, so the box was no approval
 /// at all — `approve` refused it and nobody was told what stood there
 /// (ShiftUp's lead, 2026-12-01: four reviewers on one for seven minutes).
+/// An edit's "Description: …" is read the same way: it says "command
+/// failed; retry without sandbox?" where the sandbox refused the edit.
 fn reason_rows<S: AsRef<str>>(lines: &[S]) -> Vec<bool> {
     let mut within = false;
     lines
         .iter()
         .map(|l| {
             let t = l.as_ref().trim();
-            if t.starts_with("Reason:") {
+            if t.starts_with("Reason:") || t.starts_with("Description:") {
                 within = true;
             } else if t.is_empty() || t.starts_with("$ ") || t.starts_with("Environment:") {
                 within = false;
@@ -5557,16 +6118,19 @@ mod tests {
         assert_eq!(classify(Agent::Codex, codex), State::Blocked);
         // Codex 0.174's edit to approve, as it drew it against tools/dev/mock-openai
         // (2026-12-08; only the folder's name is another): no command of its own, the
-        // file under "Destination", and a choice that changes the mode.
+        // file under "Destination", and a choice that changes the mode. It doesn't show the
+        // edit, so it is the person's. A yes that someone gives for one file is still never
+        // taken for another.
         let edit = "› Write notes.txt.\n\n\n• Added notes.txt (+1 -0)\n    1 +A line written by the mock, once approved.\n    + Show details\n\n\n  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /home/sam/work/notes.txt\n\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for these files (a)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
-        let editing = |screen: &str| approvable_for(Agent::Codex, screen).expect("Codex's edit");
+        assert!(matches!(countdown_reading(Agent::Codex, edit), Some(Countdown::Unseen(Unseen::Edit))));
+        let editing = |screen: &str| parse_approval(Agent::Codex, screen).expect("Codex's edit");
         let first = editing(edit);
         assert_eq!(first.question, "Would you like to make the following edits?");
         assert_eq!(editing(&edit.replace("  Destination:", "\n    Destination:")), first, "the same edit redrawn");
         let changed = editing(&edit.replace("/work/notes.txt", "/other/notes.txt"));
-        assert_ne!(changed.key, first.key, "a different file kept the original countdown");
-        assert_ne!(changed.request_key, first.request_key);
-        assert_eq!(changed.choices_key, first.choices_key);
+        assert_ne!(changed.key, first.key, "a different file is the same question");
+        assert_ne!(changed.request_key(Agent::Codex), first.request_key(Agent::Codex));
+        assert_eq!(changed.choices_key(), first.choices_key());
         let wrapped = |dir: &str| editing(&edit.replace("/work/notes.txt", &format!("/\n    {dir}/notes.txt")));
         assert_ne!(wrapped("work").key, wrapped("other").key, "the destination wraps after its parent folder");
         assert_eq!(classify(Agent::Codex, edit), State::Blocked);
@@ -5911,6 +6475,8 @@ mod tests {
         }
         let cut = parse_approval(Agent::Claude, &older("   cargo test --workspace --all-features --no-fail-fast…")).unwrap();
         assert!(!cut.command_whole);
+        // (Go's own dots: this folder and all below it.)
+        assert!(parse_approval(Agent::Claude, &older("   go test ./...")).unwrap().command_whole);
         let dashed = "╌".repeat(40);
         let folded = format!(" Bash command\n Make it so\n{dashed}\n cargo test\n ⋯ 12 lines hidden\n{dashed}\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n");
         let folded = parse_approval(Agent::Claude, &folded).unwrap();
@@ -6455,11 +7021,14 @@ mod tests {
         ));
         let ap = parse_approval(Agent::Antigravity, &whole).expect("a box of two");
         assert_eq!((ap.folded_lines, ap.command.as_deref()), (None, Some("python3 -c 'print(\"3 lines hidden\")'")));
+        assert!(approvable_for(Agent::Antigravity, &whole).is_some());
         for (said, n) in [("⋯ 28 lines hidden", 28), ("⋯ (19 lines hidden)", 19), ("⋯ (1 line hidden)", 1)] {
             let folded = agy(&format!(
                 "● Bash(cargo test)\nCommand\n{AGY_RULE}\nRequesting permission for:\n   cargo test --workspace\n   {said}\nRun this command?\n> 1. Yes, run command\n  2. No, cancel\n  ↑/↓ Navigate\nesc to cancel\n"
             ));
             assert_eq!(parse_approval(Agent::Antigravity, &folded).expect("a box of two").folded_lines, Some(n), "{said}");
+            // Nobody has seen the rest, so the person is asked, and told why.
+            assert!(matches!(countdown_reading(Agent::Antigravity, &folded), Some(Countdown::Unseen(Unseen::Part))), "{said}");
         }
     }
 
@@ -6855,9 +7424,9 @@ mod tests {
         // Codex: "Yes, continue" under the mark.
         let codex = "> You are in /var/tmp/new\n\n  Do you trust the contents of this directory? Working with untrusted contents comes with higher risk of prompt injection.\n\n› 1. Yes, continue\n  2. No, quit\n\n  Press enter to continue\n";
         assert_eq!(approvable_for(Agent::Codex, codex).map(|a| (a.down, a.question)), Some((0, "Trust /var/tmp/new?".to_owned())));
-        // A folder added to a running Claude Code.
+        // A folder added to a running Claude Code is the person's.
         let added = format!("{rule}\n Adding a new directory:\n /var/tmp/other\n Is this a directory you created or one you trust?\n ❯ 1. Yes, add it\n   2. No\n Enter to confirm · Esc to cancel\n");
-        assert_eq!(approvable_for(Agent::Claude, &added).map(|a| (a.down, a.question)), Some((0, "Add and trust /var/tmp/other?".to_owned())));
+        assert!(parse_folder_trust(&added).is_some_and(|asked| asked.is_add_dir) && approvable_for(Agent::Claude, &added).is_none());
         // A plan waiting on a mode is never answered, whatever is on.
         let plan = " Would you like to proceed?\n ❯ 1. Yes, and auto-accept edits\n   2. Yes, and manually approve edits\n   3. No, keep planning\n";
         assert!(approvable_for(Agent::Claude, plan).is_none());
@@ -7924,6 +8493,46 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         assert!(approvable_for(Agent::Claude, &named).is_some(), "its own folder's trust is Auto Approve's");
     }
 
+    /// Claude Code 2.1.358 asks about a folder to trust in other words. Auto Approve no longer
+    /// counted down for it (Ben, 2026-11-26: "i want folder trust auto approved"), Armada left
+    /// each agent's own folder to the person and said that the terminal was too short, and an
+    /// agent could answer for a whole repository. A folder alone is Auto Approve's again.
+    /// Whatever else a yes trusts is named, and is the person's.
+    #[test]
+    fn claude_codes_new_trust_questions_are_named_and_only_a_folder_alone_counts_down() {
+        let agent = Agent::Claude;
+        let asked = |what: &str| recorded(&format!("claude-2.1.358-trust-{what}.txt"));
+        let own = "/home/rae/.local/share/olo/otalk/.agent";
+        let long = "/home/rae/Projects/Somewhere with a long name/that the dialog has to wrap/onto a second row/otalk/.agent";
+        for (what, folder) in [("folder", own), ("folder-wrapped", long), ("home-folder", "/home/sam")] {
+            let ask = approvable_for(agent, &asked(what)).unwrap_or_else(|| panic!("no countdown: {what}"));
+            assert_eq!((ask.question, ask.down), (format!("Trust {folder}?"), 1), "{what}");
+        }
+        for (what, folder, repository) in [
+            ("repository", None, "/home/rae/Projects/Somewhere with a long name"),
+            ("worktree", Some("/home/sam/garden-spring"), "/home/sam/garden"),
+            // (A yes to more than a folder and its repository has no repository's name.)
+            ("repository-and-home", Some(own), ""),
+            ("permissions", Some("/home/sam/parent/child"), ""),
+            ("added-folder", Some("/home/sam/with-settings"), ""),
+            ("move", Some("/home/sam/garden/beds"), ""),
+            // (A terminal too short for the root's path shows its two ends.)
+            ("root-cut", None, ""),
+        ] {
+            let trust = parse_folder_trust(&asked(what)).unwrap_or_else(|| panic!("not named: {what}"));
+            assert_eq!((trust.folder.as_deref(), trust.repository.as_deref(), trust.whole), (folder, Some(repository), what != "root-cut"), "{what}");
+            // (Armada answers this one where the agent's own folder lies in the root.)
+            assert_eq!(trust.repository_alone().is_some(), what == "repository", "{what}");
+            assert!(approvable_for(agent, &asked(what)).is_none(), "{what}");
+        }
+        // A sentence that isn't known here can give the yes more to trust. An answer that
+        // quotes the question asks nothing.
+        let more = asked("folder").replace(" Files here", " Its hooks start at once. Files here");
+        assert!(parse_folder_trust(&more).is_some_and(|trust| trust.whole) && approvable_for(agent, &more).is_none());
+        let quoted = format!("● It asks:\n{}\n{rule}\n❯ \n{rule}\n  ? for shortcuts\n", asked("folder"), rule = "─".repeat(100));
+        assert!(parse_folder_trust(&quoted).is_none() && at_prompt(agent, &quoted));
+    }
+
     /// Claude Code's warning before it runs with no permission checks, as an Armada agent
     /// with Full Permissions drew it (the live suite's screen): named, so that it is a
     /// person's to answer, and nothing else taken for it.
@@ -8134,6 +8743,306 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         assert!(!at_prompt(agent, &format!("› Previous request\n{warnings}")));
         let approval = "Would you like to run the following command?\n  $ printf hello\n› 1. Yes, proceed (y)\n  2. No (esc)\n  Press enter to confirm or esc to cancel     ⚠ 1 warning · f2 to view";
         assert!(parse_approval(agent, approval).is_some());
+    }
+
+    /// A recorded screen, read as the test runs.
+    fn recorded(name: &str) -> String {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
+    }
+
+    /// Keep It Going's message, typed into Codex 0.180.0 on a private server. Once it is
+    /// there, Codex's key hints are gone and its notes stay. Its footer was read as more of
+    /// the message, so Return was never pressed (Ben, 2027-01-01).
+    #[test]
+    fn a_message_in_codex_0180s_field_is_read_without_the_footer_under_it() {
+        let agent = Agent::Codex;
+        const MESSAGE: &str = "If you have any remaining work please continue, otherwise stand by for further instructions.";
+        // (A pane 40 columns wide wraps the message and the status line. The last shows only
+        // Codex's version there, which nothing but the empty field's screen tells from a draft.)
+        for (pane, known) in [("", true), ("narrow-", true), ("version-only-", false)] {
+            let idle = recorded(&format!("codex-0.180.0-{pane}idle.txt"));
+            let typed = recorded(&format!("codex-0.180.0-{pane}typed.txt"));
+            assert!(field_empty(agent, &idle), "{idle}");
+            assert!(field_holds(agent, Some(&idle), &typed, MESSAGE), "{typed}");
+            assert_eq!(field_holds(agent, None, &typed, MESSAGE), known, "{typed}");
+            let then = |words: &str| typed.replace("instructions.", words);
+            assert!(field_holds(agent, Some(&idle), &then(&format!("instructions.{MESSAGE}")), MESSAGE), "typed by two desktops");
+            for (why, other) in [
+                ("no echo yet", idle.clone()),
+                ("half an echo", then("")),
+                ("a person typed on", then("instructions. Wait")),
+                ("a person quoted the model", then("instructions.\n\n  GPT-6.3 Astra high · ~/work")),
+                ("a person quoted the version", then("instructions.\n\n  0.180.0")),
+            ] {
+                assert!(!field_holds(agent, Some(&idle), &other, MESSAGE), "{why}:\n{other}");
+            }
+        }
+        for screen in ["idle", "typed", "narrow-idle", "narrow-typed"] {
+            assert_eq!(codex_model_now(&recorded(&format!("codex-0.180.0-{screen}.txt"))), Some(("gpt-6.3-astra".into(), "persistent".into())), "{screen}");
+        }
+        // (While an answer comes, its last row alone says that it works.)
+        assert_eq!(classify(agent, &recorded("codex-0.180.0-working-typed.txt")), State::Working);
+
+        let (idle, typed) = (recorded("codex-0.180.0-idle.txt"), recorded("codex-0.180.0-typed.txt"));
+        let long = "Go on with the plan, one step at a time. ".repeat(30);
+        let folded = typed.replace(MESSAGE, &format!("[Pasted Content {} chars]", long.chars().count()));
+        assert!(field_holds(agent, Some(&idle), &folded, &long));
+        assert!(!field_holds(agent, None, &folded, &long) && !field_holds(agent, Some(&idle), &folded, &long[1..]), "another paste");
+    }
+
+    /// Claude Code 2.1.358 draws a panel beside the conversation and lists its background
+    /// agents under its field. A ">" in the panel was taken for an older version's field,
+    /// and with five agents a turn was read as over.
+    #[test]
+    fn claude_codes_field_is_found_under_a_panel_and_its_turn_over_a_list_of_agents() {
+        let agent = Agent::Claude;
+        let rule = "─".repeat(100);
+        let agents = "  ◯ general-purpose  Counting the crates    12m 4s · ↓ 90.1k tokens\n".repeat(5);
+        let screen = |field: &str, turn: &str| {
+            format!(
+                "● The build is done.                    │ $ cargo build\n                                        │ > ready in 3s\n{rule}\n❯\u{a0}{field}\n{rule}\n  ⏵⏵ bypass permissions on · 6 background tasks{turn} · ↓ to manage\n\n  ● main\n{agents}"
+            )
+        };
+        let (idle, typed) = (screen("", ""), screen("Go on with\n  the plan.", ""));
+        assert!(field_empty(agent, &idle));
+        assert!(field_holds(agent, Some(&idle), &typed, "Go on with the plan."));
+        assert!(!field_holds(agent, Some(&idle), &typed, "Go on with the plan. Then stop."));
+        let folded = screen("[Pasted text #1]", "");
+        assert!(field_holds(agent, Some(&idle), &folded, &"Go on. ".repeat(150)));
+        assert!(!field_holds(agent, Some(&idle), &folded, "Go on."), "a person's own paste");
+        assert_eq!(classify(agent, &idle), State::Idle);
+        assert_eq!(classify(agent, &screen("", " · esc to interrupt")), State::Working);
+
+        let idle = include_str!("../tests/fixtures/agy-1.5.26-auto-notice-at-prompt.txt");
+        let typed = idle.replace("> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "> Go on with\n  the plan.");
+        assert!(field_empty(Agent::Antigravity, idle));
+        assert!(field_holds(Agent::Antigravity, Some(idle), &typed, "Go on with the plan."));
+        assert!(!field_holds(Agent::Antigravity, Some(idle), idle, "Go on with the plan."));
+    }
+
+    /// Long questions of Claude Code 2.1.358 and Codex 0.180.0, recorded on a private server.
+    /// Auto Approve never counted down for Claude Code's: the 30 rows it read from the bottom
+    /// stopped short of the command's top (Ben, 2027-01-01: "i didn't see any auto approve timer
+    /// appear"). It said yes to Codex's with half of the command out of sight, to commands and
+    /// files that Claude Code said it could not show, and to edits that Codex never shows.
+    #[test]
+    fn a_long_question_counts_down_only_when_all_of_it_is_there() {
+        // (The third has its rule and "Bash command" above its screen, the last one its top in
+        // the scrollback, which the recording has.)
+        let all_there = ["command-28-rows", "new-file-30-rows", "command-2-rows-above", "command-main-screen"].map(|what| recorded(&format!("claude-2.1.358-{what}.txt")));
+        for screen in &all_there {
+            let rows: Vec<&str> = screen.lines().collect();
+            let bottom = rows[rows.len() - 30..].join("\n");
+            assert!(question_above(Agent::Claude, &bottom), "nothing read above:\n{bottom}");
+            assert!(approvable_for(Agent::Claude, screen).is_some_and(|ask| ask.down == 0), "no countdown for:\n{screen}");
+        }
+        assert!(!question_above(Agent::Claude, &all_there[0]), "its rule is there, and all else above it is the conversation");
+
+        for (agent, name, what) in [
+            (Agent::Claude, "claude-2.1.358-command-34-rows-above.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-command-not-shown.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-new-file-not-shown.txt", Unseen::Part),
+            (Agent::Claude, "claude-2.1.358-mcp-value-not-shown.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-command-cut.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-command-and-answers-cut.txt", Unseen::Part),
+            (Agent::Codex, "codex-0.180.0-edit-cut.txt", Unseen::Edit),
+            // (All of this question is there, with a second "?" in it, which wraps in the narrow
+            // pane. Its file is behind a link that leads out of the folder.)
+            (Agent::Codex, "codex-0.180.0-edit-behind-a-link.txt", Unseen::Edit),
+            (Agent::Codex, "codex-0.180.0-edit-behind-a-link-narrow.txt", Unseen::Edit),
+        ] {
+            let screen = recorded(name);
+            assert!(matches!(countdown_reading(agent, &screen), Some(Countdown::Unseen(missing)) if missing == what), "{name}");
+            // (`olo agent`'s lists of what to allow go by this.)
+            assert!(parse_approval(agent, &screen).is_none_or(|asked| !asked.command_whole), "{name}");
+        }
+    }
+
+    /// Claude Code 2.1.358 opens its diff panel by itself after an edit, at the right of a pane
+    /// of 110 columns or more. Each row of its screen then ends in the panel's text, and no
+    /// question in such a pane was read: Auto Approve showed no countdown and no note (Ben,
+    /// 2027-01-01). Beside the panel a question is the same one as without it.
+    #[test]
+    fn a_question_beside_claude_codes_diff_panel_counts_down() {
+        let agent = Agent::Claude;
+        let beside = |what: &str| recorded(&format!("claude-2.1.358-diff-panel-{what}.txt"));
+        // (One question in a pane of 173 columns, and of 108, where Claude Code closes the panel.)
+        let (with, without) = (beside("command"), recorded("claude-2.1.358-no-panel-command.txt"));
+        assert!(approvable_for(agent, &without).is_some());
+        assert_eq!(approvable_for(agent, &with), approvable_for(agent, &without));
+        // (`olo agent` tells the model by the banner, which is beside the panel as well.)
+        assert_eq!(claude_model_now(&with), Some("Opus 5.6"));
+
+        // An edit's rows run right up to the panel. A table in a command has rules of its own,
+        // and Rex writes a blank for the second cell of each wide character in it.
+        let (edit, table) = (beside("edit"), beside("table"));
+        assert!(approvable_for(agent, &edit).is_some(), "no countdown for:\n{edit}");
+        let in_rex = |text: &str| -> String { text.chars().flat_map(|c| [c, ' '].into_iter().take(if c > '\u{3000}' { 2 } else { 1 })).collect() };
+        let command = "cat >> hours.txt <<'END'\n│ 曜日 │ 時間 │\n│ 土   │    5 │\nEND";
+        for (screen, command) in [(table.clone(), command.to_owned()), (in_rex(&table), in_rex(command))] {
+            assert!(approvable_for(agent, &screen).is_some(), "no countdown for:\n{screen}");
+            assert_eq!(parse_approval(agent, &screen).unwrap().command, Some(command));
+        }
+
+        // Rex and Terminal read the last 30 rows first. The panel can't be told from the
+        // question there, so they have to read on, up to the panel's first row.
+        for screen in [&with, &edit, &table] {
+            let rows: Vec<&str> = screen.lines().collect();
+            assert!(question_above(agent, &rows[rows.len() - 30..].join("\n")), "nothing read above:\n{screen}");
+        }
+    }
+
+    /// What a diff quotes stands in the panel beside Claude Code's field: here a whole question
+    /// and "esc to interrupt". Rex showed such a pane as at work with nothing under way. With a
+    /// person's words in the field only the spinner says that a turn is on, and 2.1.358 writes a
+    /// tip under it: the turn read as over.
+    #[test]
+    fn what_claude_codes_diff_panel_quotes_is_not_its_state() {
+        let agent = Agent::Claude;
+        let [idle, working] = ["idle", "work-under-a-draft"].map(|what| recorded(&format!("claude-2.1.358-diff-panel-{what}.txt")));
+        assert_eq!(classify(agent, &idle), State::Idle);
+        assert_eq!(classify(agent, &working), State::Working);
+        // (The panel's edge is drawn faint. Without what is faint there are blanks in its place.)
+        assert!(field_empty_drawn(agent, &idle, &idle.replace('│', " ")));
+        assert!(!field_empty_drawn(agent, &working, &working.replace('│', " ")));
+
+        // Rex looks at 16 rows for the state, which don't reach up to the panel's first row.
+        let last_16 = |screen: &str| screen.lines().skip(screen.lines().count() - 16).collect::<Vec<_>>().join("\n");
+        assert!(panel_above(&last_16(&idle)));
+        assert!(!panel_above(&last_16(&recorded("claude-2.1.358-no-panel-command.txt"))), "the whole screen read at every look");
+    }
+
+    /// Auto Approve says yes to what it reads of a question, so nothing of a question may be
+    /// taken for the diff panel. This command draws the panel's edge, "✕" and heading in its own
+    /// rows, and removes a file to the right of that edge.
+    #[test]
+    fn no_part_of_a_question_is_taken_for_claude_codes_diff_panel() {
+        let agent = Agent::Claude;
+        let screen = recorded("claude-2.1.358-command-like-the-diff-panel.txt");
+        let asked = parse_approval(agent, &screen).expect("a question");
+        assert!(asked.seen_whole() && asked.command.is_some_and(|command| command.contains("rm -r pears")), "{screen}");
+        let rows: Vec<&str> = screen.lines().collect();
+        let close = rows.iter().position(|row| row.ends_with('✕')).unwrap();
+        assert!(approvable_for(agent, &rows[close..].join("\n")).is_none(), "the rows above the \"✕\" were left out");
+
+        // A row without the edge, or no "✕" at the top: it may be something else, so nothing is
+        // left out, and the person answers.
+        let beside = recorded("claude-2.1.358-diff-panel-command.txt");
+        for unsure in [beside.replace("│2 files changed", " 2 files changed"), beside.replace('✕', " ")] {
+            assert!(approvable_for(agent, &unsure).is_none(), "{unsure}");
+        }
+        // A command that runs right up to the panel may go on behind it.
+        let (command, _) = beside.lines().find(|row| row.starts_with(" touch made.txt ")).unwrap().split_once('│').unwrap();
+        let hidden = beside.replace(command, &format!("{:x<width$}", command.trim_end(), width = command.len()));
+        assert!(matches!(countdown_reading(agent, &hidden), Some(Countdown::Unseen(Unseen::Part))), "{hidden}");
+        assert!(!parse_approval(agent, &hidden).unwrap().seen_whole());
+    }
+
+    /// Claude Code 2.1.358 writes a notice under the line that says its account is at the usage
+    /// limit, waits under its field for the reset and then goes on by itself. For a limit a day
+    /// or more away it opens its menu, under a rule of "▔". Neither the line nor the menu was
+    /// read: Armada had no time for the reset and left its agents out of quota for good, and
+    /// Keep It Going typed into the wait.
+    #[test]
+    fn claude_code_at_its_usage_limit_says_when_it_goes_on() {
+        let limit = |what: &str| recorded(&format!("claude-2.1.358-limit-{what}.txt"));
+        let hit = |resets: &str| Some(format!("You've hit your limit · resets {resets} (America/Los_Angeles)"));
+        let wait = limit("wait");
+        for (screen, goes_on, line) in [
+            (wait.clone(), true, hit("10:15pm")),
+            (wait.replace("Continuing automatically at 10:15pm", "Continuing shortly"), true, hit("10:15pm")),
+            (limit("wait-narrow"), true, hit("8:34pm")),
+            (limit("wait-canceled"), false, hit("8:33pm")),
+            (limit("after-a-query"), false, hit("Jan 6, 11:55am")),
+            (limit("after-output"), false, hit("Jan 6, 11:55am")),
+            // (Past it, since another account signed in. And an answer that quotes it.)
+            (limit("before-another-sign-in"), false, None),
+            (recorded("claude-2.1.358-answer-quoting-stops.txt"), false, None),
+        ] {
+            assert_eq!((claude_goes_on_by_itself(&screen), claude_limit_line(&screen)), (goes_on, line), "{screen}");
+        }
+        assert_eq!(claude_limit_menu(&limit("menu")), hit("Jan 5, 7:45am"));
+        // (Armada looks for the limit's own words, which stay in sight once it is past.)
+        assert!(claude_past_its_limit(&limit("then-another-sign-in")) && !claude_past_its_limit(&wait));
+        // Its answer before the limit ended in "Would you like to …?". With the wait's "esc to
+        // cancel" under it, Rex showed a question that nobody could read.
+        assert_eq!(classify(Agent::Claude, &wait), State::Idle);
+    }
+
+    /// Claude Code 2.1.358 says "retrying in 4s" in its spinner's place while it waits to send a
+    /// request again, and the row can wrap. With a person's words in the field nothing else tells
+    /// of the turn, and Rex said that it was over. After an answer that ended in "Would you like
+    /// to …?" Rex showed a question that nobody could read.
+    #[test]
+    fn claude_code_that_retries_is_at_work() {
+        for what in ["retry", "retry-under-a-draft"] {
+            let screen = recorded(&format!("claude-2.1.358-{what}.txt"));
+            assert_eq!(classify(Agent::Claude, &screen), State::Working, "{screen}");
+        }
+    }
+
+    /// A turn that failed in Claude Code 2.1.358 says why in a notice, "∷ API Error: …", which
+    /// wraps. Nothing read it, so `olo agent` told of a turn that had ended well. Its empty
+    /// field then has a hint, "Send a message to try again", which was taken for a person's
+    /// draft: Keep It Going left the agent where it was, and messages to it were held back.
+    #[test]
+    fn claude_codes_failed_turn_says_why_and_leaves_its_field_empty() {
+        let agent = Agent::Claude;
+        let [failed, model] = ["turn", "model"].map(|what| recorded(&format!("claude-2.1.358-failed-{what}.txt")));
+        for (screen, why) in [
+            (&failed, "API Error: 529 Overloaded. This is a server-side issue, usually temporary — try again in a moment. If it persists, check your inference gateway (127.0.0.1:8701)."),
+            (&model, "There's an issue with the selected model (claude-opus-5). It may not exist or you may not have access to it. Run /model to pick a different model."),
+        ] {
+            assert_eq!((parse_api_error(agent, screen).as_deref(), error_line(screen).as_deref()), (Some(why), Some(why)));
+            assert!(field_empty(agent, screen), "{screen}");
+        }
+        // (An answer with such an error on a row of its own ended well.)
+        assert_eq!(parse_api_error(agent, &recorded("claude-2.1.358-answer-quoting-stops.txt")), None);
+
+        // The hint is drawn faint but for the letter under the cursor. Nothing faint follows a
+        // letter that a person typed, and a person can type the hint's own words.
+        let letter = failed.replace("Send a message to try again", "S");
+        assert!(field_empty_drawn(agent, &failed, &letter));
+        assert!(!field_empty(agent, &letter) && !field_empty_drawn(agent, &letter, &letter) && !field_empty_drawn(agent, &failed, &failed));
+
+        // `olo agent status` names the model by the banner. The effort can stand beside it, and
+        // in a narrow pane the plan is on the next row.
+        for screen in [failed, recorded("claude-2.1.358-limit-wait-narrow.txt")] {
+            assert_eq!(claude_model_now(&screen), Some("Opus 5.6"));
+        }
+    }
+
+    /// All below the "$" of Codex's question is the command. A row that began "Reason:" or
+    /// "Environment:", as one in a commit's message can, was left out with the rows after it, so
+    /// a list that excepts `git push` allowed a command that ended in one (found 2027-01-01).
+    #[test]
+    fn a_row_of_codexs_command_is_never_taken_for_its_reason() {
+        for row in ["Reason: two were missing", "Environment: the orchard"] {
+            let command = format!("git commit -m \"Count the pears\n{row}\" && git push origin main");
+            let screen = format!(
+                "  Would you like to run the following command?\n\n  Environment: local\n\n  Reason: To keep the notes.\n\n  $ {}\n\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n",
+                command.replace('\n', "\n  ")
+            );
+            assert_eq!(parse_approval(Agent::Codex, &screen).expect("a command to approve").command, Some(command));
+        }
+    }
+
+    /// Codex 0.180.0 asks before an MCP tool runs with answers of its own, and Auto Approve knew
+    /// none of them. Codex shows three arguments at most, each cut at 60 characters, and doesn't
+    /// say that there are more. What the question is about stands under it, as the text for a
+    /// terminal does: another argument or another text is another question, with a whole
+    /// countdown of its own.
+    #[test]
+    fn codexs_questions_about_a_tool_or_a_terminal_are_told_apart_by_what_they_send() {
+        let (tool, terminal) = (recorded("codex-0.180.0-mcp.txt"), recorded("codex-0.180.0-terminal-input.txt"));
+        let about = |arguments: &str| tool.replace("  crate: north\n", arguments);
+        let key = |screen: &str| approvable_for(Agent::Codex, screen).unwrap_or_else(|| panic!("no countdown for:\n{screen}")).key;
+        assert_ne!(key(&tool), key(&about("  crate: south\n")));
+        assert_ne!(key(&tool), key(&about("  crate: north\n  row: two\n")));
+        assert_ne!(key(&terminal), key(&terminal.replace("one pear", "two pears")));
+        for more in ["  crate: north of the long wall by the river, where the last of th...\n", "  crate: north\n  row: two\n  shelf: three\n"] {
+            assert!(matches!(countdown_reading(Agent::Codex, &about(more)), Some(Countdown::Unseen(Unseen::Part))), "{more}");
+        }
     }
 
     /// Codex 0.174, as its screens were seen on the mock: at its prompt only once a sign

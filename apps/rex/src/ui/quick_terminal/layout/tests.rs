@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 
 #[test]
 fn quick_layout_merges_display_choices_without_replacing_the_live_tab() {
@@ -22,17 +23,21 @@ fn quick_layout_merges_display_choices_without_replacing_the_live_tab() {
     let mut moved = saved;
     moved.target.as_mut().unwrap().session = "other".into();
     let store = RwLock::new(moved);
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join(FILE);
-    commit(dir.path(), &store, serde_json::from_value(data.clone()).unwrap()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("otalk/rex/terminal");
+    let file = dir.join(FILE);
+    commit(&dir, &store, serde_json::from_value(data.clone()).unwrap()).unwrap();
+    // The standalone client can save here before OTalk was ever opened, and
+    // OTalk opens no app in a folder that others can read.
+    assert!(dir.ancestors().take(3).all(|folder| folder.metadata().unwrap().mode() & 0o077 == 0));
     let first = std::fs::read(&file).unwrap();
     let loaded: Preferences = serde_json::from_slice(&first).unwrap();
     assert_eq!(loaded.target, Some(Address::new("lab", "other", "work")));
     assert_eq!(Layout::read(&loaded), after);
     assert_eq!(Layout::read(&store.read().unwrap()), after);
-    assert!(commit(dir.path(), &store, serde_json::from_value(data).unwrap()).is_err());
+    assert!(commit(&dir, &store, serde_json::from_value(data).unwrap()).is_err());
     for (width, height) in [(0, 90), (30, 101), (9, 10)] {
-        assert!(commit(dir.path(), &store, Edit { before: after, after: Layout { width, height, ..after } }).is_err());
+        assert!(commit(&dir, &store, Edit { before: after, after: Layout { width, height, ..after } }).is_err());
     }
     assert_eq!(std::fs::read(file).unwrap(), first);
     assert_eq!(Layout::read(&store.read().unwrap()), after);

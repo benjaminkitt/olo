@@ -124,6 +124,10 @@ pub struct Attention {
     showing: HashMap<WinId, Target>,
     weak_crypto_seen: HashSet<String>,
     unread_count: u32,
+    /// The notification service can start this client again for a click
+    /// on a note. A personal app or another profile's Rex only has its
+    /// notes while it runs.
+    reopens: bool,
 }
 
 impl Attention {
@@ -131,7 +135,11 @@ impl Attention {
         // Each OTalk profile has its own desktop identity. Its unread
         // count must follow the same row as its windows.
         let (name, entry) = if crate::alternate::profile().is_some() { ("Olo Rex Client (otalk)", olo_kit::app_id()) } else { ("Olo Rex Client", "olo-rex") };
-        Self::with_notifier(Notifier::with_events(name, entry, crate::ui::notification_event))
+        Self::posting_as(entry, Notifier::with_events(name, entry, crate::ui::notification_event))
+    }
+
+    fn posting_as(entry: &str, notifier: Notifier) -> Self {
+        Self { reopens: olo_rex_manage::open::entry_client(entry).is_some(), ..Self::with_notifier(notifier) }
     }
 
     fn with_notifier(notifier: Notifier) -> Self {
@@ -145,6 +153,7 @@ impl Attention {
             showing: HashMap::new(),
             weak_crypto_seen: HashSet::new(),
             unread_count: 0,
+            reopens: false,
         }
     }
 
@@ -163,7 +172,10 @@ impl Attention {
         };
         let note = Note::new(title).body(body).kind(kind).icon("rex").action("default", olo_kit::words::tr(action));
         let hosted = crate::alternate::profile().is_some();
-        let mut note = if hosted { note.live_target() } else { note.shows(target.args()) };
+        let mut note = if hosted { note.live_target() } else { note };
+        if self.reopens {
+            note = note.shows(target.args());
+        }
         if hosted && matches!(&target, Target::Pane(_)) {
             let model = crate::settings::otalk::current();
             let signals = model.signals(activity);
@@ -403,6 +415,30 @@ mod tests {
             assert_eq!((app.summary.as_str(), app.body.as_str()), ("Open", "Save"));
             assert_eq!(host.summary, "Schwacher SSH-Hostschlüssel auf Open");
             assert!(host.body.contains("veralteten Hostschlüssel") && host.body.contains("RSA (2048-bit)"), "{}", host.body);
+        });
+    }
+
+    /// A click on a note after its client has quit starts that client at
+    /// the place the note says. A personal app or another profile's Rex
+    /// can't be started so, and a place in its note would open in another
+    /// client.
+    #[test]
+    fn a_note_says_its_place_only_for_a_client_the_desktop_can_reopen() {
+        use olo_rex_manage::open::{self, Client, Request};
+
+        let data = crate::test_dir::new("rex-notes-");
+        test_language::in_locale("en", "UTC", &[("XDG_DATA_HOME", data.path().to_str().unwrap())], || {
+            std::fs::create_dir_all(olo_xdg::data_dir().join("otalk")).unwrap();
+            let shipped = open::entry(Client::Otalk).unwrap();
+            let pane = Target::Pane(BlockKey { host_key: "3f2a".into(), session_id: "session:1".into(), block_id: "block:7".into() });
+            let place = Request::Pane { host: "3f2a".into(), session: "session:1".into(), block: "block:7".into() };
+            for (entry, expected) in [("olo-rex", Some(&place)), (shipped.as_str(), Some(&place)), ("olo.otalk.0123456789abcdef01234567", None)] {
+                let mut attention = Attention::posting_as(entry, Notifier::unconnected());
+                attention.show(pane.clone(), "Agent finished".into(), String::new(), NoteKind::Information, None, None);
+                let sent = attention.take_sent();
+                let [record::Sent::Show(_, note)] = sent.as_slice() else { panic!("{entry}: {sent:?}") };
+                assert_eq!(Request::from_args(&note.shows).as_ref(), expected, "{entry}");
+            }
         });
     }
 

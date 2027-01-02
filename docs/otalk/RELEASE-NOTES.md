@@ -52,8 +52,8 @@ receives revocations when it syncs again.
 
 After an Olo upgrade, choose **Change App ▸ Review Update…** to
 [try a new version](PILOT.md#bring-in-a-new-version-of-an-app).
-If a personal change conflicts, choose **Ask an Agent…** and describe
-what to keep. Compare the proposal with your app before you accept it.
+If a personal change conflicts, choose **Ask Claude Code** and describe
+what to keep. Compare the draft with your app before you accept it.
 
 ## Tenth pilot build (r10)
 
@@ -141,7 +141,7 @@ If a check fails, New App keeps the last working preview and disables
 Create App. A changed submission needs a new review.
 
 This archive needs the local Rex server and an installed agent for the
-terminal. The desktop Rex client is optional. See [the pilot guide](PILOT.md#ask-an-agent).
+terminal. The desktop Rex client is optional. See [the pilot guide](PILOT.md#ask-for-a-change).
 
 ## Sixth pilot build (r6)
 
@@ -158,7 +158,7 @@ in the terminal. Use Copy Prompt for Droid or when the terminal is busy.
 For changes, compare the reply in the original app. New App checks the
 agent's standalone package in a staging folder. Create App checks the
 reviewed version again and installs it with no grants. See the
-[Rex instructions](PILOT.md#ask-an-agent) for setup and recovery.
+[Rex instructions](PILOT.md#ask-for-a-change) for setup and recovery.
 
 ## Fifth pilot build (r5)
 

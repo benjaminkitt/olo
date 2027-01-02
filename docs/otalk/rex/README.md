@@ -6,6 +6,12 @@ complete shipped package before it prepares a terminal profile. A new
 package with the same ID, a preview, a private window and a safe launch
 get no terminal access.
 
+The client does everything without the standalone one (`olo-rex`), and
+only one of the two runs at a time. If the standalone client is open,
+this one shows an alert that says so and ends before it changes a file
+or connects to a host. A client in another OTalk profile and a personal
+app with Rex in it can run beside either one.
+
 Start in `data/otalk/apps/rex/app.otalk`. The app chooses a layout,
 remembers the last list across focus changes and decides which setup
 or host page to show. Its other files have distinct responsibilities.
@@ -66,8 +72,9 @@ identifies a color choice without exposing the terminal contents.
 Choose **Hosts ▸ Add Host…** or select a remote host and choose
 **Hosts ▸ Set Up This Host’s Account…**. The OTalk client opens its
 own Preferences connection for the selected host. Its profile has
-its own management socket. Switching to a different profile or the
-standalone client cannot answer that request.
+its own management socket, so a client in another profile cannot
+answer that request. If you quit the client in the default profile and
+open the standalone one, the Preferences window connects to that one.
 
 The **Host Tools** panel uses the same host selection as the menu.
 For a personal app, `RexHostTool("account")`, `RexSetupTool("setup")`
@@ -89,23 +96,39 @@ account details or keys. The SSH agent you choose in Rex Preferences
 handles your own sign-in to the host. That sign-in and any fields you
 share through Secrets Vault give no forwarding permission.
 
+The Rex app that comes with Olo needs one setting for each host. A
+personal app also needs your permission for each account.
+
 1. In OTalk Rex, select a remote host and choose **View ▸ Host Tools**.
    Open **Permissions** and choose **SSH Agent Forwarding…**. In a
    personal app, click its forwarding button. **Open Rex** allows
    one launch. **Always Allow** here remembers only the tool launch.
 2. If Rex asks for a saved SSH host, use **Switch Hosts…** or
    **Add Host…**. Choose **Connect** if needed. If the host blocks
-   forwarding, open **Host Permissions…** and review **Sign in to other
+   forwarding, open **Host Permissions…** and turn on **Sign in to other
    hosts with your SSH keys**. This setting applies across Rex clients
    on this desktop.
-3. Check **Verified SSH account** and choose **Request Access…**.
-   In Passwords, check the app and account. **Allow Once** ends when
+3. In OTalk Rex you are done. When a program on the host first wants
+   your keys, Passwords asks about that host by name and address. The
+   answer lasts until Passwords locks or for 10 minutes after the last
+   use, and 12 hours at most. If the host’s SSH key changes, Passwords
+   asks again.
+4. In a personal app, check **Verified SSH account** and choose
+   **Request Access…**. In Passwords, check the app and account.
+   **Allow Once** ends when
    you disconnect. **Always Allow** can cover later connections from
    this installation to the same saved host, account, hostname, port
    and host key. **Cancel** leaves forwarding off.
 
-Use **Stop** for a single connection or **Revoke** for a remembered
-choice. You can also right-click the originating app’s title tab and
+In OTalk Rex, **Stop** ends forwarding until Rex connects to the host
+again, and **Start** resumes it. To keep it off, turn off the host
+permission.
+
+In a personal app, use **Stop** for a single connection or **Revoke**
+for a remembered choice. An earlier release may have saved an **Always
+Allow** for OTalk Rex too. Until you revoke it, Passwords doesn’t ask
+about that account. You can also right-click the originating app’s
+title tab and
 choose **Change App ▸ Review Access…**. Under **Always allowed**,
 select **SSH agent for …** with the account you want, choose
 **Revoke Access…** and confirm **Revoke**. Revoking the tool launch
@@ -115,8 +138,9 @@ terminal open. It cannot undo a completed sign-in.
 Passwords must be unlocked and serving as your SSH agent. Check
 **Olo Passwords** and **Use this manager for SSH and Git** in
 **Preferences ▸ Security**. Locking Passwords blocks new signatures.
-If a lock interrupts the question, unlock Passwords and request
-access again.
+A request through OTalk Rex waits until you unlock Passwords. In a
+personal app, if a lock interrupts the question, unlock Passwords and
+request access again.
 
 ## Secrets Vault
 
@@ -374,7 +398,10 @@ The desktop shortcut starts `olo-otalk open rex --quick-terminal`.
 It uses the default profile (`$XDG_DATA_HOME/olo/otalk`, normally
 `~/.local/share/olo/otalk`). On a fresh installation, enable OTalk and
 choose **O ▸ OTalk Apps ▸ Olo Rex Client**. This installs Rex in the
-default profile and opens it.
+default profile and opens it. If the standalone client (`olo-rex`) isn’t
+installed, other Olo programs that open Rex install it the same way, and
+it opens at the place they asked for. While the standalone client runs,
+the shortcut shows or hides the same tab in that client.
 
 If you previously tried the `otalk-demo-rex` profile, the menu reopens
 that copy until you install Rex in the default profile. To do that,
@@ -585,7 +612,7 @@ Undo history and runs on its own.
 | `server-restart` | Cancel a local restart, retry and open a new shell in the same window after Rex reconnects. |
 | `server-restart-host` | Keep a second Studio tab selected on a saved host inside the test desktop. Restart only the managed local server. |
 | `pinned-restart` | Restore a detached tab and Quick Terminal after a server restart. Reject a link from the previous server, follow new links from both shells and reopen the detached tab in another workspace. |
-| `providers` | Assign and remove a Control shortcut. Check the OTalk launcher, command palette and the standalone session index. Requires `olo-palette`. |
+| `providers` | Assign and remove a Control shortcut. Check the OTalk launcher and Command Palette. A client in a staging profile must leave the desktop’s sockets and session list alone. The shipped client must serve them and open a session from Command Palette. Requires `olo-palette`. |
 | `paths` | Follow filenames next to Chinese and Japanese punctuation. Copy the selected file from Tracker into another terminal. Requires `olo-tracker`. |
 | `hosts` | Reject a stale link, rename the saved host, cancel a connection, switch hosts, disconnect and reconnect |
 | `host-states` | Check unavailable host links and refused commands. Leave Forwarding open while a session starts and check which controls disappear on disconnect. |
@@ -768,6 +795,13 @@ desktop asks before either action and checks the record again after
 approval. Opening the Connection editor makes no status requests to
 that host. The link cannot specify an address, account or permission.
 Tracker still handles file paths such as `rex://studio/home`.
+
+Other Olo programs show a place with `rex://show`. Add `host` (a label,
+or `id%3A` and the saved ID), then `session` and `block` for a session
+or one of its panes. For example, `rex://show?host=studio&session=ID`
+raises the workspace and selects that session. If the session or pane
+is gone, the link selects the nearest place that still exists. It never
+connects a host or runs anything.
 
 ## Private server results on December 28, 2026
 

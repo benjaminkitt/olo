@@ -4550,7 +4550,12 @@ fn a_childs_tab_is_never_the_services_to_size() {
 /// allowed by the lines that showed); (b) with a harmless tail, known whole from
 /// the conversation file (allowed for a day by that match: which call is this
 /// box's can't be told for certain); (c) with no conversation file. (d) A
-/// command shown whole is allowed as before.
+/// command shown whole is allowed as before. (e) One that Claude Code says it
+/// can't show is asked as well: the list read that sentence as the command, and
+/// said yes to it (found 2027-01-01). (f) Codex asks about an edit without
+/// showing it, so each of its edits is asked. (g) A row of Codex's command that
+/// began "Reason:" hid the rows after it, `git push` among them, and the list
+/// said yes (found 2027-01-01).
 #[ignore = "live: rex-link, a real server and helper processes"]
 #[test]
 fn a_folded_command_is_never_allowed_by_a_list() {
@@ -4649,7 +4654,42 @@ fn a_folded_command_is_never_allowed_by_a_list() {
     assert!(gone.join().unwrap(), "unfolded command should still be allowed");
     rig.typed_since("worker", before, b"\r", "Return on Yes once");
     assert_eq!(woken(c, "1").0, 124, "unfolded clean command should not wake parent");
+
+    // (e) In the place of a command, and of an MCP tool's argument, Claude Code's own word that it
+    // doesn't show it: asked, no key sent.
+    for unshown in ["(value cannot be shown in full — approval withheld; one-time options only)", "(value of 5,006 characters cannot be shown in full — deny unless expected)"] {
+        rig.wait_state("worker", "working");
+        let c = rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap();
+        let before = rig.keys("worker").len();
+        rig.show("worker", &asking(unshown, 0));
+        let (code, out, err) = woken(c, "15");
+        assert_eq!(code, 0, "{unshown}: {out}{err}");
+        assert_eq!(rig.keys("worker").len(), before, "the list said yes to {unshown}");
+        let gone = rig.when_typed("worker", b"\r", working());
+        rig.json(&["approve", "worker", "--once", "--json"]);
+        assert!(gone.join().unwrap());
+    }
     rig.json(&["stop", "worker", "--force", "--json"]);
+
+    // (f) and (g) Codex: an edit, as 0.180.0 asks about one, and the command with "Reason:" in it.
+    rig.stand_in("codex");
+    rig.start_child("codex", "editor", &["--cwd", &work, "--approve-all-but", "not-these.txt"]);
+    let edit = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-screen/tests/fixtures/codex-0.180.0-edit-behind-a-link.txt")).unwrap();
+    let command = "  Would you like to run the following command?\n\n  Environment: local\n\n  $ git commit -m \"Count the pears\n  Reason: two were missing\" && git push origin main\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
+    for (asks, screen) in [("make the following edits", edit.as_str()), ("git push origin main", command)] {
+        rig.show("editor", &codex_working());
+        rig.wait_state("editor", "working");
+        let c = rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap();
+        let before = rig.keys("editor").len();
+        rig.show("editor", screen);
+        let (code, out, err) = woken(c, "15");
+        assert!(code == 0 && out.contains(asks), "{asks}: {out}{err}");
+        assert_eq!(rig.keys("editor").len(), before, "the list said yes to {asks}");
+        let gone = rig.when_typed("editor", b"\r", codex_working());
+        rig.json(&["approve", "editor", "--once", "--json"]);
+        assert!(gone.join().unwrap());
+    }
+    rig.json(&["stop", "editor", "--force", "--json"]);
 }
 
 /// `prune` takes the records of the asking tab's own exited children, and nobody else's. (2026-11-27: it took

@@ -43,4 +43,5 @@ olo-preview = { workspace = true, features = ["kit"] }
 
 [dev-dependencies]
 olo-kit = { workspace = true, features = ["lint"] }
+olo-rex-manage.workspace = true
 tempfile = "3"

@@ -77,6 +77,7 @@ fn saved_login_choice_and_permission_are_private_and_cancel_on_lock() {
         let (q, client) = offer(scope, Some(selected));
         let alert = view::confirm(q, scope, &choices, selected);
         app().questions.watch(q, alert.clone());
+        alert.update(|alert, cx| alert.hold(false, cx));
         let item_id = named.id.clone();
         let destination = format!("Server: {server}\nPort: 65535\nAccount: TEST\\ana");
         drawn(&alert, move |cx| {

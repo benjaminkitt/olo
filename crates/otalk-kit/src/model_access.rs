@@ -46,6 +46,15 @@ impl Desktop {
         Ok(())
     }
 
+    /// Say what the window of an installed app would refuse in a draft.
+    /// Only an app with native models needs `screen` for that.
+    pub fn accepts(program: &Program, screen: &dyn Fn() -> anyhow::Result<otalk_check::Preview>) -> anyhow::Result<()> {
+        if !Self::declares_models(program) {
+            return Ok(());
+        }
+        Self::validate_model_preview(program, &screen()?.view)
+    }
+
     /// A model declaration selects the kind of window, never a grant.
     /// Several models or a model in a custom layout use a mixed window.
     pub fn model_host(program: &Program) -> Option<Foundation> {

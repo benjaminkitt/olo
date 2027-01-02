@@ -176,11 +176,14 @@ clear it when all checks should pass on both versions.
 
 Use the latest valid `result.draft`. Check `result.summary.new_access`
 for added permissions. If `result.summary.recheck_access` is true,
-tell the person to review record access after acceptance. This can
-happen even when the change asks for no additional fields.
+OTalk asks the person to review record access after acceptance. This
+can happen even when the change asks for no additional fields.
 Compare `result.before.evidence` with `result.report.evidence` and
-inspect the two preview trees. Set `fixture.width` and `fixture.height`
-in `preview`. Keep both step lists at the top level.
+inspect the two preview trees. The command for one request leaves out
+the source, steps and effects of a check that passed. A check that
+didn't pass is whole. `result.left_out` says how to ask for the rest.
+Set `fixture.width` and `fixture.height` in `preview`. Keep both step
+lists at the top level.
 The `resize` call belongs in a saved check. Put shared steps in `steps` and
 actions available only on the draft in `draft_steps`. Use control keys
 in preview steps. A saved check can also use the visible label.
@@ -222,9 +225,12 @@ Its preview uses `{"op":"fill","key":"entry","text":"3-8"}`, then
 `{"op":"press","key":"Enter"}`. A press sends a key event. Use
 `type` or `fill` to insert characters.
 
-Send a single checked answer. Include a short `summary` telling the
-person how to try the change. Answer their questions in the same
-language. Use a single plain line of at most 1,000 UTF-8 bytes.
+Send a single checked answer with a `summary` in the person's language.
+OTalk shows it above the draft, where three lines fit. Write at most
+two short sentences, what is new and how to try it, in one plain line
+of under 200 characters. If the person asked a question, answer it in
+one more sentence. OTalk itself tells them about the comparison, the
+checks, the sample data and record access, so leave those out.
 Verify that `result.applied` is false.
 The question leaves the pending `requests` list after a reply.
 
@@ -234,22 +240,27 @@ If an action reveals the change, include a checked `example` and a
 `example.draft_steps`.
 For a new Discard confirmation in Hours, a reply could be
 
-    {"version":1,"id":"explain","op":"reply","app":"hours","base":"$base","request":"$request","draft":"$draft","summary":"Start an entry, write a note and choose Discard. Keep Editing returns to the note.","example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}}
+    {"version":1,"id":"explain","op":"reply","app":"hours","base":"$base","request":"$request","draft":"$draft","summary":"Hours now asks before it discards a note. Start an entry, write a note and choose Discard.","example":{"width":330,"height":207,"steps":[{"op":"click","key":"new-entry"},{"op":"fill","key":"note-new","text":"Sample note"},{"op":"click","key":"discard-entry"}]}}
 
-To show the result of a new command, put it in `draft_steps` and
-mention it in the summary. For the Traffic first layer in `guide layers`,
-preview the click first. If both views and their effects look right,
-put `width`, `height` and the same step lists directly in `example`
-when you reply. With no shared setup, omit `example.steps` or use `[]`.
+To show the result of a new command, put it in `draft_steps`. For the
+Traffic first layer in `guide layers`, preview the click first. If both
+views and their effects look right, put `width`, `height` and the same
+step lists directly in `example` when you reply. With no shared setup,
+omit `example.steps` or use `[]`.
 
     {"version":1,"id":"traffic-view","op":"preview","app":"activity","base":"$base","draft":"$draft","fixture":{"width":440,"height":340},"steps":[],"draft_steps":[{"op":"click","key":"traffic-first"}]}
-    {"version":1,"id":"traffic-reply","op":"reply","app":"activity","base":"$base","request":"$request","draft":"$draft","summary":"Compare turns on Traffic first in the proposal so you can see network activity and memory use. Choose Layout ▸ Traffic first to switch back.","example":{"width":440,"height":340,"draft_steps":[{"op":"click","key":"traffic-first"}]}}
+    {"version":1,"id":"traffic-reply","op":"reply","app":"activity","base":"$base","request":"$request","draft":"$draft","summary":"Activity can now show network activity above memory use. Choose Layout ▸ Traffic first to turn it on or off.","example":{"width":440,"height":340,"draft_steps":[{"op":"click","key":"traffic-first"}]}}
 
 Use 1 to 32 steps total and at most 8,192 bytes of JSON for the whole
 example. Keep personal data, secret input, files, permission requests
 and network access out of it. Optional `width` and `height` set the
-app view in whole points from 1 to 16,384, excluding the menu. Compare
-may adjust the size to fit both windows or meet their minimum size.
+app view in whole points from 1 to 16,384, excluding the menu. OTalk
+runs the steps at that size. The person then sees each version in the
+room that the window has for it. That is 600 × 290 points when the
+window opens and 360 × 210 at its smallest, so preview the change at
+both sizes. The sample starts as the app does. Include the steps that
+lead to the change. Hours, for example, starts on an entry at
+600 × 290 and shows the week only after **Back to Log**.
 
 On an older host, check `ReplyExample` in `guide api`. If it lacks `draft_steps`,
 send only checked shared steps and explain how to try the new command.
@@ -261,10 +272,10 @@ the menu path. Right-click the title tab, choose **Change App ▸
 Manage Layers…** and select the layer. Choose **Disable**, review
 the other features, then choose **Check** and **Apply**. A game has
 **Change Game**. Use **Enable** to turn the feature back on. If it
-was written for an older version, **Ask an Agent…** opens a change
+was written for an older version, **Ask Claude Code…** opens a change
 request. Follow `guide layers` to adapt the disabled feature.
 
-    {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"Choose Lagoon from Session Color to change the current session’s accent."}
+    {"version":1,"id":"answer","op":"reply","app":"$app","base":"$base","request":"$request","draft":"$draft","summary":"Session Color has a new color, Lagoon. Choose it to change the current session’s accent."}
 
 Leave acceptance, permissions and any comparison with personal
 records to the person who asked. Never approve your own access.

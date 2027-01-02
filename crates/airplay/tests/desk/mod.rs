@@ -2,6 +2,7 @@
 //! receiver to be captured from: a Wayland server of the test's own that
 //! answers a capture as app_server does. A session's first frame comes
 //! at once, and each later one only when what's drawn has changed since.
+//! The pointer has sessions of its own, and its picture is the same shade.
 
 use std::{
     fs::File,
@@ -20,6 +21,7 @@ use wayland_protocols::ext::{
         ext_output_image_capture_source_manager_v1::{self, ExtOutputImageCaptureSourceManagerV1},
     },
     image_copy_capture::v1::server::{
+        ext_image_copy_capture_cursor_session_v1::{self, ExtImageCopyCaptureCursorSessionV1},
         ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1},
         ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1},
         ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1},
@@ -31,12 +33,18 @@ use wayland_server::{
     protocol::{
         wl_buffer::WlBuffer,
         wl_output::WlOutput,
+        wl_pointer::WlPointer,
+        wl_seat::{self, WlSeat},
         wl_shm::{self, WlShm},
         wl_shm_pool::{self, WlShmPool},
     },
 };
 
 const SIZE: (u32, u32) = (320, 180);
+/// The pointer's picture is a square this wide, as app_server's at 1×.
+const POINTER: u32 = 32;
+/// In place of a drawing in `Seen`: the pointer is hidden, so none comes.
+const HIDDEN: u32 = u32::MAX;
 
 /// The display, there till this is dropped.
 pub struct Desk(Arc<Mutex<Drawn>>);
@@ -49,6 +57,8 @@ struct Drawn {
     /// A frame is asked for that hasn't been answered.
     asked: bool,
     over: bool,
+    /// The pointer doesn't show, for sessions begun from now on.
+    pointer_hidden: bool,
 }
 
 impl Desk {
@@ -70,6 +80,13 @@ impl Desk {
     pub fn asked(&self) -> bool {
         self.0.lock().unwrap().asked
     }
+
+    /// Hide the pointer from whoever follows it next. (Remote Desktop's
+    /// tests do. AirPlay's never follow it.)
+    #[allow(dead_code)]
+    pub fn hide_pointer(&self) {
+        self.0.lock().unwrap().pointer_hidden = true;
+    }
 }
 
 impl Drop for Desk {
@@ -83,6 +100,7 @@ fn run(socket: &ListeningSocket, mut server: Server) {
     let mut handle = display.handle();
     handle.create_global::<Server, WlShm, ()>(1, ());
     handle.create_global::<Server, WlOutput, ()>(1, ());
+    handle.create_global::<Server, WlSeat, ()>(1, ());
     handle.create_global::<Server, ExtOutputImageCaptureSourceManagerV1, ()>(1, ());
     handle.create_global::<Server, ExtImageCopyCaptureManagerV1, ()>(1, ());
     while !server.drawn.lock().unwrap().over {
@@ -126,6 +144,9 @@ impl Server {
         let mut drawn = self.drawn.lock().unwrap();
         self.asked.retain(|asked| {
             let frame: &Frame = asked.data().unwrap();
+            if frame.seen.load(Relaxed) == HIDDEN {
+                return true;
+            }
             if frame.seen.swap(drawn.times, Relaxed) == drawn.times {
                 return true;
             }
@@ -151,6 +172,12 @@ impl GlobalDispatch<WlOutput, ()> for Server {
     }
 }
 
+impl GlobalDispatch<WlSeat, ()> for Server {
+    fn bind(_: &mut Self, _: &DisplayHandle, _: &Client, bound: New<WlSeat>, _: &(), init: &mut DataInit<'_, Self>) {
+        init.init(bound, ()).capabilities(wl_seat::Capability::Pointer);
+    }
+}
+
 impl GlobalDispatch<ExtOutputImageCaptureSourceManagerV1, ()> for Server {
     fn bind(_: &mut Self, _: &DisplayHandle, _: &Client, bound: New<ExtOutputImageCaptureSourceManagerV1>, _: &(), init: &mut DataInit<'_, Self>) {
         init.init(bound, ());
@@ -172,6 +199,15 @@ macro_rules! ignore {
     )+};
 }
 ignore!(WlOutput, (); WlBuffer, Pixels; ExtImageCaptureSourceV1, ());
+ignore!(WlPointer, ());
+
+impl Dispatch<WlSeat, ()> for Server {
+    fn request(_: &mut Self, _: &Client, _: &WlSeat, request: wl_seat::Request, _: &(), _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
+        if let wl_seat::Request::GetPointer { id } = request {
+            init.init(id, ());
+        }
+    }
+}
 
 impl Dispatch<WlShm, ()> for Server {
     fn request(_: &mut Self, _: &Client, _: &WlShm, request: wl_shm::Request, _: &(), _: &DisplayHandle, init: &mut DataInit<'_, Self>) {
@@ -212,6 +248,35 @@ impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for Server {
             session.buffer_size(SIZE.0, SIZE.1);
             session.shm_format(wl_shm::Format::Xrgb8888);
             session.done();
+        } else if let ext_image_copy_capture_manager_v1::Request::CreatePointerCursorSession { session, .. } = request {
+            init.init(session, ());
+        }
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureCursorSessionV1, ()> for Server {
+    fn request(
+        server: &mut Self,
+        _: &Client,
+        pointer: &ExtImageCopyCaptureCursorSessionV1,
+        request: ext_image_copy_capture_cursor_session_v1::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if let ext_image_copy_capture_cursor_session_v1::Request::GetCaptureSession { session } = request {
+            let drawn = server.drawn.lock().unwrap();
+            // (app_server says nothing of a hidden pointer, and draws no
+            // picture of it.)
+            let seen = if drawn.pointer_hidden { HIDDEN } else { 0 };
+            let pictures = init.init(session, Arc::new(AtomicU32::new(seen)));
+            pictures.buffer_size(POINTER, POINTER);
+            pictures.shm_format(wl_shm::Format::Argb8888);
+            pictures.done();
+            if !drawn.pointer_hidden {
+                pointer.enter();
+                pointer.position(1, 1);
+            }
         }
     }
 }

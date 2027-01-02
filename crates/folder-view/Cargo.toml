@@ -11,6 +11,7 @@ olo-find.workspace = true
 olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-protocol.workspace = true
+olo-rex-manage.workspace = true
 olo-sync.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true

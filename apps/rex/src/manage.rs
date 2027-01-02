@@ -18,14 +18,17 @@
 //!
 //! Only this account's programs are answered (`SO_PEERCRED`, and the
 //! socket is the account's alone).
+//!
+//! Every client answers at a name of its own ([`spawn`]), for the windows
+//! of Preferences it opens. The one that serves the desktop answers at the
+//! ordinary name too ([`serve_desktop`]).
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
-    os::unix::fs::PermissionsExt as _,
-    path::PathBuf,
+    path::Path,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -40,7 +43,7 @@ use olo_rex_panels::{
 use olo_sync::Mutex;
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     sync::{Notify, mpsc},
 };
 
@@ -50,7 +53,7 @@ use crate::{
     ui::Feedback,
 };
 
-/// One line can include a 24 KiB otalk prompt and its JSON escapes.
+/// The most one request can be, as a line of JSON.
 const LONGEST_ASK: usize = 64 * 1024;
 /// How many clients are answered at once: Preferences, and an agent or
 /// two.
@@ -249,6 +252,8 @@ struct Server {
     /// to hear of.
     showing: AtomicUsize,
     changed: Notify,
+    /// The task that says what changed runs.
+    telling: AtomicBool,
     /// Whose each feedback of an ask is: the connection and the ask's
     /// id, by the feedback's own number. The last few: a host's answer
     /// to something asked long ago is nobody's news.
@@ -429,7 +434,6 @@ impl Asked {
         let known = |host: &str| hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host);
         let no_host = |host: &str| Err((olo_kit::tr!("No host “{}”", host).to_string(), None));
         let went: Result<(), (String, Option<String>)> = match &self.what {
-            Do::Otalk(request) => crate::otalk::open(hub.clone(), (**request).clone()).map_err(|reason| ("Couldn’t open the agent picker".into(), Some(reason))),
             Do::Connect { host } if known(host) => {
                 hub.connect_host(host);
                 Ok(())
@@ -838,67 +842,69 @@ pub fn shown(page: Page) -> bool {
     SERVER.get().is_some_and(|server| server.conns.lock().unwrap_or_else(|e| e.into_inner()).values().any(|c| c.shows.contains(&page)))
 }
 
-/// Listens on the manage socket, for as long as the app runs.
+/// Answers at this client's own name, for as long as the app runs.
 pub fn spawn(hub: &Arc<RexHub>) {
-    // (What is asked goes to the app's own thread, where its windows are.)
-    hub.rt.spawn(listen(hub.clone(), crate::alternate::endpoint(olo_rex_manage::socket_path()), Arc::new(|asked| olo_kit::proxy().send(asked))));
+    let here = hub.clone();
+    // (A thread: this client's last process can still have the name, while
+    // it quits.)
+    let answers = move || listen(&here, &crate::alternate::endpoint(olo_rex_manage::socket_path()), true, on_the_app());
+    if let Err(e) = std::thread::Builder::new().name("rex-manage".into()).spawn(answers) {
+        tracing::warn!("manage socket: {e}; not served");
+    }
+}
+
+/// This client answers at the ordinary name.
+static DESKTOP: AtomicBool = AtomicBool::new(false);
+
+/// Whether Preferences finds this client when a person opens it from the
+/// desktop.
+pub(crate) fn answers_desktop() -> bool {
+    DESKTOP.load(Ordering::Acquire)
+}
+
+/// Answers at the ordinary name too, for the client that serves the
+/// desktop. That name is the account's, not one display's, so a client on
+/// another display can have it: this is false then, or blocks for as long as
+/// that one runs (`wait`).
+pub(crate) fn serve_desktop(hub: &Arc<RexHub>, wait: bool) -> bool {
+    let answers = listen(hub, &olo_rex_manage::socket_path(), wait, on_the_app());
+    if answers {
+        DESKTOP.store(true, Ordering::Release);
+    }
+    answers
+}
+
+/// What is asked goes to the app's own thread, where its windows are.
+fn on_the_app() -> Arc<dyn Fn(Asked) + Send + Sync> {
+    Arc::new(|asked| olo_kit::proxy().send(asked))
 }
 
 /// The socket at `sock`, served: what a client asks done is given to
 /// `carry`, which has it done ([`Asked::go`]) on the app's own thread.
-async fn listen(hub: Arc<RexHub>, sock: PathBuf, carry: Arc<dyn Fn(Asked) + Send + Sync>) {
+/// False where another process answers there, or it can't be made.
+fn listen(hub: &Arc<RexHub>, sock: &Path, wait: bool, carry: Arc<dyn Fn(Asked) + Send + Sync>) -> bool {
     let server = SERVER.get_or_init(Default::default).clone();
-    // (Another Olo Rex Client of this account answers there already:
-    // it stays that one's. A second, started beside it, serves no
-    // pane; one in a test desktop has a socket of its own,
-    // `OLO_REX_MANAGE_SOCK`.)
-    if UnixStream::connect(&sock).await.is_ok() {
-        tracing::warn!("manage socket {}: another Olo Rex Client answers there; not served by this one", sock.display());
-        return;
-    }
-    // Made beside its place and put there by a rename, the account's
-    // alone and listening from the moment it has its name: a pane
-    // that waits for the name (it watches the folder) is never
-    // refused by a socket not yet listened on.
-    let making = sock.with_extension(format!("sock.{}", std::process::id()));
-    let _ = std::fs::remove_file(&making);
-    let listener = match UnixListener::bind(&making) {
-        Ok(l) => l,
-        Err(e) => {
-            tracing::warn!("manage socket {}: {e}", making.display());
-            return;
-        }
-    };
-    let placed = std::fs::set_permissions(&making, std::fs::Permissions::from_mode(0o600)).and_then(|()| std::fs::rename(&making, &sock));
-    if let Err(e) = placed {
-        tracing::error!("manage socket {}: {e}; not served", sock.display());
-        let _ = std::fs::remove_file(&making);
-        return;
-    }
     // What changed is said by one task, however many said so meanwhile.
-    let (s, h) = (server.clone(), hub.clone());
-    tokio::spawn(async move {
-        loop {
-            s.changed.notified().await;
-            say_pages(&s, &h);
+    if !server.telling.swap(true, Ordering::Relaxed) {
+        let (s, h) = (server.clone(), hub.clone());
+        hub.rt.spawn(async move {
+            loop {
+                s.changed.notified().await;
+                say_pages(&s, &h);
+            }
+        });
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let here = hub.clone();
+    let taken = crate::alternate::answer(&hub.rt, sock, wait, move |stream| {
+        if server.conns.lock().unwrap_or_else(|e| e.into_inner()).len() < MOST_CLIENTS {
+            tokio::spawn(serve(server.clone(), here.clone(), NEXT.fetch_add(1, Ordering::Relaxed), stream, carry.clone()));
         }
     });
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                if server.conns.lock().unwrap_or_else(|e| e.into_inner()).len() >= MOST_CLIENTS {
-                    continue;
-                }
-                let id = NEXT.fetch_add(1, Ordering::Relaxed);
-                tokio::spawn(serve(server.clone(), hub.clone(), id, stream, carry.clone()));
-            }
-            Err(e) => {
-                tracing::warn!("manage socket: {e}");
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            }
-        }
-    }
+    taken.unwrap_or_else(|e| {
+        tracing::warn!("manage socket {}: {e}; not served", sock.display());
+        false
+    })
 }
 
 async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStream, carry: Arc<dyn Fn(Asked) + Send + Sync>) {
@@ -1017,7 +1023,7 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{os::unix::fs::PermissionsExt as _, time::Duration};
 
     use olo_rex_manage::{Client, Light};
 
@@ -1611,7 +1617,23 @@ mod tests {
         let dir = olo_xdg::state_dir().join("rex/moves");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("prior.json"), serde_json::to_vec(&old).unwrap()).unwrap();
-        assert!(crate::moving::resume_unfinished());
+        assert!(crate::moving::resume_unfinished(false));
+    }
+
+    /// Rex quits and starts again. The recovery file remains on disk, and
+    /// the move can be taken up once the work under way has ended.
+    fn start_again(hub: &Arc<RexHub>) {
+        crate::moving::quits();
+        let taken_up = hub.rt.block_on(async {
+            for _ in 0..100 {
+                if crate::moving::resume_unfinished(false) {
+                    return true;
+                }
+                tokio::task::yield_now().await;
+            }
+            false
+        });
+        assert!(taken_up, "the work that was under way never let go of the move");
     }
 
     #[test]
@@ -1643,6 +1665,7 @@ mod tests {
                 local_port: 48000,
                 made: olo_protocol::RexForwardMaker::Agent,
             });
+            state.settings.host_policies.insert("Open".into(), crate::settings::HostBridgePolicy { allow_localhost_autoforward: true, ..Default::default() });
         }
         for (language, expected) in [
             ("en", "The olo forward command set this up. Rex restores it after a restart. Stop removes it."),
@@ -1744,13 +1767,10 @@ mod tests {
         use olo_rex_panels::move_panel::MoveDo;
         let Some(hub) = move_fixture() else { return };
         recover_move(&hub, &["rsync", "allowed", "kept", "pass1", "stopped"]);
-        assert_eq!(moving::held_hosts(), ["build"]);
+        assert!(moving::held("build").is_some());
         move_button(&hub, MoveDo::GoBack);
         assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
-        // Drop only the in-memory state. The recovery file remains on disk.
-        assert!(moving::show_demo("choosing"));
-        moving::cancel(&hub);
-        assert!(moving::resume_unfinished());
+        start_again(&hub);
         move_button(&hub, MoveDo::Go);
         assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
     }
@@ -1766,12 +1786,10 @@ mod tests {
         // The Copying button after the double-click guard has elapsed.
         moving::cancel_if(&hub, |stage| matches!(stage, Stage::Copying { .. }));
         assert!(matches!(moving::current().map(|mv| mv.stage), Some(Stage::GoingBack)));
-        assert!(moving::held_hosts().is_empty());
+        assert!(moving::held("build").is_none());
         // Losing the window and then restarting Rex must not restart the copy.
         Asked { conn: 0, id: 0, legacy_control: false, carry: None, what: held(Page::Move).unwrap() }.go(&hub);
-        assert!(moving::show_demo("choosing"));
-        moving::cancel(&hub);
-        assert!(moving::resume_unfinished());
+        start_again(&hub);
         assert!(matches!(moving::current().unwrap().stage, Stage::Failed { stopped: false, undoing: true, .. }));
         move_button(&hub, MoveDo::Go);
         assert!(matches!(moving::current().unwrap().stage, Stage::GoingBack));
@@ -1808,7 +1826,7 @@ mod tests {
             st.host_order.push("far".into());
         }
         let doer = hub.clone();
-        hub.rt.spawn(listen(hub.clone(), sock.clone(), Arc::new(move |asked: Asked| asked.go(&doer))));
+        assert!(listen(&hub, &sock, false, Arc::new(move |asked: Asked| asked.go(&doer))));
         // (The hub's runtime is the test's own thread: it runs while the
         // test waits.)
         let wait = |what: &str, ready: &mut dyn FnMut() -> bool| {

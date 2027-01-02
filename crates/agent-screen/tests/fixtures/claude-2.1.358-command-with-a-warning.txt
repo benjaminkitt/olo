@@ -1,0 +1,35 @@
+
+● The pages are sorted and the notes are in place. I kept the list and its sources, and the next page is
+  ready when you are.
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command · from the general-purpose agent                      ctrl+x r to report unwanted prompt
+ Delete my drafts and program copies, keep the list and its sources
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cd /home/kg/work/orchard/apples || exit 1
+ │ tr '\0' ' ' < /proc/3114437/cmdline 2>/dev/null | grep -c "apples"
+ │ mkdir -p scripts
+ │ mv plan.py helpers.py helpers2.py pick-plan.py pick-rows.py client.py reply.py ask-trees.py
+ │  layer.py layer2.py mock-install.py mock-pages.py mock-run.py mock-shots.py tree-crops.py sheet.py
+ │  marks.py scripts/
+ │ D=/home/kg/work/orchard/apples
+ │ chmod -R u+rwX "$D/plans" 2>/dev/null
+ │ rm -rf -- "$D/plans" "$D/bin" "$D/bin-release" "$D/src" "$D/keep" "$D/look" "$D/pictures/raw"
+ │ rm -f -- "$D"/*.log "$D/mock-pear.py" "$D/mock-pear2.py" "$D/mock-pear5.py" "$D/walk1.py"
+ │  "$D/bye.py" "$D/plan-b.sh"
+ │ ls -la "$D" "$D/scripts"; du -sh "$D"; ls "$D/pictures" ; ls "$D/pictures/new" | wc -l; ls
+ │  "$D/pictures/today" | wc -l
+ │ cd /home/kg/work && for f in $(grep -o "(pictures/[^)]*)" "$D/LIST.md" | tr -d '()' | sort -u);
+ │  do [ -f "$D/$f" ] || echo "missing $f"; done; echo "links checked"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ │ Dangerous rm operation on possibly-empty variable path: "$D"/*.log in `rm -f -- "$D"/*.log
+ │ "$D/mock-pear.py" "$D/mock-pear2.py" "$D/mock-pear5.py" "$D/walk1.py" "$D/bye.py" "$D/plan-b.sh"`
+ │ (rewrite it as "${D:?}"/*.log or use a literal path)
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel

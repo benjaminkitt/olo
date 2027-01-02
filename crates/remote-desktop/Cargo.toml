@@ -55,3 +55,6 @@ tempfile = "3"
 ironrdp-connector = "=0.14.0"
 ironrdp-tokio = { version = "=0.14.0", features = ["reqwest"] }
 ironrdp-tls = { version = "=0.3.2", features = ["rustls"] }
+# AirPlay's tests/desk: a display to capture a screen from.
+wayland-server = "0.31"
+wayland-protocols = { version = "0.32", features = ["server", "staging"] }

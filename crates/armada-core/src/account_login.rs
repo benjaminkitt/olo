@@ -342,7 +342,7 @@ impl ArmadaEngine {
             // SAFETY: getuid has no preconditions.
             *uid = unsafe { libc::getuid() };
         }
-        if !matches!(open.version, wire::VERSION | wire::WITH_REASON) || !self.login_person(&open) || !crate::pool::PROGRAMS.contains(&open.program) {
+        if !(wire::VERSION..=wire::ANY_REASON).contains(&open.version) || !self.login_person(&open) || !crate::pool::PROGRAMS.contains(&open.program) {
             return;
         }
         let within = Some(Duration::from_secs(5));
@@ -389,34 +389,49 @@ impl ArmadaEngine {
 
     fn begin_login(self: &Arc<Self>, open: &Open, out: &UnixStream) -> Option<Arc<Session>> {
         let program = open.program;
-        if !self.account_holds().iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&program)) {
-            return None;
-        }
-        let cannot_start = || {
-            // Older clients expect a disconnect before the first key.
-            if open.version == wire::WITH_REASON {
-                let _ = Kind::NoAccount.send(out, &[Failure::CouldNotStart as u8]);
+        let refuse = |why: Failure| {
+            not_added(program, Some(why));
+            // An app that can't read this reason expects a disconnect
+            // before the first key.
+            if let Some(why) = why.told(open.version) {
+                let _ = Kind::NoAccount.send(out, &[why]);
             }
             None
         };
-        let Some(bin) = self.agy_auth.find_cli_binary(program) else { return cannot_start() };
+        if !self.account_holds().iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&program)) {
+            return refuse(Failure::NotReady);
+        }
+        let Some(bin) = self.agy_auth.find_cli_binary(program) else { return refuse(Failure::CouldNotStart) };
         let mut key = Zeroizing::new([0; wire::KEY_BYTES]);
-        getrandom::fill(&mut *key).ok()?;
+        if getrandom::fill(&mut *key).is_err() {
+            return refuse(Failure::CouldNotStart);
+        }
         let (tx, rx) = mpsc::sync_channel(EVENTS);
         let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), visit: Mutex::default(), recheck: Mutex::default(), events: tx });
         {
             let mut book = self.sign_ins.0.lock().unwrap();
-            if book.pending || book.replacing || book.choosing.contains(&program) || book.live.contains_key(&program) { return None }
+            if book.pending || book.replacing || book.choosing.contains(&program) || book.live.contains_key(&program) {
+                drop(book);
+                return refuse(Failure::Busy);
+            }
             book.live.insert(program, session.clone());
         }
         let mut lease = Lease { engine: self.clone(), program, released: None };
-        if self.changing_mode(program) { return None }
+        if self.changing_mode(program) {
+            // (Freed first, so the app's Try Again finds it free.)
+            drop(lease);
+            return refuse(Failure::Busy);
+        }
         let s = session.clone();
         let started = thread::Builder::new().name("private-sign-in".into()).spawn(move || {
             lease.engine.account_view_changed();
             let mut terminal = Terminal::new();
             let deadline = Instant::now() + DEADLINE;
-            let result = terminal.run(&lease, &s, bin, rx, deadline).unwrap_or(Kind::NoAccount);
+            let result = terminal.run(&lease, &s, bin, rx, deadline).unwrap_or_else(|_| {
+                // (What ended it gave no better reason.)
+                terminal.reason.get_or_insert(Failure::Unfinished);
+                Kind::NoAccount
+            });
             if s.stop.load(Ordering::Acquire) {
                 terminal.reason = Some(Failure::Stopped);
             } else if Instant::now() >= deadline {
@@ -427,14 +442,30 @@ impl ArmadaEngine {
             lease.release();
             #[cfg(test)]
             lease.engine.sign_ins.before_reply();
+            if matches!(result, Kind::NoAccount) {
+                not_added(program, terminal.reason);
+            }
             terminal.dispose(result);
-            let (step, words) = if matches!(result, Kind::Added) { (AccountStep::Added, "Account added.") } else { (AccountStep::NotAdded, "No account added.") };
+            let (step, words) = match result {
+                Kind::Added => (AccountStep::Added { replaced: false }, "Account added."),
+                Kind::Replaced => (AccountStep::Added { replaced: true }, "Saved sign-in replaced."),
+                _ => (AccountStep::NotAdded, "No account added."),
+            };
             lease.engine.account_news(program, &olo_armada_proto::new_id(), step, words);
         });
         if started.is_err() {
-            return cannot_start();
+            return refuse(Failure::CouldNotStart);
         }
         Some(session)
+    }
+}
+
+// The daemon's log says why a sign-in added no account. It names the
+// program, never the account, the person or anything the program printed.
+// (None: the person canceled, or an older pool gave no reason.)
+fn not_added(program: CliKind, why: Option<Failure>) {
+    if let Some(why) = why {
+        tracing::warn!(program = program.as_str(), ?why, "Add Account added no account");
     }
 }
 
@@ -471,8 +502,9 @@ impl Terminal {
         self.child.take();
         // A sign-in can outlive either client. Use the version of the
         // connection receiving the outcome, even after a reconnect.
-        let reason = self.reason.filter(|_| result == Kind::NoAccount && self.version == wire::WITH_REASON).map(|cause| cause as u8);
-        self.send(result, reason.as_slice());
+        let reason = self.reason.filter(|_| result == Kind::NoAccount).and_then(|why| why.told(self.version));
+        let told = if result == Kind::Replaced && self.version < wire::ANY_REASON { Kind::Added } else { result };
+        self.send(told, reason.as_slice());
         self.detach();
     }
 
@@ -613,10 +645,14 @@ impl Terminal {
         self.connect(app, version, session);
         // The first reply contains only the new key. If that write
         // failed, nobody can return. A later visitor already has the key.
-        if self.app.is_none() || !lease.engine.login_owner(lease.program) {
+        if self.app.is_none() {
             return Ok(NoAccount);
         }
-        let (mut stage, root) = Stage::open(lease, deadline, session).inspect_err(|_| self.reason = Some(Failure::CouldNotStart))?;
+        if !lease.engine.login_owner(lease.program) {
+            self.reason = Some(Failure::NotReady);
+            return Ok(NoAccount);
+        }
+        let Some((mut stage, root)) = Stage::open(lease, deadline, session, &mut self.reason)? else { return Ok(NoAccount) };
         let outcome = self.staged(lease, session, (bin, root), rx, &mut stage, deadline);
         // (The program has ended, and been reaped, before the pool hears the
         // sign-in end, so nothing of it writes in the home the pool removes.)
@@ -660,7 +696,8 @@ impl Terminal {
             self.state = Some(SaveFailed);
             self.send(SaveFailed, &[]);
         }
-        let (mut closed, mut exited, mut eof, mut failed) = (retry, retry, retry, false);
+        let (mut closed, mut exited, mut eof, mut clean) = (retry, retry, retry, true);
+        let mut replaces = false;
         loop {
             let event = match held.pop_front() {
                 Some(event) => event,
@@ -699,9 +736,9 @@ impl Terminal {
                     eof = true;
                     None
                 }
-                Event::Exit(clean) => {
+                Event::Exit(well) => {
                     exited = true;
-                    failed = strict && !clean;
+                    clean = well;
                     None
                 }
                 Event::Command(kind @ (Input | Size), data) if !exited && (!closed || kind == Size) => {
@@ -714,7 +751,10 @@ impl Terminal {
                     closed = true;
                     None
                 }
-                Event::Command(Confirm, _) if self.state == Some(Standby) => Some(b'Y'),
+                Event::Command(Confirm, _) if matches!(self.state, Some(Standby | Renew)) => {
+                    replaces = true;
+                    Some(b'Y')
+                }
                 Event::Command(Retry, _) if self.state == Some(SaveFailed) => Some(b'R'),
                 Event::Command(Decline | Cancel, _) => {
                     self.end_program();
@@ -725,12 +765,13 @@ impl Terminal {
                 _ => continue,
             };
             if !(exited && eof) { continue }
-            if failed {
-                // (agy in line mode saves its sign-in once the code is
-                // accepted, which can be before its plan list, and what it
-                // exits with after a q there hasn't been seen. Only an exit
-                // with 0 adds the account. The app keeps what agy printed.)
+            if strict && !clean {
+                // (agy in line mode asks for a plan once the code is accepted.
+                // After a q there, 1.6.7 exits with 1 and saves nothing. Only
+                // an exit with 0 adds the account, whatever another version
+                // saves before that. The app keeps what agy printed.)
                 self.end_program();
+                self.reason = Some(Failure::Unfinished);
                 stage.0.write_all(b"X")?;
                 return Ok(NoAccount);
             }
@@ -746,8 +787,17 @@ impl Terminal {
                 let before_save = lease.engine.sign_ins.0.lock().unwrap().before_save.take();
                 if let Some(before_save) = before_save { before_save() }
             }
-            let outcome = stage.capture(command.unwrap_or(b'C'), deadline, session)?;
-            if !matches!(outcome, Standby | SaveFailed) { return Ok(outcome) }
+            let outcome = stage.capture(command.unwrap_or(b'C'), deadline, session, &mut self.reason)?;
+            // (The pool sees only that there is no sign-in. How the program
+            // ended says whether it ever claimed one.)
+            if self.reason == Some(Failure::NoSignIn) && !clean {
+                self.reason = Some(Failure::Unfinished);
+            }
+            // (An older app can't ask this. The pool discards the sign-in when its socket closes.)
+            if outcome == Renew && self.version < wire::ANY_REASON { return Ok(AlreadyActive) }
+            // (After its question the pool saves nothing but the replacement.)
+            if outcome == Added && replaces { return Ok(Replaced) }
+            if !matches!(outcome, Standby | Renew | SaveFailed) { return Ok(outcome) }
             self.state = Some(outcome);
             self.send(outcome, &[]);
         }
@@ -782,7 +832,9 @@ impl Drop for Stage {
 }
 
 impl Stage {
-    fn open(lease: &Lease, deadline: Instant, session: &Session) -> io::Result<(Self, Option<PathBuf>)> {
+    // None: the pool refused the sign-in, and `why` says why.
+    fn open(lease: &Lease, deadline: Instant, session: &Session, why: &mut Option<Failure>) -> io::Result<Option<(Self, Option<PathBuf>)>> {
+        *why = Some(Failure::NotReady);
         let pool = &lease.engine.pool;
         let mut id = [0; 8];
         getrandom::fill(&mut id).map_err(|_| io::ErrorKind::Other)?;
@@ -798,11 +850,19 @@ impl Stage {
         let request = serde_json::json!({"do":"login","provider":program,"operation":id});
         writeln!(stream, "{request}")?;
         let mut stage = Self(stream, deadline);
-        match stage.reply(deadline)? {
-            b'O' => Ok((stage, Some(root))),
-            b'R' => Ok((stage, None)),
-            _ => Err(io::ErrorKind::PermissionDenied.into()),
-        }
+        let root = match stage.reply(deadline)? {
+            b'O' => Some(root),
+            b'R' => None,
+            b'N' => {
+                *why = stage.refusal(deadline);
+                return Ok(None);
+            }
+            // (Not its answer to a sign-in. The pool doesn't manage this
+            // program, or doesn't know this daemon.)
+            _ => return Ok(None),
+        };
+        *why = None;
+        Ok(Some((stage, root)))
     }
 
     fn reply(&mut self, deadline: Instant) -> io::Result<u8> {
@@ -813,11 +873,31 @@ impl Stage {
         Ok(reply[0])
     }
 
-    fn capture(&mut self, command: u8, deadline: Instant, session: &Session) -> io::Result<Kind> {
+    // Why the pool refused: the letter after its `N`. None: an older pool,
+    // which closes the socket there, or a letter from a later one.
+    fn refusal(&mut self, deadline: Instant) -> Option<Failure> {
+        Some(match self.reply(deadline).ok()? {
+            b'm' => Failure::NoSignIn,
+            b'u' => Failure::Unreadable,
+            b'n' => Failure::Unnamed,
+            b'x' => Failure::Mixed,
+            b'k' => Failure::OtherKind,
+            b't' => Failure::InTokenManager,
+            b'c' => Failure::Changed,
+            b'b' => Failure::Busy,
+            b'f' => Failure::NotReady,
+            _ => return None,
+        })
+    }
+
+    fn capture(&mut self, command: u8, deadline: Instant, session: &Session, why: &mut Option<Failure>) -> io::Result<Kind> {
         // (Asked under the lock a stop takes, so never once a stop has come.)
         let mut pool = session.pool.lock().unwrap();
         if session.stop.load(Ordering::Acquire) { return Ok(Kind::NoAccount) }
+        *why = Some(Failure::NotReady);
         self.0.write_all(&[command])?;
+        // (From here on it can save the account and still not answer.)
+        *why = Some(Failure::NoAnswer);
         // The pool can commit as soon as it reads our command. Leave
         // that reply readable across a stop, including on a retry.
         let socket = pool.take();
@@ -829,7 +909,9 @@ impl Stage {
             let _ = self.0.shutdown(Shutdown::Read);
         }
         drop(pool);
-        Ok(match result? {
+        let answer = result?;
+        *why = None;
+        Ok(match answer {
             b'A' => {
                 let _ = self.0.write_all(b"D");
                 Kind::Added
@@ -837,7 +919,13 @@ impl Stage {
             b'?' => Kind::Standby,
             b'R' => Kind::SaveFailed,
             b'B' => Kind::InUse,
+            // (An older pool closes the socket here. It can't replace this sign-in.)
+            b'=' if self.reply(deadline).is_ok_and(|more| more == b'?') => Kind::Renew,
             b'=' => Kind::AlreadyActive,
+            b'N' => {
+                *why = self.refusal(deadline);
+                Kind::NoAccount
+            }
             _ => Kind::NoAccount,
         })
     }

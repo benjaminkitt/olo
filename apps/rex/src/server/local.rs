@@ -104,6 +104,15 @@ async fn build_commit(exe: &Path, version: &str, deadline: std::time::Duration) 
     tokio::time::timeout(deadline, probe).await.map_err(|_| ADMIN)?
 }
 
+/// The commit that build of the program reports. For a worker thread. The
+/// app's runtime ends when the person quits, which can be during an
+/// update, and waiting on it from here would panic then. So this has a
+/// runtime of its own.
+fn built_from(exe: &Path, version: &str) -> Result<String, &'static str> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| ADMIN)?;
+    runtime.block_on(build_commit(exe, version, std::time::Duration::from_secs(5)))
+}
+
 fn installed() -> Result<Installed, String> {
     let metadata = fs::symlink_metadata(EXE).map_err(|_| ADMIN)?;
     if !metadata.is_file() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
@@ -136,8 +145,7 @@ fn installed() -> Result<Installed, String> {
         return Err(ADMIN.into());
     }
     let version = upgrade::package_version(method, package.version()).ok_or(ADMIN)?;
-    // PackageKit and filesystem checks run in spawn_blocking.
-    let commit = tokio::runtime::Handle::current().block_on(build_commit(Path::new(EXE), &version, std::time::Duration::from_secs(5)))?;
+    let commit = built_from(Path::new(EXE), &version)?;
     let units = UNITS.iter().map(|name| systemd::unit_state(name).map_err(|_| ADMIN)).collect::<Result<Vec<_>, _>>()?;
     Ok(Installed { method, channel, source: repo, id: package.id, arch, version, commit, units })
 }
@@ -330,11 +338,26 @@ fn install_checked<E>(
     Ok(after)
 }
 
+/// Cancels an update the app no longer waits for.
+struct Unattended(Option<Arc<AtomicBool>>);
+
+impl Drop for Unattended {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.0.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
 pub(crate) async fn apply(plan: Plan, cancel: Arc<AtomicBool>, progress: impl Fn(String) + Send + 'static) -> Result<String, String> {
     if check().await? != plan {
         return Err(CHANGED.into());
     }
     let recovery = crate::alternate::profile().ok_or(ADMIN)?.join(format!("rex-recovery-{}", uuid::Uuid::new_v4()));
+    // When the person quits, this future is dropped but the thread runs on
+    // for as long as the process does. It must not start an installation
+    // then. One that PackageKit has already accepted is PackageKit's.
+    let mut unattended = Unattended(Some(cancel.clone()));
     let updated = tokio::task::spawn_blocking(move || {
         if cancel.load(Ordering::Acquire) {
             return Err("Canceled before changing Rex.".into());
@@ -344,9 +367,9 @@ pub(crate) async fn apply(plan: Plan, cancel: Arc<AtomicBool>, progress: impl Fn
         let after = install_checked(&plan, &recovery, &cancel, &progress, installed, packages::update)?;
         Ok::<_, String>((after, recovery))
     })
-    .await
-    .map_err(|_| "Check the installed and running versions before trying again.")??;
-    let (after, recovery) = updated;
+    .await;
+    unattended.0 = None;
+    let (after, recovery) = updated.map_err(|_| "Check the installed and running versions before trying again.")??;
     let status = match running(&after).await {
         Activation::Active => "Rex is running the installed build.",
         Activation::Pending => "Rex is installed. Activation is pending.",
@@ -363,6 +386,10 @@ mod tests {
     async fn package_version_needs_one_complete_bounded_report_and_a_successful_exit() {
         use std::{os::unix::fs::PermissionsExt, time::Duration};
 
+        // (In a process of its own, as the one below.)
+        if olo_kit::lint::own_program("server::local::tests::package_version_needs_one_complete_bounded_report_and_a_successful_exit").is_some() {
+            return;
+        }
         let private = crate::test_dir::with_limit("rx-", 70);
         let exe = private.path().join("rex");
         let script = |body: &str| {
@@ -394,6 +421,40 @@ mod tests {
             let hung = build_commit(&exe, "1.0.1", Duration::from_millis(200));
             assert_eq!(tokio::time::timeout(Duration::from_secs(2), hung).await.unwrap().unwrap_err(), ADMIN);
         }
+    }
+
+    /// The person quits while an update runs. The app's runtime ends, and the
+    /// update's thread comes to check the installed program after that. A
+    /// panic there is written up as a crash of the app.
+    #[test]
+    fn quitting_during_an_update_does_not_crash_the_check_of_the_installed_program() {
+        use std::{os::unix::fs::PermissionsExt, sync::mpsc, time::Duration};
+
+        // (In a process of its own: one that another test forks meanwhile
+        // has the program open for writing, and it can't be run then.)
+        if olo_kit::lint::own_program("server::local::tests::quitting_during_an_update_does_not_crash_the_check_of_the_installed_program").is_some() {
+            return;
+        }
+        let private = crate::test_dir::with_limit("rx-", 70);
+        let exe = private.path().join("rex");
+        let commit = "b".repeat(40);
+        fs::write(&exe, format!("#!/bin/sh\nprintf 'rex 1.0.1\\ncommit: {commit}\\n'\n")).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let (began, updating) = mpsc::channel();
+        let (quit, has_quit) = mpsc::channel::<()>();
+        let (said, answer) = mpsc::channel();
+        app.spawn_blocking(move || {
+            began.send(()).unwrap();
+            has_quit.recv().unwrap();
+            said.send(built_from(&exe, "1.0.1")).unwrap();
+        });
+        let patience = Duration::from_secs(30);
+        updating.recv_timeout(patience).unwrap();
+        app.shutdown_background();
+        quit.send(()).unwrap();
+        assert_eq!(answer.recv_timeout(patience).expect("the update's thread panicked").unwrap(), commit);
     }
 
     #[test]

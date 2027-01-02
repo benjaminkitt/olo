@@ -301,8 +301,12 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
         if already_active {
             continue;
         }
+        let made = match kf.made {
+            olo_protocol::RexForwardMaker::Person => crate::forwards::Made::Person,
+            olo_protocol::RexForwardMaker::Agent => crate::forwards::Made::Agent,
+        };
         let err_key = (kf.host.clone(), kf.remote_host.clone(), kf.remote_port, kf.local_port);
-        let err = st.kept_forward_errors.get(&err_key).cloned();
+        let err = if st.forward_may_stand(&kf.host, made) { st.kept_forward_errors.get(&err_key).cloned() } else { Some(olo_kit::words::tr(crate::hub::forwarding_off()).to_owned()) };
         let host_conn = st.hosts.get(&kf.host).map(|h| &h.conn_state);
         let (light, base_state, trouble) = match err {
             Some(why) => (Light::Down, "Failed", Some(why)),
@@ -310,10 +314,6 @@ pub fn port_rows(hub: &RexHub) -> Vec<PortRow> {
                 Some(HostConnState::Connecting | HostConnState::Reconnecting { .. } | HostConnState::Connected) => (Light::Waiting, "Waiting for host", None),
                 _ => (Light::Off, "Waiting for host", None),
             },
-        };
-        let made = match kf.made {
-            olo_protocol::RexForwardMaker::Person => crate::forwards::Made::Person,
-            olo_protocol::RexForwardMaker::Agent => crate::forwards::Made::Agent,
         };
         rows.push((
             (place(&kf.host), kf.remote_port, 0),
@@ -956,109 +956,90 @@ fn render_host_line(host: &str, content_w: f32) -> Element {
     .into_element()
 }
 
-/// Subtle 12 pt fingerprint (or camera) mark in secondary ink for the Touch ID
-/// / Face Unlock hint beside the decision buttons, hand-tuned per scale so 1×
-/// (11×11 px pixel-grid) and 1.5× (16 px grid) stay razor sharp without smudge.
-fn paint_biometric_mark(g: &mut olo_kit::Painter, b: Bounds<olo_kit::Pixels>, finger: bool, ink: olo_kit::Hsla) {
+/// Subtle 12 pt fingerprint mark in secondary ink for the Touch ID hint
+/// beside the decision buttons, hand-tuned per scale so 1× (11×11 px
+/// pixel-grid) and 1.5× (16 px grid) stay razor sharp without smudge.
+fn paint_finger_mark(g: &mut olo_kit::Painter, b: Bounds<olo_kit::Pixels>, ink: olo_kit::Hsla) {
     let s = g.scale_factor();
     let c = b.center();
-    if finger {
-        if s < 1.25 {
-            // 1×: hand-aligned 11×11 device-pixel grid: 3 concentric open arches
-            // with 1 px strokes and exact 1 px gaps between ridges.
-            let px1 = 1.0 / s;
-            let cx = (f32::from(c.x) * s).round() / s;
-            let cy = (f32::from(c.y) * s).round() / s;
-            let mut dot = |dx: i32, dy: i32, w: i32, h: i32| {
-                let r = Bounds { origin: point(px(cx + dx as f32 * px1), px(cy + dy as f32 * px1)), size: size(px(w as f32 * px1), px(h as f32 * px1)) };
-                style::fill_rect(g, r, ink);
-            };
-            // Outer arch (r = 5): top cap + upper corners + side flanks
-            dot(-2, -5, 5, 1);
-            dot(-4, -4, 2, 1);
-            dot(3, -4, 2, 1);
-            dot(-5, -3, 1, 7);
-            dot(5, -3, 1, 7);
-            // Middle arch (r = 3): top cap + side flanks
-            dot(-1, -3, 3, 1);
-            dot(-2, -2, 1, 1);
-            dot(2, -2, 1, 1);
-            dot(-3, -1, 1, 6);
-            dot(3, -1, 1, 6);
-            // Inner core (r = 1): rounded top + vertical ridge
-            dot(-1, -1, 3, 1);
-            dot(0, 0, 1, 5);
-            return;
-        }
-        if s < 1.85 {
-            // 1.5×: exact 1-device-pixel stroke on a 16 px grid with 3 clearly
-            // separated concentric arches (2.5 dev px pitch between ridges).
-            let stroke = px(1.0 / s);
-            let mut pb = olo_kit::PathBuilder::stroke(stroke);
-            for (rx, ry, flank_y) in [(4.67f32, 4.67f32, 3.67f32), (2.67, 2.8, 4.2), (1.0, 1.33, 4.33)] {
-                let steps = 16;
-                for i in 0..=steps {
-                    let deg = -180.0 + 180.0 * (i as f32 / steps as f32);
-                    let rad = deg.to_radians();
-                    let pt = point(c.x + px(rx * rad.cos()), c.y + px(0.2 + ry * rad.sin()));
-                    if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
-                }
-                if rx > 1.5 {
-                    pb.move_to(point(c.x - px(rx), c.y + px(0.2)));
-                    pb.line_to(point(c.x - px(rx), c.y + px(flank_y)));
-                    pb.move_to(point(c.x + px(rx), c.y + px(0.2)));
-                    pb.line_to(point(c.x + px(rx), c.y + px(flank_y)));
-                }
-            }
-            pb.move_to(point(c.x, c.y - px(0.3)));
-            pb.line_to(point(c.x, c.y + px(4.5)));
-            if let Ok(path) = pb.build() {
-                g.paint_path(path, ink);
-            }
-            return;
-        }
-        // 2×+: crisp upright symmetric vector fingerprint arches.
-        let stroke = px((style::line_pixels(s) * 1.15) / s);
+    if s < 1.25 {
+        // 1×: hand-aligned 11×11 device-pixel grid: 3 concentric open arches
+        // with 1 px strokes and exact 1 px gaps between ridges.
+        let px1 = 1.0 / s;
+        let cx = (f32::from(c.x) * s).round() / s;
+        let cy = (f32::from(c.y) * s).round() / s;
+        let mut dot = |dx: i32, dy: i32, w: i32, h: i32| {
+            let r = Bounds { origin: point(px(cx + dx as f32 * px1), px(cy + dy as f32 * px1)), size: size(px(w as f32 * px1), px(h as f32 * px1)) };
+            style::fill_rect(g, r, ink);
+        };
+        // Outer arch (r = 5): top cap + upper corners + side flanks
+        dot(-2, -5, 5, 1);
+        dot(-4, -4, 2, 1);
+        dot(3, -4, 2, 1);
+        dot(-5, -3, 1, 7);
+        dot(5, -3, 1, 7);
+        // Middle arch (r = 3): top cap + side flanks
+        dot(-1, -3, 3, 1);
+        dot(-2, -2, 1, 1);
+        dot(2, -2, 1, 1);
+        dot(-3, -1, 1, 6);
+        dot(3, -1, 1, 6);
+        // Inner core (r = 1): rounded top + vertical ridge
+        dot(-1, -1, 3, 1);
+        dot(0, 0, 1, 5);
+        return;
+    }
+    if s < 1.85 {
+        // 1.5×: exact 1-device-pixel stroke on a 16 px grid with 3 clearly
+        // separated concentric arches (2.5 dev px pitch between ridges).
+        let stroke = px(1.0 / s);
         let mut pb = olo_kit::PathBuilder::stroke(stroke);
-        for (rx, ry, start_deg, end_deg) in [(4.4f32, 4.8f32, -165.0f32, -15.0f32), (2.8, 3.3, -172.0, -8.0), (1.3, 1.8, -175.0, -5.0)] {
+        for (rx, ry, flank_y) in [(4.67f32, 4.67f32, 3.67f32), (2.67, 2.8, 4.2), (1.0, 1.33, 4.33)] {
             let steps = 16;
             for i in 0..=steps {
-                let deg = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
+                let deg = -180.0 + 180.0 * (i as f32 / steps as f32);
                 let rad = deg.to_radians();
-                let pt = point(c.x + px(rx * rad.cos()), c.y + px(0.4 + ry * rad.sin()));
+                let pt = point(c.x + px(rx * rad.cos()), c.y + px(0.2 + ry * rad.sin()));
                 if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
             }
+            if rx > 1.5 {
+                pb.move_to(point(c.x - px(rx), c.y + px(0.2)));
+                pb.line_to(point(c.x - px(rx), c.y + px(flank_y)));
+                pb.move_to(point(c.x + px(rx), c.y + px(0.2)));
+                pb.line_to(point(c.x + px(rx), c.y + px(flank_y)));
+            }
         }
-        pb.move_to(point(c.x - px(4.2), c.y + px(0.2)));
-        pb.line_to(point(c.x - px(4.0), c.y + px(3.4)));
-        pb.move_to(point(c.x + px(4.2), c.y + px(0.2)));
-        pb.line_to(point(c.x + px(4.0), c.y + px(3.4)));
-        pb.move_to(point(c.x - px(2.7), c.y + px(0.4)));
-        pb.line_to(point(c.x - px(2.4), c.y + px(4.2)));
-        pb.move_to(point(c.x + px(2.7), c.y + px(0.4)));
-        pb.line_to(point(c.x + px(2.4), c.y + px(4.2)));
-        pb.move_to(point(c.x, c.y - px(0.6)));
+        pb.move_to(point(c.x, c.y - px(0.3)));
         pb.line_to(point(c.x, c.y + px(4.5)));
         if let Ok(path) = pb.build() {
             g.paint_path(path, ink);
         }
-    } else {
-        let stroke = px((style::line_pixels(s) * 1.15) / s);
-        let mut pb = olo_kit::PathBuilder::stroke(stroke);
-        let steps = 20;
+        return;
+    }
+    // 2×+: crisp upright symmetric vector fingerprint arches.
+    let stroke = px((style::line_pixels(s) * 1.15) / s);
+    let mut pb = olo_kit::PathBuilder::stroke(stroke);
+    for (rx, ry, start_deg, end_deg) in [(4.4f32, 4.8f32, -165.0f32, -15.0f32), (2.8, 3.3, -172.0, -8.0), (1.3, 1.8, -175.0, -5.0)] {
+        let steps = 16;
         for i in 0..=steps {
-            let rad = (i as f32 / steps as f32) * std::f32::consts::TAU;
-            let pt = point(c.x + px(4.2 * rad.cos()), c.y + px(4.2 * rad.sin()));
+            let deg = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
+            let rad = deg.to_radians();
+            let pt = point(c.x + px(rx * rad.cos()), c.y + px(0.4 + ry * rad.sin()));
             if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
         }
-        for i in 0..=12 {
-            let rad = (i as f32 / 12.0) * std::f32::consts::TAU;
-            let pt = point(c.x + px(1.5 * rad.cos()), c.y + px(1.5 * rad.sin()));
-            if i == 0 { pb.move_to(pt) } else { pb.line_to(pt) }
-        }
-        if let Ok(path) = pb.build() {
-            g.paint_path(path, ink);
-        }
+    }
+    pb.move_to(point(c.x - px(4.2), c.y + px(0.2)));
+    pb.line_to(point(c.x - px(4.0), c.y + px(3.4)));
+    pb.move_to(point(c.x + px(4.2), c.y + px(0.2)));
+    pb.line_to(point(c.x + px(4.0), c.y + px(3.4)));
+    pb.move_to(point(c.x - px(2.7), c.y + px(0.4)));
+    pb.line_to(point(c.x - px(2.4), c.y + px(4.2)));
+    pb.move_to(point(c.x + px(2.7), c.y + px(0.4)));
+    pb.line_to(point(c.x + px(2.4), c.y + px(4.2)));
+    pb.move_to(point(c.x, c.y - px(0.6)));
+    pb.line_to(point(c.x, c.y + px(4.5)));
+    if let Ok(path) = pb.build() {
+        g.paint_path(path, ink);
     }
 }
 
@@ -1172,16 +1153,15 @@ pub fn render_run_approve_panel(prompt: Option<crate::bridge_run::RunPrompt>, sc
     let allow = Button::new("Allow").on_click(move |_: &olo_kit::ClickEvent, cx| on_choice(&true, cx));
 
     let ways_el = prompt.ways_note.map(|note| {
-        let finger = prompt.ways.finger;
         let mark_ink = quiet_ink;
         let mark = canvas(move |g, b| {
             // Centre mark on the plain button label's capitals.
             let base = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
             let cap_mid = base - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
             let box_at = Bounds { origin: point(b.left(), cap_mid - px(6.0)), size: size(px(12.0), px(12.0)) };
-            paint_biometric_mark(g, box_at, finger, mark_ink);
+            paint_finger_mark(g, box_at, mark_ink);
         })
-        .paint_key(style::key(("run-bio-mark", finger, style::ink_key(Some(mark_ink)))))
+        .paint_key(style::key(("run-bio-mark", style::ink_key(Some(mark_ink)))))
         .w(px(12.0))
         .h(px(m::CONTROL_HEIGHT))
         .flex_shrink_0();

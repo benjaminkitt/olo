@@ -24,6 +24,9 @@ pub(super) struct Ownership {
     pub(super) current: Mutex<Vec<AccountHold>>,
     /// How many times a mode change was saved ([`ArmadaEngine::save_mode_change`]).
     pub(super) mode_saves: std::sync::atomic::AtomicU64,
+    /// The pool answers a daemon only once it listens. Until then its news is for nobody
+    /// ([`ArmadaEngine::take_up_accounts`]).
+    pub(super) accounts_wait: std::sync::atomic::AtomicBool,
     refresh: Mutex<Refresh>,
     files: OnceLock<olo_watch::Watch>,
     stream: Mutex<Option<Subscription>>,
@@ -48,6 +51,12 @@ pub(super) enum StartRoute {
 impl ArmadaEngine {
     pub(super) fn account_hold(&self, cli: CliKind) -> Option<AccountHold> {
         self.ownership.current.lock().unwrap().iter().find(|h| h.programs.contains(&cli)).cloned()
+    }
+
+    /// Whether the account is the program's no more. Any other hold can pass, and the program's
+    /// worker may still have a run to finish.
+    pub(super) fn account_lost(&self, cli: CliKind) -> bool {
+        self.account_hold(cli).is_none_or(|h| h.reason == AccountReason::Unfinished)
     }
 
     // Managed excludes the proxy and direct sign-in. A daemon that can
@@ -111,7 +120,7 @@ impl ArmadaEngine {
                 return Err(holds.iter().find(|h| h.programs.contains(&cli) && self.report_hold(h)).unwrap_or(&fallback).line());
             }
         };
-        if self.changing_mode(cli) { return Err("Finish changing how this program signs in before starting it.".into()) }
+        if self.changing_mode(cli) { return Err(self.account_paused(cli)) }
         let holds = self.account_holds();
         if let Some(hold) = holds.iter().find(|h| h.programs.contains(&cli)) {
             if !self.report_hold(hold) {
@@ -208,14 +217,17 @@ impl ArmadaEngine {
             }
             std::mem::replace(&mut *current, now.clone())
         };
-        for hold in before.iter().filter(|h| h.reason == AccountReason::Managed) {
-            for &cli in &hold.programs {
-                if !now.iter().any(|h| h.reason == AccountReason::Managed && h.programs.contains(&cli)) {
-                    if let Some(programs) = self.ownership.programs.get() {
-                        programs.retire(cli);
-                    }
-                    self.quota_ownership_lost(cli);
-                }
+        let reason = |holds: &[AccountHold], cli| holds.iter().find(|h| h.programs.contains(&cli)).map(|h| h.reason);
+        for cli in crate::pool::PROGRAMS {
+            let (was, is) = (reason(&before, cli), reason(&now, cli));
+            if was == is {
+                continue;
+            }
+            if self.account_lost(cli) && let Some(programs) = self.ownership.programs.get() {
+                programs.retire(cli);
+            }
+            if was == Some(AccountReason::Managed) {
+                self.quota_ownership_lost(cli);
             }
         }
         for hold in &now {
@@ -243,6 +255,8 @@ impl ArmadaEngine {
                 self.told(&agent);
             }
         }
+        // (Providers says the reason, and which buttons it offers goes by it.)
+        self.account_view_changed();
         now
     }
 

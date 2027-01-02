@@ -1,4 +1,4 @@
-//! New App keeps the request, the agent and the running example in one window.
+//! New App keeps the request, Claude Code and the running example in one window.
 //! Only the window's own Create App button can approve a submission.
 
 mod preview;
@@ -12,9 +12,9 @@ use anyhow::{Context, Result, ensure};
 use olo_kit::{
     Child, ClickEvent, Cx, Element, InteractiveElement as _, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, ScrollHandle, Styled as _, View, WindowOptions, div, metrics as m, px,
     style, theme,
-    widgets::{Button, ScrollView, StringView, TextControl, TextField, TextFieldEvent, TextView, button_width, text_field, text_view},
+    widgets::{Button, ScrollView, StringView, TextControl, TextField, TextFieldEvent, TextView, button_width, open_alert, text_field, text_view},
 };
-use otalk_kit::agent;
+use otalk_kit::agent::{self, Pressed};
 use serde::{Deserialize, Serialize};
 
 use self::preview::{Live, Prepared};
@@ -26,10 +26,10 @@ use crate::{
 
 const GAP: f32 = m::WINDOW_INSET / 2.;
 const REQUEST_HEIGHT: f32 = 120.;
-const CHOOSE: &str = "Choose Agent…";
+const ASK: &str = "Ask Claude Code";
 const CREATE: &str = "Create App";
 const EMPTY: &str = "No preview yet";
-const CHANGED: &str = "The original request is saved. Choose an agent for this draft.";
+const CHANGED: &str = "The original request is saved. Ask Claude Code to work on this draft.";
 
 // Labels and the Name field use the kit's single-line text layout.
 fn single_line(text: &str) -> String {
@@ -72,6 +72,17 @@ struct Saved {
     request: Option<String>,
     installed: Option<String>,
     partial: Option<Form>,
+    page: Option<Page>,
+}
+
+/// What a window showed of a saved request. Resume Latest and an earlier
+/// release don’t say.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Page {
+    Form,
+    Preview,
+    /// The preview beside Claude Code.
+    Claude,
 }
 
 // A form that cannot be submitted has no staging profile. Keep it separate from
@@ -110,9 +121,9 @@ struct Checked {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Task {
-    Load(String),
+    Load(String, Option<Page>),
     Save,
-    Choose,
+    Ask,
     Check,
     Install,
     Open,
@@ -128,24 +139,29 @@ impl Pending {
         match &self.task {
             // A restored form already belongs to this request. Resume
             // Latest, by contrast, always starts with an empty form.
-            Task::Load(id) if !form.empty() || !self.cancel.load(Ordering::Acquire) => Some(id),
+            Task::Load(id, _) if !form.empty() || !self.cancel.load(Ordering::Acquire) => Some(id),
             _ => None,
         }
     }
 }
 
 enum Done {
-    Loaded(Stage, bool),
-    Chosen(Option<agent::Request>),
+    /// An earlier request, what Claude Code needs for it if it was asked, and
+    /// whether the preview comes up.
+    Loaded(Stage, Option<Box<agent::Request>>, bool),
+    /// A new one. Ask Claude Code for it, with the person’s press.
+    Published(Stage, Option<Pressed>),
+    Asked(Box<agent::Request>, Option<Pressed>),
     Reviewed(Box<Prepared>),
-    Installed(String),
+    Installed(String, Option<Pressed>),
     Close,
 }
 
 enum Msg {
     Available(Option<Form>, Option<String>),
+    ClaudeInstalled(bool),
     Resume,
-    Choose,
+    Ask(Option<Pressed>),
     Preview,
     Edit,
     Check,
@@ -170,9 +186,10 @@ struct NewApp {
     unfinished: Option<Form>,
     partial: Option<Form>,
     stage: Option<Stage>,
+    /// What Claude Code needs to go on with the stage, once it was asked.
+    agent: Option<agent::Request>,
     checked: Option<Checked>,
     installed: Option<String>,
-    external: bool,
     workspace: Option<agent::Workspace>,
     previewing: bool,
     live: Live,
@@ -217,9 +234,9 @@ impl NewApp {
             unfinished: None,
             partial: saved.partial,
             stage: None,
+            agent: None,
             checked: None,
             installed: saved.installed,
-            external: rex::external(),
             workspace: None,
             previewing: false,
             live: Live::default(),
@@ -234,7 +251,7 @@ impl NewApp {
             view.enable_fields(false, cx);
             view.show("App created.", false, cx);
         } else if let Some(id) = saved.request {
-            view.load(id, cx);
+            view.load(id, saved.page, cx);
         } else {
             view.name.focus(cx);
             view.show(EMPTY, false, cx);
@@ -277,6 +294,7 @@ impl NewApp {
         let changed = self.stage.take().is_some();
         if changed {
             self.leave_preview(cx);
+            self.agent = None;
             self.live = Live::default();
             self.checked = None;
         }
@@ -316,21 +334,36 @@ impl NewApp {
         cx.work(move || f(p, cancel).map_err(|e| e.to_string()), move |answer| Msg::Finished(serial, answer));
     }
 
-    fn load(&mut self, id: String, cx: &mut Cx<Self>) {
-        self.work(Task::Load(id.clone()), "Opening request…", cx, move |profile, _| Ok(Done::Loaded(new_app::load(&profile, &id)?, false)));
+    fn load(&mut self, id: String, page: Option<Page>, cx: &mut Cx<Self>) {
+        self.work(Task::Load(id.clone(), page), "Opening request…", cx, move |profile, cancel| {
+            let stage = new_app::load(&profile, &id)?;
+            // The form and the preview work without Claude Code.
+            let agent = rex::new_app(&profile, &stage, &cancel).ok().filter(|request| page == Some(Page::Claude) || request.asked());
+            let preview = page.map_or(agent.is_some(), |page| page != Page::Form);
+            Ok(Done::Loaded(stage, agent.map(Box::new), preview))
+        });
     }
 
-    fn save(&mut self, choose: bool, cx: &mut Cx<Self>) {
+    /// The form is about this request from now on.
+    fn hold(&mut self, stage: Stage, cx: &mut Cx<Self>) {
+        self.fill(&stage.name, &stage.text, cx);
+        self.stage = Some(stage);
+        self.partial = None;
+        self.live = Live::default();
+    }
+
+    /// Save the form. Then ask Claude Code, or close the window.
+    fn save(&mut self, ask: bool, press: Option<Pressed>, cx: &mut Cx<Self>) {
         let form = self.form(cx);
         if self.stage.as_ref().is_some_and(|s| form.matches(s)) {
-            if choose {
-                self.choose(cx);
+            if ask {
+                self.ask(press, cx);
             } else {
                 cx.close_window();
             }
             return;
         }
-        if choose && !form.complete() {
+        if ask && !form.complete() {
             self.show("Enter a name and describe what the app should do.", true, cx);
             return;
         }
@@ -338,7 +371,7 @@ impl NewApp {
         self.work(Task::Save, "Saving…", cx, move |p, cancel| {
             ensure!(!cancel.load(Ordering::Acquire), "Saving canceled.");
             let starter = new_app::prepare_request(&form.name, &form.text);
-            if !choose && starter.is_err() {
+            if !ask && starter.is_err() {
                 save_form(&p, partial.as_ref(), Some(&form))?;
                 return Ok(Done::Close);
             }
@@ -347,44 +380,56 @@ impl NewApp {
                 // A different draft saved meanwhile still belongs to its author.
                 let _ = save_form(&p, partial.as_ref(), None);
             }
-            Ok(if choose { Done::Loaded(stage, true) } else { Done::Close })
+            Ok(if ask { Done::Published(stage, press) } else { Done::Close })
         });
     }
 
-    fn choose(&mut self, cx: &mut Cx<Self>) {
+    /// Show Claude Code beside the preview. Only a person’s press starts it.
+    fn ask(&mut self, press: Option<Pressed>, cx: &mut Cx<Self>) {
         let Some(stage) = self.stage.clone().filter(|s| self.form(cx).matches(s)) else { return };
-        let external = self.external;
         self.live.invalidate();
         self.checked = None;
-        self.work(Task::Choose, if external { "Opening Rex…" } else { "Preparing the request…" }, cx, move |p, cancel| {
-            if external {
-                rex::new_app(&p, &stage, &cancel)?;
-                Ok(Done::Chosen(None))
-            } else {
-                rex::embedded_app(&p, &stage, &cancel).map(|req| Done::Chosen(Some(req)))
-            }
-        });
+        self.work(Task::Ask, "Preparing the request…", cx, move |p, cancel| Ok(Done::Asked(Box::new(rex::new_app(&p, &stage, &cancel)?), press)));
     }
 
-    fn show_preview(&mut self, request: Option<agent::Request>, cx: &mut Cx<Self>) {
+    fn show_preview(&mut self, cx: &mut Cx<Self>) {
         self.previewing = true;
         self.enable_fields(false, cx);
-        self.workspace = request.map(|req| agent::Workspace::new(req, "Preview", Self::leave_preview, cx));
+        self.workspace = self.agent.clone().map(|request| agent::Workspace::new(request, "Preview", Self::heard, cx));
         cx.invalidate();
+    }
+
+    fn lacks_claude(&self, cx: &Cx<Self>) -> bool {
+        self.workspace.as_ref().is_some_and(|workspace| workspace.session().state(cx).progress == agent::Progress::Stopped(agent::Reason::NotInstalled))
+    }
+
+    fn heard(&mut self, notice: agent::Notice, cx: &mut Cx<Self>) {
+        match notice {
+            agent::Notice::Changed => {
+                if let Some(workspace) = &self.workspace {
+                    workspace.changed(cx);
+                }
+            }
+            agent::Notice::LeftTerminal => cx.focus_next(false),
+            agent::Notice::Failed(reason) => {
+                open_alert(cx, "Claude Code", "warning", &reason, &["OK"], |_, _| {});
+            }
+        }
     }
 
     fn finish(&mut self, result: Result<Done, String>, cx: &mut Cx<Self>) {
         let Some(job) = self.pending.take() else { return };
         let cancelled = job.cancel.load(Ordering::Acquire);
         self.enable_fields(!self.previewing && self.installed.is_none(), cx);
-        // A late Load still belongs to the picker. A successful Save has
+        // Resume Latest offers a late Load again. A successful Save has
         // already published its request, so keep that stage below.
-        if cancelled && let Task::Load(id) = &job.task {
+        if cancelled && let Task::Load(id, _) = &job.task {
             match result {
-                Ok(Done::Loaded(stage, _)) if &stage.id == id && self.form(cx).matches(&stage) => {
+                Ok(Done::Loaded(stage, agent, _)) if &stage.id == id && self.form(cx).matches(&stage) => {
                     // Keep the restored form attached to its existing request.
-                    // Defer or Choose Agent must not publish a second copy.
+                    // Defer or Ask Claude Code must not publish a second copy.
                     self.stage = Some(stage);
+                    self.agent = agent.map(|request| *request);
                 }
                 _ => self.latest = Some(id.clone()),
             }
@@ -396,37 +441,49 @@ impl NewApp {
         }
         match result {
             Ok(Done::Close) => return cx.close_window(),
-            Ok(Done::Installed(id)) => {
+            Ok(Done::Installed(id, press)) => {
                 self.installed = Some(id);
+                // Claude Code has nothing more to do in its tab.
+                if let (Some(workspace), Some(press)) = (&self.workspace, press) {
+                    workspace.session().stop(press, cx);
+                }
                 self.leave_preview(cx);
                 self.live = Live::default();
                 self.stage = None;
+                self.agent = None;
                 self.show("App created.", false, cx);
             }
-            Ok(Done::Loaded(stage, choose)) => {
-                self.fill(&stage.name, &stage.text, cx);
-                self.stage = Some(stage);
-                self.partial = None;
-                self.live = Live::default();
-                if !cancelled && !self.closing {
-                    return if choose { self.choose(cx) } else { self.refresh(false, cx) };
-                }
-                self.show(EMPTY, false, cx);
-            }
-            Ok(Done::Chosen(request)) if !cancelled && !self.closing => {
-                if request.is_some() {
-                    self.show_preview(request, cx);
+            Ok(Done::Loaded(stage, agent, preview)) => {
+                self.hold(stage, cx);
+                self.agent = agent.map(|request| *request);
+                if preview {
+                    self.show_preview(cx);
                 }
                 return self.refresh(false, cx);
             }
-            Ok(Done::Chosen(_)) => {
+            Ok(Done::Published(stage, press)) => {
+                self.hold(stage, cx);
+                if !cancelled && !self.closing {
+                    return self.ask(press, cx);
+                }
+                self.show(EMPTY, false, cx);
+            }
+            Ok(Done::Asked(request, press)) if !cancelled && !self.closing => {
+                self.agent = Some(*request);
+                self.show_preview(cx);
+                if let (Some(workspace), Some(press)) = (&self.workspace, press) {
+                    workspace.ask(press, cx);
+                }
+                return self.refresh(false, cx);
+            }
+            Ok(Done::Asked(..)) => {
                 self.live.reset_signal();
                 self.show("Stopped.", false, cx);
             }
             Ok(Done::Reviewed(build)) => self.prepared(*build, cancelled || self.closing, cx),
             Err(e) => {
                 self.checked = None;
-                if job.task == Task::Install || job.task == Task::Choose {
+                if job.task == Task::Install || job.task == Task::Ask {
                     self.live.invalidate();
                     if self.live.reset_signal() && job.task == Task::Install && !self.closing {
                         return self.refresh(false, cx);
@@ -451,6 +508,12 @@ impl View for NewApp {
                 self.unfinished = form;
                 self.latest = latest;
                 cx.invalidate();
+            }
+            // The draft waits for a press on Ask Claude Code again.
+            Msg::ClaudeInstalled(installed) => {
+                if installed && self.lacks_claude(cx) {
+                    self.show_preview(cx);
+                }
             }
             Msg::Changed(signal) => self.source_changed(signal, cx),
             Msg::Present(serial) => self.present(serial, cx),
@@ -487,19 +550,21 @@ impl View for NewApp {
                     self.request.focus(cx);
                     self.show(EMPTY, false, cx);
                 } else if let Some(id) = self.latest.take() {
-                    self.load(id, cx);
+                    self.load(id, None, cx);
                 }
             }
-            Msg::Choose if !self.previewing => self.save(true, cx),
-            Msg::Preview if !self.external && self.stage.is_some() && !self.previewing => self.show_preview(None, cx),
+            Msg::Ask(press) if !self.previewing => self.save(true, press, cx),
+            Msg::Preview if self.stage.is_some() && !self.previewing => self.show_preview(cx),
             Msg::Check => self.refresh(true, cx),
             _ => {}
         }
     }
 
     fn command(&mut self, name: &str, cx: &mut Cx<Self>) -> bool {
-        cx.send(match name {
-            "choose-agent" => Msg::Choose,
+        let message = match name {
+            // A message comes after the command, and a program’s command is
+            // no press.
+            "ask-claude" => Msg::Ask(agent::pressed(cx)),
             "preview" => Msg::Preview,
             "edit-request" => Msg::Edit,
             "check-preview" | "restart-preview" => Msg::Check,
@@ -508,8 +573,16 @@ impl View for NewApp {
             "defer" | "close" | "quit" => Msg::Defer,
             "cancel" => Msg::Cancel,
             _ => return false,
-        });
+        };
+        cx.send(message);
         true
+    }
+
+    fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
+        // Claude Code can have been installed while this window was behind.
+        if active && self.lacks_claude(cx) {
+            cx.work(agent::installed, Msg::ClaudeInstalled);
+        }
     }
 
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
@@ -525,14 +598,19 @@ impl View for NewApp {
         if self.installed.is_some() || form.empty() || self.stage.as_ref().is_some_and(|s| form.matches(s)) {
             return true;
         }
-        self.save(false, cx);
+        self.save(false, None, cx);
         false
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
         let form = self.form(cx);
         let request = self.stage.as_ref().filter(|s| form.matches(s)).map(|s| s.id.clone()).or_else(|| self.pending.as_ref()?.loading(&form).map(str::to_owned));
-        serde_json::to_string(&Saved { form, request, installed: self.installed.clone(), partial: self.partial.clone() }).ok()
+        let page = match &self.pending {
+            Some(Pending { task: Task::Load(_, page), .. }) => *page,
+            _ if !self.previewing => Some(Page::Form),
+            _ => Some(if self.workspace.is_some() { Page::Claude } else { Page::Preview }),
+        };
+        serde_json::to_string(&Saved { form, request, installed: self.installed.clone(), partial: self.partial.clone(), page }).ok()
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -571,15 +649,11 @@ impl View for NewApp {
             let p = theme::palette();
             StringView::new("Problem").color(style::failure_ink(&p, p.panel_background))
         } else {
-            StringView::new(if !self.external && self.stage.is_some() { "Status" } else { "Preview" })
+            StringView::new(if self.stage.is_some() { "Status" } else { "Preview" })
         };
         let mut preview = row().child(div().flex_1().child(label.height(button_height).bold(true)));
         if self.stage.is_some() {
-            preview = if self.external {
-                preview.child(button("Check for Preview").enabled(free).on_click(cx.msg_with(|_| Msg::Check)))
-            } else {
-                preview.child(button("Preview").enabled(free).on_click(cx.msg_with(|_| Msg::Preview)))
-            };
+            preview = preview.child(button("Preview").enabled(free).on_click(cx.msg_with(|_| Msg::Preview)));
         }
         let mut result = div().flex().flex_col().gap(px(GAP)).child(preview).child(div().h(px(preview_height)).child(&self.summary));
         if !self.error && self.checked.is_some() && (!short || !free || installed) {
@@ -592,13 +666,16 @@ impl View for NewApp {
             actions().child(cancel).child(button("Open App").enabled(free).default(true).on_click(cx.msg_with(|_| Msg::Open)))
         } else {
             let defer = button("Defer").enabled(!form.empty() && free).on_click(cx.msg_with(|_| Msg::Defer));
-            let choose = button(CHOOSE).enabled(free && form.complete()).on_click(cx.msg_with(|_| Msg::Choose));
+            let ask = button(ASK).enabled(free && form.complete()).on_click(cx.listener(|view: &mut Self, _: &ClickEvent, cx| {
+                let press = agent::pressed(cx);
+                view.message(Msg::Ask(press), cx);
+            }));
             let create = self.create_button(button_height, cx);
-            let needed = ["Cancel", "Defer", CHOOSE, CREATE].iter().map(|s| button_width(s, false)).sum::<f32>() + 3. * GAP + 2. * m::SPACING + m::TIGHT;
+            let needed = ["Cancel", "Defer", ASK, CREATE].iter().map(|s| button_width(s, false)).sum::<f32>() + 3. * GAP + 2. * m::SPACING + m::TIGHT;
             if width < needed {
-                div().flex().flex_col().gap(px(GAP)).child(actions().child(cancel).child(defer)).child(actions().child(choose).child(create))
+                div().flex().flex_col().gap(px(GAP)).child(actions().child(cancel).child(defer)).child(actions().child(ask).child(create))
             } else {
-                actions().child(cancel).child(defer).child(choose).child(create)
+                actions().child(cancel).child(defer).child(ask).child(create)
             }
         };
         div()
@@ -618,7 +695,8 @@ impl View for NewApp {
                     cx.send(Msg::Defer);
                 } else if key.key == "enter" && m.control && !m.alt && !m.shift && !m.platform {
                     cx.stop_propagation();
-                    cx.send(Msg::Choose);
+                    let press = agent::pressed(cx);
+                    cx.send(Msg::Ask(press));
                 }
             }))
             .child(div().flex_1().min_h_0().child(ScrollView::new(&self.form_scroll).auto_hide(true).border(false).child(form_view)))
@@ -641,7 +719,7 @@ mod tests {
 
     #[test]
     fn a_window_reload_can_resume_the_same_pending_request() {
-        let pending = Pending { task: Task::Load("original".into()), cancel: Arc::default() };
+        let pending = Pending { task: Task::Load("original".into(), None), cancel: Arc::default() };
         assert_eq!(pending.loading(&Form::default()), Some("original"));
         pending.cancel.store(true, Ordering::Release);
         assert_eq!(pending.loading(&Form::default()), None);
@@ -663,14 +741,14 @@ mod tests {
                 app.message(Msg::Resume, cx);
                 let serial = app.serial;
                 app.message(Msg::Cancel, cx);
-                app.message(Msg::Finished(serial, Ok(Done::Loaded(stage.clone(), false))), cx);
+                app.message(Msg::Finished(serial, Ok(Done::Loaded(stage.clone(), None, false))), cx);
                 assert!(app.form(cx).empty() && app.stage.is_none() && app.pending.is_none());
                 assert_eq!(app.latest.as_deref(), Some(stage.id.as_str()));
                 let saved: Saved = serde_json::from_str(&app.save_state(cx).unwrap()).unwrap();
                 assert!(saved.request.is_none() && saved.form.empty());
 
                 app.pending = Some(Pending { task: Task::Save, cancel: Arc::new(AtomicBool::new(true)) });
-                app.finish(Ok(Done::Loaded(stage.clone(), true)), cx);
+                app.finish(Ok(Done::Published(stage.clone(), None)), cx);
                 assert!(app.form(cx).matches(&stage) && app.stage.as_ref() == Some(&stage));
                 assert!(app.pending.is_none() && !app.previewing);
             })
@@ -693,7 +771,7 @@ mod tests {
             let mut app = NewApp::new(profile, saved, cx);
             let serial = app.serial;
             app.message(Msg::Cancel, cx);
-            app.message(Msg::Finished(serial, Ok(Done::Loaded(stage, false))), cx);
+            app.message(Msg::Finished(serial, Ok(Done::Loaded(stage, None, false))), cx);
             app
         });
         let (form, request, closes) = lint::drawn(&window, |cx| {

@@ -1,5 +1,8 @@
-use super::{Event, Message, Pane};
-use olo_kit::{Cx, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, TextInput, TimerId, keys, term_keys};
+use super::{
+    super::stream::{INPUT_LIMIT, catching_up, too_long},
+    Message, Notice, Pane,
+};
+use olo_kit::{Cx, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, TextInput, TimerId, keys, term_keys, tr};
 use olo_rex_client::KeyEvent;
 use olo_rex_term::{
     mouse::{self, Wheel},
@@ -29,7 +32,6 @@ pub(super) enum Action {
 
 enum SendToRex {
     Bytes(Vec<u8>),
-    Return,
     Key(KeyEvent),
     Paste(String),
 }
@@ -55,11 +57,6 @@ fn key_input(e: KeyDownEvent, command: bool, term: &GhosttyTerminal) -> SendToRe
         && !term_keys::kitty_encodes(key, flags)
         && let Some(bytes) = term_keys::bytes(key, term_keys::Modes { app_cursor: term.dec_mode(1), kitty: flags != 0 })
     {
-        // Shift+Return and Control+M can also produce a carriage return.
-        // Only plain Return dismisses the prompt placement instruction.
-        if key.name == "enter" && !e.is_held && !key.ctrl && !key.alt && !key.shift && bytes.as_slice() == b"\r" {
-            return SendToRex::Return;
-        }
         return SendToRex::Bytes(bytes);
     }
     let name = match key.name {
@@ -105,8 +102,12 @@ impl Pane {
         }
         if k.key == "f6" && m.control && m.shift && !m.alt && !m.platform {
             if !event.is_held {
-                cx.focus_next(false);
+                cx.emit(Notice::LeftTerminal);
             }
+            cx.stop_propagation();
+            return;
+        }
+        if self.unread() {
             cx.stop_propagation();
             return;
         }
@@ -148,7 +149,9 @@ impl Pane {
             return;
         }
         if self.live() || (m.shift && matches!(k.key.as_str(), "pageup" | "pagedown" | "home" | "end")) {
-            self.enqueue(Action::Key(event.clone(), command), cx);
+            // (Here, as the key comes. ⌘ can be up when the queue is read.)
+            let event = term_keys::mac_line_key(event, cx).unwrap_or_else(|| event.clone());
+            self.enqueue(Action::Key(event, command), cx);
         }
         cx.stop_propagation();
     }
@@ -174,7 +177,7 @@ impl Pane {
         let timer = cx.after_do(Duration::from_secs(2), move |this, cx| {
             if this.pending.iter().any(|a| matches!(a, Action::Waiting(id, _) if *id == ticket)) {
                 this.clear_input(cx);
-                cx.emit(Event::InputError("The clipboard did not answer. Paste the text again.".into()));
+                cx.emit(Notice::Failed(tr!("The clipboard didn’t answer. Paste the text again.").into()));
             }
         });
         self.enqueue(Action::Waiting(ticket, timer), cx);
@@ -188,13 +191,20 @@ impl Pane {
         let Some(slot) = self.pending.iter_mut().find(|a| matches!(a, Action::Waiting(id, _) if *id == ticket)) else { return };
         let Action::Waiting(_, timer) = *slot else { return };
         cx.cancel(timer);
-        if let Some(text) = text.filter(|s| !s.is_empty() && s.len() <= 64 * 1024) {
-            *slot = Action::Paste(text);
-            self.drain(cx);
-        } else {
-            self.clear_input(cx);
-            cx.emit(Event::InputError("Paste up to 64 KiB of text into the agent terminal.".into()));
+        let text = text.unwrap_or_default();
+        if text.len() > INPUT_LIMIT {
+            return self.refuse(too_long(), cx);
         }
+        // Without text there is nothing to paste. What was typed after it
+        // still goes out.
+        *slot = Action::Paste(text);
+        self.drain(cx);
+    }
+
+    /// What was typed after this would arrive without it.
+    fn refuse(&mut self, reason: impl Into<String>, cx: &mut Cx<Self>) {
+        self.clear_input(cx);
+        cx.emit(Notice::Failed(reason.into()));
     }
 
     pub(super) fn clear_input(&mut self, cx: &mut Cx<Self>) {
@@ -211,9 +221,7 @@ impl Pane {
         }
         self.pending.push_back(action);
         if self.pending.len() > 256 {
-            self.clear_input(cx);
-            cx.emit(Event::InputError("The terminal could not keep up with input. Try again.".into()));
-            return;
+            return self.refuse(catching_up(), cx);
         }
         self.drain(cx);
     }
@@ -225,16 +233,22 @@ impl Pane {
         let Some(display) = self.display.clone() else { return };
         while !matches!(self.pending.front(), None | Some(Action::Waiting(..))) {
             let Ok(mut term) = display.try_lock() else { return self.retry(cx) };
-            let action = self.pending.pop_front().unwrap();
-            if matches!(action, Action::Paste(_)) && !term.bracketed_paste_mode() {
-                drop(term);
-                self.clear_input(cx);
-                cx.emit(Event::InputError("This terminal can’t accept that paste.".into()));
-                return;
+            let mut action = self.pending.pop_front().unwrap();
+            if let Action::Paste(text) = &action {
+                let line = text.trim_end_matches(['\r', '\n']);
+                if line.is_empty() {
+                    continue;
+                }
+                // `claude auth login` asks for a code in a plain prompt. That
+                // takes a line as if it was typed.
+                if !term.bracketed_paste_mode() {
+                    if line.chars().any(char::is_control) {
+                        drop(term);
+                        return self.refuse(tr!("The terminal takes one line of text here."), cx);
+                    }
+                    action = Action::Text(line.to_owned());
+                }
             }
-            let local_scroll = matches!(action, Action::Wheel(..) | Action::Scroll(_))
-                || matches!(&action, Action::Key(e, _) if e.keystroke.modifiers.shift && matches!(e.keystroke.key.as_str(), "pageup" | "pagedown" | "home" | "end"));
-            let bottom = (local_scroll && self.live()).then(|| term.is_viewport_at_bottom());
             let typing = matches!(action, Action::Key(..) | Action::Text(_) | Action::Paste(_));
             let send = self.perform(action, &mut term);
             if typing && send.is_some() {
@@ -246,24 +260,17 @@ impl Pane {
                 }
             }
             self.selected = term.has_selection();
-            let moved = bottom.is_some_and(|at_end| at_end != term.is_viewport_at_bottom());
             drop(term);
-            if moved {
-                self.stream.viewport_changed();
-            }
             self.revision = self.revision.wrapping_add(1);
             cx.invalidate_at_frame();
-            let result = match send {
-                Some(SendToRex::Bytes(bytes)) => self.stream.input(bytes),
-                Some(SendToRex::Return) => self.stream.enter(),
-                Some(SendToRex::Key(key)) => self.stream.key(key),
-                Some(SendToRex::Paste(text)) => self.stream.paste(text),
-                None => continue,
+            let (Some(send), Some(link)) = (send, &self.link) else { continue };
+            let sent = match send {
+                SendToRex::Bytes(bytes) => link.input(bytes),
+                SendToRex::Key(key) => link.key(key),
+                SendToRex::Paste(text) => link.paste(&text),
             };
-            if let Err(error) = result {
-                self.clear_input(cx);
-                cx.emit(Event::InputError(error.to_string()));
-                return;
+            if let Err(error) = sent {
+                return self.refuse(error.to_string(), cx);
             }
         }
     }
@@ -378,6 +385,9 @@ impl Pane {
     }
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Cx<Self>) {
+        if self.unread() {
+            return cx.stop_propagation();
+        }
         self.focus(cx);
         self.enqueue(Action::Down(self.cell(event.position), event.modifiers, event.click_count), cx);
         cx.stop_propagation();
@@ -417,13 +427,13 @@ impl Pane {
 
 impl TextInput for Pane {
     fn insert_text(&mut self, text: &str, cx: &mut Cx<Self>) {
-        if olo_kit::agent::invoking() {
+        if olo_kit::agent::invoking() || self.unread() {
             return;
         }
         self.unmark_text(cx);
         if self.live() && !text.is_empty() {
-            if text.len() > 64 * 1024 {
-                cx.emit(Event::InputError("The terminal accepts up to 64 KiB at once.".into()));
+            if text.len() > INPUT_LIMIT {
+                cx.emit(Notice::Failed(too_long().into()));
                 return;
             }
             let action = if text.chars().any(char::is_control) { Action::Paste(text.to_owned()) } else { Action::Text(text.to_owned()) };

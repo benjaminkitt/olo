@@ -37,6 +37,7 @@ const HELP: &str = "\
 
   version                     Show host, language, storage and protocol versions
   bundled APP                 Open an app from Deskbar’s OTalk Apps menu
+  bundled rex LINK|FOLDER     Open Rex at a link or folder. Install it first if needed.
   init atlas|rae|blank|large  Make a new sample profile (requires --profile)
   demo SAMPLE APP             Prepare a new sample profile and open its window
   demo NAME [--no-open]       Install a standalone demo in a new profile
@@ -52,7 +53,7 @@ const HELP: &str = "\
   probe APP [--safe]          Render once without returning any record values
   open APP [--safe] [--private] [--new-window] [--file /path] [--timings]
   open compare --file /left --file /right   Compare two files or folders
-  new-app [ID]                Ask a local agent to build an app or resume a draft
+  new-app [ID]                Ask Claude Code to build an app or resume a draft
   new-apps | review-app ID    List drafts or inspect a checked submission
   discard-app ID             Retire a new app request and keep its source
   preview-app ID | submit-app ID    Check or submit source in a draft profile
@@ -91,6 +92,7 @@ const HELP: &str = "\
   offer FILE | send ALIAS ADDRESS FILE SHA256 | receive ALIAS ADDRESS SHA256
   inbox | received SHA256
   client                      Read versioned JSON requests, one per line
+  client APP REQUEST          Draft an answer to one saved request and nothing else
   guide [TOPIC]               Use change for requests, update for conflicts, models for new apps
 
 Use a separate profile for tests. Removing an app preserves its data and personal source.
@@ -277,9 +279,15 @@ fn run(args: Vec<String>) -> Result<()> {
         _ => (),
     }
     if let ["bundled", rest @ ..] = args {
-        let [id] = rest else { bail!("Choose one bundled app.") };
+        // Another program can ask for a place in Rex before anyone has
+        // opened the app.
+        let (id, place) = match rest {
+            [id] => (id, None),
+            [id @ "rex", place] => (id, Some(*place)),
+            _ => bail!("Choose one bundled app."),
+        };
         ensure!(path.is_none(), "Use open to choose a specific profile.");
-        return bundled::open(id);
+        return bundled::open(id, place);
     }
     // A desktop app can install a private Rex profile long after startup.
     // Use the same host registration for initial and later installs.
@@ -340,7 +348,8 @@ fn run(args: Vec<String>) -> Result<()> {
         ["apply-feature", app, draft, base] => exchange::apply_feature(&profile, app, draft, base),
         ["_owner"] => broker::serve(&profile),
         ["_requested", id] => desktop::open(profile, id, &["_requested"]),
-        ["client"] => client(otalk_tools::Client::new(&profile.root).with_provider_schemas(otalk_providers::schemas())?),
+        ["client"] => client(editing(&profile)?),
+        ["client", app, request] => client(editing(&profile)?.for_question(app, request)),
         ["open", id, flags @ ..] => {
             let mut rest = flags.iter();
             while let Some(&flag) = rest.next() {
@@ -557,6 +566,12 @@ fn next_request(reader: &mut impl BufRead) -> io::Result<Option<Result<String>>>
     }
 }
 
+/// An agent gets the same answer from this client as the person would from
+/// the window of the app.
+fn editing(profile: &Profile) -> Result<otalk_tools::Client> {
+    Ok(otalk_tools::Client::new(&profile.root).with_provider_schemas(otalk_providers::schemas())?.with_window(otalk_kit::Desktop::accepts))
+}
+
 fn client(api: otalk_tools::Client) -> Result<()> {
     // Keep mutations ordered. A cancellation can interrupt the running request.
     std::thread::scope(|scope| -> Result<()> {
@@ -673,6 +688,47 @@ Text("First")
         }
         assert!(times["save_overlap_us"].as_u64() <= times["check_us"].as_u64());
         assert!(reg.launch("notes", false)?.source.contains("First"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_agent_hears_what_the_window_of_the_app_would_refuse() -> Result<()> {
+        use otalk_kit::Desktop;
+        use std::{os::unix::fs::PermissionsExt as _, sync::Arc};
+        let root = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in("/var/tmp")?;
+        let profile = Profile::new(Some(root.path()))?;
+        let registry = profile.registry();
+        let base = otalk_tools::activate(&registry, &registry.propose(otalk_examples::demo("tables")?)?, "install")?.revision;
+        assert!(otalk_tools::requests::ask(&registry, "tables", "tips", &base, None, "Show a tip under the sheet.")?.is_none());
+        let api = editing(&profile)?.for_question("tables", "tips");
+        let send = |id: &str, mut message: Value| -> Result<Value> {
+            for (name, value) in [("version", json!(1)), ("id", json!(id)), ("app", json!("tables")), ("base", json!(base))] {
+                message[name] = value;
+            }
+            Ok(serde_json::from_str(&api.json(&message.to_string()))?)
+        };
+        let footer = "sheetFooter(suggestions, summaryVisible, calculateTotals)";
+        let tip = |id: &str, size: &str| {
+            send(id, json!({"op":"batch","edits":[{"edit":"replace","path":"app.otalk","old":footer,"new":format!("Text(\"Type = for a formula.\", id: \"tip\"{size})\n                {footer}")}]}))
+        };
+        let refused = tip("small", ", size: 10")?;
+        assert_eq!(refused["result"]["valid"], false, "{refused:#}");
+        assert!(refused["result"]["issues"].to_string().contains("size setting on Text"), "{refused:#}");
+        let early = send("early", json!({"op":"reply","request":"tips","draft":refused["result"]["draft"]}))?;
+        assert_eq!(early["error"]["code"], "rejected", "{early:#}");
+        let fixed = tip("plain", "")?;
+        assert_eq!(fixed["result"]["valid"], true, "{fixed:#}");
+
+        // Nobody could change an app that this check refuses as it is.
+        for id in otalk_examples::DEMOS {
+            let package = otalk_examples::demo(id)?;
+            if !package.manifest.dependencies.is_empty() {
+                continue;
+            }
+            let program = Arc::new(package.effective(&[])?.compile(&[])?);
+            let screen = || otalk_check::preview_with(program.clone(), &Default::default(), &[], &[], Default::default());
+            Desktop::accepts(&program, &screen).with_context(|| format!("The window of {id} refuses its own screen"))?;
+        }
         Ok(())
     }
 

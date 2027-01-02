@@ -311,6 +311,32 @@ fn olo_is_not_removed_under_a_running_screen() {
     assert!(out(&host.helper(&["remove"])).contains("nothing to take off"));
 }
 
+/// The person at this computer takes one of its screens in the OTalk Rex
+/// client, which runs as `olo-otalk`, the program of every OTalk app. Another
+/// desktop that shows this host's screens is told that someone has it.
+#[test]
+fn a_screen_the_otalk_client_has_is_listed_as_controlled() {
+    use olo_rex_link::screen_wire::FollowEvent;
+    let host = Host::new("otalk-control");
+    let _screen = host.screen(&host.screens(), "qa");
+    let program = host.dir.join("olo-otalk");
+    // (Another process writes the copy. This one could pass the open file to
+    // another test's child, and then the copy couldn't be run.)
+    assert!(Command::new("/bin/cp").arg("/bin/sleep").arg(&program).status().unwrap().success());
+    let client = Session(Command::new(&program).arg("300").spawn().unwrap());
+    let pid = client.0.id();
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let started = stat.rsplit(')').next().unwrap().split_whitespace().nth(19).unwrap();
+    // What the client writes as it takes control (`try_acquire_control` in
+    // olo-screen-pane).
+    std::fs::write(host.screens().join("qa.control"), pid.to_string()).unwrap();
+    std::fs::write(host.screens().join("qa.control.lock"), format!("{pid} {started}")).unwrap();
+    let mut follow = Session(host.command(Path::new(HELPER)).args(["screen", "follow"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    let events = live_and_follow::follow_event_channel(follow.0.stdout.take().unwrap());
+    let Ok(Some(FollowEvent::Snapshot { screens, .. })) = events.recv_timeout(Duration::from_secs(75)) else { panic!("the helper listed no screens") };
+    assert!(screens.iter().any(|screen| screen.name == "qa" && screen.controlled), "{screens:?}");
+}
+
 #[test]
 fn a_local_desktop_supplies_screens_without_becoming_an_install_target() {
     let host = Host::with_desktop("local-desktop", "home/.local".as_ref());

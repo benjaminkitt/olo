@@ -2009,14 +2009,32 @@ pub fn open_with_activated(handler: &Handler, paths: &[PathBuf], activate: Activ
 
 /// Run `argv` in its own session and reap it when it exits.
 pub fn spawn(argv: &[OsString]) -> io::Result<()> {
-    crate::reap_child(spawn_child(argv, None, false)?);
+    crate::reap_child(spawn_child(argv, None, &[])?);
     Ok(())
+}
+
+/// Run `argv` as [`spawn`] does and wait up to `at_most` for it to exit.
+/// None: it still runs, and is reaped when it exits. Call this on a
+/// worker. A launch handed to a copy that already runs exits within
+/// moments, and so does one its program refuses.
+pub fn spawn_watched(argv: &[OsString], at_most: std::time::Duration) -> io::Result<Option<std::process::ExitStatus>> {
+    let mut child = spawn_child(argv, None, &[])?;
+    let (exited, exit) = std::sync::mpsc::channel();
+    std::thread::spawn(move || exited.send(child.wait()));
+    exit.recv_timeout(at_most).map_or(Ok(None), |status| status.map(Some))
 }
 
 /// Run `argv` for desktop entry `app_id`, detached, in a scope of its own
 /// (`scope`; not Olo's own programs).
 pub fn spawn_app(argv: &[OsString], app_id: &str) -> io::Result<()> {
-    spawn_scoped(argv, app_id, None, false, experimental::is_otalk_id(app_id), None)
+    spawn_scoped(argv, app_id, None, &[], experimental::is_otalk_id(app_id), None)
+}
+
+/// [`spawn_app`] for a login item, which this process starts as the
+/// session. The program can ask [`crate::started_at_login`].
+pub fn spawn_login_item(argv: &[OsString], app_id: &str) -> io::Result<()> {
+    let session = std::process::id().to_string();
+    spawn_scoped(argv, app_id, None, &[(crate::LOGIN_ITEM, &session)], experimental::is_otalk_id(app_id), None)
 }
 
 /// Launch the expanded desktop command directly. A terminal entry
@@ -2031,13 +2049,14 @@ fn spawn_entry_in(argv: &[OsString], entry: &DesktopEntry, activate: Activation,
     if entry.terminal {
         return spawn(argv);
     }
-    spawn_scoped(argv, &entry.id, activate(entry), new_instance, otalk, scopes)
+    let copy: &[_] = if new_instance { &[(crate::NEW_INSTANCE, "1")] } else { &[] };
+    spawn_scoped(argv, &entry.id, activate(entry), copy, otalk, scopes)
 }
 
-fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, new_instance: bool, otalk: bool, scopes: Option<&mut crate::scope::Pending>) -> io::Result<()> {
+fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, env: &[(&str, &str)], otalk: bool, scopes: Option<&mut crate::scope::Pending>) -> io::Result<()> {
     // Asking for an activation token can take long enough for a setting to change.
     experimental::check_enabled(otalk)?;
-    let child = spawn_child(argv, launch.as_ref(), new_instance)?;
+    let child = spawn_child(argv, launch.as_ref(), env)?;
     if let Some(launch) = launch {
         (launch.started)(child.id());
     }
@@ -2049,17 +2068,14 @@ fn spawn_scoped(argv: &[OsString], app_id: &str, launch: Option<LaunchToken>, ne
     Ok(())
 }
 
-fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, new_instance: bool) -> io::Result<std::process::Child> {
+fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, env: &[(&str, &str)]) -> io::Result<std::process::Child> {
     let (program, args) = argv.split_first().ok_or_else(|| io::Error::other("empty command"))?;
     let mut c = std::process::Command::new(program);
     crate::detach(&mut c, Some(program));
     if let Some(launch) = launch {
         c.env("XDG_ACTIVATION_TOKEN", &launch.token);
     }
-    if new_instance {
-        c.env(crate::NEW_INSTANCE, "1");
-    }
-    c.args(args).spawn()
+    c.args(args).envs(env.iter().copied()).spawn()
 }
 
 #[cfg(test)]
@@ -2313,22 +2329,25 @@ mod tests {
             // can read ~/.bashrc and change PATH before it reports it.
             let invoked = PathBuf::from(std::env::args_os().next().unwrap());
             if invoked.parent() == Some(Path::new(&dir)) {
+                assert!(!crate::started_at_login(), "a login item started this one, for the person");
                 eprintln!("{}", invoked.file_name().unwrap().to_string_lossy());
                 let flag = std::env::var(crate::NEW_INSTANCE).unwrap_or_else(|_| "unset".into());
                 std::fs::write(invoked.with_extension("flag"), flag).unwrap();
                 std::fs::write(invoked.with_extension("path"), std::env::var("PATH").unwrap()).unwrap();
                 return;
             }
-            for (name, copy) in [("olo-reader", false), ("olo-copy", true), ("other", false)] {
+            assert!(crate::started_at_login());
+            for (name, env) in [("olo-reader", &[][..]), ("olo-copy", &[(crate::NEW_INSTANCE, "1")]), ("other", &[])] {
                 let path = Path::new(&dir).join(name);
                 std::os::unix::fs::symlink(&exe, &path).unwrap();
                 let argv = [path.into_os_string(), "--exact".into(), TEST.into(), "--nocapture".into()];
-                assert!(spawn_child(&argv, None, copy).unwrap().wait().unwrap().success());
+                assert!(spawn_child(&argv, None, env).unwrap().wait().unwrap().success());
             }
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let output = Command::new(exe).args(["--exact", TEST]).env(PROBE, dir.path()).env("PATH", SEARCH).env(crate::NEW_INSTANCE, "1").output().unwrap();
+        let session = std::process::id().to_string();
+        let output = Command::new(exe).args(["--exact", TEST]).env(PROBE, dir.path()).env("PATH", SEARCH).env(crate::NEW_INSTANCE, "1").env(crate::LOGIN_ITEM, session).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
         assert_eq!(read("olo-reader.flag"), "unset");

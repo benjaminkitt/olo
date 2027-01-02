@@ -1,10 +1,11 @@
 //! The Allow alert's other answers. A terminal session's `op`, or its
 //! first SSH signature, is allowed by what unlocks Passwords as well as
 //! by the alert's Allow: Touch ID (fprintd), a touch of a security key
-//! set up (`olo_fido`), or a look (face unlock). Each waits on a thread
-//! of its own while the alert is open and stops as it goes (the sensor
-//! and the key after `GIVE_UP` at most, so an alert left open holds
-//! neither from sudo). None does where nobody sits at the computer
+//! set up (`olo_fido`), or a look (face unlock). A look doesn't count for
+//! what a host asks: whoever types looks at the screen anyway. Each waits
+//! on a thread of its own while the alert is open and stops as it goes
+//! (the sensor and the key after `GIVE_UP` at most, so an alert left open
+//! holds neither from sudo). None does where nobody sits at the computer
 //! (`olo_system::env::readers_here`: a test session, an agent's screen).
 
 use std::time::Duration;
@@ -44,11 +45,12 @@ impl Ways {
 
     /// The sentence the alert ends with, saying what there is.
     pub fn sentence(&self) -> Option<String> {
-        let ways: Vec<&str> = [(self.finger, "use Touch ID"), (self.key, "touch your security key"), (self.face, "look at the camera")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+        let ways = [(self.finger, olo_kit::words::tr("use Touch ID")), (self.key, olo_kit::words::tr("touch your security key")), (self.face, olo_kit::words::tr("look at the camera"))];
+        let ways: Vec<&str> = ways.into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
         let list = match ways.as_slice() {
             [] => return None,
             [one] => (*one).to_owned(),
-            [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+            [rest @ .., last] => olo_kit::tr!("{} or {}", rest.join(", "), last),
         };
         Some(olo_kit::tr!("To allow it, you can also {}.", list))
     }

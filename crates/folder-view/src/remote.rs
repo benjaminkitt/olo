@@ -43,6 +43,11 @@ impl HostState {
     pub fn is_connected(&self) -> bool {
         *self == HostState::Connected
     }
+
+    /// Not connected yet, or not at the moment: nothing has failed.
+    pub fn is_connecting(&self) -> bool {
+        matches!(self, HostState::Connecting | HostState::Reconnecting)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +126,11 @@ pub fn set(scheme: RemoteScheme, remote: impl Remote) {
         RemoteScheme::Armada => &ARMADA,
     }
     .set(Box::new(remote));
+}
+
+/// Whether this app can reach the hosts of Olo Rex Client.
+pub(crate) fn has_rex() -> bool {
+    REX.get().is_some()
 }
 
 /// What to tell the user when only the Armada address arrived, without a way to reach it.

@@ -1,14 +1,6 @@
 use super::*;
-use crate::ownership::{Change, Mode, managed::{Run, Writer}};
+use crate::ownership::{Change, Mode, managed::Writer};
 use std::{fs, io::{ErrorKind, Write}, os::unix::{fs::{MetadataExt, PermissionsExt, symlink}, net::{UnixListener, UnixStream}}};
-
-fn run(account: Target<'_>) -> Run {
-    Run { provider: account.provider, generation: account.generation, id: account.id.into(), operation: "0123456789abcdef".into() }
-}
-
-fn replace(path: &Path, auth: &Value) {
-    write_private(path, &serde_json::to_vec(auth).unwrap()).unwrap();
-}
 
 #[test]
 #[ignore = "live: a writer interrupted before and after an isolated pool save"]
@@ -67,11 +59,11 @@ fn a_partial_or_linked_sign_in_holds_the_change() {
     creds["claudeAiOauth"]["refreshToken"] = "fictional rotation".into();
     replace(&auth, &creds);
     fs::remove_file(&meta).unwrap();
-    assert_eq!(writer.finish(&pool), Err(Failure::Invalid));
+    assert_eq!(writer.finish(&pool), Err(Failure::Unnamed));
     let mut mixed = profile.clone();
     mixed["oauthAccount"]["organizationUuid"] = "other".into();
     replace(&meta, &mixed);
-    assert_eq!(writer.finish(&pool), Err(Failure::Invalid));
+    assert_eq!(writer.finish(&pool), Err(Failure::Mixed));
     replace(&meta, &profile);
     fs::remove_file(&auth).unwrap();
     symlink(&personal, &auth).unwrap();
@@ -150,6 +142,7 @@ fn a_forwarded_request_cannot_install_a_sign_in() {
         assert!(!send(&json!({"do":"native_roster","provider":"codex"})).0, "a forwarding client read the account list");
         assert!(!send(&switch_request()).0, "a forwarding client started an account change");
         assert!(!send(&json!({"do":"check","run":run(SAM)})).0, "a forwarding client acquired a check");
+        assert!(!send(&json!({"do":"abandon","run":run(SAM)})).0, "a forwarding client gave up a run");
         return;
     }
     let pool = pool();
@@ -264,9 +257,9 @@ fn a_private_check_leaves_the_next_writer_the_last_complete_save() {
     let mut s = check(standby, "ok");
     assert!(matches!(Writer::open(&pool, run(KIM)), Err(Failure::Busy)));
     let mut blocked = login();
-    let mut code = [0];
-    blocked.read_exact(&mut code).unwrap();
-    assert_eq!(code, [b'N']);
+    let mut refusal = [0; 2];
+    blocked.read_exact(&mut refusal).unwrap();
+    assert_eq!(refusal, *b"Nb");
     end(blocked);
     ana["token"]["refresh_token"] = "fictional renewed spare".into();
     replace(&stage(standby).join(file), &ana);
@@ -410,6 +403,10 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
         s.read_exact(&mut response).unwrap();
         assert_eq!(response, [answer]);
     };
+    let refused = |s: &mut UnixStream, command: &[u8], why: u8| {
+        step(s, command, b'N');
+        step(s, b"", why);
+    };
     let end = |mut s: UnixStream| {
         s.shutdown(std::net::Shutdown::Write).unwrap();
         assert_eq!(s.read(&mut [0]).unwrap(), 0);
@@ -440,7 +437,7 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
     let changing = fs::File::open(olo_xdg::config_dir()).unwrap();
     changing.try_lock().unwrap();
     let mut blocked = start(KIM.id);
-    step(&mut blocked, b"", b'N');
+    refused(&mut blocked, b"", b'b');
     end(blocked);
     drop(changing);
     // A directory where the receipt belongs makes the rename fail.
@@ -474,6 +471,7 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
     assert!(KIM.active(&pool).unwrap().auth == agy());
     let mut duplicate = login("0000000000000004", &agy());
     step(&mut duplicate, b"C", b'=');
+    step(&mut duplicate, b"", b'?');
     end(duplicate);
     let mut run_socket = send(json!({"do":"manage","run":run(KIM)}));
     let saved = |s: &UnixStream| assert_eq!(crate::host::read_said(s, HANG_GUARD).unwrap(), r#"{"managed":"ok"}"#);
@@ -522,13 +520,13 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
     let mut stale = login("0000000000000009", &ana);
     step(&mut stale, b"C", b'?');
     standby.save(&pool, "another save", Some(&previous), previous.auth.clone(), None).unwrap();
-    step(&mut stale, b"Y", b'N');
+    refused(&mut stale, b"Y", b'c');
     end(stale);
     assert!(standby.read(&pool).unwrap().auth == previous.auth);
     let mut changed = login("000000000000000c", &ana);
     step(&mut changed, b"C", b'?');
     replace(&stage("000000000000000c").join(token), &agy());
-    step(&mut changed, b"Y", b'N');
+    refused(&mut changed, b"Y", b'c');
     end(changed);
     assert!(standby.read(&pool).unwrap().auth == previous.auth);
     let mut confirm = login("000000000000000a", &ana);
@@ -553,7 +551,7 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
     end(run_socket);
     let mut incomplete = start("000000000000000b");
     step(&mut incomplete, b"", b'O');
-    step(&mut incomplete, b"C", b'N');
+    refused(&mut incomplete, b"C", b'm');
     end(incomplete);
     assert!(!stage("000000000000000b").exists());
     let operation = "000000000000000d";
@@ -564,7 +562,7 @@ fn adding_or_replacing_does_not_move_a_running_conversation() {
     info["oauthAccount"]["organizationUuid"] = "another".into();
     replace(&claude_home.join(".credentials.json"), &auth);
     replace(&claude_home.join(".claude.json"), &info);
-    step(&mut claude_login, b"C", b'N');
+    refused(&mut claude_login, b"C", b'x');
     end(claude_login);
     assert!(Target { id: operation, ..ANA }.read(&pool).is_err());
     let mut codex_login = send(json!({"do":"login","provider":"codex","operation":operation}));
@@ -830,8 +828,8 @@ fn only_the_same_change_can_finish_the_private_drain() {
     assert_eq!(saved, request("inspect", first));
     assert_ne!(request("begin", other)["managed"], "ok");
     assert!(ownership::admit(Provider::Codex).is_err());
-    assert_ne!(peer("begin", other, 1, 1, "token_pool")["managed"], "ok");
-    assert_eq!(saved, request("inspect", first), "a missing proxy sign-in stranded the reverse change");
+    assert_ne!(peer("begin", other, 1, 0, "token_pool")["managed"], "ok", "an older preview began the way back");
+    assert_eq!(saved, request("inspect", first));
 }
 
 #[test]
@@ -929,8 +927,9 @@ fn a_unified_sign_in_keeps_agys_slot_from_add_account_to_retirement() {
             s.write_all(b"D").unwrap();
         }
         s.shutdown(std::net::Shutdown::Write).unwrap();
-        assert_eq!(s.read(&mut [0]).unwrap(), 0);
-        answer[0]
+        let mut said = answer.to_vec();
+        s.read_to_end(&mut said).unwrap();
+        said
     };
     let outside = std::env::temp_dir().join("outside");
     fs::write(&outside, "").unwrap();
@@ -944,10 +943,10 @@ fn a_unified_sign_in_keeps_agys_slot_from_add_account_to_retirement() {
         ("00000000000000a5", &|m| fs::create_dir(m).unwrap()),
     ];
     for (id, marker) in refused {
-        assert_eq!(add(id, marker), b'N', "the marker of {id}");
+        assert_eq!(add(id, marker), b"Nu", "the marker of {id}");
         assert!(Target { id, ..KIM }.read(&pool).is_err() && !folder.join(format!(".login-{id}")).exists());
     }
-    assert_eq!(add(KIM.id, &|m| agy_marker(m, 0o644)), b'A');
+    assert_eq!(add(KIM.id, &|m| agy_marker(m, 0o644)), b"A");
     let saved = KIM.active(&pool).unwrap();
     assert!(saved.unified && saved.auth == agy());
     drop(saved);
@@ -1050,7 +1049,8 @@ fn a_check_moves_the_runs_sign_in_to_the_slot_agy_saved_it_in() {
     let bytes = |auth: &Value| serde_json::to_vec(auth).unwrap();
     // An account saved before this build, whose record names no slot.
     KIM.save(&pool, "kim", None, agy(), None).unwrap();
-    assert!(!ownership_bytes().to_string().contains("unified"));
+    let slot = || ownership_bytes()["programs"]["agy"]["native"]["records"][KIM.id].get("unified").cloned();
+    assert!(slot().is_none());
     let writer = Writer::open(&pool, run(KIM)).unwrap();
     let live = writer.path();
     writer.finish(&pool).unwrap();
@@ -1067,7 +1067,7 @@ fn a_check_moves_the_runs_sign_in_to_the_slot_agy_saved_it_in() {
     let saved = KIM.active(&pool).unwrap();
     assert!(saved.unified && saved.auth == moved);
     drop(saved);
-    assert!(ownership_bytes().to_string().contains(r#""unified":true"#));
+    assert!(slot() == Some(true.into()));
     assert!(said(&mut s, b"F") == ok);
     end(s);
     assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&moved) && !live.join(LEGACY).exists());

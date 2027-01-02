@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Edit, PreviewSide, UpdateChoice, UpdateSide, changes, inspect, requests,
-    trial::Trial,
+    trial::{Trial, require_window},
     validation::{self, Imports},
 };
 
@@ -226,6 +226,7 @@ fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, exa
     let report = trial.checks(program.clone(), options, "checking");
     result["checks"] = json!(report.evidence.len());
     validation::require_pass(&report)?;
+    let merged = program.clone();
     let (before, after) = if let Some(example) = example {
         let fixture = example.fixture()?;
         let run = |side: PreviewSide, program, dependencies: &[_]| {
@@ -246,6 +247,7 @@ fn check(trial: &Trial<'_>, live: &Draft, draft: &Draft, incoming: &Package, exa
         let after = otalk_check::preview_with(program, &fixture, &[], &imports.programs, trial.cancel.clone())?;
         (before, after)
     };
+    require_window(trial.window, &merged, &|| Ok(after.clone()))?;
     result["preview"] = json!({"before":before, "after":after});
     Ok(())
 }

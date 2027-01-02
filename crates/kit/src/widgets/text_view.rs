@@ -265,7 +265,7 @@ impl TextView {
     /// Another note for the middle of it while it's empty (a log being
     /// read; then one with nothing in it).
     pub fn set_empty_text(&mut self, text: impl Into<SharedString>, cx: &mut Cx<Self>) {
-        let text = text.into();
+        let text = crate::words::of(text);
         if text != self.empty {
             self.empty = text;
             cx.notify();

@@ -899,7 +899,7 @@ pub fn open_in_agent_screens(id: &ScreenId, window: crate::ui::WinId) {
         Ok(path)
     };
     let failed = move |error: io::Error| crate::ui::Feedback::start(window).problem("Couldn’t open Agent Screens.", format!("Couldn’t launch Agent Screens: {error}"));
-    if let Err(error) = launch_viewer(id, crate::alternate::profile(), program, failed) {
+    if let Err(error) = launch_viewer(id, crate::alternate::viewers(), program, failed) {
         failed(error);
     }
 }

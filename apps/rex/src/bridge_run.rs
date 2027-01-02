@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use olo_system::{env, face, fingerprint};
+use olo_system::{env, fingerprint};
 use serde_json::{Value, json};
 use tokio::{
     io::AsyncReadExt,
@@ -48,7 +48,7 @@ const MAX_BUF: usize = 256 * 1024;
 const FINGER_GIVE_UP: Duration = Duration::from_secs(40);
 /// Ignore Allow clicks/keys for this long after the sheet appears so a stray
 /// click or keypress while typing in another window can never approve a
-/// remote command by accident (Touch ID / Face Unlock bypass this guard).
+/// remote command by accident (Touch ID bypasses this guard).
 const ALLOW_GUARD: Duration = Duration::from_millis(500);
 
 pub const USAGE: &str = "\
@@ -159,39 +159,29 @@ pub fn approving_without_asking() -> bool {
     matches!(status, Some(olo_protocol::Reply::Power { status }) if status.auto_approve_until.is_some_and(|t| t > now))
 }
 
-/// Biometric / camera unlock ways available on this desktop right now.
+/// What can approve a command besides the button, on this desktop right
+/// now. A look at the camera can't: a host asks at any time, and whoever
+/// types here looks at the screen anyway.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnlockWays {
     pub finger: bool,
-    pub face: bool,
 }
 
 impl UnlockWays {
-    /// Probes fprintd and olo-faced (blocking D-Bus — call off UI thread).
+    /// Probes fprintd (blocking D-Bus — call off UI thread).
     pub fn find() -> Self {
         let Some(user) = olo_system::auth::current_user() else {
             return Self::default();
         };
-        Self {
-            finger: env::finger_here() && fingerprint::enrolled(&user).unwrap_or(false),
-            face: env::face_here() && {
-                let s = face::status();
-                s.camera && s.enrolled > 0
-            },
-        }
+        Self { finger: env::finger_here() && fingerprint::enrolled(&user).unwrap_or(false) }
     }
 
     pub fn sentence(&self) -> Option<String> {
-        match (self.finger, self.face) {
-            (false, false) => None,
-            (true, false) => Some(olo_kit::words::tr("You can also use Touch ID to approve the command.").to_owned()),
-            (false, true) => Some(olo_kit::words::tr("Or look at the camera.").to_owned()),
-            (true, true) => Some(olo_kit::words::tr("You can also use Touch ID or look at the camera.").to_owned()),
-        }
+        self.finger.then(|| olo_kit::words::tr("You can also use Touch ID to approve the command.").to_owned())
     }
 }
 
-/// Holds active Touch ID / face unlock listeners while an approval alert is up.
+/// Holds the Touch ID listener while an approval alert is up.
 struct UnlockWaits {
     finger: Option<fingerprint::Stop>,
 }
@@ -203,7 +193,7 @@ impl UnlockWaits {
         };
         let finger = ways.finger.then(|| {
             let stop = fingerprint::Stop::default();
-            let (u, s, app, req_id) = (user.clone(), stop.clone(), approvals.clone(), id.clone());
+            let (u, s, app, req_id) = (user, stop.clone(), approvals, id);
             let _ = std::thread::Builder::new().name("rex-run-finger".into()).spawn(move || {
                 if matches!(fingerprint::verify(&u, &s, |_| {}), Ok(true)) {
                     app.respond(&req_id, true);
@@ -218,14 +208,6 @@ impl UnlockWaits {
             });
             stop
         });
-        if ways.face {
-            let (app, req_id) = (approvals, id);
-            let _ = std::thread::Builder::new().name("rex-run-face".into()).spawn(move || {
-                if face::verify(3000) == face::Look::Match {
-                    app.respond(&req_id, true);
-                }
-            });
-        }
         Self { finger }
     }
 }
@@ -304,10 +286,10 @@ impl RunApprovals {
                 "build-runner-west-04",
                 "systemctl --user status pipewire pipewire-pulse wireplumber && pactl list short sinks && pactl list short sources && wpctl status --nick && journalctl --user -u pipewire -n 40 --no-pager && ls -la /run/user/1000/pipewire-0 /etc/pipewire/pipewire.conf.d && env | grep -E '^(XDG|WAYLAND|PIPEWIRE|PULSE)' | sort",
                 "~/src/olo/apps/rex/worktrees/feature-streaming-approval/scripts",
-                UnlockWays { finger: true, face: false },
+                UnlockWays { finger: true },
             ),
-            "plain" => ("dev-box", "systemctl --user status pipewire && pactl list short sinks", "~/src/olo", UnlockWays { finger: false, face: false }),
-            _ => ("dev-box", "systemctl --user status pipewire && pactl list short sinks", "~/src/olo", UnlockWays { finger: true, face: false }),
+            "plain" => ("dev-box", "systemctl --user status pipewire && pactl list short sinks", "~/src/olo", UnlockWays { finger: false }),
+            _ => ("dev-box", "systemctl --user status pipewire && pactl list short sinks", "~/src/olo", UnlockWays { finger: true }),
         };
         q.push_back(PendingApproval { id: "demo-run".into(), host: host.into(), command: command.into(), cwd: cwd.into(), ways, shown_at, tx: None, waits: None });
     }

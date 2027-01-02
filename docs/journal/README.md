@@ -4,6 +4,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2027-01-02
+
+### Try a change before you accept it
+
+*00:05*
+
+Ask for a Change runs Claude Code’s draft with example data. Switch between Now and With the Change to compare both versions. Tables stays as it is until you choose Accept.
+
+![Try a change before you accept it](2027-01-02/000537-try-a-change-before-you-accept-it.png)
+
+### Tables says when your draft is ready
+
+*00:05*
+
+You can close Ask for a Change while Claude Code works. The app shows this bar when the draft arrives. Review Draft opens it, and Later hides the bar until the request changes.
+
+![Tables says when your draft is ready](2027-01-02/000536-tables-says-when-your-draft-is-ready.png)
+
 ## 2026-12-31
 
 ### Scrolling keeps Tracker one column to the left

@@ -85,7 +85,8 @@ impl Layout<'_> {
                 "fontbook" => fontbook::detail(n, self.mode),
                 "paint" => paint::detail(n, self.mode),
                 _ => None,
-            },
+            }
+            .or_else(|| plain(n).map(|mark| Detail::Row(vec![mark]))),
         };
         if let Some(line) = line {
             line.append(lines);
@@ -103,6 +104,10 @@ impl Layout<'_> {
                 .map(|d| match d {
                     Detail::Action(label) => Some(Mark::Action(label)),
                     Detail::Toggle(label, value) => Some(Mark::Toggle(label, *value)),
+                    Detail::Row(marks) => match marks.as_slice() {
+                        [mark] => Some(mark.clone()),
+                        _ => None,
+                    },
                     _ => None,
                 })
                 .collect();

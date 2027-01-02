@@ -125,7 +125,7 @@ def sandbox():
                    XDG_CONFIG_HOME="/work/config", XDG_CACHE_HOME="/work/cache", XDG_DATA_HOME="/work/data",
                    OLO_REX_AGENTS_DIR="/work/agents", OLO_KEYCHAIN_SOCKET="/work/keychain.sock", OLO_DATA="/src/data",
                    OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", **REX_ADDRESS, DBUS_SYSTEM_BUS_ADDRESS="unix:path=/work/no-bus",
-                   CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1", OLO_OTALK_EXTERNAL_REX="1",
+                   CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1",
                    OLO_NO_SOUND="1", OLO_LANGUAGE="en", OLO_SECRETS_KEYFILE="/work/secrets.key", OLO_SECRETS_SERVE="1",
                    OLO_SECRETS_STORE="/work/secrets.store", OLO_1PASSWORD_DATA="/work/absent", OLO_1PASSWORD_SOCKET="/work/absent",
                    OLO_PAM_CONFDIR="/work/pam", OLO_PAM_SERVICE="private")

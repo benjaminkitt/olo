@@ -7,7 +7,9 @@
 //! `polish tall` (a window that fits what it shows, taller than the
 //! screen: its menu bar stays over what scrolls), and `polish wide` (a
 //! fixed panel 1,200 points wide: beside Deskbar on the smallest screen
-//! it's scrolled across, with Deskbar folded away it fits whole), and
+//! it's scrolled across, with Deskbar folded away it fits whole),
+//! `polish steps` (a job's line of steps whole and folded, its header over
+//! one line and two, and a row for each way a step can stand), and
 //! `polish go` (Back and Forward: the mouse's buttons, or a touchpad's
 //! swipe of three fingers, go along five places).
 
@@ -22,11 +24,12 @@ use olo_kit::{
     search::{SearchField, search_field},
     style,
     widgets::{
-        BBox, Button, CheckBox, Glyph, GlyphButton, Graph, LIGHT, Light, RadioButton, Series, StatusBar, StringView, TabView, TextButton, TextControl, TextField, busy_of,
+        BBox, Button, CheckBox, Glyph, GlyphButton, Graph, LIGHT, Light, RadioButton, Series, StatusBar, StatusHeader, StepState, Steps, StringView, TabView, TextButton, TextControl, TextField,
+        busy_of,
         dashboard::Facts,
         inline_error, light,
         month::{Day, MonthGrid},
-        text_field,
+        step_row, text_field,
     },
 };
 
@@ -180,6 +183,37 @@ fn data() -> Element {
         .into_element()
 }
 
+fn steps(room: f32) -> Element {
+    use StepState::{Asking, Done, Later, Stopped, Working, Yours};
+    let line = |states: [StepState; 3], now: usize, room: f32| Steps::new(["Describe the change", "Claude Code writes a draft", "Review the draft"].into_iter().zip(states), now, room);
+    let inset = || div().px(px(m::WINDOW_INSET));
+    let rows = [
+        (Done, "Wrote a draft", "6:04 PM"),
+        (Working, "Checking the draft", "6:05 PM"),
+        (Asking, "Claude Code asked a question", "6:05 PM"),
+        (Stopped, "Claude Code stopped", "6:06 PM"),
+        (Yours, "Your turn", ""),
+        (Later, "To do", ""),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(m::SPACING))
+        .pb(px(m::WINDOW_INSET))
+        .child(line([Done, Working, Later], 1, room))
+        .child(line([Done, Done, Yours], 2, room))
+        // (Each folded as in a window 320 points wide.)
+        .children([(Yours, 0), (Asking, 1), (Stopped, 1)].map(|(state, now)| {
+            let mut states = [Done, Later, Later];
+            states[now] = state;
+            line(states, now, 320.0)
+        }))
+        .child(inset().child(StatusHeader::new("terminal", "Claude Code is working on your change", "You can close this window.")))
+        .child(inset().w(px(320.0)).child(StatusHeader::new("warning", "Claude Code stopped without a draft", "Read its last message below. You can answer it there or ask again.")))
+        .child(inset().flex().flex_col().children(rows.map(|(state, said, when)| step_row(state, said, when))))
+        .into_element()
+}
+
 fn wide() -> Element {
     div()
         .flex()
@@ -210,6 +244,7 @@ impl View for Polish {
             "data" => data(),
             "tall" => tall(),
             "wide" => wide(),
+            "steps" => steps(f32::from(cx.viewport_size().width)),
             "go" => {
                 let here = *self.went.here();
                 return div()
@@ -252,6 +287,7 @@ fn main() {
             "tall" => (360.0, 400.0),
             "wide" => (1200.0, 160.0),
             "go" => (320.0, 160.0),
+            "steps" => (560.0, 200.0),
             _ => (440.0, 200.0),
         };
         // (A title of its own, `polish PAGE NAME`: a window not put back

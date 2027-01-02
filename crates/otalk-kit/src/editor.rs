@@ -4,12 +4,12 @@
 use std::ops::Range;
 
 use olo_kit::{
-    Cx, Element, FontWeight, IntoElement as _, ParentElement as _, Styled as _, View,
+    Cx, Element, FontWeight, ParentElement as _, SharedString, Styled as _, View, canvas,
     code::Class,
     editor::{self, Document, Edit, Editor, EditorHost, Options, Span},
     px, style, theme,
     undo::{History, Purpose},
-    widgets::StringView,
+    widgets::SCROLL_BAR,
 };
 
 pub(crate) struct Edited;
@@ -267,18 +267,24 @@ impl View for Page {
         let options = Options { editable: self.editable, background: Some(theme::palette().document_background), line_numbers: self.buffer.source.then_some(style::SMALL_SIZE), ..Options::default() };
         let (x, y) = options.margin;
         let editor = editor::view(self, 0, options, cx);
-        if !self.text().is_empty() || self.hint.is_empty() || self.editor.is_focused(cx) || self.composing() {
+        // The field usually has the keyboard already when its window opens.
+        // The hint stays until there are words, or nobody would see it.
+        if !self.text().is_empty() || self.hint.is_empty() || self.composing() {
             return editor;
         }
         let palette = theme::palette();
-        let hint = StringView::new(self.hint.clone())
-            .size(self.buffer.size)
-            .line(style::line_row(self.buffer.size))
-            .color(style::secondary_on(&palette, palette.document_background))
-            .cut(true)
-            .unlabelled()
-            .into_element();
-        editor.relative().child(hint.absolute().left(px(x)).top(px(y)).right(px(x)))
+        let ink = style::secondary_on(&palette, palette.document_background);
+        let (text, size) = (SharedString::from(self.hint.clone()), self.buffer.size);
+        let key = style::key((&text, size.to_bits(), style::ink_key(Some(ink))));
+        let hint = canvas(move |g, b| {
+            let baseline = style::snap_coord(g, b.top() + px(size * style::ASCENT));
+            style::label_on_baseline_fit(g, b.left(), baseline, style::Align::Left, text.clone(), size, style::ui_font(FontWeight::NORMAL), ink, b.size.width);
+        })
+        .paint_key(key);
+        // It stands where the words will, so it starts inside the scroll
+        // view's frame and ends before the bar.
+        let frame = style::line_pixels(cx.scale_factor()) * 2. / cx.scale_factor();
+        editor.relative().child(hint.absolute().left(px(x + frame)).top(px(y + frame)).right(px(x + frame + SCROLL_BAR)).h(px(style::line_row(size))))
     }
 
     fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {

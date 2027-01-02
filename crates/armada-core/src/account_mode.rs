@@ -2,10 +2,10 @@
 //! sign-in store. Armada keeps the approved work list across a restart.
 use super::{ArmadaEngine, RunWork, provider_accounts::Refused};
 use crate::{
-    db::{StoredAgent, handoff::{Change, NOTICE, Proof, Run, caller::{self, Cause}, confirmed_notice}},
+    db::{DbError, StoredAgent, handoff::{Change, NOTICE, Proof, Run, caller::{self, Cause}, notice_given}},
     pool::{PoolAt, managed::{self, Cancel, State}},
 };
-use olo_armada_proto::{AgentState, CliKind};
+use olo_armada_proto::{AgentState, CliKind, ConversationChange, EventKind};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -137,9 +137,11 @@ impl ArmadaEngine {
             if m.provider_account.is_some() { problems.push(Problem::Pin) }
             if cli != CliKind::Antigravity && !m.policy.allow_token_pool { problems.push(Problem::OptOut) }
             if !managed::can_move(m) { problems.push(Problem::Override) }
-            let terminal = self.ptys.get(&m.tree_id, &m.handle).map(|p| (p.run, p.pty_id.clone()));
+            // (A terminal whose program ended by itself stays in the table.)
+            let terminal = self.ptys.get(&m.tree_id, &m.handle).filter(|p| p.is_alive()).map(|p| (p.run, p.pty_id.clone()));
             let session = session(&a)?.map(str::to_owned);
-            if a.lineage.fresh_unconfirmed || terminal.is_some() && session.is_none() {
+            // (An agent that doesn't run has nothing to hand over.)
+            if terminal.is_some() && (a.lineage.fresh_unconfirmed || session.is_none()) {
                 problems.push(Problem::Unconfirmed);
             }
             let mut owned: Vec<_> = jobs.iter().filter(|j| j.tree_id == m.tree_id
@@ -315,39 +317,60 @@ impl ArmadaEngine {
         }
     }
 
+    /// A process that the last run may have left keeps the change waiting. The change goes on
+    /// by itself once that process has ended.
+    pub(super) fn mode_waits_for(&self, cli: CliKind, holder: managed::Holder) {
+        let (name, pid) = (holder.name(), holder.pid);
+        tracing::warn!(program = cli.as_str(), pid, name, "A change of how a program signs in waits for a process that may still use its account.");
+        let Ok(plan) = self.pending_mode(cli) else { return };
+        let trees: std::collections::BTreeSet<&str> = plan.affected.iter().map(|row| row.tree.as_str()).collect();
+        for tree in trees {
+            let _ = self.emit(tree, None, None, olo_armada_proto::EventKind::DaemonNotice,
+                format!("{} · `{name}` (process {pid}) may still use this account’s sign-in folder. The change goes on when it ends.", cli.display_name()),
+                serde_json::json!({"account_operation":plan.operation,"program":cli}), None);
+        }
+    }
+
+    // Nothing of the program may run as it changes hands. Which agents it has can change while
+    // the plan waits: somebody adds or removes one, or has it run another program.
     fn check_stopped(&self, plan: &Plan) -> Result<()> {
-        let now = self.affected(plan.cli)?;
-        if now.len() != plan.affected.len() || now.iter().zip(&plan.affected).any(|(a,b)|
-            a.agent != b.agent || a.handle != b.handle || a.tree != b.tree || !a.problems.is_empty()
-            || a.session.is_some() || a.terminal.is_some() || !a.jobs.is_empty()) {
+        if self.affected(plan.cli)?.iter().any(|row| row.terminal.is_some() || !row.jobs.is_empty()) {
             return Err(State::Conflict);
         }
         Ok(())
     }
 
-    fn stop_for_mode(&self, plan: &Plan, row: &Affected) -> Result<()> {
+    fn stop_for_mode(self: &Arc<Self>, plan: &Plan, row: &Affected) -> Result<()> {
         let (tree, handle) = (&row.tree, &row.handle);
         let mut held = self.hold_run_queued(tree, handle, RunWork::Drain);
-        let old = self.db.get_agent(tree, handle).map_err(|_| State::Conflict)?;
-        if old.agent_id != row.agent || old.manifest.cli != plan.cli || !self.db.account_blocked(&old) {
-            return Err(State::Conflict);
-        }
+        let old = match self.db.get_agent_by_id(&row.agent) {
+            Ok(old) if old.manifest.cli == plan.cli => old,
+            // (It was removed since, or it has another program now. Either ended its run here.)
+            Ok(_) | Err(DbError::NotFound(_)) => return Ok(()),
+            Err(_) => return Err(State::Uncertain),
+        };
+        if !self.db.account_blocked(&old) { return Err(State::Conflict) }
         let pty = self.ptys.get(tree, handle);
-        if let Some(pty) = &pty && row.terminal.as_ref().is_none_or(|(n,id)| *n != pty.run || *id != pty.pty_id) {
+        if let Some(pty) = &pty && pty.is_alive() && row.terminal.as_ref().is_none_or(|(n,id)| *n != pty.run || *id != pty.pty_id) {
             return Err(State::Conflict);
         }
-        let current = session(&old)?;
-        let copied = row.session.is_some() && current.is_none()
-            && old.lineage.left.last().is_some_and(|l| Some(&l.id) == row.session.as_ref()
-                && l.plain_copy.as_deref().is_some_and(|path| path.ends_with(&format!("/account-{}.txt", plan.operation))));
-        if !copied && current != row.session.as_deref() { return Err(State::Conflict) }
+        // (The conversation it is in now goes along. That can be another one than at the preview:
+        // Claude Code's `/clear` begins one, and a person can choose one.)
+        let talks = session(&old)?.is_some();
+        let copied = !talks && old.lineage.left.last().is_some_and(|l| l.plain_copy.as_deref()
+            .is_some_and(|path| path.ends_with(&format!("/account-{}.txt", plan.operation))));
         if copied {
             if pty.is_some() || !matches!(old.state, AgentState::Stopped) { return Err(State::Conflict) }
             let left = old.lineage.left.last().ok_or(State::Incomplete)?;
             self.account_handover(&old, &left.id, left.plain_copy.as_deref().ok_or(State::Incomplete)?)
                 .map_err(|_| State::Incomplete)?;
         } else {
-            if row.terminal.is_some() && pty.is_none() { return Err(State::Uncertain) }
+            // (Without its terminal the run has ended: this daemon ended it before, or the one
+            // before this did with itself. What the run may have left, its last save waits for.)
+            let cut_off = row.terminal.is_some() && matches!(old.state, AgentState::Exited { code: -1 });
+            if cut_off || pty.as_ref().is_some_and(|pty| pty.is_alive()) {
+                self.db.return_after_mode(&row.agent, true).map_err(|_| State::Uncertain)?;
+            }
             self.withdraw_start(&mut held);
             self.stop_run_held(tree, handle, plan.cli, &old.state);
         }
@@ -355,10 +378,10 @@ impl ArmadaEngine {
             self.db.retire_drain_notice(tree, handle).map_err(|_| State::Uncertain)?;
         }
         drop(held);
-        if pty.is_some_and(|p| p.wait_exit() < 0) { return Err(State::Uncertain) }
-        if !copied && (row.session.is_some() || row.terminal.is_some()) {
+        if let Some(pty) = pty { pty.wait_exit(); }
+        if !copied && (talks || row.terminal.is_some()) {
             let (agent, ok) = self.db.update_agent_if(tree, handle, |a| {
-                if a.agent_id != row.agent || a.manifest.cli != plan.cli || session(a) != Ok(row.session.as_deref()) {
+                if a.agent_id != row.agent || a.manifest.cli != plan.cli || session(a).is_err() {
                     return false;
                 }
                 if a.lineage.conversation_id.is_none() {
@@ -369,16 +392,55 @@ impl ArmadaEngine {
             }).map_err(|_| State::Uncertain)?;
             if !ok { return Err(State::Conflict) }
             self.told(&agent);
-            if let Some(session) = &row.session {
-                let (id, path) = self.handover_source(&agent).map_err(|_| State::Incomplete)?.ok_or(State::Incomplete)?;
-                if id != *session { return Err(State::Conflict) }
-                let copy = super::files::account_copies(self, &row.agent, plan.cli, &plan.operation, &path)
-                    .map_err(|_| State::Incomplete)?;
-                self.account_handover(&agent, &id, copy.to_str().ok_or(State::Incomplete)?).map_err(|_| State::Uncertain)?;
-            }
+            self.hand_over_for_mode(plan, &agent)?;
         }
         if !self.jobs.stop_account_work(tree, handle, &row.agent) || !self.stop_account_sources(tree, handle) {
             return Err(State::Uncertain);
+        }
+        Ok(())
+    }
+
+    /// Saves the agent's transcript for its next session, which reads it there.
+    fn hand_over_for_mode(self: &Arc<Self>, plan: &Plan, agent: &StoredAgent) -> Result<()> {
+        let m = &agent.manifest;
+        let Some(id) = &agent.lineage.conversation_id else { return Ok(()) };
+        if plan.original == Mode::AccountPool { self.know_account_folder(plan.cli)?; }
+        let told = |words: String, more: serde_json::Value| {
+            let _ = self.emit(&m.tree_id, Some(&agent.agent_id), Some(&m.handle), EventKind::DaemonNotice, words, more, None);
+        };
+        let unsaved = |why: String| {
+            tracing::warn!(program = m.cli.as_str(), agent = %agent.agent_id, %why, "A change of how a program signs in waits for a transcript that can't be saved.");
+            let (handle, program) = (&m.handle, m.cli.display_name());
+            told(format!("{handle}’s transcript can’t be saved: {}. The change of how {program} signs in waits for it. Choose another conversation for {handle}, then Retry in Providers.",
+                why.trim_end_matches('.')), serde_json::json!({"account_operation":plan.operation,"program":m.cli}));
+            State::Incomplete
+        };
+        let source = self.handover_source(agent);
+        // (A program deletes its old transcripts, as Claude Code does after a month.)
+        let gone = source.is_err() && matches!(crate::harness::record_of(m.cli, &self.store_of(m), &m.cwd, id), Ok(None));
+        match source {
+            Ok(Some((id, path))) => {
+                let copy = super::files::account_copies(self, &agent.agent_id, m.cli, &plan.operation, &path).map_err(|why| unsaved(why.to_string()))?;
+                self.account_handover(agent, &id, copy.to_str().ok_or(State::Incomplete)?).map_err(|(_, why)| unsaved(why))?;
+                return Ok(());
+            }
+            Err((_, why)) if !gone => return Err(unsaved(why)),
+            _ => {}
+        }
+        let at = self.clock_ms();
+        let (now, left) = self.db.update_agent_if(&m.tree_id, &m.handle, |a| {
+            if a.agent_id != agent.agent_id || a.lineage.conversation_id != agent.lineage.conversation_id { return false }
+            a.lineage.begin_afresh(ConversationChange::New, at, m.cli);
+            a.manifest.conversation_id = None;
+            a.usage = Default::default();
+            a.resources = Default::default();
+            true
+        }).map_err(|_| State::Uncertain)?;
+        if !left { return Err(State::Conflict) }
+        self.told(&now);
+        if gone {
+            told(format!("{} begins a new conversation at its next start. The transcript of the one before, {id}, is gone.", m.handle),
+                serde_json::json!({"conversation_changed":true,"from":id,"to":null,"via":ConversationChange::New}));
         }
         Ok(())
     }
@@ -424,16 +486,36 @@ impl Notice {
         Ok(item)
     }
 
+    // The agent acknowledged it, and that turn is over. Codex's transcript proves the second.
     fn complete(&self, engine: &ArmadaEngine, cli: CliKind) -> bool {
-        engine.db.get_meta(&self.id).is_ok_and(|v| v.as_deref() == Some("ack"))
-            && (cli != CliKind::Codex || self.proof.as_ref().is_some_and(Proof::complete))
+        let said = engine.db.get_meta(&self.id).ok().flatten();
+        if cli == CliKind::Codex {
+            said.as_deref() == Some(ACKNOWLEDGED) && self.proof.as_ref().is_some_and(Proof::complete)
+        } else {
+            said.as_deref() == Some(RESTS)
+        }
     }
 }
+
+// What a run has said to its notice, kept under the notice's ID.
+const ACKNOWLEDGED: &str = "ack";
+const RESTS: &str = "rests";
 
 impl ArmadaEngine {
     // The endpoint supplies the principal. An old run, a person's ack
     // or an undelivered notice cannot answer this request.
     pub(super) fn mode_ack(&self, agent: &crate::db::StoredAgent, spawn: u64) {
+        self.mode_answer(agent, spawn, |said| said.is_none().then_some(ACKNOWLEDGED));
+    }
+
+    /// A turn of this run is over and nothing of it goes on, or (`!rests`) another began. The
+    /// first end after its acknowledgment completes the handoff.
+    pub(super) fn mode_rests(&self, agent: &crate::db::StoredAgent, spawn: u64, rests: bool) {
+        let (from, to) = if rests { (ACKNOWLEDGED, RESTS) } else { (RESTS, ACKNOWLEDGED) };
+        self.mode_answer(agent, spawn, |said| (said == Some(from)).then_some(to));
+    }
+
+    fn mode_answer(&self, agent: &crate::db::StoredAgent, spawn: u64, answer: impl FnOnce(Option<&str>) -> Option<&'static str>) {
         let m = &agent.manifest;
         let Ok(Some(text)) = self.db.get_meta(&key(m.cli)) else { return };
         let Ok(intent) = serde_json::from_str::<Intent>(&text) else { return };
@@ -441,11 +523,20 @@ impl ArmadaEngine {
         if notice.run.spawn == spawn
             && notice.run.tree == m.tree_id
             && notice.receipt(self, &m.handle).is_ok_and(|i| i.is_some())
-            && confirmed_notice(&self.db, &notice.id).unwrap_or(false)
-            && self.db.set_meta(&notice.id, Some("ack")).is_ok()
+            && notice_given(&self.db, &notice.id).unwrap_or(false)
+            && let Ok(said) = self.db.get_meta(&notice.id)
+            && let Some(answer) = answer(said.as_deref())
+            && self.db.set_meta(&notice.id, Some(answer)).is_ok()
         {
             self.ownership.controls.wake(m.cli);
         }
+    }
+
+    // No other run of this agent can start while the change is saved. Another agent can have its
+    // name by now.
+    fn mode_run_over(&self, row: &Affected) -> bool {
+        let Some((run, id)) = &row.terminal else { return true };
+        self.ptys.get(&row.tree, &row.handle).is_none_or(|pty| pty.run != *run || pty.pty_id != *id || !pty.is_alive())
     }
 
     pub(super) fn mode_wait(&self, plan: &Plan) -> Result<Option<(ModeStop, i64)>> {
@@ -453,14 +544,14 @@ impl ArmadaEngine {
         let intent: Intent = serde_json::from_str(&text).map_err(|_| State::Conflict)?;
         if intent.plan != *plan { return Err(State::Conflict) }
         if intent.confirmed || intent.stopping || intent.stopped != 0 { return Ok(None) }
-        // Never offer a partial list while notices are still going out.
-        if intent.notices.len() != plan.affected.iter().filter(|r| r.terminal.is_some()).count() { return Ok(None) }
         let mut missing = Vec::new();
         let mut offer_at = i64::MIN;
-        for (agent, notice) in &intent.notices {
+        for row in plan.affected.iter().filter(|r| !self.mode_run_over(r)) {
+            // Never offer a partial list while notices are still going out.
+            let Some(notice) = intent.notices.get(&row.agent) else { return Ok(None) };
             if notice.complete(self, plan.cli) { continue }
             offer_at = offer_at.max(notice.requested.saturating_add(120_000));
-            missing.push(agent.clone());
+            missing.push(row.agent.clone());
         }
         Ok((!missing.is_empty()).then(|| (ModeStop { operation: plan.operation.clone(), missing }, offer_at)))
     }
@@ -492,13 +583,15 @@ impl Intent {
         if self.stopping || self.stopped != 0 { return Ok(()) }
         let mut waiting = false;
         for row in &self.plan.affected {
-            let Some((spawn, id)) = &row.terminal else { continue };
+            let Some((spawn, _)) = &row.terminal else { continue };
             let (tree, handle) = (&row.tree, &row.handle);
             let held = engine.hold_run_queued(tree, handle, RunWork::Drain);
+            // (It was stopped by hand since, or it ended by itself, or with the daemon before
+            // this one. Nobody writes its handoff any more, and its conversation is copied. Its
+            // agent can be gone too.)
+            if engine.mode_run_over(row) { continue }
             let agent = engine.db.get_agent(tree, handle).map_err(|_| State::Conflict)?;
             if agent.agent_id != row.agent || agent.manifest.cli != self.plan.cli
-                || session(&agent)? != row.session.as_deref() || agent.lineage.fresh_unconfirmed
-                || engine.ptys.get(tree,handle).is_none_or(|p| p.pty_id != *id || p.run != *spawn)
                 || engine.endpoints.get(tree,handle).is_none_or(|e| e.agent_id != row.agent || e.spawn != *spawn || e.is_closed())
             {
                 return Err(State::Conflict);
@@ -541,7 +634,8 @@ impl Intent {
             drop(held);
             if let Some(begun) = delivery { engine.deliver_finish(vec![begun]); }
             if let (Some(path), Some(proof)) = (path, &mut notice.proof) {
-                let text = format!("[Olo Agent Armada; id {}]\n{NOTICE}", notice.id);
+                // (As it was delivered: a line to an agent cuts a long ID, and this one is long.)
+                let text = format!("{}\n{NOTICE}", super::deliver::sender_line(&item));
                 while proof.advance(&notice.run, &path, &text).unwrap_or(false) {}
             }
             waiting |= !notice.complete(engine, self.plan.cli);

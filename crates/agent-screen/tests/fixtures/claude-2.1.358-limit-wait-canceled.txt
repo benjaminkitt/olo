@@ -1,0 +1,40 @@
+
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+❯ Please continue
+
+∷ Usage limit reached again · set to continue automatically at 8:33pm
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+❯ Please continue
+
+∷ Usage limit reached again · set to continue automatically at 8:33pm
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+❯ Please continue
+
+∷ Usage limit reached again · set to continue automatically at 8:33pm
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+❯ Please continue
+
+∷ Usage limit reached again · set to continue automatically at 8:33pm
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+❯ Please continue
+
+∷ Usage limit reached again · set to continue automatically at 8:33pm
+  ⎿  You've hit your limit · resets 8:33pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+∷ Automatic continue cancelled · /rate-limit-options to wait again
+                                                                      automatic continue cancelled
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

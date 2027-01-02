@@ -16,6 +16,7 @@ mod reviews;
 mod trial;
 mod update;
 mod validation;
+pub mod work;
 
 use anyhow::{Result, ensure};
 use otalk_package::{Draft, Package, Registry};

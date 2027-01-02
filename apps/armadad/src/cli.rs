@@ -197,7 +197,8 @@ AGENTS:
                                                  nothing is asked: only --yes prunes
   oa fork TREE HANDLE [--as NEW_HANDLE]          Fork into a new read-only pane
   oa read TREE HANDLE [--lines N] [--raw]        Read screen/last message (redacted by default)
-  oa ack-drain TREE HANDLE                       Acknowledge safe point during drain/pause
+  oa ack-drain TREE HANDLE                       Acknowledge safe point during drain/pause (without names, for
+                                                 the agent that runs it)
   oa wait-state TREE HANDLE STATE                working | waiting-for-lead | waiting-for-checks | waiting-for-lane:H
   oa status-note TREE HANDLE [TEXT]              Set/clear live sidebar status note
   oa session import TREE HANDLE --cli CLI --from-home DIR --id CONV_ID --cwd DIR [--target-cwd DIR]
@@ -848,6 +849,24 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
         }
     };
     let caller = CallerContext { include_token_pool: matches!(req, Request::DaemonStatus), ..local_caller() };
+
+    // (An agent is asked to run this without names. The daemon knows which agent asks.)
+    if let Request::AgentAckDrain { tree_id, handle } = &mut req
+        && tree_id.is_empty()
+        && handle.is_empty()
+    {
+        match unix_rpc(&sock, &RpcEnvelope { id: 1, caller: caller.clone(), request: who_am_i() }).map(|reply| reply.data) {
+            Ok(Some(ResponseData::WhoAmI { agent: Some(me), .. })) => (*tree_id, *handle) = (me.tree_id, me.handle),
+            Ok(_) => {
+                eprintln!("error: missing TREE and HANDLE. Only an agent can leave them out");
+                return 2;
+            }
+            Err(why) => {
+                eprintln!("error: {why}");
+                return 1;
+            }
+        }
+    }
 
     // (Held by the daemon, as long as it says, and asked again across its update.)
     if let Request::Wait { .. } = req {
@@ -1652,6 +1671,10 @@ pub fn run_hook(harness: &str, sock: &std::path::Path) -> i32 {
         if report.get("tool_input").is_some_and(|v| v.to_string().len() > INPUT_MAX) {
             report.insert("tool_input".into(), serde_json::json!({ "_cut": true }));
         }
+        // (Of what still runs behind a turn's end, how many: its commands stay here.)
+        if let Some(running) = report.get("background_tasks").and_then(serde_json::Value::as_array).map(Vec::len) {
+            report.insert("background_tasks".into(), running.into());
+        }
         // (A prompt's start alone: what the daemon reads of it is whether it is the typed
         // road's own line.)
         if let Some(serde_json::Value::String(prompt)) = report.get_mut("prompt")
@@ -1933,6 +1956,10 @@ pub(crate) fn local_caller() -> CallerContext {
     }
 }
 
+fn who_am_i() -> Request {
+    Request::WhoAmI { harness_session_id: std::env::var(ENV_SESSION).ok(), pid: Some(std::process::id()), agent_hint: std::env::var(ENV_AGENT).ok() }
+}
+
 fn tree_action(verb: &str, args: &[String]) -> Result<Request, String> {
     let Some((tree, words)) = args.split_first().filter(|(t, _)| !t.trim().is_empty() && !t.starts_with("--")) else {
         return Err("missing TREE".into());
@@ -2022,7 +2049,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             (Some(tree), None) if !tree.starts_with('-') => Ok(Request::PeopleHere { tree_id: tree.into() }),
             _ => Err("usage: oa who TREE [--json]".into()),
         },
-        Some("whoami") => Ok(Request::WhoAmI { harness_session_id: std::env::var(ENV_SESSION).ok(), pid: Some(std::process::id()), agent_hint: std::env::var(ENV_AGENT).ok() }),
+        Some("whoami") => Ok(who_am_i()),
         Some("daemon") => match a(1) {
             Some("status") => Ok(Request::DaemonStatus),
             Some("hold") => {
@@ -2184,6 +2211,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             lines: number(args, "--lines")?.unwrap_or(120),
             raw: args.iter().any(|x| x == "--raw"),
         }),
+        // (Without names, the agent that asks: `run` finds out which.)
+        Some("ack-drain") if args.len() == 1 => Ok(Request::AgentAckDrain { tree_id: String::new(), handle: String::new() }),
         Some("ack-drain") => Ok(Request::AgentAckDrain { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into() }),
         Some("wait-state") => {
             let ws_raw = a(3).ok_or("missing STATE")?;

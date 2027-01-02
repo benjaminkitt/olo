@@ -1,6 +1,10 @@
 use super::*;
 use olo_kit::{Child, Cx, Element, ParentElement as _, Styled as _, View, div, lint};
 
+#[allow(dead_code)]
+#[path = "../../../crates/rex-manage/src/open/stand_in.rs"]
+mod stand_in;
+
 #[test]
 fn all_folder_windows_follow_the_holders_command_policy() {
     use olo_folder_view::Holder;
@@ -18,10 +22,15 @@ struct Host {
 }
 
 fn private_rex() -> Option<std::os::unix::net::UnixListener> {
+    private_rex_with(|_, _| {})
+}
+
+fn private_rex_with(setup: impl FnOnce(&mut std::process::Command, &Path)) -> Option<std::os::unix::net::UnixListener> {
     let mut scratch = None;
     if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
         let home = scratch.insert(test_dir::with_limit("rex-folder-", 100)).path();
         child.env_clear().env("HOME", home).env("XDG_RUNTIME_DIR", home).env("OLO_REX_FILES_SOCKET", home.join("files")).current_dir(home);
+        setup(child, home);
     })
     .is_some()
     {
@@ -44,14 +53,163 @@ fn pending(listener: &std::os::unix::net::UnixListener, ms: i32) -> bool {
 }
 
 fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value) -> serde_json::Value {
+    answer_with(listener, |_| reply)
+}
+
+fn answer_with(listener: &std::os::unix::net::UnixListener, reply: impl FnOnce(&serde_json::Value) -> serde_json::Value) -> serde_json::Value {
     use std::io::{BufRead, BufReader, Write};
     let (mut stream, _) = listener.accept().unwrap();
     stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).unwrap();
     let request = serde_json::from_str(&line).unwrap();
-    writeln!(stream, "{reply}").unwrap();
+    writeln!(stream, "{}", reply(&request)).unwrap();
     request
+}
+
+/// Presses the button called `name`.
+fn press(window: &WindowHandle<FolderWin>, name: &str) {
+    let button = lint::nodes(window).into_iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no “{name}” to press"));
+    let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.), olo_kit::px(button.y + button.height / 2.));
+    lint::drawn(window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+}
+
+/// Tracker in this program: each folder window as it opens, and when the
+/// last one has closed.
+fn tracker() -> (std::sync::mpsc::Receiver<WindowHandle<FolderWin>>, std::sync::mpsc::Receiver<()>) {
+    let (opened, windows) = std::sync::mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        olo_kit::message_handler(app, move |message, _| {
+            let before = hub.windows.len();
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
+                opened.send(window.clone()).unwrap();
+            }
+        });
+    });
+    (windows, ended)
+}
+
+#[test]
+fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
+    let setup = |child: &mut std::process::Command, home: &Path| {
+        child.env("PATH", home.join("bin"));
+    };
+    let Some(listener) = private_rex_with(setup) else { return };
+    drop(listener);
+    let _lint = lint::Lint::new();
+    // Only the OTalk one is here.
+    stand_in::otalk_client();
+    for (path, asked) in [("rex://Build/docs", "rex://show?host=Build"), ("rex://", "rex://show")] {
+        let window = olo_kit::open_window(WindowOptions::new("Build", 560., 360.), move |cx| FolderWin::new(1, path.into(), ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the answer that no client runs", |view, _| !view.loading);
+        let nodes = lint::nodes(&window);
+        let named = |words: &str| nodes.iter().find(|n| n.name.as_deref() == Some(words)).unwrap_or_else(|| panic!("{path} has no “{words}”"));
+        named("Olo Rex Client isn’t running");
+        named("Open it to browse files on remote hosts.");
+        press(&window, "Open Olo Rex Client");
+        assert_eq!(stand_in::starts(), format!("otalk|open|rex|{asked}"));
+        window.close();
+    }
+    // Open in Olo Rex Client, in the menus of a folder and of the desktop.
+    let folder = fs::home().join("Notes");
+    fs::open_in_rex([folder.clone()]);
+    assert_eq!(stand_in::starts(), format!("otalk|open|rex|{}", folder.display()));
+}
+
+#[test]
+fn a_host_folder_is_read_again_whenever_its_host_stands_otherwise() {
+    use olo_folder_view::remote::HostState;
+    use olo_rex_manage::serving::{Client, Role, listen};
+    use serde_json::json;
+    use std::{
+        io::{BufRead as _, BufReader, Write as _},
+        os::unix::net::UnixStream,
+        sync::Arc,
+    };
+    const HOSTS: &str = r#"{"hosts":{"rows":[]}}"#;
+    let Some(listener) = private_rex() else { return };
+    drop(listener);
+    let (windows, ended) = tracker();
+    let open = |path: &str| {
+        to_hub(FolderAsk::Open { path: path.into(), from: None });
+        windows.recv_timeout(lint::DRAWN_GUARD).expect("a window for the folder")
+    };
+    let (window, list) = (open("rex://Build/docs"), open("rex://"));
+    let shows = |state: HostState, title: &str| {
+        lint::until_drawn(&window, title, move |view, _| !view.loading && view.remote_state.as_ref() == Some(&state));
+        let nodes = lint::nodes(&window);
+        let words: Vec<_> = nodes.iter().filter_map(|n| n.name.as_deref()).collect();
+        assert!(words.contains(&title) && !words.contains(&"Couldn’t open folder on Build"), "{words:?}");
+    };
+    let lists = |window: &WindowHandle<FolderWin>, name: &'static str| {
+        lint::until_drawn(window, name, move |view, _| view.entries.iter().any(|entry| entry.name == name));
+    };
+
+    // A client with one host. It has its role before it answers anywhere,
+    // and it says so when its host stands otherwise.
+    let stands = Arc::new(olo_sync::Mutex::new("connecting"));
+    let told = Arc::new(olo_sync::Mutex::new(Vec::<UnixStream>::new()));
+    let (files, manage) = (olo_kit_base::tracker::rex_files_socket(), olo_rex_manage::socket_path());
+    let starts = || {
+        let role = Role::take(Client::Otalk).unwrap().unwrap();
+        let (files, _) = listen(&files, false).unwrap().unwrap();
+        let (manage, _) = listen(&manage, false).unwrap().unwrap();
+        let (stands, told) = (stands.clone(), told.clone());
+        std::thread::spawn(move || {
+            loop {
+                answer_with(&files, |request| match (request["op"].as_str().unwrap(), *stands.lock().unwrap()) {
+                    ("host_state", state) => json!({"ok": true, "found": true, "state": state}),
+                    ("hosts", state) => json!({"ok": true, "hosts": [{"label": "Build", "authority": "Build", "state": state}]}),
+                    (_, "connected") => json!({"ok": true, "host": "Build", "entries": [{"name": "Project", "is_dir": true}]}),
+                    _ => json!({"ok": false, "error": "“Build” isn’t connected in Olo Rex Client."}),
+                });
+            }
+        });
+        std::thread::spawn(move || {
+            for program in manage.incoming() {
+                let (mut program, mut asks) = (program.unwrap(), String::new());
+                BufReader::new(&program).read_line(&mut asks).unwrap();
+                assert_eq!(asks.trim(), r#"{"show":["hosts"]}"#);
+                let mut told = told.lock().unwrap();
+                let _ = writeln!(program, "{HOSTS}");
+                told.push(program);
+            }
+        });
+        role
+    };
+    let says = |state| {
+        *stands.lock().unwrap() = state;
+        for program in told.lock().unwrap().iter_mut() {
+            let _ = writeln!(program, "{HOSTS}");
+        }
+    };
+
+    // Nobody presses a button in a window here. The person does it all in
+    // the client.
+    shows(HostState::RexNotRunning, "Olo Rex Client isn’t running");
+    let role = starts();
+    shows(HostState::Connecting, "Connecting to “Build”…");
+    lists(&list, "Build");
+    says("reconnecting");
+    shows(HostState::Reconnecting, "Connecting to “Build”…");
+    says("disconnected");
+    shows(HostState::Disconnected, "Build isn’t connected");
+    // It quits, and nobody answers any more by the time its role goes.
+    for socket in [&files, &manage] {
+        std::fs::remove_file(socket).unwrap();
+    }
+    told.lock().unwrap().clear();
+    drop(role);
+    shows(HostState::RexNotRunning, "Olo Rex Client isn’t running");
+    let _role = starts();
+    shows(HostState::Disconnected, "Build isn’t connected");
+    says("connected");
+    lists(&window, "Project");
+    window.close();
+    list.close();
+    ended.recv_timeout(lint::DRAWN_GUARD).expect("Tracker closed");
 }
 
 #[test]
@@ -490,17 +648,7 @@ fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
     assert_eq!(answer(&listener, json!({"ok": true, "hosts": hosts}))["op"], "hosts");
     let entries = listing.join().unwrap().unwrap();
     assert_eq!(entries.len(), 5);
-    let (opened, next) = std::sync::mpsc::channel();
-    let ended = lint::program_that_ends(move |app| {
-        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
-        olo_kit::message_handler(app, move |message, _| {
-            let before = hub.windows.len();
-            hub.message(message);
-            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
-                opened.send(window.clone()).unwrap();
-            }
-        });
-    });
+    let (next, ended) = tracker();
     let mut windows = Vec::new();
     for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("Local", "id:far"), ("local", "id:other"), ("Old server", "Old server")] {
         let row = entries.iter().find(|e| e.path == fs::RexPath::new(authority, "/").to_path_buf()).unwrap_or_else(|| panic!("missing host {authority}"));

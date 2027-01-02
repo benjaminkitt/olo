@@ -22,6 +22,7 @@ use rustls::{
     pki_types::{CertificateDer, ServerName, UnixTime},
 };
 use sha2::{Digest as _, Sha256};
+use socket2::{SockRef, TcpKeepalive};
 use tokio::{io::AsyncReadExt as _, net::TcpStream, sync::oneshot, time};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 use x509_cert::{Certificate, der::Decode as _};
@@ -115,6 +116,10 @@ async fn negotiate(options: &Computer) -> Result<Pending, String> {
         let name = ServerName::try_from(options.host.clone()).map_err(|_| "Enter a valid computer name or IP address.")?;
         let stream = TcpStream::connect((options.host.as_str(), options.port)).await.map_err(|_| "Check the computer name and port, then try again.")?;
         stream.set_nodelay(true).map_err(|err| err.to_string())?;
+        // A server sends nothing for as long as its display updates are paused. These probes keep
+        // firewalls from dropping the quiet connection, and find out when the computer is gone.
+        let probes = TcpKeepalive::new().with_time(Duration::from_secs(60)).with_interval(Duration::from_secs(30));
+        SockRef::from(&stream).set_tcp_keepalive(&probes).map_err(|err| err.to_string())?;
         let local = stream.local_addr().map_err(|err| err.to_string())?;
         let mut framed = TokioFramed::new(stream);
         let mut connector = ClientConnector::new(config(options.width, options.height), local);
@@ -225,7 +230,7 @@ async fn authenticate(pending: Pending, host: String, domain: &str, user: &str, 
 }
 
 #[expect(deprecated, reason = "IronRDP still requires enable_audio_playback in a Config literal")]
-fn config(width: u16, height: u16) -> Config {
+pub(crate) fn config(width: u16, height: u16) -> Config {
     Config {
         desktop_size: DesktopSize { width, height },
         monitor_layout: None,

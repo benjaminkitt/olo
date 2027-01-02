@@ -672,7 +672,7 @@ impl ArmadaEngine {
             return items.into_iter().find(|item| item.kind == olo_armada_proto::InboxKind::HarnessHandover && item.body.starts_with(&body))
                 .map(|item| item.id).ok_or_else(|| refused("account_copy", "Check the first message before retrying."));
         }
-        if old.lineage.conversation_id.as_deref() != Some(previous) || !matches!(old.state, AgentState::Stopped) {
+        if old.lineage.conversation_id.as_deref() != Some(previous) || self.ptys.get(tree, handle).is_some_and(|pty| pty.is_alive()) {
             return Err(refused("account_copy", "The stopped conversation changed."));
         }
         let at = self.clock_ms();

@@ -80,9 +80,12 @@ pub struct HostBridgePolicy {
     /// Passwords' SSH agent in the host's terminals (`hub`, "The SSH
     /// agent on a host").
     pub allow_ssh_agent: bool,
-    /// Files a program there sends (`olo send`) saved here, in Downloads
-    /// ▸ Rex ▸ HOST.
+    /// Files a program there sends (`olo send`, `olo sync`) saved here, in
+    /// Downloads ▸ Rex ▸ HOST, and a folder kept there sent back to it.
     pub allow_send_files: bool,
+    /// Read any file and list any folder here that the person's account
+    /// can (`olo get`, `olo ls`).
+    pub allow_read_files: bool,
     /// Run commands on this computer (`olo run`), asked first unless
     /// Approve Without Asking is on in the tray.
     pub allow_run_commands: bool,
@@ -99,6 +102,7 @@ impl HostBridgePolicy {
             allow_ui_remote_control: false,
             allow_ssh_agent: true,
             allow_send_files: true,
+            allow_read_files: true,
             allow_run_commands: true,
         }
     }
@@ -116,7 +120,8 @@ impl HostBridgePolicy {
     pub fn granted(&self) -> Vec<&'static str> {
         [
             (self.allow_open_url, "Links"),
-            (self.allow_send_files, "Files"),
+            (self.allow_send_files, "Send Files"),
+            (self.allow_read_files, "Read Any File"),
             (self.allow_localhost_autoforward, "Local Servers"),
             (self.allow_passwords_op, "Passwords"),
             (self.allow_run_commands, "Desktop Commands"),
@@ -142,6 +147,7 @@ impl HostBridgePolicy {
             || self.allow_remote_control
             || self.allow_ui_remote_control
             || self.allow_send_files
+            || self.allow_read_files
             || self.allow_run_commands
     }
 }

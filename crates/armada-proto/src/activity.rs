@@ -16,24 +16,46 @@ use crate::files::Delivery;
 pub enum AccountStep {
     ChangeRequested,
     WaitingForHandoffs,
-    ModeChanged { mode: crate::provider_accounts::Mode },
+    ModeChanged {
+        mode: crate::provider_accounts::Mode,
+    },
     ModeBlocked,
-    Added,
+    Added {
+        /// The person signed in again to an account that was already there. This is no step
+        /// of its own, because an earlier app can't read a list with a step it doesn't know.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replaced: bool,
+    },
     NotAdded,
     LoginBlocked,
     PauseRequested,
-    Stopping { missing: usize },
+    Stopping {
+        missing: usize,
+    },
     Saved,
     MissingHandoff,
     RepairTranscript,
-    SaveBlocked,
+    SaveBlocked {
+        /// Nobody can save it any more. The account needs a new sign-in. (An earlier app reads
+        /// this as the step alone, as it does `replaced`.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        given_up: bool,
+    },
     PauseBlocked,
     StopBlocked,
     SwitchBlocked,
-    WaitingForQuota { wake: Option<i64>, expected: Option<i64> },
+    WaitingForQuota {
+        wake: Option<i64>,
+        expected: Option<i64>,
+    },
     Changed,
     Resumed,
-    RestartBlocked,
+    RestartBlocked {
+        /// Another agent of the program runs with the account. (An earlier app reads this as the
+        /// step alone.)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        another_runs: bool,
+    },
     Finished,
 }
 
@@ -1357,5 +1379,22 @@ mod tests {
         assert_eq!(begins("when:today", day + 20 * HOUR, &again).0, Some(day + 5 * HOUR), "the evening before has an hour more");
         // (East of UTC, no change near.)
         assert_eq!(begins("when:today", day + 20 * HOUR, &|_| 9 * 3600).0, Some(day + 15 * HOUR), "nine hours ahead: tomorrow there already");
+    }
+
+    /// A host can be newer than the app. The app of v2027.01.01 knows `added` with no field,
+    /// and one item it can't read costs it the whole list.
+    #[test]
+    fn an_earlier_app_reads_a_replaced_sign_in_as_an_added_account() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "step", rename_all = "snake_case")]
+        enum Earlier {
+            Added,
+        }
+        for replaced in [false, true] {
+            let sent = serde_json::to_string(&AccountStep::Added { replaced }).unwrap();
+            assert_eq!(serde_json::from_str::<Earlier>(&sent).unwrap(), Earlier::Added);
+            assert_eq!(serde_json::from_str::<AccountStep>(&sent).unwrap(), AccountStep::Added { replaced });
+        }
+        assert_eq!(serde_json::from_str::<AccountStep>(r#"{"step":"added"}"#).unwrap(), AccountStep::Added { replaced: false });
     }
 }

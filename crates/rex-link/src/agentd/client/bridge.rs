@@ -5,11 +5,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use olo_rex_link::agents::wire::{Request, Response};
+use olo_rex_link::desktop;
 use serde_json::{Value, json};
 
 use crate::agentd::rex::{Rex, RexErr};
 
 const NO_DESKTOP: &str = "no Olo desktop is connected to this Rex session";
+const SEVERAL: &str = "more than one Olo desktop is connected. Set REX_CLIENT to the client ID from rex client ls --json.";
 const UNCERTAIN: &str = "the desktop's answer was lost. Delivery is unknown. Check before sending again";
 
 pub(super) fn perform(server: &Path, request: &Request, action: &str, args: Value) -> Response {
@@ -52,24 +54,20 @@ pub(crate) async fn call(rex: &Rex, request: &Request, action: &str, args: Value
         return fail("this pane's Rex session couldn't be found", 69);
     }
     let Ok(list) = rex.call("client.list", json!({"session_id": session})).await else { return fail(NO_DESKTOP, 69) };
-    let mut apps = list["clients"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|c| {
-            c["connection_state"] == "connected"
-                && c["info"]["kind"] == "app"
-                && c["info"]["name"] == "Olo Rex"
-                && wanted.is_none_or(|id| c["client_id"] == id || !id.starts_with("client:") && c["info"]["label"] == id)
-                && c["session_ids"].as_array().is_some_and(|ids| ids.iter().any(|s| s == session.as_str()))
-        })
-        .filter_map(|c| c["client_id"].as_str().filter(|id| !id.is_empty()));
-    let Some(app) = apps.next() else {
-        return fail(if wanted.is_some() { "the selected Olo desktop isn't attached here. Check REX_CLIENT." } else { NO_DESKTOP }, 69);
+    let attached = desktop::attached(&list, Some(&session), wanted);
+    let app = match attached[..] {
+        [] => return fail(if wanted.is_some() { "the selected Olo desktop isn't attached here. Check REX_CLIENT." } else { NO_DESKTOP }, 69),
+        [only] => only.to_owned(),
+        _ => {
+            let mut seen = Vec::new();
+            for id in &attached {
+                let Ok(client) = rex.call("client.inspect", json!({"client_id": id})).await else { return fail(SEVERAL, 69) };
+                seen.push(client);
+            }
+            let Some(app) = desktop::choose(&seen) else { return fail(SEVERAL, 69) };
+            app.to_owned()
+        }
     };
-    if apps.next().is_some() {
-        return fail("more than one Olo desktop is connected. Set REX_CLIENT to the client ID from rex client ls --json.", 69);
-    }
     let lost = || if action == "olo.targets" { fail("the desktop didn't return the list of agents", 69) } else { fail(UNCERTAIN, 75) };
     let perform = |action: &str, args: Value| {
         let payload = json!({"client_id":app,"session_id":session,"block_id":block,"action":action,"args":args,"timeout_ms":30000});

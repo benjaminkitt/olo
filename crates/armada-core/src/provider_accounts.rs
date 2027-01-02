@@ -46,7 +46,7 @@ impl ArmadaEngine {
                 self.program_status(cli, reason, &agents, &jobs, clock)
             })
             .collect();
-        Ok(ResponseData::ProviderAccounts(Snapshot { revision, programs, login_version: Some(olo_armada_proto::account_login::WITH_REASON) }))
+        Ok(ResponseData::ProviderAccounts(Snapshot { revision, programs, login_version: Some(olo_armada_proto::account_login::ANY_REASON) }))
     }
 
     fn program_status(&self, cli: CliKind, hold: Option<AccountReason>, agents: &[StoredAgent], jobs: &[JobRecord], clock: Clock) -> Program {
@@ -83,9 +83,12 @@ impl ArmadaEngine {
             reason: None,
             fault: false,
             mode_failure: None,
+            stuck: None,
             actions: vec![],
             accounts: vec![],
         };
+        let under_way = self.ownership.controls.modes.lock().unwrap().contains_key(&cli);
+        let failure = || self.ownership.controls.failed.lock().unwrap().get(&cli).cloned();
         if self.changing_mode(cli) {
             row.phase = Phase::Switching;
             row.reason = Some(Reason::ModeChange);
@@ -107,16 +110,20 @@ impl ArmadaEngine {
                 }
             }
             row.actions.push(Action::Retry);
+            if !under_way {
+                row.mode_failure = failure();
+                row.fault = row.mode_failure.is_some();
+            }
             return row;
         }
         // The worker can still be waiting for a personal client to close
         // before it is safe to write the mode intent.
-        if self.ownership.controls.modes.lock().unwrap().contains_key(&cli) {
+        if under_way {
             row.phase = Phase::Switching;
             row.reason = Some(Reason::ModeChange);
             return row;
         }
-        row.mode_failure = self.ownership.controls.failed.lock().unwrap().get(&cli).cloned();
+        row.mode_failure = failure();
         match hold {
             None => {
                 row.mode = Some(if self.pool.serves(cli) { Mode::TokenPool } else { Mode::Direct });
@@ -132,14 +139,21 @@ impl ArmadaEngine {
             row.generation = Some(change.owner().generation);
             row.wake = change.progress().and_then(|p| p.wake);
             row.expected_reset = change.expected_reset();
-            if change.counts(&mut row.counts) {
-                return blocked(row, Reason::Repair);
-            }
-            if self.account_save_failed(cli) {
+            change.counts(&mut row.counts);
+            let failed = self.account_save_failed(cli);
+            if failed.is_some_and(|why| why != State::GivenUp) {
                 return blocked(row, Reason::SaveFailed);
             }
             let Ok(decision) = change.decision(&self.db, clock.now) else { return blocked(row, Reason::Unverified) };
             row.phase = match decision {
+                // (A new sign-in to the account it leaves takes the place of what nobody could
+                // save, and the change goes on.)
+                _ if failed.is_some() => {
+                    row.fault = true;
+                    row.reason = Some(Reason::SaveFailed);
+                    row.actions.extend([Action::Retry, Action::Add]);
+                    Phase::Blocked
+                }
                 _ if change.installed() => Phase::Starting,
                 _ if change.settled() && change.progress().is_some_and(|p| p.switch.is_some()) => Phase::Switching,
                 _ if change.settled() => {
@@ -164,6 +178,11 @@ impl ArmadaEngine {
                 Decision::Stop if row.counts.stopped > row.counts.saved => Phase::Syncing,
                 Decision::Stop => Phase::Stopping,
             };
+            row.stuck = self.account_change_stuck(cli).filter(|_| failed.is_none());
+            if row.stuck.is_some() {
+                row.fault = true;
+                row.actions.push(Action::Retry);
+            }
         } else {
             row.actions.extend([Action::Mode, Action::Add, Action::Change]);
         }
@@ -246,9 +265,14 @@ impl ArmadaEngine {
                 Display::LastSession(_) => Reading::LastSession,
                 Display::Current(_) => Reading::Current,
             };
+            let unsaved = current && self.account_unsaved(owner);
+            if unsaved {
+                // (The pool changes to no other account before somebody has signed in again.)
+                row.actions.retain(|action| !matches!(action, Action::Change));
+            }
             let eligibility = if entry.disabled {
                 Eligibility::Disabled
-            } else if change.as_ref().is_some_and(|c| c.rejected(&version)) {
+            } else if unsaved || change.as_ref().is_some_and(|c| c.rejected(&version)) {
                 Eligibility::Rejected
             } else if current {
                 Eligibility::Active
@@ -384,7 +408,7 @@ fn refusal(refused: Refused, cli: Option<CliKind>) -> (String, String) {
     };
     let (code, text) = match state {
         State::Busy | State::Waiting => ("busy", "Another operation still owns this program. Check its progress before retrying."),
-        State::Incomplete | State::Override => ("incomplete", "Resolve the listed conflicts and check the required sign-ins before continuing."),
+        State::Incomplete | State::GivenUp | State::Override => ("incomplete", "Resolve the listed conflicts and check the required sign-ins before continuing."),
         State::Retry => ("retry", "Armada could not verify the pool reply. Refresh the account list before retrying."),
         _ => ("changed", "Armada could not verify this operation. Preview the change again."),
     };
@@ -400,8 +424,9 @@ pub(super) struct Controls {
     /// What stopped a program's mode change at the worker's last try,
     /// where the change says more than its state does.
     pub(super) stopped_by: Mutex<HashMap<CliKind, ModeCause>>,
-    /// A confirmed mode change that ended before its intent was saved,
-    /// for Providers to say until the next preview. Never saved.
+    /// A confirmed mode change that didn't change the mode, for Providers
+    /// to say until the next preview, or the next try of one that has
+    /// begun. Never saved.
     failed: Mutex<HashMap<CliKind, ModeFailure>>,
 }
 
@@ -479,16 +504,13 @@ impl ArmadaEngine {
         let now = self.clock_ms();
         let row = self.program_status(cli, reason, &agents, &[], Clock { now, since: now.saturating_sub(FRESH) });
         if !row.actions.iter().any(|a| matches!(a, Action::Change)) {
-            return Err(State::Busy);
+            let unsaved = row.accounts.iter().any(|a| a.active && matches!(a.eligibility, Eligibility::Rejected));
+            return Err(if unsaved { State::Incomplete } else { State::Busy });
         }
         let version = |v: &Account| Version { id: v.id.clone(), sign_in: v.sign_in, revision: v.revision };
         let from = row.accounts.iter().find(|a| a.active).ok_or(State::Conflict)?;
         let to = row.accounts.iter().find(|a| a.id == account && matches!(a.eligibility, Eligibility::Ready | Eligibility::Check)).ok_or(State::Conflict)?;
-        let affected = self.affected(cli)?;
-        if affected.iter().any(|r| !r.problems.is_empty()) {
-            return Err(State::Incomplete);
-        }
-        Ok(Manual { cli, generation: row.generation.ok_or(State::Conflict)?, from: version(from), to: version(to), prior: row.change_id, operation, affected })
+        Ok(Manual { cli, generation: row.generation.ok_or(State::Conflict)?, from: version(from), to: version(to), prior: row.change_id, operation, affected: self.affected(cli)? })
     }
 
     fn operator_command(self: &Arc<Self>, user: &UserIdentity, command: Command) -> Result<ResponseData, Refused> {
@@ -504,8 +526,9 @@ impl ArmadaEngine {
         let pending = match command {
             Command::Mode { target, .. } => {
                 // A new preview is a new attempt: what the last one left is said no more.
-                // Nobody may confirm this one, so open views learn of it now.
-                let cleared = controls.failed.lock().unwrap().remove(&cli).is_some();
+                // Nobody may confirm this one, so open views learn of it now. (A change that
+                // has begun still waits for the same reason.)
+                let cleared = !self.changing_mode(cli) && controls.failed.lock().unwrap().remove(&cli).is_some();
                 if cleared {
                     self.account_view_changed();
                 }
@@ -534,6 +557,10 @@ impl ArmadaEngine {
                 match controls.take(cli, user, &operation)? {
                     Pending::Mode(plan) => self.run_mode(plan)?,
                     Pending::Change(plan) => {
+                        // (The preview names each agent that stands in the way, and why.)
+                        if plan.affected.iter().any(|r| !r.problems.is_empty()) {
+                            return Err(State::Incomplete.into());
+                        }
                         if !self.change_account(plan) {
                             return Err(State::Conflict.into());
                         }
@@ -639,7 +666,7 @@ impl ArmadaEngine {
         }
     }
 
-    fn run_mode(self: &Arc<Self>, plan: Plan) -> Attempt<()> {
+    pub(super) fn run_mode(self: &Arc<Self>, plan: Plan) -> Attempt<()> {
         if plan.affected.iter().any(|r| !r.problems.is_empty()) {
             return Err(State::Incomplete);
         }
@@ -704,32 +731,33 @@ impl ArmadaEngine {
                 }
                 let controls = &engine.ownership.controls;
                 let stopped_by = controls.stopped_by.lock().unwrap().remove(&cli);
-                // A change that fails with no intent saved changed nothing and
-                // leaves nothing to retry. Keep why, for Providers to say.
-                let unbegun = match outcome {
-                    Ok(()) => None,
-                    Err(_) if engine.changing_mode(cli) => None,
-                    Err(state) => Some(match (state, stopped_by) {
-                        (State::Incomplete, Some(cause)) => cause,
-                        (State::Busy, _) => ModeCause::Busy,
-                        _ => ModeCause::Other,
-                    }),
-                };
+                if let Err(why) = &outcome {
+                    tracing::warn!(program = cli.as_str(), ?why, ?stopped_by, "A change of how a program signs in can't go on.");
+                }
+                // Keep why it failed, for Providers to say. A change that fails with no
+                // intent saved changed nothing and leaves nothing to retry.
+                let begun = engine.changing_mode(cli);
+                let failure = outcome.err().map(|state| match (state, stopped_by) {
+                    (State::Incomplete, Some(cause)) => cause,
+                    (State::Busy, _) => ModeCause::Busy,
+                    (State::Retry, _) if begun => ModeCause::TokenManager,
+                    _ if begun => ModeCause::Unfinished,
+                    _ => ModeCause::Other,
+                });
                 let mut failed = controls.failed.lock().unwrap();
-                match unbegun {
+                match failure {
                     Some(cause) => failed.insert(cli, ModeFailure { at: engine.clock_ms(), target: plan.target, cause }),
                     None => failed.remove(&cli),
                 };
                 drop(failed);
                 controls.modes.lock().unwrap().remove(&cli);
-                let said = unbegun.map(|cause| cause.said(cli));
-                let (step, words) = match (&outcome, &said) {
-                    (Ok(()), _) => (AccountStep::ModeChanged { mode: plan.target }, "Armada changed the provider mode."),
-                    (Err(_), Some(said)) => (AccountStep::ModeBlocked, said.as_str()),
-                    (Err(_), None) => (AccountStep::ModeBlocked, "Armada could not finish the mode change. Check Providers."),
+                let (step, words) = match failure {
+                    Some(cause) => (AccountStep::ModeBlocked, cause.said(cli)),
+                    None => (AccountStep::ModeChanged { mode: plan.target }, "Armada changed the provider mode.".into()),
                 };
-                engine.operator_news(&plan.affected, cli, &plan.operation, step, words);
+                engine.operator_news(&plan.affected, cli, &plan.operation, step, &words);
                 engine.account_view_changed();
+                engine.start_after_mode();
                 return;
             }
         });

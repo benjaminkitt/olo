@@ -667,9 +667,11 @@ impl JobRunner {
         }
         let (mut st, _) = self.coord.1.wait_timeout_while(st, Duration::from_secs(10), |s| occupied(s)).unwrap_or_else(|e| e.into_inner());
         if free_askers_gone(&mut st, &self.db) { self.coord.1.notify_all(); }
+        // (A job that ended while no daemon saw it has ended all the same. Its record says so
+        // for as long as the project keeps it.)
         !occupied(&st) && jobs.iter().all(|job| {
             let id = &job.job_id;
-            job.tree_id == tree && job.end_unknown.is_none() && !matches!(job.status, JobStatus::Running | JobStatus::Queued)
+            job.tree_id == tree && !matches!(job.status, JobStatus::Running | JobStatus::Queued)
                 && !st.active.contains(id) && !st.running_pgids.contains_key(id) && !st.watched.contains(id)
                 && !st.slots.values().any(|(_, held, queue)| held.contains(id) || queue.contains(id))
                 && !st.locks.values().any(|(owner, queue)| owner.as_ref() == Some(id) || queue.contains(id))

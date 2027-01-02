@@ -147,6 +147,10 @@ def apps(home):
                         "pantry", "fieldbook", "sam", "clatter", "upkeep", "draw", "tables", "compare", "databases", "paint")]
     out += [(f"otalk's {name}", ["otalk", "--profile", os.path.join(home, f".otalk-{app}"), "demo", app], {}, False)
             for app, name in (("rdp", "Remote Desktop"), ("recorder", "Sound Recorder"), ("fontbook", "Font Book"))]
+    # (Ask for a Change over Hours, with its form and with a draft to review. "@change" has
+    # the lint open the window, and nobody asks Claude Code: ask_for_change.)
+    out += [(name, ["otalk", "--profile", os.path.join(home, f".otalk-change-{shows}"), "demo", "atlas", "hours"], {"@change": shows}, False)
+            for shows, name in (("form", "otalk's Change Request"), ("draft", "otalk's Change Request, Draft"))]
     out += [
         ("otalk's Rex", ["otalk", "--profile", os.path.join(home, ".otalk-rex"), "demo", "rex"],
          {"OLO_REX_DEMO": "1", "REX_SERVER_SOCKET": "unix://" + os.path.join(home, ".otalk-rex-demo.sock")}, False),
@@ -314,7 +318,7 @@ def apps(home):
     # settings and move windows, plus Add Host and Repositories, from
     # the made-up pages. "@rex-hosts": the hosts they are of, put in the
     # test desktop's settings first, whose list the pane's is.)
-    for tab in ["settings", "rex", "olo", "files", "screens", "tweaks", "backups", "backup-restore", "server", "account", "carry", "move"]:
+    for tab in ["settings", "permissions", "rex", "olo", "files", "screens", "tweaks", "backups", "backup-restore", "server", "account", "carry", "move"]:
         out.append((f"prefs:rex:host:{tab}", ["olo-preferences", "rex", "--tab", f"host:dev-box:{tab}"], {"OLO_PREFS_DEMO_REX": "1", "@rex-hosts": "1"}, False))
     for tab in ["add-host", "repos", "repos:add"]:
         out.append((f"prefs:rex:{tab}", ["olo-preferences", "rex", "--tab", tab], {"OLO_PREFS_DEMO_REX": "1", "@rex-hosts": "1"}, False))
@@ -329,10 +333,14 @@ REX_HOSTS = [{"id": "dev-box", "label": "dev-box", "endpoint": "ssh://you@dev-bo
              {"id": "staging", "label": "staging", "endpoint": "ssh://deploy@staging.example:2222"}]
 
 
+def apart():
+    """This run's environment without the desktop it was started from."""
+    desktop = ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION")
+    return {k: v for k, v in os.environ.items() if k not in desktop}
+
+
 def sh(*args, check=False):
-    env = dict(os.environ)
-    for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION"):
-        env.pop(k, None)
+    env = apart()
     env["TSESSION_PROFILE"] = PROFILE
     env["TSESSION_TARGET"] = TARGET
     # (The tree's own builds alone: never a program from the PATH.)
@@ -1863,6 +1871,7 @@ ALL_LAYOUTS = tuple(layout for layout, _ in LAYOUTS)
 NOT_TILED = {
     "Armada's Hosts": "its Manage Hosts stays where it opened as its window is tiled, over the window's tabs: "
                       "app_server centres a window's dialog over it at the window's first placing alone (recentre_children), a fault in docs/TODO.md",
+    **dict.fromkeys(("otalk's Change Request", "otalk's Change Request, Draft"), "the request floats over Hours, which has an entry of its own"),
 }
 
 
@@ -1914,6 +1923,56 @@ def open_helm(pid):
         if deadline.reached():
             return "Helm did not offer Go > Project"
         time.sleep(0.05)
+
+
+def ask_for_change(name, pid, home, profile, draft):
+    """Open Ask for a Change over Hours. For a draft, keep the request without asking Claude
+    Code and answer it from here, as any program can with `otalk client`. None once the page
+    shows, else what didn't come."""
+    import re
+
+    deadline = Deadline(60, 120, pid)
+
+    def soon(test):
+        while not (got := test()) and not deadline.reached():
+            time.sleep(0.05)
+        return got
+
+    def invoke(command):
+        return (ask_app(pid, {"invoke": command}, bound=deadline) or {}).get("ok")
+
+    def shows(test):
+        # (The app's own window doesn't float.)
+        wid = next((w["id"] for w in windows_of(name, pid) if w.get("floating")), None)
+        return wid is not None and any(map(test, (window_tree(name, pid, wid) or (None, []))[1]))
+
+    def client(op, *question, **values):
+        asked = json.dumps({"version": 1, "id": secrets.token_hex(4), "op": op, "app": "hours", **values})
+        command = [os.path.join(TARGET, PROFILE, "otalk"), "--profile", profile, "client", *question]
+        ran = subprocess.run(command, input=asked + "\n", env={**apart(), "HOME": home}, capture_output=True, text=True)
+        said = json.loads(ran.stdout or "{}")
+        if not said.get("ok"):
+            raise RuntimeError(f"otalk client refused {op}: {said.get('error') or ran.stderr}")
+        return said["result"]
+
+    if not invoke("otalk-ask") or not soon(lambda: shows(lambda n: n.get("role") == "TextInput" and n.get("focused"))):
+        return "Hours did not open Ask for a Change"
+    if not draft:
+        return None
+    ipc(name, {"type": "insert_text", "text": "Show how many entries the week has."})
+    asked = soon(lambda: invoke("save-request")) and soon(lambda: client("requests")["requests"])
+    if not asked:
+        return "Ask for a Change did not keep the request"
+    question, base = ("hours", asked[0]["id"]), asked[0]["base"]
+    layer = open(os.path.join(ROOT, "data/otalk/layers/entry-count.otalk")).read()
+    # (Hours as it is can't pass the layer's own check, and a batch has to say so.)
+    rule, check, assertion = re.search(r'^check (\S+) "(.+?)" \{.*?^\s+expect (.+?)$', layer, re.M | re.S).groups()
+    made = client("batch", *question, base=base, edits=[{"edit": "write", "path": "layers/entry-count.otalk", "text": layer}],
+                  expect=[{"rule": rule, "name": check, "assertion": assertion}])
+    client("reply", *question, base=base, request=asked[0]["id"], draft=made["draft"], summary="The week now shows its number of entries.")
+    if not soon(lambda: shows(lambda n: n.get("name") == said_in("Accept") and n.get("enabled"))):
+        return "Ask for a Change did not show its draft"
+    return None
 
 
 def armada_away(name, pid, server, daemon, notes=None, within=40, waited=None):
@@ -2099,6 +2158,7 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
         if argv[0] == "otalk":
             st = ipc(name, {"type": "get_settings"})["settings"]
             ipc(name, {"type": "set_settings", "settings": dict(st, otalk_enabled=True)})
+        change = env.pop("@change", None)
         if env.pop("@screen-passwords", None):
             screen_passwords, screen_env = screen_passwords_fixture(home)
             env.update(screen_env)
@@ -2247,6 +2307,8 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
         away = armada and armada_away(name, pid, server, armada, notes)
         if not away and app == "Armada's Helm":
             away = open_helm(pid)
+        if not away and change:
+            away = ask_for_change(name, pid, home, argv[2], change == "draft")
         if away:
             return 1, 0, [f"{app}{where}: not linted: {away}"], 0, None
         if not layers and (unsettled := stand(name, pid, startup_windows(argv))):

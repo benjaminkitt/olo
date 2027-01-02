@@ -91,6 +91,17 @@ const MAX_SAID: usize = 4 * 1024 * 1024;
 /// may share) and the supervisor take none of them.
 const TERMINALS_SIGNALS: [libc::c_int; 6] = [libc::SIGINT, libc::SIGQUIT, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU, libc::SIGPIPE];
 
+/// What the init holds and waits for: asked to end, or a process of the run ended.
+const WAITED_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGCHLD];
+
+/// Whether an init that ended with `code`, or by `signal` where one ended it, left nothing of
+/// its run. It ends by itself only once nothing is left, with the workload's code or by the
+/// workload's signal. It holds or ignores the signals below, so none of them ended it from
+/// outside. Another one can have (`SIGKILL` above all), and then what ran below it goes on.
+pub fn left_nothing(code: i32, signal: Option<i32>) -> bool {
+    signal.map_or(code >= 0, |signal| WAITED_SIGNALS.contains(&signal) || TERMINALS_SIGNALS.contains(&signal))
+}
+
 /// Runs `agent-init` with `args` (after its own name); returns only when the run has ended,
 /// with the exit code to end with.
 pub fn main(args: &[String]) -> i32 {
@@ -136,7 +147,7 @@ pub fn main(args: &[String]) -> i32 {
     }
     // (The signals it waits for held from the first: one come before it waits is waiting
     // for it, never its death. Its children have them back as a program expects them.)
-    let waited = signal_set(&[libc::SIGTERM, libc::SIGHUP, libc::SIGCHLD]);
+    let waited = signal_set(&WAITED_SIGNALS);
     // SAFETY: plain prctl and signal calls, in a process with one thread.
     unsafe {
         libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);

@@ -305,6 +305,16 @@ impl FolderWin {
             // showing the folder's entries.
             let kinds: std::collections::BTreeSet<String> = result.as_ref().map(|v| v.iter().map(|e| olo_xdg::open::kind_of(&e.name, e.is_dir)).collect()).unwrap_or_default();
             let space_path = fetch_local_space.then(|| path.clone());
+            // A window that can't show its folder reads it again once the host,
+            // or the client, stands otherwise. (Olo Agent Armada tells its own
+            // panes. The list of hosts is the client's alone.)
+            let was = match fs::rex_path(&path) {
+                Some(at) => host_state.clone().filter(|state| at.scheme == fs::RemoteScheme::Rex && !state.is_connected()),
+                None => (result.is_err() && path == Path::new(fs::REX_SCHEME)).then_some(crate::remote::HostState::RexNotRunning),
+            };
+            if let Some(was) = was {
+                fs::follow_client(path.clone(), was);
+            }
             to.send(FolderMsg::Listed { path, generation, result, free_bytes, host_state, resolved });
             if let Some(dir) = space_path {
                 let free = fs::folder_free_bytes(&dir);

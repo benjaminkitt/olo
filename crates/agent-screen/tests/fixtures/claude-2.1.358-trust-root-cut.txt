@@ -1,0 +1,16 @@
+
+────────────────────────────────────────
+ Trust this repository?
+ /home/sam… [+65 chars] …uter-most
+ Files here can run code without
+ asking.
+ Learn more
+ ❯ No, exit
+   Yes, I trust this repository
+ enter to confirm · esc to cancel
+
+
+
+
+
+

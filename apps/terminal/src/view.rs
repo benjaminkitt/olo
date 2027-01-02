@@ -740,8 +740,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> Pa
                 continue;
             }
             used[col] = true;
-            if is_box(c) {
-                draw_box(&mut shapes, (x, 0.0, cw, ch), c, style.fg, m.scale);
+            if is_box(c) && draw_box(&mut shapes, (x, 0.0, cw, ch), c, style.fg, m.scale) {
                 continue;
             }
             let mut cluster = String::from(c);
@@ -984,10 +983,43 @@ fn paint_shapes(g: &mut Painter, shapes: &[Shape], (ox, oy): (f32, f32)) {
     }
 }
 
-/// Box-drawing (U+2500–257F), blocks (U+2580–259F) and the Powerline
-/// arrows, drawn to the cell (`x, y, w, h`) so adjacent cells connect
-/// exactly.
-fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) {
+/// The arms of each line from U+2500 to U+254B: left, right, up and down
+/// (0 none, 1 light, 2 heavy). The dashed ones have none here.
+#[rustfmt::skip]
+const LINES: [[u8; 4]; 76] = [
+    [1, 1, 0, 0], [2, 2, 0, 0], [0, 0, 1, 1], [0, 0, 2, 2], // ─ ━ │ ┃
+    [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], // ┄ ┅ ┆ ┇ ┈ ┉ ┊ ┋
+    [0, 1, 0, 1], [0, 2, 0, 1], [0, 1, 0, 2], [0, 2, 0, 2], // ┌ ┍ ┎ ┏
+    [1, 0, 0, 1], [2, 0, 0, 1], [1, 0, 0, 2], [2, 0, 0, 2], // ┐ ┑ ┒ ┓
+    [0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 2, 0], // └ ┕ ┖ ┗
+    [1, 0, 1, 0], [2, 0, 1, 0], [1, 0, 2, 0], [2, 0, 2, 0], // ┘ ┙ ┚ ┛
+    [0, 1, 1, 1], [0, 2, 1, 1], [0, 1, 2, 1], [0, 1, 1, 2], // ├ ┝ ┞ ┟
+    [0, 1, 2, 2], [0, 2, 2, 1], [0, 2, 1, 2], [0, 2, 2, 2], // ┠ ┡ ┢ ┣
+    [1, 0, 1, 1], [2, 0, 1, 1], [1, 0, 2, 1], [1, 0, 1, 2], // ┤ ┥ ┦ ┧
+    [1, 0, 2, 2], [2, 0, 2, 1], [2, 0, 1, 2], [2, 0, 2, 2], // ┨ ┩ ┪ ┫
+    [1, 1, 0, 1], [2, 1, 0, 1], [1, 2, 0, 1], [2, 2, 0, 1], // ┬ ┭ ┮ ┯
+    [1, 1, 0, 2], [2, 1, 0, 2], [1, 2, 0, 2], [2, 2, 0, 2], // ┰ ┱ ┲ ┳
+    [1, 1, 1, 0], [2, 1, 1, 0], [1, 2, 1, 0], [2, 2, 1, 0], // ┴ ┵ ┶ ┷
+    [1, 1, 2, 0], [2, 1, 2, 0], [1, 2, 2, 0], [2, 2, 2, 0], // ┸ ┹ ┺ ┻
+    [1, 1, 1, 1], [2, 1, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1], // ┼ ┽ ┾ ┿
+    [1, 1, 2, 1], [1, 1, 1, 2], [1, 1, 2, 2], [2, 1, 2, 1], // ╀ ╁ ╂ ╃
+    [1, 2, 2, 1], [2, 1, 1, 2], [1, 2, 1, 2], [2, 2, 2, 1], // ╄ ╅ ╆ ╇
+    [2, 2, 1, 2], [2, 1, 2, 2], [1, 2, 2, 2], [2, 2, 2, 2], // ╈ ╉ ╊ ╋
+];
+
+/// The same for U+2574 to U+257F: half lines, and lines that are light in
+/// one half and heavy in the other.
+#[rustfmt::skip]
+const HALVES: [[u8; 4]; 12] = [
+    [1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1], // ╴ ╵ ╶ ╷
+    [2, 0, 0, 0], [0, 0, 2, 0], [0, 2, 0, 0], [0, 0, 0, 2], // ╸ ╹ ╺ ╻
+    [1, 2, 0, 0], [0, 0, 1, 2], [2, 1, 0, 0], [0, 0, 2, 1], // ╼ ╽ ╾ ╿
+];
+
+/// Box drawing (U+2500 to U+257F), blocks (U+2580 to U+259F) and the
+/// Powerline arrows, drawn to the cell (`x, y, w, h`) so adjacent cells
+/// connect exactly. False for a diagonal, which the font draws.
+fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) -> bool {
     let one = 1.0 / scale;
     let snap = |v: f32| (v * scale).round() / scale;
     let light = (rw / 8.0 * scale).round().max(1.0) / scale;
@@ -1016,33 +1048,46 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
         }
     };
     let (n, h) = (light, heavy);
+    // Dashes, two to four in a cell, where the solid line of their weight
+    // is. Each end of the cell has half a gap, so a run of cells is one
+    // even line. (Light then heavy across, then light and heavy down.)
+    let dashed = match code {
+        0x2504..=0x250b => Some((3 + (code - 0x2504) / 4, (code - 0x2504) % 4)),
+        0x254c..=0x254f => Some((2, code - 0x254c)),
+        _ => None,
+    };
+    if let Some((count, kind)) = dashed {
+        let t = if kind % 2 == 0 { n } else { h };
+        let across = kind < 2;
+        let (from, len) = if across { (rx, rw) } else { (ry, rh) };
+        // (No more dashes than fit with a pixel between them, and no gap
+        // wider than a dash.)
+        let count = count.min(((len * scale).round() / 2.0).floor().max(1.0) as u32);
+        let part = (len * scale).round() / count as f32;
+        let gap = (n * scale).round().max(1.0).min((part / 2.0).floor());
+        let at = |v: f32| snap(v - t / 2.0);
+        for i in 0..count {
+            let a = from + ((i as f32 * part).round() + (gap / 2.0).floor()) / scale;
+            let b = from + (((i + 1) as f32 * part).round() - (gap / 2.0).ceil()) / scale;
+            if across {
+                fill(a, at(cy), b, at(cy) + t);
+            } else {
+                fill(at(cx), a, at(cx) + t, b);
+            }
+        }
+        return true;
+    }
+    let arms = match code {
+        0x2500..=0x254b => Some(LINES[(code - 0x2500) as usize]),
+        0x2574..=0x257f => Some(HALVES[(code - 0x2574) as usize]),
+        _ => None,
+    };
+    if let Some(arms) = arms {
+        let [left, right, up, down] = arms.map(|arm| [0.0, n, h][usize::from(arm)]);
+        seg(&mut fill, left, right, up, down);
+        return true;
+    }
     match code {
-        0x2500 => seg(&mut fill, n, n, 0.0, 0.0),
-        0x2501 => seg(&mut fill, h, h, 0.0, 0.0),
-        0x2502 => seg(&mut fill, 0.0, 0.0, n, n),
-        0x2503 => seg(&mut fill, 0.0, 0.0, h, h),
-        0x250c => seg(&mut fill, 0.0, n, 0.0, n),
-        0x250f => seg(&mut fill, 0.0, h, 0.0, h),
-        0x2510 => seg(&mut fill, n, 0.0, 0.0, n),
-        0x2513 => seg(&mut fill, h, 0.0, 0.0, h),
-        0x2514 => seg(&mut fill, 0.0, n, n, 0.0),
-        0x2517 => seg(&mut fill, 0.0, h, h, 0.0),
-        0x2518 => seg(&mut fill, n, 0.0, n, 0.0),
-        0x251b => seg(&mut fill, h, 0.0, h, 0.0),
-        0x251c => seg(&mut fill, 0.0, n, n, n),
-        0x2523 => seg(&mut fill, 0.0, h, h, h),
-        0x2524 => seg(&mut fill, n, 0.0, n, n),
-        0x252b => seg(&mut fill, h, 0.0, h, h),
-        0x252c => seg(&mut fill, n, n, 0.0, n),
-        0x2533 => seg(&mut fill, h, h, 0.0, h),
-        0x2534 => seg(&mut fill, n, n, n, 0.0),
-        0x253b => seg(&mut fill, h, h, h, 0.0),
-        0x253c => seg(&mut fill, n, n, n, n),
-        0x254b => seg(&mut fill, h, h, h, h),
-        0x2574 => seg(&mut fill, n, 0.0, 0.0, 0.0),
-        0x2575 => seg(&mut fill, 0.0, 0.0, n, 0.0),
-        0x2576 => seg(&mut fill, 0.0, n, 0.0, 0.0),
-        0x2577 => seg(&mut fill, 0.0, 0.0, 0.0, n),
         // Rounded corners: straight arms meeting a quarter circle.
         0x256d..=0x2570 => {
             let (hx, vy) = match code {
@@ -1062,36 +1107,48 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
             pts.push((if hx > 0.0 { x1 } else { rx }, c.1));
             out.push(Shape::Line(pts, n, color));
         }
-        // Double lines. Each arm is two lines; where arms meet, a line
-        // stops short (inner) or runs on to the corner (outer) depending on
-        // whether another arm is on its side.
-        0x2550 | 0x2551 | 0x2554 | 0x2557 | 0x255a | 0x255d | 0x2560 | 0x2563 | 0x2566 | 0x2569 | 0x256c => {
-            let (al, ar, au, ad) = match code {
-                0x2550 => (true, true, false, false),
-                0x2551 => (false, false, true, true),
-                0x2554 => (false, true, false, true),
-                0x2557 => (true, false, false, true),
-                0x255a => (false, true, true, false),
-                0x255d => (true, false, true, false),
-                0x2560 => (false, true, true, true),
-                0x2563 => (true, false, true, true),
-                0x2566 => (true, true, false, true),
-                0x2569 => (true, true, true, false),
-                _ => (true, true, true, true),
+        // Double lines, and single ones that meet them. Where arms meet, a
+        // line stops short (inner) or runs on to the corner (outer)
+        // depending on whether another arm is on its side.
+        0x2550..=0x256c => {
+            // ═ and ║, then ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ in threes: double across,
+            // double down and double both ways.
+            let (shape, way) = match code {
+                0x2550 => ('─', 2),
+                0x2551 => ('│', 2),
+                _ => (['┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'][(code - 0x2552) as usize / 3], (code - 0x2552) % 3),
             };
+            let [al, ar, au, ad] = LINES[shape as usize - 0x2500].map(|arm| arm > 0);
+            let (across, down) = (way != 1, way != 0);
+            // (A double line is two, one on each side of the middle.)
+            let sides = |double: bool| -> &'static [i8] { if double { &[-1, 1] } else { &[0] } };
             let g = snap(light * 1.5).max(light * 1.5);
+            let (ga, gd) = (if across { g } else { 0.0 }, if down { g } else { 0.0 });
             let c = (snap(cx - n / 2.0), snap(cy - n / 2.0));
-            for side in [-1.0f32, 1.0] {
-                let y = c.1 + side * g;
-                let inner = if if side < 0.0 { au } else { ad } { g } else { -g };
+            for &side in sides(across) {
+                let y = c.1 + f32::from(side) * g;
+                let stops = match side {
+                    -1 => au,
+                    1 => ad,
+                    // (A single line stops at a double one that runs past it.)
+                    _ => au && ad && !(al && ar),
+                };
+                let inner = if stops { gd } else { -gd };
                 if ar {
                     fill(c.0 + inner, y, x1, y + n);
                 }
                 if al {
                     fill(rx, y, c.0 - inner + n, y + n);
                 }
-                let x = c.0 + side * g;
-                let inner = if if side < 0.0 { al } else { ar } { g } else { -g };
+            }
+            for &side in sides(down) {
+                let x = c.0 + f32::from(side) * g;
+                let stops = match side {
+                    -1 => al,
+                    1 => ar,
+                    _ => al && ar && !(au && ad),
+                };
+                let inner = if stops { ga } else { -ga };
                 if ad {
                     fill(x, c.1 + inner, x + n, y1);
                 }
@@ -1133,9 +1190,9 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
         0xe0b2 => out.push(Shape::Poly(vec![(x1, ry), (x1, y1), (rx, cy)], color)),
         0xe0b1 => out.push(Shape::Line(vec![(rx, ry), (x1 - one, cy), (rx, y1)], light, color)),
         0xe0b3 => out.push(Shape::Line(vec![(x1, ry), (rx + one, cy), (x1, y1)], light, color)),
-        // Anything else in the range: a light box, as nothing better is known.
-        _ => seg(&mut fill, n, n, n, n),
+        _ => return false,
     }
+    true
 }
 
 // ---- images and links -------------------------------------------------------
@@ -2271,25 +2328,73 @@ mod tests {
         .is_none()
     }
 
+    /// A terminal's screen in a window, and the rows it last painted.
+    struct Screen(Source, Arc<std::sync::Mutex<Pane>>);
+
+    impl olo_kit::View for Screen {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> olo_kit::Element {
+            use olo_kit::Styled as _;
+            cx.canvas(|screen, g, bounds| {
+                let p = Paint { source: &screen.0, scheme: &Scheme::light(), metrics: mouse_link_point().0, font: &Fonts::default(), focused: false, hover: None, preedit: None };
+                paint(g, bounds, p, &screen.1.lock().unwrap());
+            })
+            .size_full()
+        }
+    }
+
+    // Claude Code draws `╌` across its questions, and Rich draws `┡━╇━┩`
+    // under a table's head. Terminal drew each of those as a cross. Python's
+    // tabulate draws `╒═╤═╕`, whose lines broke where the font drew one.
     #[test]
-    fn terminal_highlights_both_cells_of_a_copied_wide_character() {
-        use olo_kit::{Element, MouseButton, Styled as _, View, WindowOptions, lint};
-        use std::sync::Mutex;
+    fn terminal_draws_dashed_and_mixed_weight_lines_as_themselves() {
+        use olo_kit::{WindowOptions, lint};
 
         if !in_terminal_window_test() {
             return;
         }
-        struct Screen(Source, Arc<Mutex<Pane>>);
-        impl View for Screen {
-            type Message = ();
+        let _lint = lint::Lint::new();
+        let (session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "─│╌┊┡╇┩╱═║╤╟");
+        let screen = Screen(session.source(), Arc::default());
+        let pane = screen.1.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Lines", 700., 80.), move |_| screen);
+        lint::drawn(&window, |_| ());
+        window.close();
 
-            fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
-                cx.canvas(|screen, g, bounds| {
-                    let p = Paint { source: &screen.0, scheme: &Scheme::light(), metrics: mouse_link_point().0, font: &Fonts::default(), focused: false, hover: None, preedit: None };
-                    paint(g, bounds, p, &screen.1.lock().unwrap());
-                })
-                .size_full()
-            }
+        let pane = pane.lock().unwrap();
+        let rows = pane.rows.borrow();
+        let row = rows.rows[0].as_ref().unwrap();
+        // The pixels of a cell that its shapes cover, 8 across and 16 down.
+        let inked = |col: usize, x: usize, y: usize| {
+            let (x, y) = ((col * 8 + x) as f32 + 0.5, y as f32 + 0.5);
+            row.shapes.iter().any(|s| matches!(*s, Shape::Rect(left, top, w, h, _) if (left..left + w).contains(&x) && (top..top + h).contains(&y)))
+        };
+        let (across, down) = ((0..16).find(|&y| inked(0, 0, y)).unwrap(), (0..8).find(|&x| inked(1, x, 0)).unwrap());
+        for (x, y) in (0..8).flat_map(|x| (0..16).map(move |y| (x, y))) {
+            assert!(!inked(2, x, y) || y == across, "╌ has a stroke at {x}, {y}, off the line ─ is on");
+            assert!(!inked(3, x, y) || x == down, "┊ has a stroke at {x}, {y}, off the line │ is on");
+        }
+        let dashes = [(0..8).map(|x| inked(2, x, across)).collect::<Vec<_>>(), (0..16).map(|y| inked(3, down, y)).collect()];
+        assert!(dashes.iter().all(|line| line.contains(&true) && line.contains(&false)), "╌ and ┊ aren't dashed: {dashes:?}");
+        // Where a cell has ink at a side, and at its top or bottom.
+        let side = |col, x| (0..16).filter(|&y| inked(col, x, y)).collect::<Vec<_>>();
+        let end = |col, y| (0..8).filter(|&x| inked(col, x, y)).collect::<Vec<_>>();
+        // How thick the line at each edge is: left, right, top and bottom.
+        let edges = |col| [side(col, 0), side(col, 7), end(col, 0), end(col, 15)].map(|ink| ink.len());
+        assert_eq!([4, 5, 6].map(edges), [[0, 2, 2, 1], [2, 2, 2, 1], [2, 0, 2, 1]], "the edges of ┡, ╇ and ┩");
+        assert!(edges(7) == [0; 4] && !row.glyphs.is_empty(), "the font draws ╱");
+        assert_eq!([side(10, 0), side(10, 7), end(10, 15)], [side(8, 7), side(8, 0), end(1, 0)], "═ and │ go on in ╤");
+        assert_eq!([end(11, 0), end(11, 15), side(11, 7)], [end(9, 15), end(9, 0), side(0, 0)], "║ and ─ go on in ╟");
+    }
+
+    #[test]
+    fn terminal_highlights_both_cells_of_a_copied_wide_character() {
+        use olo_kit::{MouseButton, WindowOptions, lint};
+
+        if !in_terminal_window_test() {
+            return;
         }
 
         let _lint = lint::Lint::new();
@@ -2373,6 +2478,78 @@ mod tests {
         choose("prev-tab");
         check("Field guide", 0, true);
         Cx.close_window(id);
+    }
+
+    // A tab whose program sets no title is named after the program in front.
+    // Nothing draws the screen of a tab behind another, and the strip still
+    // has to follow it. A tab left with a build kept the build's name long
+    // after it had ended.
+    #[test]
+    fn a_background_tab_is_named_after_its_program_only_while_it_runs() {
+        use alacritty_terminal::event::WindowSize;
+        use olo_kit::lint;
+        use std::time::Instant;
+
+        if !in_terminal_window_test() {
+            return;
+        }
+
+        // Terminal takes its messages and keeps its timers on the app's
+        // looper here, as main.rs has it do.
+        let ended = lint::program_that_ends(|app| {
+            olo_kit::message_handler(app, |message, app| match message.downcast::<crate::ui::Later>() {
+                Ok(later) => crate::ui::set_timer(app, *later),
+                Err(message) => crate::ui::terminal().message(&mut Cx, message),
+            });
+        });
+        let link = Link::test_offline();
+        let mut terminal = terminal_for_undo(link.clone());
+        terminal.remembering = true;
+        crate::ui::set_terminal(terminal);
+
+        let until = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = Instant::now() + lint::DRAWN_GUARD;
+            while !ready() {
+                assert!(Instant::now() < end, "hit the hang guard waiting for {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // `set -m` has the shell give its program the terminal, as at a
+        // prompt. The program ends by itself in a minute if the test never
+        // ends it. The shell then waits until its pty closes with this test.
+        let command = ["/bin/sh", "-c", "set -m; /usr/bin/sleep 60; read -r line"].map(str::to_owned);
+        let size = WindowSize { num_cols: 80, num_lines: 4, cell_width: 8, cell_height: 16 };
+        let pty = crate::pty::Pty::spawn(Some(&command), None, None, size, &[]).unwrap();
+        let session = Session::start(olo_kit::proxy(), &link, Size { cols: 80, rows: 4 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let (shell, shared) = (session.id, session.shared.clone());
+        shared.pid.store(pty.pid, Ordering::Relaxed);
+        *shared.pty.lock().unwrap() = Some(pty.master);
+        until("the program to start", &|| session.foreground().as_deref() == Some("sleep"));
+
+        let mut front = Tab::new(mouse_link_session_on(&link).0);
+        front.session.title = Some("Field guide".into());
+        let id = Cx.open_window(crate::ui::WindowOptions::new("Terminal", 720, 320));
+        let window = Cx.test_window(id);
+        let t = TermWin::new(vec![front, Tab::new(session)], 0, None, Vec::new());
+        crate::ui::terminal().windows.insert(id, Win::Term(Box::new(t)));
+        Cx.redraw(id);
+
+        let named = |behind: &'static str| {
+            lint::until_drawn(&window, &format!("the tab behind to be named {behind}"), move |_, cx| {
+                cx.agent_nodes().iter().filter(|n| n.role == "Tab").filter_map(|n| n.name.as_ref().map(AsRef::<str>::as_ref)).eq(["Field guide", behind])
+            });
+        };
+        link.test_output(shell, "Compiling");
+        named("sleep");
+
+        // SAFETY: the process group of the program started above.
+        unsafe { libc::kill(-shared.foreground().unwrap(), libc::SIGTERM) };
+        until("the shell to have its terminal back", &|| shared.shell_in_front());
+        link.test_output(shell, "\r\n$ ");
+        named("Terminal");
+
+        Cx.close_window(id);
+        ended.recv_timeout(lint::DRAWN_GUARD).expect("Terminal ran on with no window open");
     }
 
     #[test]
@@ -3513,7 +3690,7 @@ mod tests {
         assert_eq!(ask.question, "Do you want to proceed?");
         let shell = session.id;
         let mut tab = Tab::new(session);
-        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: None });
+        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: None, unseen: None });
         let mut terminal = terminal_for_undo(link);
         terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
         terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, agent::Approval::Question(ask)));
@@ -3522,13 +3699,107 @@ mod tests {
         assert!(sent.drain().is_empty(), "the question must wait its turn");
     }
 
+    /// An agent at the start of its session can leave the rest of a tall tab
+    /// blank. Those were the rows Terminal read, so it saw no question there.
     #[test]
-    fn keep_it_going_rechecks_the_same_agent_before_return() {
+    fn a_question_at_the_top_of_a_tall_tab_is_seen() {
+        use crate::agent::{self, Agent, State};
+
+        let (link, _sent) = Link::test_recording();
+        let size = Size { cols: 150, rows: 70 };
+        let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-command-tall-pane.txt");
+        let screen = std::fs::read_to_string(recorded).unwrap().trim_end().replace('\n', "\r\n");
+        crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+        let (screen, state) = agent::activity(Agent::Claude, &session.term.lock());
+        assert_eq!(state, State::Blocked);
+        assert!(matches!(agent::Approval::read(Agent::Claude, &screen, state), agent::Approval::Question(_)));
+    }
+
+    /// The top of a question taller than its tab is in the scrollback, and
+    /// Auto Approve reads on into it. Where it can't see the whole question,
+    /// the tab says that the answer is the person's, until they type. Both
+    /// show at once when Auto Approve is turned on under such a question.
+    #[test]
+    fn a_tab_counts_down_on_a_tall_question_and_says_when_it_cannot_see_all_of_one() {
+        use crate::agent::{self, Agent, State};
+        use alacritty_terminal::event::WindowSize;
+        use olo_kit::lint;
+        use std::time::Instant;
+
+        if !in_terminal_window_test() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let link = Link::test_offline();
+        let mut terminal = terminal_for_undo(link.clone());
+        terminal.remembering = true;
+        crate::ui::set_terminal(terminal);
+        let until = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = Instant::now() + lint::DRAWN_GUARD;
+            while !ready() {
+                assert!(Instant::now() < end, "hit the hang guard waiting for {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // Terminal knows an agent by the name of the program in front. This
+        // one only sleeps, and the test writes the screen.
+        let program = Path::new(&std::env::var_os("HOME").unwrap()).join("claude");
+        std::fs::write(&program, "/usr/bin/sleep 60\nread -r line\n").unwrap();
+        let command = ["/bin/sh".into(), "-c".into(), format!("set -m; /bin/sh '{}'; read -r line", program.display())];
+        let pty = crate::pty::Pty::spawn(Some(&command), None, None, WindowSize { num_cols: 100, num_lines: 40, cell_width: 8, cell_height: 16 }, &[]).unwrap();
+        let session = Session::start(olo_kit::proxy(), &link, Size { cols: 100, rows: 40 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let (shell, shared, term) = (session.id, session.shared.clone(), session.term.clone());
+        shared.pid.store(pty.pid, Ordering::Relaxed);
+        *shared.pty.lock().unwrap() = Some(pty.master);
+        until("the program to start", &|| shared.foreground().filter(|&p| p != pty.pid).and_then(agent::which) == Some(Agent::Claude));
+
+        let mut tab = Tab::new(session);
+        tab.agent = Some((Agent::Claude, State::Blocked));
+        let id = Cx.open_window(crate::ui::WindowOptions::new("Terminal", 1100, 700));
+        let window = Cx.test_window(id);
+        crate::ui::terminal().windows.insert(id, Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
+        Cx.redraw(id);
+
+        let recorded = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-command-main-screen.txt");
+        let tall = std::fs::read_to_string(recorded).unwrap();
+        let row = tall.lines().find(|row| row.starts_with(" │ ")).expect("a row of the command");
+        // (More rows than it reads.)
+        let longer = tall.replacen(row, &[row; 400].join("\n"), 1);
+        for (screen, says) in [(&tall, "Auto Approve answers Yes in "), (&longer, "Auto Approve can’t see all of this question, so it’s yours to answer.")] {
+            link.test_output(shell, "\x1b[2J\x1b[3J\x1b[H");
+            until("an empty screen", &|| agent::visible_text(&term.lock()).trim().is_empty());
+            link.test_output(shell, &screen.trim_end().replace('\n', "\r\n"));
+            until("the question", &|| agent::visible_text(&term.lock()).contains("tab to amend"));
+            let shown = |there: bool| {
+                lint::until_drawn(&window, says, move |_, cx| {
+                    let nodes = cx.agent_nodes();
+                    nodes.iter().any(|n| n.role == "Status" && n.name.as_ref().is_some_and(|name| name.as_str().starts_with(says))) == there
+                });
+            };
+            crate::ui::terminal().set_auto_approve(&mut Cx, shell, true);
+            shown(true);
+            crate::ui::terminal().typed_text(&mut Cx, id, "x");
+            shown(false);
+            crate::ui::terminal().set_auto_approve(&mut Cx, shell, false);
+        }
+        Cx.close_window(id);
+    }
+
+    /// A program can take more than a moment to draw what it is sent, and
+    /// something else can have the keyboard by then. The message still
+    /// gets its Return once it stands alone in the field, and none
+    /// before, nor after the person typed. Codex reads a Return right
+    /// behind the text as a line break and can lose one, so it comes a
+    /// moment later, and again while the message is still there.
+    #[test]
+    fn keep_it_going_presses_return_once_its_message_shows() {
         use crate::agent::{Agent, State};
         use olo_kit::lint;
 
         let home = crate::test_dir::new("terminal-return-");
-        if lint::own_program_with("view::tests::keep_it_going_rechecks_the_same_agent_before_return", |cmd| {
+        if lint::own_program_with("view::tests::keep_it_going_presses_return_once_its_message_shows", |cmd| {
             cmd.env_clear().env("OLO_HEADLESS", "1");
             for var in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
                 cmd.env(var, home.path());
@@ -3555,8 +3826,7 @@ mod tests {
         let says = "2 checks remain";
         let draft = format!("  1 to review · 2 to send · 0 to dismiss\r\n{}", field(says));
         let chooser = "Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel".to_owned();
-        let mut outcomes = Vec::new();
-        for (next, typed) in [(draft, ""), (chooser, ""), (field("my new draft"), ""), (format!("Which project?\r\n{}", field("")), ""), (field(""), "my key"), (field(""), ""), (field(says), "")] {
+        for (next, typed) in [(draft, ""), (chooser, ""), (field("my new draft"), ""), (format!("Which project?\r\n{}", field("")), ""), (field(""), "my key"), (field(""), "")] {
             let (link, sent) = Link::test_recording();
             let size = Size { cols: 90, rows: 40 };
             let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
@@ -3565,26 +3835,67 @@ mod tests {
             feed.feed(&mut session.term.lock(), &session.shared, field("").as_bytes(), &mut Vec::new());
             let mut tab = Tab::new(session);
             tab.agent = Some((Agent::Claude, State::Idle));
-            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, unsent: None, _timer: crate::ui::Timer::none() });
             let mut terminal = terminal_for_undo(link);
             terminal.remembering = true;
             terminal.keep_going_says = says.into();
             terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
             terminal.keep_going_turn(&mut Cx, shell);
             assert_eq!(sent.drain(), says.as_bytes());
-            let mut timer = timers.recv_timeout(Duration::from_secs(3)).unwrap();
+            let wait_and_look = |terminal: &mut Terminal| {
+                let mut timer = timers.recv_timeout(Duration::from_secs(3)).expect("another look");
+                (timer.then)(terminal, &mut Cx);
+                (timer.wait, sent.drain())
+            };
+            let look = |terminal: &mut Terminal| wait_and_look(terminal).1;
             let Some(Win::Term(window)) = terminal.windows.get(&WindowId(100)) else { unreachable!() };
             let session = &window.tabs[0].session;
-            feed.feed(&mut session.term.lock(), &session.shared, format!("\x1b[2J\x1b[H{next}").as_bytes(), &mut Vec::new());
+            let (term, shared) = (session.term.clone(), session.shared.clone());
+            let mut draw = |screen: &str| feed.feed(&mut term.lock(), &shared, format!("\x1b[2J\x1b[H{screen}").as_bytes(), &mut Vec::new());
+            draw(&next);
             // A key may be waiting at the terminal before any echo.
             text(session, typed);
             assert_eq!(sent.drain(), typed.as_bytes());
-            (timer.then)(&mut terminal, &mut Cx);
-            outcomes.push(sent.drain());
+            assert!(look(&mut terminal).is_empty(), "{next}");
+            if !typed.is_empty() {
+                continue;
+            }
+            draw(&field(says));
+            let drawing = term.lock();
+            assert!(look(&mut terminal).is_empty(), "the screen was being drawn");
+            drop(drawing);
+            assert!(look(&mut terminal).is_empty(), "right behind the text");
+            let (wait, keys) = wait_and_look(&mut terminal);
+            assert!(wait >= Duration::from_millis(150) && keys == b"\r", "{keys:?} {wait:?} after {next}");
+            // That Return was read as a line break.
+            draw(&field(&format!("{says}\r\n")));
+            let (wait, keys) = wait_and_look(&mut terminal);
+            assert!(wait >= Duration::from_secs(1) && keys == b"\r", "{keys:?} {wait:?} the second time");
+            draw(&field(""));
+            assert!(look(&mut terminal).is_empty(), "the agent has it");
+
+            // An agent that hangs for longer shows the message in the end.
+            let Some(Win::Term(window)) = terminal.windows.get_mut(&WindowId(100)) else { unreachable!() };
+            let k = window.tabs[0].keep_going.as_mut().unwrap();
+            (k.said, k.since) = (None, std::time::Instant::now() - crate::keep_going_quiet());
+            terminal.keep_going_turn(&mut Cx, shell);
+            assert_eq!(sent.drain(), says.as_bytes());
+            for _ in 0..crate::KEEP_GOING_LOOKS {
+                assert!(look(&mut terminal).is_empty());
+            }
+            assert!(timers.try_recv().is_err(), "it still looks, with nothing happening");
+            draw(&field(says));
+            terminal.keep_going_activity(&mut Cx, shell);
+            assert!(look(&mut terminal).is_empty());
+            assert_eq!(look(&mut terminal), b"\r", "late");
+            let Some(Win::Term(window)) = terminal.windows.get_mut(&WindowId(100)) else { unreachable!() };
+            window.tabs[0].agent = Some((Agent::Claude, State::Working));
+            assert!(look(&mut terminal).is_empty(), "the agent is at work on it");
+            terminal.keep_going_activity(&mut Cx, shell);
+            assert!(timers.try_recv().is_err(), "nothing is left to send");
         }
         olo_kit::quit();
         ended.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(outcomes, [vec![], vec![], vec![], vec![], vec![], b"\r".to_vec(), b"\r".to_vec()]);
     }
 
     #[test]
@@ -3605,7 +3916,7 @@ mod tests {
             }
             let mut tab = Tab::new(session);
             tab.agent = Some((agent, State::Idle));
-            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
+            tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, unsent: None, _timer: crate::ui::Timer::none() });
             let mut terminal = terminal_for_undo(link);
             terminal.keep_going_says = "2 checks remain".into();
             terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
@@ -3613,6 +3924,7 @@ mod tests {
             sent.drain()
         };
         let agy = |field: &str| format!("\x1b[28;1H{rule}\r\n> {field}\r\n{rule}\r\n? for shortcuts        accept-edits · gemini-4-neon");
+        let waits = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures/claude-2.1.358-limit-wait-narrow.txt")).unwrap();
         let sent = [
             run(Agent::Antigravity, &agy("Plan mode")),
             run(Agent::Claude, &claude("\x1b[2mReview the change\x1b[22m")),
@@ -3620,8 +3932,9 @@ mod tests {
             run(Agent::Claude, &format!("\r\n{}", claude("Review the change"))),
             run(Agent::Claude, &format!("{keys}\r\n{}", claude(""))),
             run(Agent::Codex, &format!("\x1b[27;1H{rule}\r\n› Explain this line\r\n  • Working (12s • esc to interrupt)\r\n{rule}\r\n  GPT-5.5 default · /work")),
+            run(Agent::Claude, &waits.trim_end().replace('\n', "\r\n")),
         ];
-        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![], vec![]]);
+        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![], vec![], vec![]]);
     }
 
     fn terminal_for_undo(link: Link) -> Terminal {

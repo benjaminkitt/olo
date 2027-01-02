@@ -15,7 +15,7 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::{Term, cell::Flags},
 };
-pub use olo_agent_screen::{Agent, Ask, State, approvable_for, classify, fingerprint};
+pub use olo_agent_screen::{Agent, Ask, State, Unseen, approvable_for, classify, fingerprint};
 use olo_agent_screen::{Countdown, countdown_reading, identify, shared_server};
 use olo_kit_base::Proxy;
 
@@ -49,16 +49,27 @@ pub fn serves_every_session(pid: i32) -> bool {
 }
 
 /// How many rows to read before checking for a longer question.
-const LOOK: usize = 30;
+const LOOK: i32 = 30;
+/// The most rows to read for one that is taller than its tab, those in
+/// the scrollback among them. Auto Approve leaves a longer one to the
+/// person.
+const MOST: i32 = 400;
 
 pub fn screen_text(agent: Agent, term: &Term<Listener>) -> String {
-    let rows = term.screen_lines();
-    let mut top = rows.saturating_sub(LOOK);
+    let rows = term.screen_lines() as i32;
+    // (Lines above the screen count down from -1. An agent that has the
+    // alternate screen has none.)
+    let oldest = rows - (rows + term.history_size() as i32).min(rows.max(MOST));
+    // An agent at the start of its session can leave the rest of a tall
+    // tab blank under its field. Count from the last row with anything
+    // on it.
+    let drawn = (0..rows).rev().find(|&l| !rows_text(term, l..l + 1, false).trim().is_empty()).map_or(0, |l| l + 1);
+    let mut top = (drawn - LOOK).max(0);
     let mut text = rows_text(term, top..rows, false);
     // Read only the missing rows. The terminal stays locked until the
     // whole question and its footer come from the same frame.
-    while top > 0 && olo_agent_screen::question_above(agent, &text) {
-        let first = top.saturating_sub(rows - top);
+    while top > oldest && olo_agent_screen::question_above(agent, &text) {
+        let first = (top - (rows - top)).max(oldest);
         let mut more = rows_text(term, first..top, false);
         more.push_str(&text);
         text = more;
@@ -67,12 +78,12 @@ pub fn screen_text(agent: Agent, term: &Term<Listener>) -> String {
     text
 }
 
-fn rows_text(term: &Term<Listener>, lines: std::ops::Range<usize>, omit_dim: bool) -> String {
+fn rows_text(term: &Term<Listener>, lines: std::ops::Range<i32>, omit_dim: bool) -> String {
     let grid = term.grid();
     let cols = term.columns();
     let mut text = String::new();
     for l in lines {
-        let row = &grid[Line(l as i32)];
+        let row = &grid[Line(l)];
         let line: String = (0..cols)
             .map(|c| {
                 let cell = &row[Column(c)];
@@ -86,7 +97,7 @@ fn rows_text(term: &Term<Listener>, lines: std::ops::Range<usize>, omit_dim: boo
 }
 
 pub fn visible_text(term: &Term<Listener>) -> String {
-    rows_text(term, 0..term.screen_lines(), false)
+    rows_text(term, 0..term.screen_lines() as i32, false)
 }
 
 pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
@@ -98,7 +109,7 @@ pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
             let rows = term.screen_lines();
             let top = rows.saturating_sub(text.lines().count());
             if top > 0 {
-                let mut more = rows_text(term, 0..top, false);
+                let mut more = rows_text(term, 0..top as i32, false);
                 more.push_str(&text);
                 working = olo_agent_screen::codex_clock_at_field(&more);
             }
@@ -114,11 +125,13 @@ pub fn activity(agent: Agent, term: &Term<Listener>) -> (String, State) {
 /// can check it again. Claude draws its suggestions in dim text.
 pub fn continuation_prompt(agent: Agent, term: &Term<Listener>) -> Option<String> {
     let screen = visible_text(term);
-    if classify(agent, &screen) != State::Idle {
+    // (Claude Code that waits for its usage limit goes on by itself once the limit resets. A
+    // message before that only meets the limit again.)
+    if classify(agent, &screen) != State::Idle || (agent == Agent::Claude && olo_agent_screen::claude_goes_on_by_itself(&screen)) {
         return None;
     }
     let empty =
-        if agent == Agent::Claude { olo_agent_screen::field_empty_drawn(agent, &screen, &rows_text(term, 0..term.screen_lines(), true)) } else { olo_agent_screen::field_empty(agent, &screen) };
+        if agent == Agent::Claude { olo_agent_screen::field_empty_drawn(agent, &screen, &rows_text(term, 0..term.screen_lines() as i32, true)) } else { olo_agent_screen::field_empty(agent, &screen) };
     empty.then_some(screen)
 }
 
@@ -133,11 +146,15 @@ pub struct Activity(pub u64);
 /// a partial repaint or a disconnect. Only Field can release a Stop.
 pub struct Asking(pub u64, pub Approval);
 
+/// What a tab's agent asks, as one look at its screen has it. `Unseen`
+/// is a question Auto Approve leaves to the person, because not all of
+/// it is there to see.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Approval {
     Question(Ask),
     DrawingChoice(usize),
     OtherAnswer { key: u64, request_key: u64, choices_key: u64, at: usize },
+    Unseen(Unseen),
     Field(Agent),
     Unknown,
 }
@@ -148,6 +165,7 @@ impl Approval {
             match countdown_reading(agent, screen) {
                 Some(Countdown::Ready(ask)) => return Self::Question(ask),
                 Some(Countdown::DrawingChoice(at)) => return Self::DrawingChoice(at),
+                Some(Countdown::Unseen(what)) => return Self::Unseen(what),
                 None => {}
             }
             // Changing Yes to a permanent grant can make the whole list
@@ -155,7 +173,7 @@ impl Approval {
             // that change even if the old labels return.
             if let Some(choice) = olo_agent_screen::parse_approval(agent, screen)
                 && let Some(at) = choice.selected_index
-                && (at > 0 || agent != Agent::Claude || choice.command_whole)
+                && (at > 0 || choice.seen_whole())
             {
                 return Self::OtherAnswer { key: choice.key, request_key: choice.request_key(agent), choices_key: choice.choices_key(), at };
             }

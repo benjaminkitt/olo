@@ -68,7 +68,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_keychain::{Incoming, Request, Response};
+use olo_keychain::{
+    Incoming, Request, Response, SshOrigin,
+    carrier::{Carrier, HostOp, OpHost},
+};
 use olo_kit::{
     ClickEvent, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, ParentElement as _, Proxy, SharedString, Styled as _, View, WindowHandle, WindowOptions, div,
     due::Notice,
@@ -77,7 +80,7 @@ use olo_kit::{
     notify::{Note, Notifier},
     px,
     search::{self, Facet, Needle, Query},
-    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_app_alert, open_app_alert_escaping, paragraph},
+    widgets::{Alert, AlertFrame, Button, RadioButton, alert, button_row, open_access_alert, open_app_alert, open_app_alert_escaping, paragraph},
 };
 use olo_protocol::PasswordsSecurity;
 use onepassword::{Item, ItemCategory, ItemFieldType, ItemOverview, ItemState, VaultOverview, totp::Totp};
@@ -363,15 +366,91 @@ fn allow_message(a: &cli::Asker, session: cli::Session, security: &PasswordsSecu
     m.push(' ');
     // Local reads and SSH signatures share an approval when both are enabled.
     let both = security.op_cli && security.ssh_agent;
-    m.push_str(match session.tty {
-        0 if both => olo_kit::words::tr("Other commands in the same session can read your passwords and sign in with your SSH keys."),
-        0 => olo_kit::words::tr("This approval also covers other commands in the same session."),
-        _ if both => olo_kit::words::tr("Other commands in this terminal can read your passwords and sign in with your SSH keys."),
-        _ => olo_kit::words::tr("This approval also covers other commands in this terminal."),
+    m.push_str(match (session.has_terminal(), both) {
+        (false, true) => olo_kit::words::tr("Other commands in the same session can read your passwords and sign in with your SSH keys."),
+        (false, false) => olo_kit::words::tr("This approval also covers other commands in the same session."),
+        (true, true) => olo_kit::words::tr("Other commands in this terminal can read your passwords and sign in with your SSH keys."),
+        (true, false) => olo_kit::words::tr("This approval also covers other commands in this terminal."),
     });
     m.push(' ');
     m.push_str(olo_kit::words::tr("Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours."));
     m
+}
+
+/// A host's `op`, by the host's name and the address it proved a key for.
+fn op_host_named(op: &HostOp) -> String {
+    match op.host.as_ref().and_then(|host| host.address()) {
+        Some(address) => host_named(&SshOrigin { host: op.label.clone(), address, terminal: None, key: None }),
+        None => op.label.clone(),
+    }
+}
+
+/// The app that carries a host's `op`, by the name the person knows.
+fn op_carrier(op: &HostOp) -> &str {
+    match &op.carrier {
+        Carrier::Rex => REX,
+        Carrier::App { name, .. } => name.as_deref().unwrap_or("OTalk"),
+        Carrier::Other(program) => program,
+    }
+}
+
+/// Said where an answer can't be kept for the host: another machine could
+/// come back under its name.
+fn each_request() -> &'static str {
+    olo_kit::words::tr("Passwords can’t confirm this host’s identity, so each request needs its own approval.")
+}
+
+/// When an approval for commands ends (`host`: whose they are, for a
+/// host's `op`).
+fn approval_ends(host: Option<&OpHost>) -> String {
+    let ends = olo_kit::words::tr("Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.");
+    match host {
+        Some(OpHost::Connection { .. }) => {
+            format!("{ends} {}", olo_kit::words::tr("Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it."))
+        }
+        _ => ends.to_owned(),
+    }
+}
+
+/// Who asks with a host's `op`, and through what.
+fn asked_by_host(op: &HostOp) -> String {
+    olo_kit::tr!("Asked by “{}” through {}.", olo_kit::tr!("op on {}", op_host_named(op)), op_carrier(op))
+}
+
+/// Where a host's `op` comes from, and the SSH key the host proved there,
+/// by the word of one of Rex's own clients.
+fn op_key(op: &HostOp) -> Option<((String, u16), [u8; 32])> {
+    match (&op.host, &op.carrier) {
+        (Some(OpHost::Ssh { hostname, port, key, .. }), Carrier::Rex) => Some(((hostname.clone(), *port), *key)),
+        _ => None,
+    }
+}
+
+/// Where a request for the SSH keys comes from, and the key that host proved.
+fn host_key(i: &Incoming) -> Option<((String, &'static str), String)> {
+    match &i.request {
+        Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } => Some(((origin.address.clone(), host_carrier(i).unwrap_or(REX)), origin.key.clone()?)),
+        _ => None,
+    }
+}
+
+/// Said where the person allowed a host before, and its address now has
+/// another key.
+fn another_key() -> &'static str {
+    olo_kit::words::tr("The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.")
+}
+
+/// The question for a host's `op`, then who asks, whether its key is
+/// another one (`new_key`), what an answer covers and what else allows
+/// it (`ways`), each in a paragraph of its own.
+fn allow_host_op_message(op: &HostOp, new_key: bool, ways: Option<String>) -> String {
+    let host = if op.label.is_empty() { op_host_named(op) } else { op.label.clone() };
+    let (question, covers) = match &op.host {
+        Some(at) => (olo_kit::tr!("Allow programs on “{}” to use your passwords?", host), format!("{} {}", olo_kit::words::tr("This approval covers that host only."), approval_ends(Some(at)))),
+        None => (olo_kit::tr!("Allow one op command on “{}” to use your passwords?", host), each_request().to_owned()),
+    };
+    let key = new_key.then(|| another_key().to_owned());
+    [Some(question), Some(asked_by_host(op)), key, Some(covers), ways].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// What the person answered to a change `op` asked for.
@@ -380,7 +459,7 @@ enum WriteAnswer {
     Deny,
     /// This one.
     Once,
-    /// This session's additions and changes until Passwords locks.
+    /// This session's or host's additions and changes until Passwords locks.
     Terminal,
 }
 
@@ -462,45 +541,45 @@ fn command_name(line: &str) -> String {
 
 /// A host as it is said to the person: its name here and its address
 /// (“build (you@build.example)”), or the address where that is its name.
-fn host_named(origin: &olo_keychain::SshOrigin) -> String {
+fn host_named(origin: &SshOrigin) -> String {
     if origin.host.is_empty() || origin.host == origin.address { origin.address.clone() } else { format!("{} ({})", origin.host, origin.address) }
 }
 
 /// The question for letting a host's terminals sign with the SSH keys
-/// (asked through `carrier`, Olo Rex Client or Olo Agent Armada), with what
-/// else allows it (`ways`).
-fn allow_host_message(origin: &olo_keychain::SshOrigin, carrier: &str, ways: Option<String>) -> String {
+/// (asked through `carrier`, Olo Rex Client or Olo Agent Armada), whether
+/// the host's own key is another one (`new_key`), and what else allows it
+/// (`ways`).
+fn allow_host_message(origin: &SshOrigin, new_key: bool, carrier: &str, ways: Option<String>) -> String {
     // (A terminal of Olo Agent Armada's asks the desktop of whoever typed in it last: what is
     // asked for is the terminals there the person types in. Its agents run as the host's
     // account with no sandbox, so what is allowed is in reach of every program there, the
     // agents among them, and the words say so. The host's name in its quotes, its address
     // after them: the two in one quoted run broke across lines inside it.)
     let named = !origin.host.is_empty() && origin.host != origin.address;
-    let mut m = match origin.terminal.as_deref() {
+    let question = match origin.terminal.as_deref() {
         Some(terminal) if named => {
             olo_kit::tr!("Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}, from {}.", origin.host, terminal, carrier, origin.address)
         }
         Some(terminal) => olo_kit::tr!("Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}.", origin.address, terminal, carrier),
         None => olo_kit::tr!("Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.", host_named(origin), carrier),
     };
-    if let Some(ways) = ways {
-        m.push(' ');
-        m.push_str(&ways);
-    }
-    m.push(' ');
-    m.push_str(match origin.terminal {
+    let covers = match origin.terminal {
+        _ if !cli::Session::of_host(origin).lasts() => each_request(),
         _ if carrier == ARMADA => {
             olo_kit::tr!("Programs on that host, its agents included, can then use your keys until Passwords locks, or for 10 minutes after their last use. The keys themselves stay on this computer.")
         }
         // (Not "they … with them": two pronouns, the terminals' and the keys'.)
         Some(_) => olo_kit::tr!("Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer."),
         None => olo_kit::tr!("Programs on that host can then use them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."),
-    });
-    m
+    };
+    let rest = ways.as_deref().into_iter().chain([covers]).collect::<Vec<_>>().join(" ");
+    if new_key { format!("{question}\n\n{}\n\n{rest}", another_key()) } else { format!("{question} {rest}") }
 }
 
 /// Olo Agent Armada, by the name [`carrier_of`] gives it.
 const ARMADA: &str = "Olo Agent Armada";
+/// Rex, as the standalone program and as the shipped OTalk app.
+const REX: &str = "Olo Rex Client";
 
 /// The question for letting one of Olo's own apps sign in to hosts
 /// with the SSH keys (`app`: its name, "Olo Rex Client", "Token Manager"). They have
@@ -513,7 +592,7 @@ fn allow_own_message(app: &str, ways: Option<String>) -> String {
         m.push_str(&ways);
     }
     m.push(' ');
-    m.push_str(olo_kit::tr!("Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."));
+    m.push_str(&olo_kit::tr!("{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.", app));
     m
 }
 
@@ -526,18 +605,34 @@ fn olo_app(theirs: &std::path::Path, ours: &std::path::Path) -> Option<&'static 
     (theirs.parent() == ours.parent()).then(|| olo_xdg::apps::OUR_APPS.iter().find(|(bin, ..)| *bin == file).map(|(_, name, _)| *name)).flatten()
 }
 
-/// [`olo_app`] of the running program `pid`.
-fn olos_own(pid: i32) -> Option<&'static str> {
-    olo_app(&std::fs::read_link(format!("/proc/{pid}/exe")).ok()?, &std::env::current_exe().ok()?)
+/// The file of the asking program, as it was when it connected. The
+/// kernel can't always say that, and then it is the one that runs now.
+fn program_of(incoming: &Incoming) -> Option<PathBuf> {
+    incoming.exe.clone().or_else(|| std::fs::read_link(format!("/proc/{}/exe", incoming.pid)).ok())
 }
 
-/// Which of this Olo's apps carries a host's request, by the asking
-/// program's file (as it connected): Olo Rex Client (`olo-rex`) or Olo
-/// Agent Armada (`olo-armada`), beside Passwords' own (the one build, or the
-/// one install); None for any other, whose request is refused (any program
-/// could otherwise name a host the person has allowed).
-fn host_carrier(exe: Option<&std::path::Path>) -> Option<&'static str> {
-    carrier_of(exe?, &std::env::current_exe().ok()?)
+/// [`olo_app`] of the asking program.
+fn olos_own(incoming: &Incoming) -> Option<&'static str> {
+    olo_app(&program_of(incoming)?, &std::env::current_exe().ok()?)
+}
+
+/// The Olo app that signs in to a host by itself. OTalk apps all run one
+/// program, and only the shipped Rex app is one of Olo's own.
+fn own_app(incoming: &Incoming) -> Option<&'static str> {
+    if incoming.shipped_rex { Some(REX) } else { olos_own(incoming) }
+}
+
+/// Which of this Olo's apps carries a host's request: Olo Rex Client
+/// (`olo-rex`, or the shipped OTalk app the kernel vouches for) or Olo
+/// Agent Armada (`olo-armada`), by the asking program's file as it
+/// connected, beside Passwords' own (the one build, or the one install);
+/// None for any other, whose request is refused (any program could
+/// otherwise name a host the person has allowed).
+fn host_carrier(incoming: &Incoming) -> Option<&'static str> {
+    if incoming.shipped_rex {
+        return Some(REX);
+    }
+    carrier_of(incoming.exe.as_deref()?, &std::env::current_exe().ok()?)
 }
 
 /// [`host_carrier`] of the program `theirs`, beside Passwords' own `ours`. A file replaced
@@ -547,34 +642,40 @@ fn carrier_of(theirs: &std::path::Path, ours: &std::path::Path) -> Option<&'stat
         return None;
     }
     match theirs.file_name()?.to_str()?.trim_end_matches(" (deleted)") {
-        "olo-rex" => Some("Olo Rex Client"),
+        "olo-rex" => Some(REX),
         "olo-armada" => Some(ARMADA),
         _ => None,
     }
 }
 
-/// Whether the program `pid` is this Olo's Rex: its file is `olo-rex`,
-/// beside Passwords' own (the one build, or the one install).
-fn carried_by_rex(pid: i32) -> bool {
-    let (Ok(theirs), Ok(ours)) = (std::fs::read_link(format!("/proc/{pid}/exe")), std::env::current_exe()) else { return false };
-    theirs.file_name().is_some_and(|name| name == "olo-rex") && theirs.parent() == ours.parent()
-}
-
-/// The question for letting `program` (an executable) have the secret
-/// `reference` names, for `purpose`: Olo's apps by their names.
+/// The question for letting the program or app in `asked` have the secret
+/// it names, for `purpose`: Olo's apps by their names.
 /// `named`: what the reference names, as a person reads it (“the
 /// password of “Weather key” in Personal”), or the reference itself.
-fn reference_message(program: &str, named: &str, purpose: &str) -> String {
-    let name = program_name(program);
+fn reference_message(asked: &vault::Allowed, named: &str, purpose: &str) -> String {
+    let name = asker_name(asked);
     let purpose = purpose.trim();
     let what = if purpose.is_empty() { String::new() } else { format!(" ({purpose})") };
+    if asked.unknown_app() {
+        return olo_kit::tr!("Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.", name, named, what);
+    }
     olo_kit::tr!("Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).", name, named, what)
 }
 
 /// A program as the person knows it: an Olo app's name, else its file's.
-pub fn program_name(program: &str) -> &str {
+fn program_name(program: &str) -> &str {
     let file = program.rsplit('/').next().unwrap_or(program);
     olo_xdg::apps::OUR_APPS.iter().find(|(bin, ..)| *bin == file).map_or(file, |(_, name, _)| *name)
+}
+
+/// Who asked for an item, as the person knows it: an OTalk app with its
+/// ID, which tells it from another of the same name, or a program.
+pub fn asker_name(asked: &vault::Allowed) -> String {
+    match &asked.app {
+        Some(app) => format!("{} ({})", app.app, app.app_id),
+        None if asked.unknown_app() => "OTalk".to_owned(),
+        None => program_name(&asked.program).to_owned(),
+    }
 }
 
 /// How the person answered a program's ask for an item.
@@ -789,13 +890,20 @@ pub struct Passwords {
     writing_shown: HashMap<cli::Session, Question>,
     /// Approved terminal sessions and SSH hosts.
     grants: cli::Grants,
+    /// The key each address had when the person last allowed its `op`,
+    /// while Passwords runs. It allows nothing: the next question says
+    /// when the key is another one.
+    op_keys: HashMap<(String, u16), [u8; 32]>,
+    /// The same of the SSH keys, by the address and the program it asked
+    /// through. Two programs can be shown different keys of one host.
+    host_keys: HashMap<(String, &'static str), String>,
     /// The programs allowed an item for good (Approve Always), as the
     /// vault keeps them (File ▸ Apps Allowed… shows and takes them back).
     pub allowed: Vec<vault::Allowed>,
     /// The Apps Allowed window, while it's open.
     pub allowed_window: Option<WindowHandle<allowed::AllowedView>>,
-    /// Their requests waiting for the person's answer, by the same.
-    reference_waiting: Vec<((String, String), Incoming)>,
+    /// Their requests waiting for the person's answer.
+    reference_waiting: Vec<(vault::Allowed, Incoming)>,
     asking: HashMap<cli::Session, Question>,
     notifier: Notifier,
     /// Weak SSH keys already warned about in this session (dedup so we warn once per key).
@@ -961,7 +1069,7 @@ impl Passwords {
         let active = |i: &&ItemOverview| i.state == ItemState::Active && i.vault_id == vault.id;
         let item = self.items.iter().filter(active).find(|i| i.id == r.item).or_else(|| self.items.iter().filter(active).find(|i| i.title.eq_ignore_ascii_case(&r.item)));
         let Some(item) = item else { return fallback() };
-        format!("the “{}” of “{}” in {}", r.field, item.title, self.vault_name(vault))
+        olo_kit::tr!("the “{}” of “{}” in {}", r.field, item.title, self.vault_name(vault))
     }
 
     /// The items (or what's known of them) changed: the list and the
@@ -1720,7 +1828,7 @@ impl Passwords {
         }
         // A host's request is Rex's or Armada's to carry and nobody
         // else's ([`host_carrier`]).
-        if host_ssh && host_carrier(incoming.exe.as_deref()).is_none() {
+        if host_ssh && host_carrier(&incoming).is_none() {
             return incoming.reply(Response::Error { message: "only Olo Rex Client and Olo Agent Armada ask for a host".into() });
         }
         if !self.set_up() {
@@ -1786,25 +1894,33 @@ impl Passwords {
             // A secret by its reference, for the Olo program asking
             // (Weather's key): once the person allows that program it.
             Request::Reference { reference, .. } | Request::BackgroundReference { reference } => {
-                let Some(program) = std::fs::read_link(format!("/proc/{}/exe", incoming.pid)).ok().map(|p| p.to_string_lossy().into_owned()) else {
+                let Some(program) = program_of(&incoming) else {
                     return incoming.reply(Response::Error { message: "the program went away".into() });
                 };
-                let asked = (program, reference.clone());
+                // (An upgrade can have replaced its file since it started.)
+                let program = program.to_string_lossy().trim_end_matches(" (deleted)").to_owned();
+                let asked = vault::Allowed { program, app: incoming.app.clone(), reference: reference.clone(), since: chrono::Utc::now() };
                 // (On a screen: what it was given is the agents' there.)
                 if automatic {
-                    let caller = olos_own(incoming.pid).unwrap_or(&incoming.from);
+                    let caller = if asked.app.is_some() { asker_name(&asked) } else { olos_own(&incoming).unwrap_or(&incoming.from).to_owned() };
                     auto_approved(&self.notifier, olo_kit::tr!("“{}” can use the requested item.", caller));
                 }
-                if automatic || on_screen() || self.allowed.iter().any(|a| (&a.program, &a.reference) == (&asked.0, &asked.1)) {
+                if automatic || on_screen() || self.allowed.iter().any(|a| a.same(&asked)) {
                     return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
                 }
                 let Request::Reference { purpose, .. } = &incoming.request else { return incoming.reply(Response::Declined) };
-                let shown = self.reference_waiting.iter().any(|(a, _)| *a == asked);
-                let message = reference_message(&asked.0, &self.reference_named(&asked.1), purpose);
+                let shown = self.reference_waiting.iter().any(|(a, _)| a.same(&asked));
+                let message = reference_message(&asked, &self.reference_named(&asked.reference), purpose);
+                // (Return: the last; Escape: Deny.)
+                let buttons: &[&str] = if asked.unknown_app() { &["Deny", "Approve Once"] } else { &["Deny", "Approve Once", "Approve Always"] };
                 self.reference_waiting.push((asked.clone(), incoming));
                 if !shown {
-                    // (Return: Approve Always; Escape: Deny.)
-                    self.alert("Passwords", "warning", message, &["Deny", "Approve Once", "Approve Always"], move |a, choice| {
+                    let question = self.questions.begin();
+                    let window = open_access_alert("Passwords", "warning", &message, buttons, 0, move |choice| {
+                        let mut a = app();
+                        if !a.questions.finish(question) {
+                            return;
+                        }
                         let answer = match choice {
                             Some(2) => Grant::Always,
                             Some(1) => Grant::Once,
@@ -1812,6 +1928,7 @@ impl Passwords {
                         };
                         a.answer_reference(&asked, answer)
                     });
+                    self.questions.watch(question, window);
                 }
                 return;
             }
@@ -1822,9 +1939,9 @@ impl Passwords {
             // Both requests need the same host's permission because the
             // list includes public keys and item titles.
             Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } => {
-                let session = cli::Session::of_host(&origin.address);
+                let session = cli::Session::of_host(origin);
                 if automatic {
-                    let Some(app) = host_carrier(incoming.exe.as_deref()) else { return incoming.reply(Response::Declined) };
+                    let Some(app) = host_carrier(&incoming) else { return incoming.reply(Response::Declined) };
                     auto_approved(&self.notifier, olo_kit::tr!("“{}” can sign in with your SSH keys.", app));
                 } else if !self.grants.check(session) {
                     self.cli_waiting.push((session, incoming));
@@ -1840,9 +1957,9 @@ impl Passwords {
                     return incoming.reply(Response::Error { message: "the program went away".into() });
                 };
                 // (One of Olo's own apps, signing in to a host by
-                // itself: one leave for them all, asked by its name.)
-                let own = olos_own(incoming.pid);
-                let session = if own.is_some() { cli::Session::of_olo() } else { session };
+                // itself: a leave of its own, asked by its name.)
+                let own = own_app(&incoming);
+                let session = own.map_or(session, cli::Session::Olo);
                 if automatic {
                     auto_approved(&self.notifier, olo_kit::tr!("“{}” can sign in with your SSH keys.", own.unwrap_or(&incoming.from)));
                 } else if !on_screen() && !self.grants.check(session) {
@@ -1853,7 +1970,11 @@ impl Passwords {
                 return self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
             }
             Request::Cli { query } => {
-                let Some(session) = cli::session_of(incoming.pid) else {
+                // Rex runs every host's `op` in its own kernel session. An
+                // approval for that session would cover them all, so a
+                // host's `op` is approved for the host.
+                let host = incoming.host_op.as_ref().map(|op| olo_kit::tr!("op on {}", op.label));
+                let Some(session) = incoming.host_op.as_ref().map(cli::Session::of_op).or_else(|| cli::session_of(incoming.pid)) else {
                     return incoming.reply(Response::Error { message: "op went away".into() });
                 };
                 // A write approval covers changes only. Agent screens
@@ -1868,7 +1989,7 @@ impl Passwords {
                     }
                     if automatic {
                         tracing::info!("op's change allowed without asking");
-                        auto_approved(&self.notifier, olo_kit::words::tr("op can change your passwords.").into());
+                        auto_approved(&self.notifier, host.map_or_else(|| olo_kit::words::tr("op can change your passwords.").into(), |op| olo_kit::tr!("“{}” can change your passwords.", op)));
                         return self.store.send(Job::Cli { incoming: Box::new(incoming) });
                     }
                     self.cli_writing.push((session, incoming));
@@ -1877,7 +1998,7 @@ impl Passwords {
                 }
                 // (On a screen: what it was given is the agents' there.)
                 if automatic {
-                    auto_approved(&self.notifier, olo_kit::words::tr("op can use your passwords.").into());
+                    auto_approved(&self.notifier, host.map_or_else(|| olo_kit::words::tr("op can use your passwords.").into(), |op| olo_kit::tr!("“{}” can use your passwords.", op)));
                 } else if !on_screen() && !self.grants.check(session) {
                     self.cli_waiting.push((session, incoming));
                     self.ask_approval(session);
@@ -2113,6 +2234,8 @@ impl Passwords {
     /// A button and a sensor can both answer. Only the first reply to
     /// the open question counts, and only while the caller still waits.
     fn answer_cli(&mut self, session: cli::Session, question: Question, allow: bool, how: Option<&str>) {
+        // An agent's command can't answer for the person.
+        let allow = allow && !olo_kit::agent::invoking();
         if self.allow_shown.get(&session).is_none_or(|a| a.question != question) {
             return;
         }
@@ -2127,18 +2250,42 @@ impl Passwords {
         }
         if let Some(how) = how {
             tracing::info!(command = asked.command, how, "op allowed");
-            let what = if asked.ssh { "sign in with your SSH keys" } else { "use your passwords" };
-            quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), format!("“{}” can {what}.", asked.command));
+            let can = if asked.ssh { olo_kit::tr!("“{}” can sign in with your SSH keys.", asked.command) } else { olo_kit::tr!("“{}” can use your passwords.", asked.command) };
+            quietly(&self.notifier, &olo_kit::tr!("Allowed with {}", how), can);
         }
         self.finish_cli(session, allow);
     }
 
+    /// Whether the person allowed the `op` of this host's address when it
+    /// had another key.
+    fn new_key(&self, op: &HostOp) -> bool {
+        op_key(op).is_some_and(|(at, key)| self.op_keys.get(&at).is_some_and(|known| *known != key))
+    }
+
+    /// The same where a host asks for the SSH keys.
+    fn new_host_key(&self, i: &Incoming) -> bool {
+        host_key(i).is_some_and(|(at, key)| self.host_keys.get(&at).is_some_and(|known| *known != key))
+    }
+
     fn finish_cli(&mut self, session: cli::Session, allow: bool) {
-        if allow {
-            self.grants.allow(session);
-        }
         let (theirs, rest) = std::mem::take(&mut self.cli_waiting).into_iter().partition::<Vec<_>, _>(|(s, _)| *s == session);
         self.cli_waiting = rest;
+        if allow {
+            self.op_keys.extend(theirs.iter().filter_map(|(_, i)| op_key(i.host_op.as_ref()?)));
+            self.host_keys.extend(theirs.iter().filter_map(|(_, i)| host_key(i)));
+        }
+        let mut theirs = theirs.into_iter();
+        if allow && session.lasts() {
+            self.grants.allow(session);
+        } else if allow
+            && self.security.ssh_agent
+            && let Some((_, incoming)) = theirs.next()
+        {
+            // The answer was for this request alone. The others are asked
+            // about again below. With the SSH agent turned off since, all
+            // of them are refused there.
+            self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() });
+        }
         for (_, incoming) in theirs {
             if allow {
                 self.keychain(incoming);
@@ -2165,8 +2312,8 @@ impl Passwords {
         let Some((_, incoming)) = self.cli_writing.iter().find(|(s, _)| *s == session) else { return };
         let Request::Cli { query } = &incoming.request else { return };
         let asked = self.asked_change(query);
-        let host = self.cli_waiting_host(incoming);
-        let who = host.clone().unwrap_or_else(|| "op".to_owned());
+        let host = incoming.host_op.clone();
+        let who = host.as_ref().map_or_else(|| "op".to_owned(), |op| olo_kit::tr!("op on {}", op.label));
         let mut message = asked.question(&who);
         let details = asked.details();
         if !details.is_empty() {
@@ -2174,8 +2321,8 @@ impl Passwords {
             message.push_str(&details);
         }
         message.push_str("\n\n");
-        message.push_str(&match (host, cli::asker(incoming.pid)) {
-            (Some(h), _) => olo_kit::tr!("Asked by “{}”.", h),
+        message.push_str(&match (&host, cli::asker(incoming.pid)) {
+            (Some(op), _) => asked_by_host(op),
             (None, a) => {
                 let command = command_name(&a.command);
                 let place = |d: &str| if d == "~" { olo_kit::words::tr("your home folder").to_owned() } else { d.to_owned() };
@@ -2186,30 +2333,39 @@ impl Passwords {
                 }
             }
         });
+        let new_key = host.as_ref().is_some_and(|op| self.new_key(op));
+        if new_key {
+            message.push_str("\n\n");
+            message.push_str(another_key());
+        }
         let question = self.questions.begin();
         self.writing_shown.insert(session, question);
         let window = if asked.removes() {
             let button = if asked.kind == ChangeKind::Archive { "Archive" } else { "Delete" };
-            olo_kit::widgets::open_app_alert_escaping("Passwords", "stop", &message, &[button, "Deny"], 1, move |choice| {
+            open_access_alert("Passwords", "stop", &message, &[button, "Deny"], 1, move |choice| {
                 app().answer_write(question, session, if choice == Some(0) { WriteAnswer::Once } else { WriteAnswer::Deny })
             })
         } else {
-            let button = if session.tty == 0 { "Allow This Session" } else { "Allow This Terminal" };
+            let lasting = match &host {
+                Some(op) if op.host.is_none() => None,
+                Some(_) => Some("Allow This Host"),
+                None if session.has_terminal() => Some("Allow This Terminal"),
+                None => Some("Allow This Session"),
+            };
             message.push_str("\n\n");
-            message.push_str(&olo_kit::tr!("{} lets commands add, edit, move and restore items without asking again.", olo_kit::words::tr(button)));
-            message.push(' ');
-            message.push_str(olo_kit::words::tr("Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours."));
-            open_app_alert("Passwords", "warning", &message, &["Deny", button, "Allow Once"], move |choice| {
-                app().answer_write(
-                    question,
-                    session,
-                    match choice {
-                        Some(1) => WriteAnswer::Terminal,
-                        Some(2) => WriteAnswer::Once,
-                        _ => WriteAnswer::Deny,
-                    },
-                )
-            })
+            if let Some(button) = lasting {
+                message.push_str(&olo_kit::tr!("{} lets commands add, edit, move and restore items without asking again.", olo_kit::words::tr(button)));
+                message.push(' ');
+                message.push_str(&approval_ends(host.as_ref().and_then(|op| op.host.as_ref())));
+            } else {
+                message.push_str(each_request());
+            }
+            let mut offers: Vec<(&str, WriteAnswer)> = lasting.map(|button| (button, WriteAnswer::Terminal)).into_iter().chain([("Allow Once", WriteAnswer::Once)]).collect();
+            // (Another computer may answer in the host's place: Return denies.)
+            let deny = if new_key { offers.len() } else { 0 };
+            offers.insert(deny, ("Deny", WriteAnswer::Deny));
+            let (buttons, answers): (Vec<&str>, Vec<WriteAnswer>) = offers.into_iter().unzip();
+            open_access_alert("Passwords", "warning", &message, &buttons, deny, move |choice| app().answer_write(question, session, choice.map_or(WriteAnswer::Deny, |n| answers[n])))
         };
         self.questions.watch(question, window);
     }
@@ -2266,19 +2422,6 @@ impl Passwords {
         }
     }
 
-    /// A host's `op`, where Rex's bridge carries the request ("op on
-    /// build"): the host it says in its environment, believed only of an
-    /// `op` this Olo's own Rex started (any program could say it).
-    fn cli_waiting_host(&self, incoming: &Incoming) -> Option<String> {
-        let parent = std::fs::read_to_string(format!("/proc/{}/stat", incoming.pid)).ok()?.rsplit_once(") ")?.1.split(' ').nth(1)?.parse::<i32>().ok()?;
-        if !carried_by_rex(parent) {
-            return None;
-        }
-        let env = std::fs::read(format!("/proc/{}/environ", incoming.pid)).ok()?;
-        let host = env.split(|b| *b == 0).find_map(|kv| kv.strip_prefix(b"OLO_REX_REMOTE_HOST=")).filter(|h| !h.is_empty())?;
-        Some(olo_kit::tr!("op on {}", String::from_utf8_lossy(host)))
-    }
-
     /// Deny rejects the session's queued changes. Allow Once covers the
     /// first change. A session approval covers all changes except
     /// Archive and Delete, which each need a separate answer.
@@ -2287,12 +2430,17 @@ impl Passwords {
             return;
         }
         self.writing_shown.remove(&session);
+        // An agent's command can't answer for the person.
+        let answer = if olo_kit::agent::invoking() { WriteAnswer::Deny } else { answer };
         if self.cli_writing.iter().find(|(s, _)| *s == session).is_none_or(|(_, i)| i.gone()) {
             self.ask_write(session);
             return;
         }
         let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cli_writing).into_iter().partition(|(s, _)| *s == session);
         self.cli_writing = rest;
+        if answer != WriteAnswer::Deny {
+            self.op_keys.extend(theirs.iter().filter_map(|(_, i)| op_key(i.host_op.as_ref()?)));
+        }
         let mut theirs = theirs.into_iter();
         match answer {
             WriteAnswer::Terminal => {
@@ -2324,8 +2472,11 @@ impl Passwords {
 
     /// The person's answer to a program asking for a secret by its
     /// reference, while the original caller is still waiting.
-    fn answer_reference(&mut self, asked: &(String, String), answer: Grant) {
-        let (theirs, rest) = std::mem::take(&mut self.reference_waiting).into_iter().partition::<Vec<_>, _>(|(a, _)| a == asked);
+    fn answer_reference(&mut self, asked: &vault::Allowed, answer: Grant) {
+        // An agent's command can't answer for the person.
+        let answer = if olo_kit::agent::invoking() { Grant::No } else { answer };
+        // (Its own request, and what the same program or app asked since.)
+        let (theirs, rest) = std::mem::take(&mut self.reference_waiting).into_iter().partition::<Vec<_>, _>(|(a, _)| a == asked || a.same(asked));
         self.reference_waiting = rest;
         if theirs.first().is_none_or(|(_, i)| i.gone()) {
             for (_, incoming) in theirs {
@@ -2333,19 +2484,21 @@ impl Passwords {
             }
             return;
         }
-        let allow = answer != Grant::No;
         // Always: kept in the vault (across restarts and upgrades), and
         // here at once so the next ask isn't asked.
         if answer == Grant::Always {
-            self.allowed.push(vault::Allowed { program: asked.0.clone(), reference: asked.1.clone(), since: chrono::Utc::now() });
-            self.store.send(Job::Allow { program: asked.0.clone(), reference: asked.1.clone() });
+            let allowed = vault::Allowed { since: chrono::Utc::now(), ..asked.clone() };
+            self.allowed.push(allowed.clone());
+            self.store.send(Job::Allow(allowed));
             self.changed();
         }
         for (_, incoming) in theirs {
-            if allow {
-                self.keychain(incoming);
-            } else {
-                incoming.reply(Response::Error { message: "Passwords: not allowed".into() });
+            match answer {
+                Grant::Always => self.keychain(incoming),
+                // Nothing is kept for these, so checking them again would
+                // ask again.
+                Grant::Once => self.store.send(Job::Keychain { incoming: Box::new(incoming), candidates: Vec::new(), vault: String::new() }),
+                Grant::No => incoming.reply(Response::Error { message: "Passwords: not allowed".into() }),
             }
         }
     }
@@ -2360,35 +2513,41 @@ impl Passwords {
         std::thread::spawn(move || proxy.send(Approval { question, session, ways: allow::Ways::find(&user) }));
     }
 
-    fn approval(&mut self, Approval { question, session, ways }: Approval) {
+    fn approval(&mut self, Approval { question, session, mut ways }: Approval) {
         if self.asking.get(&session) != Some(&question) {
             return;
         }
         self.asking.remove(&session);
         self.cli_waiting.retain(|(s, i)| *s != session || !i.gone());
-        let Some(pid) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| i.pid) else { return };
+        let Some((pid, op)) = self.cli_waiting.iter().find(|(s, _)| *s == session).map(|(_, i)| (i.pid, i.host_op.clone())) else { return };
         // (A host's terminals, through Rex or Armada: asked by the
         // host's name and address, not by the carrier's command line.)
         let host = self.cli_waiting.iter().find_map(|(s, i)| match &i.request {
-            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i.exe.as_deref()).unwrap_or("Olo Rex Client"))),
+            Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } if *s == session => Some((origin.clone(), host_carrier(i).unwrap_or(REX))),
             _ => None,
         });
+        // (A program on the host can ask at any time, and the person who
+        // types here looks at the screen anyway. A touch is meant.)
+        ways.face &= host.is_none() && op.is_none();
         let ssh = host.is_some() || self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. }));
-        let own = if session == cli::Session::of_olo() { olos_own(pid) } else { None };
-        let asker = match (&host, own) {
-            (Some((origin, _)), _) => cli::Asker { command: host_named(origin), parent: None, cwd: None },
-            (None, Some(app)) => cli::Asker { command: app.to_owned(), parent: None, cwd: None },
-            (None, None) => cli::asker(pid),
-        };
+        let own = if let cli::Session::Olo(app) = session { Some(app) } else { None };
+        let new_key = self.cli_waiting.iter().any(|(s, i)| *s == session && (self.new_host_key(i) || i.host_op.as_ref().is_some_and(|op| self.new_key(op))));
         // Allowed by its button, or by what unlocks Passwords.
-        let message = match (&host, own) {
-            (Some((origin, carrier)), _) => allow_host_message(origin, carrier, ways.sentence()),
-            (None, Some(app)) => allow_own_message(app, ways.sentence()),
-            (None, None) => allow_message(&asker, session, &self.security, ssh, ways.sentence()),
+        let (command, message) = match (&host, &op, own) {
+            (Some((origin, carrier)), ..) => (host_named(origin), allow_host_message(origin, new_key, carrier, ways.sentence())),
+            (None, Some(op), _) => (olo_kit::tr!("op on {}", op_host_named(op)), allow_host_op_message(op, new_key, ways.sentence())),
+            (None, None, Some(app)) => (app.to_owned(), allow_own_message(app, ways.sentence())),
+            (None, None, None) => {
+                let asker = cli::asker(pid);
+                let message = allow_message(&asker, session, &self.security, ssh, ways.sentence());
+                (asker.command, message)
+            }
         };
         let waits = allow::Waits::start(ways, self.lock.user(), session, question, &self.proxy);
-        let window = open_app_alert("Passwords", "warning", &message, &["Deny", "Allow"], move |choice| app().answer_cli(session, question, choice == Some(1), None));
-        self.allow_shown.insert(session, Allowing { question, window, _waits: waits, command: asker.command, ssh });
+        // (Another computer may answer in the host's place: Return denies.)
+        let (buttons, allow) = if new_key { (["Allow", "Deny"], 0) } else { (["Deny", "Allow"], 1) };
+        let window = open_access_alert("Passwords", "warning", &message, &buttons, 1 - allow, move |choice| app().answer_cli(session, question, choice == Some(allow), None));
+        self.allow_shown.insert(session, Allowing { question, window, _waits: waits, command, ssh });
     }
 
     /// The worker has opened the store. The item list follows in the
@@ -2442,7 +2601,8 @@ impl Passwords {
 
     /// Ask local commands again when the enabled services change. An
     /// answer to an old prompt can still arrive from a button or sensor.
-    /// Hosts and Olo apps have separate SSH approvals.
+    /// A host's `op` counts as local. Hosts and Olo apps have separate SSH
+    /// approvals.
     fn retire_local_commands(&mut self) {
         self.grants.clear_local();
         self.asking.retain(|session, _| !session.is_local());
@@ -5106,6 +5266,8 @@ fn main() {
             allowed_window: None,
             reference_waiting: Vec::new(),
             grants: cli::Grants::default(),
+            op_keys: HashMap::new(),
+            host_keys: HashMap::new(),
             asking: HashMap::new(),
             questions: Questions::default(),
             clients,
@@ -5272,6 +5434,16 @@ mod tests {
         });
     }
 
+    /// The host “build” at `address`, which proved `key` ("": none).
+    fn origin(address: &str, key: &str) -> super::SshOrigin {
+        super::SshOrigin { host: "build".into(), address: address.into(), terminal: None, key: (!key.is_empty()).then(|| key.into()) }
+    }
+
+    /// The words on `nodes`.
+    fn said(nodes: Vec<olo_kit::commands::UiNode>) -> String {
+        nodes.into_iter().flat_map(|n| n.name.into_iter().chain(n.value)).collect::<Vec<_>>().join(" ")
+    }
+
     #[test]
     fn a_local_approval_mentions_a_terminal_only_when_the_command_has_one() {
         use super::{Approval, Incoming, Request, Response, app, cli::Session, test_app};
@@ -5280,7 +5452,7 @@ mod tests {
         const NAME: &str = "tests::a_local_approval_mentions_a_terminal_only_when_the_command_has_one";
         let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
         let check = |tty, ssh: bool, both: bool| {
-            let session = Session { sid: 42, tty };
+            let session = Session::Terminal { sid: 42, tty };
             let request = if ssh { Request::SshSign { key: String::new(), data: String::new(), flags: 0 } } else { Request::Cli { query: CliQuery::Signin } };
             let (incoming, reply) = Incoming::local(request, "Sample".into(), std::process::id() as i32).unwrap();
             reply.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
@@ -5314,9 +5486,9 @@ mod tests {
                 // Turn on the other service while this question is open.
                 // Another local session has already approved the old scope.
                 let mut a = app();
-                let granted = Session { sid: i32::MAX, tty: 0 };
-                let host = Session::of_host("sam@build.example");
-                let own = Session::of_olo();
+                let granted = Session::Terminal { sid: i32::MAX, tty: 0 };
+                let host = Session::of_host(&origin("sam@build.example", "ssh-ed25519 AAAA"));
+                let own = Session::Olo("Token Manager");
                 a.grants.allow(host);
                 a.grants.allow(own);
                 a.grants.allow(granted);
@@ -5423,54 +5595,459 @@ mod tests {
         use super::{Approval, Incoming, Job, Passwords, Request, Response, app, cli::Session, test_app};
         use olo_keychain::{SshOrigin, read_reply};
         use onepassword::{ItemCategory, ItemCreateParams, ItemField, ItemFieldType};
-        use std::io::Read;
+        use std::{io::Read, os::unix::net::UnixStream};
 
         const NAME: &str = "tests::forwarded_ssh_lists_wait_for_host_approval";
-        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        let Some(main) = test_app::start_own(NAME, [1000, 700]) else { return };
         let mut a = app();
         a.security.ssh_agent = true;
         let mut item = ItemCreateParams::new(ItemCategory::SshKey, a.new_item_vault().unwrap(), "Sample");
         item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, crate::agent::RSA_KEY)];
         a.store.send(Job::Create { params: Box::new(item), editor: None, tag: None });
 
-        let list = |a: &mut Passwords, address: Option<&str>| {
-            let request = match address {
-                None => Request::SshKeys,
-                Some(address) => Request::SshKeysFor { origin: SshOrigin { host: "build".into(), address: address.into(), terminal: None } },
-            };
-            let (mut incoming, socket) = Incoming::local(request, "olo-rex".into(), std::process::id() as i32).unwrap();
-            incoming.exe = Some(std::env::current_exe().unwrap().with_file_name("olo-rex"));
+        let from = |a: &mut Passwords, file: &str, shipped: bool, request: Request| {
+            let (mut incoming, socket) = Incoming::local(request, file.into(), std::process::id() as i32).unwrap();
+            incoming.exe = Some(std::env::current_exe().unwrap().with_file_name(file));
+            incoming.shipped_rex = shipped;
             socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
             a.keychain(incoming);
             socket
         };
-        let ask = |a: &mut Passwords, address: &str| {
-            let socket = list(a, Some(address));
-            let session = Session::of_host(address);
-            let question = *a.asking.get(&session).expect("Passwords sent a host's key list to the store without asking");
+        let list = |a: &mut Passwords, origin: &SshOrigin| from(a, "olo-rex", false, Request::SshKeysFor { origin: origin.clone() });
+        let show = |a: &mut Passwords, session: Session| {
+            let question = *a.asking.get(&session).expect("Passwords used a key without asking");
             a.approval(Approval { question, session, ways: Default::default() });
-            let prompt = &a.allow_shown[&session];
-            assert!(prompt.ssh && prompt.command.contains(address));
+            assert!(a.allow_shown[&session].ssh);
+            question
+        };
+        let ask = |a: &mut Passwords, origin: &SshOrigin| {
+            let socket = list(a, origin);
+            let session = Session::of_host(origin);
+            let question = show(a, session);
+            assert!(a.allow_shown[&session].command.contains(&origin.address));
             (socket, session, question)
         };
-        let Some(Response::SshKeys { ref keys }) = read_reply(&list(&mut a, None)) else { panic!("the local agent could not list its keys") };
+        let Some(Response::SshKeys { ref keys }) = read_reply(&from(&mut a, "olo-rex", false, Request::SshKeys)) else { panic!("the local agent could not list its keys") };
         assert_eq!(keys.len(), 1);
-        let build = "sam@build.example";
-        let (socket, session, question) = ask(&mut a, build);
+        let listed = |socket: &UnixStream| matches!(read_reply(socket), Some(Response::SshKeys { keys: ref listed }) if listed == keys);
+        let build = origin("sam@build.example", "ssh-ed25519 AAAA");
+        let (socket, session, question) = ask(&mut a, &build);
         a.answer_cli(session, question, false, None);
         assert!(matches!(read_reply(&socket), Some(Response::Error { .. } | Response::Declined)));
 
-        let (socket, session, question) = ask(&mut a, build);
-        a.answer_cli(session, question, true, None);
-        for socket in [socket, list(&mut a, Some(build))] {
-            assert!(matches!(read_reply(&socket), Some(Response::SshKeys { keys: ref listed }) if listed == keys));
+        let (socket, allowed, question) = ask(&mut a, &build);
+        a.answer_cli(allowed, question, true, None);
+        assert!(listed(&socket) && listed(&list(&mut a, &build)));
+        // The shipped OTalk app is Rex too, so the same answer covers it.
+        // Every other OTalk app runs that program and has no say for a host.
+        for shipped in [true, false] {
+            let reply = read_reply(&from(&mut a, "olo-otalk", shipped, Request::SshKeysFor { origin: build.clone() }));
+            assert!(matches!((&reply, shipped), (Some(Response::SshKeys { .. }), true) | (Some(Response::Error { .. }), false)), "{reply:?}");
         }
+
+        // Another machine at that address has another key. The question
+        // says so, and Return takes its last button.
+        let (socket, session, question) = ask(&mut a, &origin("sam@build.example", "ssh-ed25519 BBBB"));
+        let window = a.allow_shown[&session].window.clone();
+        drop(a);
+        test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
+        let text = said(test_app::nodes(&window, |_| true));
+        assert!(text.contains("isn’t the one you allowed before") && text.contains("Allow Deny"), "{text}");
+        a = app();
+        a.answer_cli(session, question, false, None);
+        assert!(!listed(&socket));
+        // Any machine can answer for a host that gave no key. An answer
+        // covers the request it was given for.
+        let unknown = origin("sam@build.example", "");
+        let (first, session, question) = ask(&mut a, &unknown);
+        let second = list(&mut a, &unknown);
+        let window = a.allow_shown[&session].window.clone();
+        drop(a);
+        test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
+        let text = said(test_app::nodes(&window, |n| n.role == "Label"));
+        assert!(text.contains("Passwords can’t confirm this host’s identity, so each request needs its own approval."), "{text}");
+        a = app();
+        a.answer_cli(session, question, true, None);
+        assert!(listed(&first));
+        let question = show(&mut a, session);
+        a.answer_cli(session, question, false, None);
+        assert!(!listed(&second));
+
+        // Each of Olo's own apps has its own answer for its sign-ins. Both
+        // of Rex's clients are one app, and another OTalk app isn't Rex.
+        let sign = || Request::SshSign { key: String::new(), data: String::new(), flags: 0 };
+        let _other = from(&mut a, "olo-otalk", false, sign());
+        assert!(!a.asking.contains_key(&Session::Olo("Olo Rex Client")), "another OTalk app asked as Rex");
+        for (file, shipped, name, asked) in
+            [("olo-rex", false, "Olo Rex Client", true), ("olo-otalk", true, "Olo Rex Client", false), ("olo-pool", false, "Token Manager", true), ("olo-pool", false, "Token Manager", false)]
+        {
+            let session = Session::Olo(name);
+            let _socket = from(&mut a, file, shipped, sign());
+            assert_eq!(a.asking.contains_key(&session), asked, "{file}");
+            if asked {
+                let question = show(&mut a, session);
+                assert_eq!(a.allow_shown[&session].command, name);
+                a.answer_cli(session, question, true, None);
+            }
+        }
+
         // A second address with the same display name needs its own consent.
-        let (mut other, second, question) = ask(&mut a, "sam@staging.example");
+        let (mut other, second, question) = ask(&mut a, &origin("sam@staging.example", "ssh-ed25519 AAAA"));
         a.do_lock();
         a.answer_cli(second, question, true, None);
         assert_eq!(other.read(&mut [0]).unwrap(), 0);
-        assert!(!a.grants.check(session) && !a.grants.check(second));
+        assert!(!a.grants.check(allowed) && !a.grants.check(second));
+
+        // The locked window names the app that waits. The shipped OTalk app
+        // has Rex's name there too, and every other OTalk app has none.
+        for (asking, notice) in [(&[true][..], "Olo Rex Client is waiting for Passwords."), (&[false][..], "An app is waiting for Passwords."), (&[true, false][..], "Apps are waiting for Passwords.")]
+        {
+            a.waiting.clear();
+            let _sockets: Vec<_> = asking.iter().map(|&shipped| from(&mut a, "olo-otalk", shipped, sign())).collect();
+            drop(a);
+            test_app::node(&main, notice, move |n| n.role == "Label" && n.name.as_deref().is_some_and(|said| said.starts_with(notice)));
+            a = app();
+        }
+    }
+
+    /// One answer covers the `op` of one host, through either of Rex's own
+    /// clients. Nothing else the person allows covers it.
+    #[test]
+    fn a_hosts_op_needs_an_answer_for_that_host() {
+        use super::{
+            Approval, Incoming, Passwords, Request, Response, WriteAnswer, app,
+            cli::{self, Session},
+            test_app,
+        };
+        use olo_keychain::{
+            CliQuery,
+            carrier::{Carrier, HostOp, OpHost, Process},
+            read_reply,
+        };
+
+        const NAME: &str = "tests::a_hosts_op_needs_an_answer_for_that_host";
+        let Some(main) = test_app::start_under_password(NAME, [1000, 700]) else { return };
+        {
+            let mut a = app();
+            a.security.op_cli = true;
+            a.security.ssh_agent = true;
+        }
+        let pid = std::process::id() as i32;
+        let host = |id: &str, user: &str, hostname: &str, port: u16, key: u8| HostOp {
+            label: "build".into(),
+            host: Some(OpHost::Ssh { id: id.into(), user: user.into(), hostname: hostname.into(), port, key: [key; 32] }),
+            carrier: Carrier::Rex,
+            process: Process { pid, started: 1 },
+        };
+        let build = host("h-1", "sam", "build.example", 22, 1);
+        let unknown = HostOp { host: None, ..build.clone() };
+        // A host with no verified key, by Rex's connection to it.
+        let connected = |id: u8| HostOp { host: Some(OpHost::Connection { id: [id; 16] }), ..build.clone() };
+        let others = [
+            host("h-2", "sam", "build.example", 22, 1),
+            host("h-1", "root", "build.example", 22, 1),
+            host("h-1", "sam", "staging.example", 22, 1),
+            host("h-1", "sam", "build.example", 2222, 1),
+            // Another machine that answers at the same address.
+            host("h-1", "sam", "build.example", 22, 2),
+            HostOp { carrier: Carrier::App { name: Some("Counter".into()), process: Process { pid, started: 1 } }, ..build.clone() },
+            connected(1),
+            unknown.clone(),
+        ];
+        let change = || CliQuery::Unarchive { vault: None, item: "Sample".into() };
+        let send = |a: &mut Passwords, op: Option<&HostOp>, request: Request| {
+            let (mut incoming, socket) = Incoming::local(request, "Sample".into(), pid).unwrap();
+            incoming.host_op = op.cloned();
+            incoming.shipped_rex = op.is_none();
+            socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            a.keychain(incoming);
+            socket
+        };
+        let show = |a: &mut Passwords, session: Session| {
+            if let Some(question) = a.asking.get(&session).copied() {
+                a.approval(Approval { question, session, ways: super::allow::Ways { face: true, ..Default::default() } });
+            }
+        };
+
+        // What the person reads, with the buttons.
+        let shown = |op: &HostOp, query: CliQuery| {
+            let (window, _reply) = {
+                let mut a = app();
+                let reply = send(&mut a, Some(op), Request::Cli { query });
+                show(&mut a, Session::of_op(op));
+                (a.allow_shown.get(&Session::of_op(op)).map(|asked| asked.window.clone()), reply)
+            };
+            if let Some(window) = window {
+                test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
+            }
+            let text = said(test_app::everywhere(|n| n.role == "Button" || n.role == "Label"));
+            // (A key or click meant for another window finds no button.)
+            let allows = |n: &olo_kit::commands::UiNode| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|name| name.starts_with("Allow"));
+            assert!(test_app::everywhere(allows).is_empty(), "the buttons worked as the question opened: {text}");
+            app().close_questions();
+            text
+        };
+        let text = shown(&unknown, CliQuery::Vaults);
+        assert!(text.contains("Allow one op command on “build” to use your passwords?") && text.contains("each request needs its own approval"), "{text}");
+        let text = shown(&unknown, change());
+        assert!(text.contains("each request needs its own approval") && !text.contains("Allow This"), "{text}");
+        let ends = "It lasts at most 12 hours. Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.";
+        let text = shown(&connected(1), CliQuery::Vaults);
+        assert!(text.contains("Allow programs on “build” to use your passwords?") && text.contains(ends), "{text}");
+        let text = shown(&connected(1), change());
+        assert!(text.contains("Allow This Host") && text.contains(ends), "{text}");
+        let text = shown(&build, CliQuery::Vaults);
+        assert!(!text.contains("look at the camera"), "a look could allow a host: {text}");
+        assert!(text.contains("Allow programs on “build” to use your passwords?") && text.contains("“op on build (sam@build.example)” through Olo Rex Client"), "{text}");
+        let text = shown(&build, change());
+        assert!(text.contains("Allow op on build to") && text.contains("“op on build (sam@build.example)” through Olo Rex Client") && text.contains("Allow This Host"), "{text}");
+
+        // Each of these says whether the request went through with no
+        // question. A question gets the answer given.
+        let read = |a: &mut Passwords, op: &HostOp, allow: bool| {
+            let (session, reply) = (Session::of_op(op), send(a, Some(op), Request::Cli { query: CliQuery::Vaults }));
+            let question = a.asking.get(&session).copied();
+            show(a, session);
+            if let Some(question) = question {
+                a.answer_cli(session, question, allow, None);
+            }
+            assert_eq!(matches!(read_reply(&reply), Some(Response::Cli { .. })), question.is_none() || allow);
+            question.is_none()
+        };
+        let write = |a: &mut Passwords, op: &HostOp, answer: WriteAnswer| {
+            let (session, reply) = (Session::of_op(op), send(a, Some(op), Request::Cli { query: change() }));
+            let question = a.writing_shown.get(&session).copied();
+            if let Some(question) = question {
+                a.answer_write(question, session, answer);
+            }
+            // A change that is let through fails in the store, which has no such item.
+            let Some(Response::Error { ref message }) = read_reply(&reply) else { panic!("no answer to a change") };
+            assert_eq!(message == "Passwords: not allowed", question.is_some() && answer == WriteAnswer::Deny, "{message}");
+            question.is_none()
+        };
+        let mut a = app();
+        // Commands in Rex's own kernel session, Rex's own sign-in and the
+        // SSH keys for this very host.
+        for session in [cli::session_of(pid).unwrap(), Session::Olo("Olo Rex Client"), Session::of_host(&origin("sam@build.example", "ssh-ed25519 AAAA"))] {
+            a.grants.allow(session);
+            a.grants.allow_writes(session);
+        }
+        assert!(!read(&mut a, &build, true), "another approval let a host read passwords");
+        assert!(read(&mut a, &build, false), "one host was asked about twice");
+        assert!(!write(&mut a, &build, WriteAnswer::Terminal), "another approval let a host change passwords");
+        assert!(write(&mut a, &build, WriteAnswer::Deny), "one host was asked about its changes twice");
+        for other in &others {
+            assert!(!read(&mut a, other, false), "{other:?}");
+            assert!(!write(&mut a, other, WriteAnswer::Deny), "{other:?}");
+        }
+        // With no verified key an answer covers one connection.
+        assert!(!read(&mut a, &connected(1), true) && read(&mut a, &connected(1), false));
+        assert!(!write(&mut a, &connected(1), WriteAnswer::Terminal) && write(&mut a, &connected(1), WriteAnswer::Deny));
+        assert!(!read(&mut a, &connected(2), false) && !write(&mut a, &connected(2), WriteAnswer::Deny), "one connection's answer covered the next");
+        // With no connection to tell it by, an answer ends with its command.
+        assert!(!read(&mut a, &unknown, true) && read(&mut a, &unknown, false));
+        assert!(!read(&mut a, &HostOp { process: Process { pid, started: 2 }, ..unknown.clone() }, false), "one command's answer covered another");
+        // Turning op off ends the answers for it.
+        for on in [false, true] {
+            let mut security = a.security.clone();
+            security.op_cli = on;
+            a.message(Box::new(security));
+        }
+        assert!(!read(&mut a, &build, true), "an answer outlived the setting for op");
+
+        // Locking ends it too. What a host asks then waits for the unlock.
+        a.do_lock();
+        let origin = origin("sam@build.example", "ssh-ed25519 AAAA");
+        let sessions = [Session::of_op(&build), Session::of_host(&origin)];
+        let passwords = send(&mut a, Some(&build), Request::Cli { query: CliQuery::Vaults });
+        let keys = send(&mut a, None, Request::SshKeysFor { origin });
+        test_app::unlock(&mut a);
+        drop(a);
+        olo_kit::lint::until_drawn(&main, "the questions after the unlock", move |_, _| {
+            let a = app();
+            sessions.iter().all(|session| a.asking.contains_key(session) || a.allow_shown.contains_key(session))
+        });
+        let mut a = app();
+        for session in sessions {
+            show(&mut a, session);
+            let question = a.allow_shown[&session].question;
+            a.answer_cli(session, question, true, None);
+        }
+        assert!(matches!(read_reply(&passwords), Some(Response::Cli { .. })));
+        assert!(matches!(read_reply(&keys), Some(Response::SshKeys { .. })));
+        drop(a);
+
+        // The changes above were answered without their alerts' buttons, so
+        // the alerts are still open. Put them away.
+        let keep = main.id();
+        olo_kit::all_windows(move |cx| {
+            if cx.window_id() != keep {
+                cx.close_window();
+            }
+        });
+
+        // Another machine at an address the person allowed: both questions
+        // say that its key is another one. A second host entry with the
+        // same key, and an address never allowed, have nothing to say.
+        for (op, another) in [(&others[4], true), (&others[0], false), (&others[2], false)] {
+            for query in [CliQuery::Vaults, change()] {
+                let text = shown(op, query);
+                assert!(text.contains("op on build"), "{text}");
+                assert_eq!(text.contains("isn’t the one you allowed before"), another, "{text}");
+                // (Return takes the last button.)
+                assert_eq!(text.contains("Allow Deny") || text.contains("Allow Once Deny"), another, "{text}");
+            }
+        }
+    }
+
+    /// Every OTalk app runs one program. An approval belongs to the app
+    /// that asked.
+    #[test]
+    fn an_app_is_allowed_an_item_for_itself_alone() {
+        use super::{Conn, Incoming, Job, Request, Response, app, test_app, vault::Allowed};
+        use olo_keychain::{app_login::Owner, read_reply};
+        use onepassword::{ItemCategory, ItemCreateParams, ItemField, ItemFieldType};
+
+        const NAME: &str = "tests::an_app_is_allowed_an_item_for_itself_alone";
+        const REFERENCE: &str = "op://Personal/Sample/password";
+        let Some(main) = test_app::start_under_password(NAME, [1000, 700]) else { return };
+        let program = std::env::current_exe().unwrap().with_file_name("olo-otalk");
+        {
+            let a = app();
+            let mut item = ItemCreateParams::new(ItemCategory::Password, a.new_item_vault().unwrap(), "Sample");
+            item.fields = vec![ItemField::new("password", "password", ItemFieldType::Concealed, "sample value")];
+            a.store.send(Job::Create { params: Box::new(item), editor: None, tag: None });
+        }
+        // What the person is asked before the app has its answer, which is
+        // `button`. Nothing, for an app that may have the item.
+        let ask = |by: Option<&Owner>, button: &'static str| {
+            let request = Request::Reference { reference: REFERENCE.into(), purpose: String::new(), app: None };
+            let (mut incoming, socket) = Incoming::local(request, "olo-otalk".into(), std::process::id() as i32).unwrap();
+            incoming.exe = Some(program.clone());
+            incoming.app = by.cloned();
+            socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            let asked = {
+                let mut a = app();
+                a.keychain(incoming);
+                !a.reference_waiting.is_empty()
+            };
+            let question = asked.then(|| {
+                let text = said(test_app::everywhere(|n| n.role == "Button" || n.role == "Label"));
+                // (A key or click meant for another window finds no button.)
+                let works = move |n: &olo_kit::commands::UiNode| test_app::named("Button", button)(n) && n.enabled;
+                assert!(test_app::everywhere(works).is_empty(), "{button} worked as the question opened");
+                olo_kit::all_windows(|cx| {
+                    cx.update_main_view(|alert: &mut super::Alert, cx| alert.hold(false, cx));
+                });
+                test_app::click_everywhere(works);
+                text
+            });
+            let reply = read_reply(&socket);
+            let given = matches!(&reply, Some(Response::Secrets { values }) if values[..] == ["sample value"]);
+            assert_eq!(given, !asked || button != "Deny", "{question:?}: {reply:?}");
+            question
+        };
+        let reports = Owner { installation: [1; 16], epoch: 0, app_id: "reports".into(), app: "Reports".into() };
+        let others = [Owner { app_id: "counter".into(), ..reports.clone() }, Owner { installation: [2; 16], ..reports.clone() }];
+
+        // Nothing could be kept for an app that OTalk doesn't name.
+        let text = ask(None, "Approve Once").expect("an unknown app was given the item");
+        assert!(text.contains("Passwords can’t tell which OTalk app asks") && !text.contains("Approve Always"), "{text}");
+        assert!(ask(None, "Deny").is_some(), "one answer covered two requests");
+
+        let text = ask(Some(&reports), "Approve Once").expect("an app was given the item");
+        assert!(text.contains("Allow “Reports (reports)” to use"), "{text}");
+        assert!(ask(Some(&reports), "Approve Always").is_some(), "Approve Once was kept");
+        let covers_itself_alone = || {
+            assert_eq!(ask(Some(&reports), "Deny"), None);
+            assert_eq!(ask(Some(&Owner { app: "Renamed".into(), ..reports.clone() }), "Deny"), None);
+            for other in others.iter().map(Some).chain([None]) {
+                assert!(ask(other, "Deny").is_some(), "one app's approval covered another");
+            }
+        };
+        // An earlier release kept its approval for the program, and so for
+        // every app.
+        app().store.send(Job::Allow(Allowed { program: program.to_string_lossy().into_owned(), app: None, reference: REFERENCE.into(), since: chrono::Utc::now() }));
+        olo_kit::lint::until_drawn(&main, "the earlier release's approval", |_, _| app().allowed.len() == 2);
+        covers_itself_alone();
+        {
+            let mut a = app();
+            a.do_lock();
+            test_app::unlock(&mut a);
+        }
+        olo_kit::lint::until_drawn(&main, "the store open again", |_, _| {
+            let a = app();
+            a.conn == Conn::Ready && !a.loading
+        });
+        assert_eq!(app().allowed.len(), 1, "the earlier release's approval is still listed");
+        covers_itself_alone();
+    }
+
+    /// A command that an agent sends answers nothing for the person.
+    #[test]
+    fn an_agents_command_answers_no_question() {
+        use super::{Approval, Cx, Element, Grant, Incoming, Request, Response, View, WindowOptions, WriteAnswer, app, cli, div, test_app};
+        use olo_keychain::{CliQuery, read_reply};
+
+        const NAME: &str = "tests::an_agents_command_answers_no_question";
+        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        fn session() -> cli::Session {
+            cli::session_of(std::process::id() as i32).unwrap()
+        }
+        /// A window whose commands approve what is asked.
+        struct Approves;
+        impl View for Approves {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div()
+            }
+            fn command(&mut self, command: &str, _: &mut Cx<Self>) -> bool {
+                let mut a = app();
+                match command {
+                    "read" => {
+                        let question = a.allow_shown[&session()].question;
+                        a.answer_cli(session(), question, true, None);
+                    }
+                    "write" => {
+                        let question = a.writing_shown[&session()];
+                        a.answer_write(question, session(), WriteAnswer::Terminal);
+                    }
+                    "item" => {
+                        let asked = a.reference_waiting[0].0.clone();
+                        a.answer_reference(&asked, Grant::Always);
+                    }
+                    _ => return false,
+                }
+                true
+            }
+        }
+        let window = olo_kit::open_window(WindowOptions::new("Sample", 300.0, 200.0), |_| Approves);
+        test_app::drawn(&window, |cx| cx.headless_active(true));
+        olo_kit::lint::until_drawn(&window, "the window in front", |_, cx| cx.is_window_active());
+
+        let (tx, jobs) = std::sync::mpsc::channel();
+        app().store.hold(tx);
+        for (command, request) in [
+            ("read", Request::Cli { query: CliQuery::Vaults }),
+            ("write", Request::Cli { query: CliQuery::Unarchive { vault: None, item: "Sample".into() } }),
+            ("item", Request::Reference { reference: "op://Personal/Sample/password".into(), purpose: String::new(), app: None }),
+        ] {
+            let (incoming, socket) = Incoming::local(request, "Sample".into(), std::process::id() as i32).unwrap();
+            socket.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            {
+                let mut a = app();
+                a.security.op_cli = true;
+                a.keychain(incoming);
+                if let Some(question) = a.asking.get(&session()).copied() {
+                    a.approval(Approval { question, session: session(), ways: Default::default() });
+                }
+            }
+            assert!(olo_kit::commands::invoke(std::process::id(), command), "{command}");
+            assert!(jobs.try_recv().is_err(), "an agent's {command} approved a request");
+            assert!(matches!(read_reply(&socket), Some(Response::Error { .. })), "{command}");
+        }
+        let mut a = app();
+        assert!(!a.grants.check(session()) && !a.grants.check_writes(session()) && a.allowed.is_empty());
     }
 
     /// A write's approval names the command, never its values.
@@ -5482,10 +6059,10 @@ mod tests {
     }
 
     /// Olo's own apps that sign in to hosts by themselves are known by
-    /// their program beside Passwords' own, asked about by the name the
-    /// person knows, and share one leave.
+    /// their program beside Passwords' own, and asked about by the name
+    /// the person knows.
     #[test]
-    fn olos_own_apps_are_asked_about_by_name_with_one_leave() {
+    fn olos_own_apps_are_asked_about_by_name() {
         use std::path::Path;
         let ours = Path::new("/opt/olo/bin/olo-passwords");
         assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-pool"), ours), Some("Token Manager"));
@@ -5503,11 +6080,8 @@ mod tests {
         let asked = super::allow_own_message("Token Manager", None);
         assert_eq!(
             asked,
-            "Allow Token Manager to sign in to your hosts with your SSH keys? Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."
+            "Allow Token Manager to sign in to your hosts with your SSH keys? Token Manager can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."
         );
-        // (No session of the kernel's, nor a host's.)
-        let own = crate::cli::Session::of_olo();
-        assert!(own.sid < 1 && own != crate::cli::Session::of_host("you@build.example"));
     }
 
     /// A socket served is let go of as Passwords quits, and so is free

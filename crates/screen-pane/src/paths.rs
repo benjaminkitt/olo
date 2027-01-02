@@ -1,6 +1,8 @@
 //! Shared runtime paths for Rex's screens service (state file + Unix socket),
 //! following the same per-display naming and test-override convention as
-//! `olo_kit_base::tracker::rex_files_socket`.
+//! `olo_kit_base::tracker::rex_files_socket`. The Rex client that serves the
+//! desktop has both (`olo_rex_manage::serving`). Each client also answers at
+//! a socket of its own, for the viewers it opens.
 
 use std::path::PathBuf;
 
@@ -20,7 +22,8 @@ pub fn rex_screens_dir() -> PathBuf {
     crate::screens::xdg_runtime_dir().join("olo-rex-screens")
 }
 
-/// Atomic state snapshot written by Rex for this Wayland display:
+/// Atomic state snapshot written for this Wayland display by the Rex client
+/// that serves it:
 /// `$XDG_RUNTIME_DIR/olo-rex-screens/state-<WAYLAND_DISPLAY>.json`.
 pub fn rex_screens_state_path() -> PathBuf {
     rex_screens_dir().join(format!("state-{}.json", safe_display()))

@@ -237,8 +237,9 @@ pub fn doing_line(screen_text: &str) -> Option<String> {
     // (Not a tip under its work, nor a rule, nor Claude Code's word of
     // its effort set at the right under its work, "◈ max · /effort",
     // which was every working Claude agent's summary: the ShiftUp
-    // lead's item 32, 2026-11-26.)
-    let said = |l: &str| !is_rule(l) && !l.starts_with("└ Tip:") && !(l.starts_with('◈') && l.ends_with("/effort"));
+    // lead's item 32, 2026-11-26. Since 2.1.358 the tip's mark is "⎿",
+    // and the effort's goes by its level: "● high".)
+    let said = |l: &str| !is_rule(l) && !l.trim_start_matches(['└', '⎿']).trim_start().starts_with("Tip:") && !l.ends_with(" · /effort");
     let last_said = || above.iter().rev().copied().find(|l| said(l));
     if rules.len() >= 2 {
         return last_said().map(str::to_owned);
@@ -272,7 +273,7 @@ pub fn doing_line_of(agent: olo_agent_screen::Agent, screen_text: &str) -> Optio
             // with the field's own rule under it.)
             doing_line(&format!("{}\n{}\n{}\n", above.join("\n"), "─".repeat(40), "─".repeat(40)))
         }
-        None => doing_line(screen_text),
+        None => doing_line(&olo_agent_screen::foreground_rows(agent, screen_text).join("\n")),
     }
 }
 
@@ -556,9 +557,11 @@ pub fn classify_live_screen(cli: AgentCli, activity: Activity, screen_text: &str
 
     // 1. Folder-trust prompt (never misclassified as tool approval).
     if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen_text).filter(|_| !draft_in_front) {
-        let sum = match &trust.folder {
-            Some(f) => format!("Trust folder {f}?"),
-            None => "Trust this folder?".into(),
+        let sum = match (&trust.folder, &trust.repository_said) {
+            // (What else its yes trusts, in its own words.)
+            (_, Some(said)) => format!("{} {said}", trust.question),
+            (Some(f), None) => format!("Trust folder {f}?"),
+            (None, None) => "Trust this folder?".into(),
         };
         return ScreenClassification {
             state: SubagentLiveState::WaitingQuestion,

@@ -4,17 +4,19 @@
 //! negotiation, pipelined streaming recipes with atomic `.olo-sync-part`
 //! commits and full BLAKE3 verification, and strict path confinement to `root`.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::chunk::{self, ChunkId, ChunkRef, StreamDigest};
-use crate::index::{Entry, EntryKind, Filter, Index, MAX_SKIPPED_PATHS, PART_PREFIX, Skipped, SkippedKind, dir_mode, final_dir_mode, validate_rel_path};
+use crate::folder::{Folder, Near, Stat};
+use crate::index::{Entry, EntryKind, Filter, Index, MAX_SKIPPED_PATHS, PART_PREFIX, Skipped, SkippedKind, dir_mode, entry_of, final_dir_mode, validate_rel_path};
 use crate::recipe::{self, AppendProbe, DataCodec, MAX_DATA_PIECE_LEN, Piece, Plan, REF_PREFIX_MAX, RecipeKind, SuperChunk};
 
 /// Wire protocol version exchanged in the opening handshake.
@@ -159,6 +161,13 @@ pub trait Source {
     fn extent_at(&self, _path: &str, _offset: u64, max_len: u64) -> io::Result<(bool, u64)> {
         Ok((false, max_len))
     }
+
+    /// This source with what it reads from held open, for one session: what
+    /// [`send`] indexes is then what it reads, whatever is put at the same
+    /// path meanwhile. Default: `Ok(None)` (the source as it is).
+    fn held(&self) -> io::Result<Option<Box<dyn Source + '_>>> {
+        Ok(None)
+    }
 }
 
 /// A [`Source`] backed by a local folder, with an optional on-disk [`Index`]
@@ -173,47 +182,39 @@ impl FolderSource {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into(), filter: Filter::default(), cache_path: None }
     }
+
+    /// Opens the folder for a session. `lazy` looks by `stat` alone first even
+    /// where nothing keeps an index ([`LazyFolderSource`]).
+    fn hold(&self, lazy: bool) -> io::Result<HeldSource<'_>> {
+        let folder = Folder::open(&self.root)?;
+        let near = RefCell::new(Near::new(folder.clone()));
+        Ok(HeldSource { source: self, lazy, folder, near })
+    }
 }
 
 impl Source for FolderSource {
     fn index(&self) -> io::Result<Index> {
-        self.index_with_progress(&mut |_, _| {})
+        self.hold(false)?.index()
     }
 
     fn index_with_progress(&self, on_entry: &mut dyn FnMut(&str, u64)) -> io::Result<Index> {
-        self.index_with_progress_cancel(on_entry, None)
+        self.hold(false)?.index_with_progress(on_entry)
     }
 
     fn index_with_progress_cancel(&self, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Index> {
-        let prev = self.cache_path.as_deref().and_then(|p| Index::load(p).ok());
-        let idx = Index::scan_with_progress_cancel(&self.root, &self.filter, prev.as_ref(), on_entry, cancel)?;
-        if let Some(cache) = &self.cache_path {
-            idx.save(cache)?;
-        }
-        Ok(idx)
+        self.hold(false)?.index_with_progress_cancel(on_entry, cancel)
     }
 
     fn index_lazy_with_progress(&self, on_entry: &mut dyn FnMut(&str, u64)) -> io::Result<Option<(Index, HashSet<String>)>> {
-        self.index_lazy_with_progress_cancel(on_entry, None)
+        self.hold(false)?.index_lazy_with_progress(on_entry)
     }
 
     fn index_lazy_with_progress_cancel(&self, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Option<(Index, HashSet<String>)>> {
-        // Use stat-only lazy indexing whenever a cache is configured OR when
-        // scoped via `filter.only` (single-file transfers never use the
-        // tree-hash fast path, and lazy indexing avoids pre-handshake hashing
-        // of large files before streaming).
-        if self.cache_path.is_none() && self.filter.only.is_empty() {
-            return Ok(None);
-        }
-        let prev = self.cache_path.as_deref().and_then(|p| Index::load(p).ok());
-        let (idx, unhashed) = Index::scan_stat_with_progress_cancel(&self.root, &self.filter, prev.as_ref(), on_entry, cancel)?;
-        Ok(Some((idx, unhashed)))
+        self.hold(false)?.index_lazy_with_progress_cancel(on_entry, cancel)
     }
 
     fn hash_entry(&self, path: &str, size: u64) -> io::Result<chunk::FileDigest> {
-        validate_rel_path(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let mut f = open_no_symlink_components(&self.root, path)?;
-        chunk::hash_and_chunk_file_in(&mut Vec::new(), &mut f, size)
+        self.hold(false)?.hash_entry(path, size)
     }
 
     fn wants_cache(&self) -> bool {
@@ -228,8 +229,89 @@ impl Source for FolderSource {
     }
 
     fn read(&self, path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        self.hold(false)?.read(path, offset, len)
+    }
+
+    fn check_unchanged(&self, entry: &Entry) -> bool {
+        self.hold(false).is_ok_and(|held| held.check_unchanged(entry))
+    }
+
+    fn extent_at(&self, path: &str, offset: u64, max_len: u64) -> io::Result<(bool, u64)> {
+        self.hold(false)?.extent_at(path, offset, max_len)
+    }
+
+    fn held(&self) -> io::Result<Option<Box<dyn Source + '_>>> {
+        Ok(Some(Box::new(self.hold(false)?)))
+    }
+}
+
+/// A [`FolderSource`] for one session ([`Source::held`]). Its folder is open
+/// from before the first name is listed until the last byte is read, and
+/// everything in it is reached from there, never through a link ([`Folder`]).
+struct HeldSource<'a> {
+    source: &'a FolderSource,
+    lazy: bool,
+    folder: Folder,
+    near: RefCell<Near>,
+}
+
+impl HeldSource<'_> {
+    fn file(&self, path: &str) -> io::Result<fs::File> {
         validate_rel_path(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let mut f = open_no_symlink_components(&self.root, path)?;
+        let (folder, name) = self.near.borrow_mut().parent_of(path)?;
+        folder.file(name)
+    }
+
+    /// The index the last session left, if this source keeps one.
+    fn cached(&self) -> Option<Index> {
+        self.source.cache_path.as_deref().and_then(|p| Index::load(p).ok())
+    }
+}
+
+impl Source for HeldSource<'_> {
+    fn index(&self) -> io::Result<Index> {
+        self.index_with_progress(&mut |_, _| {})
+    }
+
+    fn index_with_progress(&self, on_entry: &mut dyn FnMut(&str, u64)) -> io::Result<Index> {
+        self.index_with_progress_cancel(on_entry, None)
+    }
+
+    fn index_with_progress_cancel(&self, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Index> {
+        let idx = Index::scan_held(&self.folder, &self.source.filter, self.cached().as_ref(), on_entry, cancel)?;
+        self.save_cache(&idx)?;
+        Ok(idx)
+    }
+
+    fn index_lazy_with_progress(&self, on_entry: &mut dyn FnMut(&str, u64)) -> io::Result<Option<(Index, HashSet<String>)>> {
+        self.index_lazy_with_progress_cancel(on_entry, None)
+    }
+
+    fn index_lazy_with_progress_cancel(&self, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Option<(Index, HashSet<String>)>> {
+        // Use stat-only lazy indexing whenever a cache is configured OR when
+        // scoped via `filter.only` (single-file transfers never use the
+        // tree-hash fast path, and lazy indexing avoids pre-handshake hashing
+        // of large files before streaming).
+        if !self.lazy && self.source.cache_path.is_none() && self.source.filter.only.is_empty() {
+            return Ok(None);
+        }
+        Index::scan_stat_with_progress_cancel(&self.folder, &self.source.filter, self.cached().as_ref(), on_entry, cancel).map(Some)
+    }
+
+    fn hash_entry(&self, path: &str, size: u64) -> io::Result<chunk::FileDigest> {
+        chunk::hash_and_chunk_file_in(&mut Vec::new(), &mut self.file(path)?, size)
+    }
+
+    fn wants_cache(&self) -> bool {
+        self.source.wants_cache()
+    }
+
+    fn save_cache(&self, index: &Index) -> io::Result<()> {
+        self.source.save_cache(index)
+    }
+
+    fn read(&self, path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+        let mut f = self.file(path)?;
         f.seek(SeekFrom::Start(offset))?;
         let mut buf = vec![0u8; len];
         let mut filled = 0usize;
@@ -249,20 +331,15 @@ impl Source for FolderSource {
         if validate_rel_path(&entry.path).is_err() {
             return false;
         }
-        let Ok(meta) = fs::symlink_metadata(self.root.join(&entry.path)) else {
+        let Ok((folder, name)) = self.near.borrow_mut().parent_of(&entry.path) else {
             return false;
         };
-        if !meta.file_type().is_file() {
-            return false;
-        }
-        let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-        let ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
-        meta.len() == entry.size && meta.ino() == entry.ino && mtime_ns == entry.mtime_ns && ctime_ns == entry.ctime_ns
+        let indexed = (entry.size, entry.ino, entry.mtime_ns, entry.ctime_ns);
+        folder.stat(name).is_ok_and(|st| st.is_file() && (st.size(), st.ino(), st.mtime_ns(), st.ctime_ns()) == indexed)
     }
 
     fn extent_at(&self, path: &str, offset: u64, max_len: u64) -> io::Result<(bool, u64)> {
-        validate_rel_path(path).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-        let f = open_no_symlink_components(&self.root, path)?;
+        let f = self.file(path)?;
         let actual_len = f.metadata()?.len();
         if actual_len < offset.saturating_add(max_len) {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file shrunk"));
@@ -302,8 +379,7 @@ impl Source for LazyFolderSource {
     }
 
     fn index_lazy_with_progress_cancel(&self, on_entry: &mut dyn FnMut(&str, u64), cancel: Option<&AtomicBool>) -> io::Result<Option<(Index, HashSet<String>)>> {
-        let (idx, unhashed) = Index::scan_stat_with_progress_cancel(&self.inner.root, &self.inner.filter, None, on_entry, cancel)?;
-        Ok(Some((idx, unhashed)))
+        self.inner.hold(true)?.index_lazy_with_progress_cancel(on_entry, cancel)
     }
 
     fn hash_entry(&self, path: &str, size: u64) -> io::Result<chunk::FileDigest> {
@@ -320,6 +396,10 @@ impl Source for LazyFolderSource {
 
     fn extent_at(&self, path: &str, offset: u64, max_len: u64) -> io::Result<(bool, u64)> {
         self.inner.extent_at(path, offset, max_len)
+    }
+
+    fn held(&self) -> io::Result<Option<Box<dyn Source + '_>>> {
+        Ok(Some(Box::new(self.inner.hold(true)?)))
     }
 }
 
@@ -547,6 +627,8 @@ impl Report {
 
 /// Sender entry point: sync everything from `source` to the peer on `conn`.
 pub fn send<S: Read + Write>(conn: S, source: &dyn Source, options: Options) -> io::Result<Report> {
+    let held = source.held()?;
+    let source: &dyn Source = held.as_deref().unwrap_or(source);
     let mut progress = ProgressReporter::new(options.progress.as_ref());
     let mut indexed_files = 0u64;
     let mut indexed_bytes = 0u64;
@@ -1072,16 +1154,19 @@ pub fn send<S: Read + Write>(conn: S, source: &dyn Source, options: Options) -> 
 ///
 /// Nothing is ever written outside `root`: paths that are absolute, contain
 /// `..`, or would traverse a symlink are refused and recorded in
-/// [`Report::errors`].
+/// [`Report::errors`]. `root` is held open for the session and everything in
+/// it is reached from there, so this holds while someone else moves and
+/// replaces folders in it too.
 pub fn receive<S: Read + Write>(conn: S, root: &Path, options: Options) -> io::Result<Report> {
-    receive_inner(conn, root, options, |p| fs::File::open(p), CHECKPOINT_FILES)
+    receive_inner(conn, root, options, |_, file| Ok(file), CHECKPOINT_FILES)
 }
 
-fn receive_inner<S: Read + Write, R: Read>(conn: S, root: &Path, options: Options, open: impl FnMut(&Path) -> io::Result<R>, checkpoint_files: u64) -> io::Result<Report> {
+fn receive_inner<S: Read + Write, R: Read>(conn: S, root: &Path, options: Options, open: impl FnMut(&str, fs::File) -> io::Result<R>, checkpoint_files: u64) -> io::Result<Report> {
     // (Scoped, nothing is taken away: what else the root holds isn't the
     // session's.)
     let options = Options { delete_extra: options.delete_extra && !options.scoped, ..options };
     fs::create_dir_all(root)?;
+    let root = &Folder::open(root)?;
     let prev = options.cache_path.as_deref().and_then(|p| Index::load(p).ok());
     let mut wire = Wire::new(conn);
     let mut flags = 0u8;
@@ -1120,7 +1205,7 @@ fn receive_inner<S: Read + Write, R: Read>(conn: S, root: &Path, options: Option
         }
         Index::scan_paths_with(root, &paths, prev.as_ref(), open)?
     } else {
-        Index::scan_with(root, &options.filter, prev.as_ref(), open)?
+        Index::scan_with_dev(root, &options.filter, prev.as_ref(), open, |_, dev| dev)?
     };
     if options.scoped {
         return receive_after_hello(wire, root, options, recv_index, checkpoint_files);
@@ -1181,7 +1266,7 @@ fn receive_inner<S: Read + Write, R: Read>(conn: S, root: &Path, options: Option
 
 /// The receiver's session once the hellos are done: its manifest, then
 /// what the sender asks and sends, until it is done.
-fn receive_after_hello<S: Read + Write>(mut wire: Wire<S>, root: &Path, options: Options, mut recv_index: Index, checkpoint_files: u64) -> io::Result<Report> {
+fn receive_after_hello<S: Read + Write>(mut wire: Wire<S>, root: &Folder, options: Options, mut recv_index: Index, checkpoint_files: u64) -> io::Result<Report> {
     // 2. Send manifest (no chunk lists).
     send_manifest(&mut wire, &recv_index)?;
     wire.flush()?;
@@ -1388,7 +1473,7 @@ fn receive_after_hello<S: Read + Write>(mut wire: Wire<S>, root: &Path, options:
                 }
                 let expected_size = af.expected_size;
                 let before_done = report.new + report.patched + report.appended;
-                finish_file(root, af, &options.protect, &mut recv_index, &mut report);
+                finish_file(af, &options.protect, &mut recv_index, &mut report);
                 if report.new + report.patched + report.appended > before_done {
                     index_dirty = true;
                     files_since_checkpoint += 1;
@@ -1617,17 +1702,17 @@ enum ActiveState {
         based: bool,
     },
     Writing {
-        part_path: PathBuf,
+        /// The folder the file goes in, and the name it has there until it is
+        /// whole.
+        dir: Folder,
+        part: String,
         writer: SparseWriter,
         digest: Box<StreamDigest>,
         written: u64,
     },
     /// Path was refused (or skipped because `keep_newer` protected a newer file);
     /// remaining pieces are drained cleanly until `FileEnd`.
-    Skipped {
-        already_recorded: bool,
-        error: Option<String>,
-    },
+    Skipped { already_recorded: bool, error: Option<String> },
 }
 
 struct ActiveFile {
@@ -1644,7 +1729,7 @@ struct ActiveFile {
     state: ActiveState,
 }
 
-fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &Index, report: &mut Report) -> ActiveFile {
+fn begin_file(root: &Folder, start: FileStartMsg, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &Index, report: &mut Report) -> ActiveFile {
     let make_skipped = |err: Option<String>, already_recorded: bool| ActiveFile {
         replace_dirs: options.delete_extra,
         path: start.path.clone(),
@@ -1671,10 +1756,13 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
             return make_skipped(None, true);
         }
     }
-    if let Err(reason) = ensure_safe_parent_dirs(root, &start.path, &options.protect, pending_dirs) {
-        report.errors.push(PathError { path: start.path.clone(), reason });
-        return make_skipped(None, true);
-    }
+    let (dir, name) = match ensure_safe_parent_dirs(root, &start.path, &options.protect, pending_dirs) {
+        Ok(found) => found,
+        Err(reason) => {
+            report.errors.push(PathError { path: start.path.clone(), reason });
+            return make_skipped(None, true);
+        }
+    };
 
     // Defense-in-depth: receiver enforces keep_newer locally as well.
     if options.keep_newer
@@ -1686,7 +1774,7 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
         return make_skipped(None, true);
     }
 
-    if fs::symlink_metadata(root.join(&start.path)).is_ok_and(|m| m.is_dir()) {
+    if dir.stat(name).is_ok_and(|st| st.is_dir()) {
         if contains_protected(&options.protect, &start.path) {
             report.errors.push(PathError { path: start.path.clone(), reason: REASON_PROTECTED.into() });
             return make_skipped(None, true);
@@ -1699,7 +1787,7 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
         }
     }
 
-    if let Some(appending) = start.tail.as_ref().and_then(|(base, expected)| append_in_place(root, &start.path, *base, expected, recv_index)) {
+    if let Some(appending) = start.tail.as_ref().and_then(|(base, expected)| append_in_place(&dir, &start.path, *base, expected, recv_index)) {
         return ActiveFile {
             replace_dirs: options.delete_extra,
             path: start.path,
@@ -1713,9 +1801,9 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
         };
     }
 
-    let part_path = part_path_for(root, &start.path);
+    let part = part_name(name);
     let digest = if start.size >= chunk::CHUNK_MIN_SIZE { StreamDigest::new() } else { StreamDigest::new_hash_only() };
-    match create_part(&part_path) {
+    match create_part(&dir, &part) {
         Ok(file) => ActiveFile {
             replace_dirs: options.delete_extra,
             path: start.path,
@@ -1725,7 +1813,7 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
             mtime_ns: start.mtime_ns,
             expected_hash: start.hash,
             basis_paths: start.basis_paths,
-            state: ActiveState::Writing { part_path, writer: SparseWriter::new(file), digest: Box::new(digest), written: 0 },
+            state: ActiveState::Writing { dir, part, writer: SparseWriter::new(file), digest: Box::new(digest), written: 0 },
         },
         Err(e) => {
             report.errors.push(PathError { path: start.path.clone(), reason: format!("create temp file failed: {e}") });
@@ -1738,24 +1826,19 @@ fn begin_file(root: &Path, start: FileStartMsg, options: &Options, pending_dirs:
 /// what its index says (`base` long, unchanged since it was read) and
 /// isn't a link (neither symlink nor hard-linked to another name): opened at
 /// its end, its last chunk read back into the digest of the tail.
-fn append_in_place(root: &Path, path: &str, base: u64, expected: &[ChunkRef], recv_index: &Index) -> Option<ActiveState> {
+fn append_in_place(dir: &Folder, path: &str, base: u64, expected: &[ChunkRef], recv_index: &Index) -> Option<ActiveState> {
     let entry = recv_index.entries.get(path).filter(|e| e.kind == EntryKind::File && e.size == base && !e.chunks.is_empty())?;
     let (last, kept) = entry.chunks.split_last()?;
     let last_start: u64 = kept.iter().map(|c| c.len as u64).sum();
     if last_start + last.len as u64 != base {
         return None;
     }
-    let dst = root.join(path);
-    let meta = fs::symlink_metadata(&dst).ok().filter(|m| m.file_type().is_file())?;
+    let mut file = dir.file_to_change(name_of(path)).ok()?;
+    let st = Stat::of(&file).ok()?;
     // Never append into a file with more than one link: it would change its twin.
-    if meta.nlink() > 1 {
+    if st.has_twins() || (st.size(), st.ino(), st.mtime_ns()) != (base, entry.ino, entry.mtime_ns) {
         return None;
     }
-    let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-    if meta.len() != base || meta.ino() != entry.ino || mtime_ns != entry.mtime_ns {
-        return None;
-    }
-    let mut file = fs::OpenOptions::new().read(true).write(true).open(&dst).ok()?;
     let mut back = vec![0u8; last.len as usize];
     file.seek(SeekFrom::Start(last_start)).ok()?;
     file.read_exact(&mut back).ok()?;
@@ -1768,7 +1851,7 @@ fn append_in_place(root: &Path, path: &str, base: u64, expected: &[ChunkRef], re
     Some(ActiveState::Appending { file, base, kept: kept.to_vec(), expected: expected.to_vec(), digest, written: base, based: false })
 }
 
-fn apply_active_piece(root: &Path, af: &mut ActiveFile, piece: &WirePiece, copy_buf: &mut [u8]) {
+fn apply_active_piece(root: &Folder, af: &mut ActiveFile, piece: &WirePiece, copy_buf: &mut [u8]) {
     if let ActiveState::Appending { file, base, digest, written, based, .. } = &mut af.state {
         let res: Result<(), String> = (|| {
             match piece {
@@ -1777,7 +1860,7 @@ fn apply_active_piece(root: &Path, af: &mut ActiveFile, piece: &WirePiece, copy_
                 WirePiece::Copy { .. } => return Err("an append copied what it isn't".into()),
                 WirePiece::Data { raw_len, codec, bytes } => {
                     let raw = recipe::decode_data_piece(*raw_len, codec, bytes, |from, off, len| {
-                        let mut f = open_no_symlink_components(root, from)?;
+                        let mut f = root.file_below(from)?;
                         f.seek(SeekFrom::Start(off))?;
                         let mut buf = vec![0u8; len];
                         f.read_exact(&mut buf)?;
@@ -1813,14 +1896,14 @@ fn apply_active_piece(root: &Path, af: &mut ActiveFile, piece: &WirePiece, copy_
         }
         return;
     }
-    let ActiveState::Writing { part_path, writer, digest, written } = &mut af.state else {
+    let ActiveState::Writing { dir, part, writer, digest, written } = &mut af.state else {
         return;
     };
 
     let res: Result<(), String> = (|| {
         match piece {
             WirePiece::Copy { from, offset, len } => {
-                let mut f = open_no_symlink_components(root, from).map_err(|e| format!("open basis '{from}': {e}"))?;
+                let mut f = root.file_below(from).map_err(|e| format!("open basis '{from}': {e}"))?;
                 f.seek(SeekFrom::Start(*offset)).map_err(|e| format!("seek basis '{from}': {e}"))?;
                 let mut rem = *len;
                 while rem > 0 {
@@ -1837,7 +1920,7 @@ fn apply_active_piece(root: &Path, af: &mut ActiveFile, piece: &WirePiece, copy_
             }
             WirePiece::Data { raw_len, codec, bytes } => {
                 let raw = recipe::decode_data_piece(*raw_len, codec, bytes, |from, off, len| {
-                    let mut f = open_no_symlink_components(root, from)?;
+                    let mut f = root.file_below(from)?;
                     f.seek(SeekFrom::Start(off))?;
                     let mut buf = vec![0u8; len];
                     f.read_exact(&mut buf)?;
@@ -1864,7 +1947,7 @@ fn apply_active_piece(root: &Path, af: &mut ActiveFile, piece: &WirePiece, copy_
     })();
 
     if let Err(err) = res {
-        let _ = fs::remove_file(&*part_path);
+        let _ = dir.remove(&*part);
         af.state = ActiveState::Skipped { already_recorded: false, error: Some(err) };
     }
 }
@@ -1874,15 +1957,15 @@ fn abort_file(af: ActiveFile) {
         ActiveState::Appending { file, base, .. } => {
             let _ = file.set_len(base);
         }
-        ActiveState::Writing { part_path, writer, .. } => {
+        ActiveState::Writing { dir, part, writer, .. } => {
             drop(writer);
-            let _ = fs::remove_file(&part_path);
+            let _ = dir.remove(&part);
         }
         ActiveState::Skipped { .. } => {}
     }
 }
 
-fn finish_file(root: &Path, af: ActiveFile, protect: &[String], recv_index: &mut Index, report: &mut Report) {
+fn finish_file(af: ActiveFile, protect: &[String], recv_index: &mut Index, report: &mut Report) {
     match af.state {
         ActiveState::Appending { file, base, kept, expected, digest, written, based } => {
             let tail = digest.finalize().chunks;
@@ -1901,24 +1984,20 @@ fn finish_file(root: &Path, af: ActiveFile, protect: &[String], recv_index: &mut
             })();
             match res {
                 Ok(()) => {
-                    if let Ok(meta) = file.metadata() {
+                    if let Ok(st) = Stat::of(&file) {
                         let mut chunks = kept;
                         chunks.extend(tail);
                         recv_index.entries.insert(
                             af.path.clone(),
                             Entry {
-                                path: af.path.clone(),
-                                kind: EntryKind::File,
                                 size: af.expected_size,
-                                mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
-                                ctime_ns: meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()),
-                                ino: meta.ino(),
                                 mode: af.mode & 0o777,
                                 // (The sender's, of a file whose every chunk is
                                 // checked: the old ones by the index, the new
                                 // ones here.)
                                 hash: af.expected_hash.unwrap_or([0u8; 32]),
                                 chunks,
+                                ..entry_of(&af.path, EntryKind::File, &st)
                             },
                         );
                     } else {
@@ -1938,7 +2017,7 @@ fn finish_file(root: &Path, af: ActiveFile, protect: &[String], recv_index: &mut
                 report.errors.push(PathError { path: af.path, reason });
             }
         }
-        ActiveState::Writing { part_path, writer, digest, written } => {
+        ActiveState::Writing { dir, part, writer, digest, written } => {
             let res: Result<(), String> = (|| {
                 let file = writer.finish().map_err(|e| format!("finish temp: {e}"))?;
                 let computed = digest.finalize();
@@ -1957,37 +2036,21 @@ fn finish_file(root: &Path, af: ActiveFile, protect: &[String], recv_index: &mut
                 }
                 drop(file);
 
-                let dst = root.join(&af.path);
-                if let Ok(meta) = fs::symlink_metadata(&dst)
-                    && meta.file_type().is_dir()
-                {
+                let name = name_of(&af.path);
+                if dir.stat(name).is_ok_and(|st| st.is_dir()) {
                     if contains_protected(protect, &af.path) {
                         return Err(REASON_PROTECTED.into());
                     }
                     if !af.replace_dirs {
                         return Err("a folder is there: left as it is (a mirror, delete_extra, replaces it)".into());
                     }
-                    fs::remove_dir_all(&dst).map_err(|e| format!("replace dir: {e}"))?;
+                    dir.remove_tree(name).map_err(|e| format!("replace dir: {e}"))?;
                 }
-                fs::rename(&part_path, &dst).map_err(|e| format!("rename into place: {e}"))?;
+                dir.rename(&part, name).map_err(|e| format!("rename into place: {e}"))?;
 
-                let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat dst: {e}"))?;
-                let mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-                let ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
-                recv_index.entries.insert(
-                    af.path.clone(),
-                    Entry {
-                        path: af.path.clone(),
-                        kind: EntryKind::File,
-                        size: computed.size,
-                        mtime_ns,
-                        ctime_ns,
-                        ino: meta.ino(),
-                        mode: af.mode & 0o777,
-                        hash: computed.hash,
-                        chunks: computed.chunks,
-                    },
-                );
+                let st = dir.stat(name).map_err(|e| format!("stat dst: {e}"))?;
+                let entry = Entry { size: computed.size, mode: af.mode & 0o777, hash: computed.hash, chunks: computed.chunks, ..entry_of(&af.path, EntryKind::File, &st) };
+                recv_index.entries.insert(af.path.clone(), entry);
                 Ok(())
             })();
 
@@ -1998,7 +2061,7 @@ fn finish_file(root: &Path, af: ActiveFile, protect: &[String], recv_index: &mut
                     RecipeKind::New => report.new += 1,
                 },
                 Err(reason) => {
-                    let _ = fs::remove_file(&part_path);
+                    let _ = dir.remove(&part);
                     report.errors.push(PathError { path: af.path, reason });
                 }
             }
@@ -2027,187 +2090,127 @@ fn contains_protected(protect: &[String], dir_path: &str) -> bool {
 /// A file being received, made new beside its place: any left there before
 /// (by a session that ended) taken away first, and never opened through a
 /// link left at its name; its owner's alone until it is whole.
-fn create_part(part: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    match fs::remove_file(part) {
+fn create_part(dir: &Folder, part: &str) -> io::Result<fs::File> {
+    match dir.remove(part) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(part)
+    dir.create(part)
 }
 
-/// Fixed-length temporary file name in the same folder as `rel`
+/// The last name of the path `rel`.
+fn name_of(rel: &str) -> &str {
+    rel.rsplit('/').next().unwrap_or(rel)
+}
+
+/// Fixed-length temporary name for what will be `name` in the same folder
 /// (`.olo-sync-part-<16 hex>`), fitting `NAME_MAX` even for 255-byte names.
-fn part_path_for(root: &Path, rel: &str) -> PathBuf {
+fn part_name(name: &str) -> String {
     use std::fmt::Write as _;
-    let dst = root.join(rel);
-    let name = rel.rsplit('/').next().unwrap_or(rel);
     let h = blake3::hash(name.as_bytes());
-    let mut part_name = String::with_capacity(PART_PREFIX.len() + 16);
-    part_name.push_str(PART_PREFIX);
+    let mut part = String::with_capacity(PART_PREFIX.len() + 16);
+    part.push_str(PART_PREFIX);
     for b in &h.as_bytes()[..8] {
-        let _ = write!(part_name, "{b:02x}");
+        let _ = write!(part, "{b:02x}");
     }
-    match dst.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.join(part_name),
-        _ => PathBuf::from(part_name),
-    }
+    part
 }
 
-fn ensure_safe_parent_dirs(root: &Path, rel: &str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>) -> Result<(), String> {
+/// Each folder on the way to `rel`, outermost first: its name, and its path
+/// from the root.
+fn folders_to(rel: &str) -> impl Iterator<Item = (&str, &str)> {
+    rel.match_indices('/').map(move |(end, _)| (name_of(&rel[..end]), &rel[..end]))
+}
+
+/// Opens the folder `seg` (at `rel` from the root) in `at`, made writable for
+/// the session if it isn't ([`finalize_dirs`] sets its mode back). `None`
+/// where no folder has that name. A link there is refused.
+fn enter(at: &Folder, seg: &str, rel: &str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>) -> Result<Option<Folder>, String> {
+    let folder = match at.folder(seg) {
+        Ok(folder) => folder,
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
+        Err(e) => return Err(format!("refused path: {e}")),
+    };
+    let st = Stat::of(&folder).map_err(|e| format!("stat '{seg}': {e}"))?;
+    if (st.mode() & 0o700) != 0o700 {
+        if is_protected(protect, rel) {
+            return Err(REASON_PROTECTED.into());
+        }
+        pending_dirs.entry(rel.to_owned()).or_insert((final_dir_mode(st.mode()), Some(st.mtime_ns())));
+        at.set_mode(seg, dir_mode(st.mode())).map_err(|e| format!("chmod parent '{seg}': {e}"))?;
+    }
+    Ok(Some(folder))
+}
+
+/// Opens the folder `rel` goes in, making each one on the way that isn't
+/// there, and gives the name `rel` has in it.
+fn ensure_safe_parent_dirs<'a>(root: &Folder, rel: &'a str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>) -> Result<(Folder, &'a str), String> {
     validate_rel_path(rel).map_err(|e| format!("refused path: {e}"))?;
-    let mut cur = root.to_path_buf();
-    let mut anc_rel = String::new();
-    let parts: Vec<&str> = rel.split('/').collect();
-    for &seg in &parts[..parts.len() - 1] {
-        if !anc_rel.is_empty() {
-            anc_rel.push('/');
+    let mut at = root.clone();
+    for (seg, path) in folders_to(rel) {
+        if let Some(folder) = enter(&at, seg, path, protect, pending_dirs)? {
+            at = folder;
+            continue;
         }
-        anc_rel.push_str(seg);
-        cur.push(seg);
-        match fs::symlink_metadata(&cur) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(format!("refused path: traverses symlink at '{seg}'"));
-                }
-                if !meta.file_type().is_dir() {
-                    if is_protected(protect, &anc_rel) {
-                        return Err(REASON_PROTECTED.into());
-                    }
-                    fs::remove_file(&cur).map_err(|e| format!("replace non-dir '{seg}': {e}"))?;
-                    fs::create_dir(&cur).map_err(|e| format!("mkdir '{seg}': {e}"))?;
-                } else {
-                    let cur_mode = meta.permissions().mode();
-                    if (cur_mode & 0o700) != 0o700 {
-                        if is_protected(protect, &anc_rel) {
-                            return Err(REASON_PROTECTED.into());
-                        }
-                        let cur_mtime = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-                        pending_dirs.entry(anc_rel.clone()).or_insert((final_dir_mode(cur_mode), Some(cur_mtime)));
-                        fs::set_permissions(&cur, fs::Permissions::from_mode(dir_mode(cur_mode))).map_err(|e| format!("chmod parent '{seg}': {e}"))?;
-                    }
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                if is_protected(protect, &anc_rel) {
-                    return Err(REASON_PROTECTED.into());
-                }
-                fs::create_dir(&cur).map_err(|e| format!("mkdir '{seg}': {e}"))?;
-            }
-            Err(e) => return Err(format!("stat '{seg}': {e}")),
+        if is_protected(protect, path) {
+            return Err(REASON_PROTECTED.into());
         }
+        match at.remove(seg) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("replace non-dir '{seg}': {e}")),
+            _ => {}
+        }
+        at = at.make_folder(seg).and_then(|()| at.folder(seg)).map_err(|e| format!("mkdir '{seg}': {e}"))?;
     }
-    Ok(())
+    Ok((at, name_of(rel)))
 }
 
-fn ensure_writable_existing_parents(root: &Path, rel: &str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>) -> Result<(), String> {
+/// Like [`ensure_safe_parent_dirs`], making nothing: `None` where a folder on
+/// the way isn't there.
+fn existing_parent<'a>(root: &Folder, rel: &'a str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>) -> Result<Option<(Folder, &'a str)>, String> {
     validate_rel_path(rel).map_err(|e| format!("refused path: {e}"))?;
-    let mut cur = root.to_path_buf();
-    let mut anc_rel = String::new();
-    let parts: Vec<&str> = rel.split('/').collect();
-    for &seg in &parts[..parts.len() - 1] {
-        if !anc_rel.is_empty() {
-            anc_rel.push('/');
-        }
-        anc_rel.push_str(seg);
-        cur.push(seg);
-        if let Ok(meta) = fs::symlink_metadata(&cur) {
-            if meta.file_type().is_symlink() {
-                return Err(format!("refused path: traverses symlink at '{seg}'"));
-            }
-            if meta.file_type().is_dir() {
-                let cur_mode = meta.permissions().mode();
-                if (cur_mode & 0o700) != 0o700 {
-                    if is_protected(protect, &anc_rel) {
-                        return Err(REASON_PROTECTED.into());
-                    }
-                    let cur_mtime = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-                    pending_dirs.entry(anc_rel.clone()).or_insert((final_dir_mode(cur_mode), Some(cur_mtime)));
-                    fs::set_permissions(&cur, fs::Permissions::from_mode(dir_mode(cur_mode))).map_err(|e| format!("chmod parent '{seg}': {e}"))?;
-                }
-            }
-        }
+    let mut at = root.clone();
+    for (seg, path) in folders_to(rel) {
+        let Some(folder) = enter(&at, seg, path, protect, pending_dirs)? else {
+            return Ok(None);
+        };
+        at = folder;
     }
-    Ok(())
+    Ok(Some((at, name_of(rel))))
 }
 
-fn open_no_symlink_components(root: &Path, rel: &str) -> io::Result<fs::File> {
-    validate_rel_path(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let mut cur = root.to_path_buf();
-    for seg in rel.split('/') {
-        cur.push(seg);
-        let meta = fs::symlink_metadata(&cur)?;
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("path traverses symlink at '{seg}'")));
-        }
-    }
-    fs::File::open(cur)
-}
-
-fn check_no_symlink_ancestors(root: &Path, rel: &str) -> Result<(), String> {
-    validate_rel_path(rel).map_err(|e| format!("refused path: {e}"))?;
-    let mut cur = root.to_path_buf();
-    let parts: Vec<&str> = rel.split('/').collect();
-    for &seg in &parts[..parts.len() - 1] {
-        cur.push(seg);
-        if let Ok(meta) = fs::symlink_metadata(&cur)
-            && meta.file_type().is_symlink()
-        {
-            return Err(format!("refused path: traverses symlink at '{seg}'"));
-        }
-    }
-    Ok(())
-}
-
-fn apply_mkdir(root: &Path, path: &str, mode: u32, mtime_ns: i64, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
+fn apply_mkdir(root: &Folder, path: &str, mode: u32, mtime_ns: i64, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
     validate_rel_path(path).map_err(|e| format!("refused path: {e}"))?;
     if is_protected(protect, path) {
         return Err(REASON_PROTECTED.into());
     }
-    ensure_safe_parent_dirs(root, path, protect, pending_dirs)?;
-    let dst = root.join(path);
-    match fs::symlink_metadata(&dst) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
-                fs::remove_file(&dst).map_err(|e| format!("remove before mkdir: {e}"))?;
-                fs::create_dir(&dst).map_err(|e| format!("mkdir: {e}"))?;
-            }
+    let (dir, name) = ensure_safe_parent_dirs(root, path, protect, pending_dirs)?;
+    match dir.stat(name) {
+        Ok(st) if st.is_dir() => {}
+        Ok(_) => {
+            dir.remove(name).map_err(|e| format!("remove before mkdir: {e}"))?;
+            dir.make_folder(name).map_err(|e| format!("mkdir: {e}"))?;
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&dst).map_err(|e| format!("mkdir: {e}"))?;
+            dir.make_folder(name).map_err(|e| format!("mkdir: {e}"))?;
         }
         Err(e) => return Err(format!("stat dir: {e}")),
     }
     let work_mode = dir_mode(mode);
     let target_mode = final_dir_mode(mode);
-    fs::set_permissions(&dst, fs::Permissions::from_mode(work_mode)).map_err(|e| format!("chmod dir: {e}"))?;
+    dir.set_mode(name, work_mode).map_err(|e| format!("chmod dir: {e}"))?;
     pending_dirs.insert(path.to_owned(), (target_mode, Some(mtime_ns)));
-    let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat dir: {e}"))?;
-    recv_index.entries.insert(
-        path.to_owned(),
-        Entry {
-            path: path.to_owned(),
-            kind: EntryKind::Dir,
-            size: 0,
-            mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
-            ctime_ns: meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()),
-            ino: meta.ino(),
-            mode: target_mode,
-            hash: [0u8; 32],
-            chunks: Vec::new(),
-        },
-    );
+    let st = dir.stat(name).map_err(|e| format!("stat dir: {e}"))?;
+    recv_index.entries.insert(path.to_owned(), Entry { mode: target_mode, ..entry_of(path, EntryKind::Dir, &st) });
     Ok(())
 }
 
-fn apply_symlink(root: &Path, path: &str, target: &str, _mtime_ns: i64, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
+fn apply_symlink(root: &Folder, path: &str, target: &str, _mtime_ns: i64, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
     validate_rel_path(path).map_err(|e| format!("refused path: {e}"))?;
     if is_protected(&options.protect, path) {
         return Err(REASON_PROTECTED.into());
     }
-    ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
-    let dst = root.join(path);
-    if fs::symlink_metadata(&dst).is_ok_and(|m| m.is_dir()) {
+    let (dir, name) = ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
+    if dir.stat(name).is_ok_and(|st| st.is_dir()) {
         if contains_protected(&options.protect, path) {
             return Err(REASON_PROTECTED.into());
         }
@@ -2215,43 +2218,29 @@ fn apply_symlink(root: &Path, path: &str, target: &str, _mtime_ns: i64, options:
             return Err("a folder is there: left as it is (a mirror, delete_extra, replaces it)".into());
         }
     }
-    let part = part_path_for(root, path);
-    let _ = fs::remove_file(&part);
-    symlink(target, &part).map_err(|e| format!("create symlink: {e}"))?;
-    if let Ok(meta) = fs::symlink_metadata(&dst)
-        && meta.file_type().is_dir()
-    {
-        fs::remove_dir_all(&dst).map_err(|e| format!("replace dir with symlink: {e}"))?;
+    let part = part_name(name);
+    let _ = dir.remove(&part);
+    dir.symlink(target, &part).map_err(|e| format!("create symlink: {e}"))?;
+    if dir.stat(name).is_ok_and(|st| st.is_dir()) {
+        dir.remove_tree(name).map_err(|e| format!("replace dir with symlink: {e}"))?;
     }
-    if let Err(e) = fs::rename(&part, &dst) {
-        let _ = fs::remove_file(&part);
+    if let Err(e) = dir.rename(&part, name) {
+        let _ = dir.remove(&part);
         return Err(format!("rename symlink: {e}"));
     }
-    let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat symlink: {e}"))?;
-    recv_index.entries.insert(
-        path.to_owned(),
-        Entry {
-            path: path.to_owned(),
-            kind: EntryKind::Symlink(target.to_owned()),
-            size: target.len() as u64,
-            mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
-            ctime_ns: meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()),
-            ino: meta.ino(),
-            mode: meta.permissions().mode() & 0o777,
-            hash: *blake3::hash(target.as_bytes()).as_bytes(),
-            chunks: Vec::new(),
-        },
-    );
+    let st = dir.stat(name).map_err(|e| format!("stat symlink: {e}"))?;
+    let (size, hash) = (target.len() as u64, *blake3::hash(target.as_bytes()).as_bytes());
+    recv_index.entries.insert(path.to_owned(), Entry { size, hash, ..entry_of(path, EntryKind::Symlink(target.to_owned()), &st) });
     Ok(())
 }
 
-fn apply_hardlink(root: &Path, path: &str, target: &str, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
+fn apply_hardlink(root: &Folder, path: &str, target: &str, options: &Options, pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<(), String> {
     validate_rel_path(path).map_err(|e| format!("refused path: {e}"))?;
     validate_rel_path(target).map_err(|e| format!("refused hardlink target '{target}': {e}"))?;
     if is_protected(&options.protect, path) {
         return Err(REASON_PROTECTED.into());
     }
-    ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
+    let (dir, name) = ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
 
     // (Never a link to what the receiver keeps as its own: a mode set on
     // the link would be set on it.)
@@ -2259,102 +2248,62 @@ fn apply_hardlink(root: &Path, path: &str, target: &str, options: &Options, pend
         return Err(REASON_PROTECTED.into());
     }
     // Verify target traverses no symlinks and is itself a regular file.
-    let mut target_cur = root.to_path_buf();
-    for seg in target.split('/') {
-        target_cur.push(seg);
-        let meta = fs::symlink_metadata(&target_cur).map_err(|e| format!("stat hardlink target '{target}': {e}"))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!("refused hardlink target '{target}': traverses symlink at '{seg}'"));
-        }
-    }
-    let target_meta = fs::symlink_metadata(&target_cur).map_err(|e| format!("stat hardlink target '{target}': {e}"))?;
-    if !target_meta.file_type().is_file() {
+    let (from, target_name) = root.parent_of(target).map_err(|e| format!("refused hardlink target '{target}': {e}"))?;
+    let target_st = from.stat(target_name).map_err(|e| format!("stat hardlink target '{target}': {e}"))?;
+    if !target_st.is_file() {
         return Err(format!("hardlink target '{target}' isn't a regular file"));
     }
 
-    let dst = root.join(path);
-    if let Ok(dst_meta) = fs::symlink_metadata(&dst) {
-        if dst_meta.file_type().is_dir() {
+    if let Ok(st) = dir.stat(name) {
+        if st.is_dir() {
             if contains_protected(&options.protect, path) {
                 return Err(REASON_PROTECTED.into());
             }
             if !options.delete_extra {
                 return Err("a folder is there: left as it is (a mirror, delete_extra, replaces it)".into());
             }
-        } else if dst_meta.file_type().is_file() && dst_meta.dev() == target_meta.dev() && dst_meta.ino() == target_meta.ino() {
+        } else if st.is_file() && st.id() == target_st.id() {
             // Already linked to the exact target inode.
-            recv_index.entries.insert(
-                path.to_owned(),
-                Entry {
-                    path: path.to_owned(),
-                    kind: EntryKind::HardLink(target.to_owned()),
-                    size: 0,
-                    mtime_ns: dst_meta.mtime().saturating_mul(1_000_000_000).saturating_add(dst_meta.mtime_nsec()),
-                    ctime_ns: dst_meta.ctime().saturating_mul(1_000_000_000).saturating_add(dst_meta.ctime_nsec()),
-                    ino: dst_meta.ino(),
-                    mode: dst_meta.permissions().mode() & 0o777,
-                    hash: [0u8; 32],
-                    chunks: Vec::new(),
-                },
-            );
+            recv_index.entries.insert(path.to_owned(), entry_of(path, EntryKind::HardLink(target.to_owned()), &st));
             return Ok(());
         }
     }
 
-    let part = part_path_for(root, path);
-    let _ = fs::remove_file(&part);
-    fs::hard_link(&target_cur, &part).map_err(|e| format!("create hardlink: {e}"))?;
-    if let Ok(meta) = fs::symlink_metadata(&dst)
-        && meta.file_type().is_dir()
-    {
-        fs::remove_dir_all(&dst).map_err(|e| format!("replace dir with hardlink: {e}"))?;
+    let part = part_name(name);
+    let _ = dir.remove(&part);
+    from.hard_link(target_name, &dir, &part).map_err(|e| format!("create hardlink: {e}"))?;
+    if dir.stat(name).is_ok_and(|st| st.is_dir()) {
+        dir.remove_tree(name).map_err(|e| format!("replace dir with hardlink: {e}"))?;
     }
-    if let Err(e) = fs::rename(&part, &dst) {
-        let _ = fs::remove_file(&part);
+    if let Err(e) = dir.rename(&part, name) {
+        let _ = dir.remove(&part);
         return Err(format!("rename hardlink: {e}"));
     }
-    let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat hardlink: {e}"))?;
-    recv_index.entries.insert(
-        path.to_owned(),
-        Entry {
-            path: path.to_owned(),
-            kind: EntryKind::HardLink(target.to_owned()),
-            size: 0,
-            mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
-            ctime_ns: meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()),
-            ino: meta.ino(),
-            mode: meta.permissions().mode() & 0o777,
-            hash: [0u8; 32],
-            chunks: Vec::new(),
-        },
-    );
+    let st = dir.stat(name).map_err(|e| format!("stat hardlink: {e}"))?;
+    recv_index.entries.insert(path.to_owned(), entry_of(path, EntryKind::HardLink(target.to_owned()), &st));
     Ok(())
 }
 
-fn apply_set_meta(root: &Path, path: &str, mode: u32, mtime_ns: i64, protect: &[String], recv_index: &mut Index) -> Result<(), String> {
+fn apply_set_meta(root: &Folder, path: &str, mode: u32, mtime_ns: i64, protect: &[String], recv_index: &mut Index) -> Result<(), String> {
     validate_rel_path(path).map_err(|e| format!("refused path: {e}"))?;
     if is_protected(protect, path) {
         return Err(REASON_PROTECTED.into());
     }
-    check_no_symlink_ancestors(root, path)?;
-    let dst = root.join(path);
-    let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat: {e}"))?;
-    if meta.file_type().is_symlink() {
+    let (dir, name) = root.parent_of(path).map_err(|e| format!("refused path: {e}"))?;
+    let st = dir.stat(name).map_err(|e| format!("stat: {e}"))?;
+    if st.is_link() {
         return Err("refused SetMeta on symlink".into());
     }
-    let clean_mode = if meta.file_type().is_dir() { final_dir_mode(mode) } else { mode & 0o777 };
-    fs::set_permissions(&dst, fs::Permissions::from_mode(clean_mode)).map_err(|e| format!("chmod: {e}"))?;
-    if meta.file_type().is_file()
-        && let Some(st) = ns_to_system_time(mtime_ns)
-        && let Ok(f) = fs::File::open(&dst)
-    {
-        let _ = f.set_modified(st);
+    let clean_mode = if st.is_dir() { final_dir_mode(mode) } else { mode & 0o777 };
+    dir.set_mode(name, clean_mode).map_err(|e| format!("chmod: {e}"))?;
+    if st.is_file() {
+        let _ = dir.set_mtime(name, mtime_ns);
     }
     if let Some(entry) = recv_index.entries.get_mut(path) {
-        let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat: {e}"))?;
+        let st = dir.stat(name).map_err(|e| format!("stat: {e}"))?;
         entry.mode = clean_mode;
-        entry.mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-        entry.ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
+        entry.mtime_ns = st.mtime_ns();
+        entry.ctime_ns = st.ctime_ns();
     }
     Ok(())
 }
@@ -2366,7 +2315,7 @@ enum CopyOutcome {
 
 #[allow(clippy::too_many_arguments)]
 fn apply_copy_file(
-    root: &Path,
+    root: &Folder,
     path: &str,
     from: &str,
     mode: u32,
@@ -2390,8 +2339,8 @@ fn apply_copy_file(
     {
         return Ok(CopyOutcome::LeftNewer);
     }
-    ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
-    if fs::symlink_metadata(root.join(path)).is_ok_and(|m| m.is_dir()) {
+    let (dir, name) = ensure_safe_parent_dirs(root, path, &options.protect, pending_dirs)?;
+    if dir.stat(name).is_ok_and(|st| st.is_dir()) {
         if contains_protected(&options.protect, path) {
             return Err(REASON_PROTECTED.into());
         }
@@ -2400,9 +2349,9 @@ fn apply_copy_file(
         }
     }
 
-    let mut src = open_no_symlink_components(root, from).map_err(|e| format!("open '{from}': {e}"))?;
-    let part = part_path_for(root, path);
-    let dst_file = create_part(&part).map_err(|e| format!("create temp: {e}"))?;
+    let mut src = root.file_below(from).map_err(|e| format!("open '{from}': {e}"))?;
+    let part = part_name(name);
+    let dst_file = create_part(&dir, &part).map_err(|e| format!("create temp: {e}"))?;
     let mut dst_writer = SparseWriter::new(dst_file);
 
     let reuse_chunks = recv_index.entries.get(from).filter(|e| e.kind == EntryKind::File && e.hash == expected_hash && e.size == size).map(|e| e.chunks.clone());
@@ -2433,13 +2382,10 @@ fn apply_copy_file(
             let _ = dst_file.set_modified(st);
         }
         drop(dst_file);
-        let dst = root.join(path);
-        if let Ok(meta) = fs::symlink_metadata(&dst)
-            && meta.file_type().is_dir()
-        {
-            fs::remove_dir_all(&dst).map_err(|e| format!("replace dir: {e}"))?;
+        if dir.stat(name).is_ok_and(|st| st.is_dir()) {
+            dir.remove_tree(name).map_err(|e| format!("replace dir: {e}"))?;
         }
-        fs::rename(&part, &dst).map_err(|e| format!("rename: {e}"))?;
+        dir.rename(&part, name).map_err(|e| format!("rename: {e}"))?;
         Ok(match sd {
             Some(d) => d.finalize().chunks,
             None => reuse_chunks.unwrap_or_default(),
@@ -2448,95 +2394,76 @@ fn apply_copy_file(
 
     match res {
         Ok(chunks) => {
-            let dst = root.join(path);
-            let meta = fs::symlink_metadata(&dst).map_err(|e| format!("stat dst: {e}"))?;
-            recv_index.entries.insert(
-                path.to_owned(),
-                Entry {
-                    path: path.to_owned(),
-                    kind: EntryKind::File,
-                    size,
-                    mtime_ns: meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec()),
-                    ctime_ns: meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec()),
-                    ino: meta.ino(),
-                    mode: mode & 0o777,
-                    hash: expected_hash,
-                    chunks,
-                },
-            );
+            let st = dir.stat(name).map_err(|e| format!("stat dst: {e}"))?;
+            recv_index.entries.insert(path.to_owned(), Entry { size, mode: mode & 0o777, hash: expected_hash, chunks, ..entry_of(path, EntryKind::File, &st) });
             Ok(CopyOutcome::Copied)
         }
         Err(e) => {
-            let _ = fs::remove_file(&part);
+            let _ = dir.remove(&part);
             Err(e)
         }
     }
 }
 
-fn apply_remove(root: &Path, path: &str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<bool, String> {
+fn apply_remove(root: &Folder, path: &str, protect: &[String], pending_dirs: &mut BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index) -> Result<bool, String> {
     if is_protected(protect, path) || contains_protected(protect, path) {
         return Err(REASON_PROTECTED.into());
     }
-    ensure_writable_existing_parents(root, path, protect, pending_dirs)?;
-    let dst = root.join(path);
-    match fs::symlink_metadata(&dst) {
-        Ok(meta) => {
-            if meta.file_type().is_dir() {
-                match fs::remove_dir(&dst) {
-                    Ok(()) => {
-                        pending_dirs.remove(path);
-                        recv_index.entries.remove(path);
-                        Ok(true)
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),
-                    Err(e) => Err(format!("rmdir: {e}")),
-                }
-            } else {
-                fs::remove_file(&dst).map_err(|e| format!("remove: {e}"))?;
-                recv_index.entries.remove(path);
-                Ok(true)
+    let found = match existing_parent(root, path, protect, pending_dirs)? {
+        Some((dir, name)) => match dir.stat(name) {
+            Ok(st) => Some((dir, name, st)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("stat for remove: {e}")),
+        },
+        None => None,
+    };
+    // (Gone already, or with its folder: one replaced by a file first,
+    // what was in it is taken away after.)
+    let Some((dir, name, st)) = found else {
+        pending_dirs.remove(path);
+        recv_index.entries.remove(path);
+        return Ok(false);
+    };
+    if st.is_dir() {
+        match dir.remove_folder(name) {
+            Ok(()) => {
+                pending_dirs.remove(path);
             }
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => return Ok(false),
+            Err(e) => return Err(format!("rmdir: {e}")),
         }
-        // (Gone already, or with its folder: one replaced by a file first,
-        // what was in it is taken away after.)
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
-            pending_dirs.remove(path);
-            recv_index.entries.remove(path);
-            Ok(false)
-        }
-        Err(e) => Err(format!("stat for remove: {e}")),
+    } else {
+        dir.remove(name).map_err(|e| format!("remove: {e}"))?;
     }
+    recv_index.entries.remove(path);
+    Ok(true)
 }
 
 /// Set each folder the receiver created or temporarily made writable to its
 /// final mode (`0o3777`, keeping setgid & sticky, never setuid) and mtime,
 /// deepest first so read-only parent folders don't block their children.
-fn finalize_dirs(root: &Path, pending_dirs: BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index, report: &mut Report) {
+fn finalize_dirs(root: &Folder, pending_dirs: BTreeMap<String, (u32, Option<i64>)>, recv_index: &mut Index, report: &mut Report) {
     let mut dirs: Vec<(String, u32, Option<i64>)> = pending_dirs.into_iter().map(|(p, (m, t))| (p, m, t)).collect();
     dirs.sort_by(|a, b| b.0.matches('/').count().cmp(&a.0.matches('/').count()).then_with(|| b.0.cmp(&a.0)));
+    let mut near = Near::new(root.clone());
     for (path, target_mode, target_mtime) in dirs {
-        let dst = root.join(&path);
-        match fs::symlink_metadata(&dst) {
-            Ok(m) if m.file_type().is_dir() => {}
-            _ => continue,
+        let Ok((dir, name)) = near.parent_of(&path) else { continue };
+        if !dir.stat(name).is_ok_and(|st| st.is_dir()) {
+            continue;
         }
-        if let Some(ns) = target_mtime
-            && let Some(st) = ns_to_system_time(ns)
-            && let Ok(f) = fs::File::open(&dst)
-        {
-            let _ = f.set_modified(st);
+        if let Some(ns) = target_mtime {
+            let _ = dir.set_mtime(name, ns);
         }
-        let final_mode = final_dir_mode(target_mode);
-        if let Err(e) = fs::set_permissions(&dst, fs::Permissions::from_mode(final_mode)) {
+        if let Err(e) = dir.set_mode(name, final_dir_mode(target_mode)) {
             report.errors.push(PathError { path, reason: format!("chmod dir: {e}") });
             continue;
         }
-        if let Ok(meta) = fs::symlink_metadata(&dst)
+        if let Ok(st) = dir.stat(name)
             && let Some(entry) = recv_index.entries.get_mut(&path)
         {
-            entry.mode = final_dir_mode(meta.permissions().mode());
-            entry.mtime_ns = meta.mtime().saturating_mul(1_000_000_000).saturating_add(meta.mtime_nsec());
-            entry.ctime_ns = meta.ctime().saturating_mul(1_000_000_000).saturating_add(meta.ctime_nsec());
+            entry.mode = final_dir_mode(st.mode());
+            entry.mtime_ns = st.mtime_ns();
+            entry.ctime_ns = st.ctime_ns();
         }
     }
 }
@@ -3988,6 +3915,7 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{MetadataExt, symlink};
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
@@ -4416,11 +4344,95 @@ mod tests {
         let (src, dst, elsewhere) = (scratch_dir("part-src"), scratch_dir("part-dst"), scratch_dir("part-elsewhere"));
         fs::write(src.join("file.txt"), b"what was sent").unwrap();
         fs::write(elsewhere.join("victim"), b"untouched").unwrap();
-        symlink(elsewhere.join("victim"), part_path_for(&dst, "file.txt")).unwrap();
+        symlink(elsewhere.join("victim"), dst.join(part_name("file.txt"))).unwrap();
         let (_, report) = sync_folders(&src, &dst, None, None, Options::default());
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(fs::read(dst.join("file.txt")).unwrap(), b"what was sent");
         assert_eq!(fs::read(elsewhere.join("victim")).unwrap(), b"untouched");
+    }
+
+    /// The sender's folder can be one that others write in too. A folder in it
+    /// swapped for a link while it is indexed doesn't lead out: nothing from
+    /// where the link leads is named, and nothing from there is sent.
+    #[test]
+    fn a_folder_swapped_for_a_link_while_it_is_sent_leads_nowhere() {
+        let scratch_dir = crate::scratch_dirs();
+        // (With a cache the files are only looked at first, and read later.)
+        for cached in [false, true] {
+            let [src, dst, outside, caches] = ["src", "dst", "outside", "cache"].map(|name| scratch_dir(&format!("swap-{name}-{cached}")));
+            for (folder, text) in [(src.join("sub"), "its own"), (outside.clone(), "private")] {
+                fs::create_dir_all(folder.join("deep")).unwrap();
+                for file in ["a", "b", "deep/x"] {
+                    fs::write(folder.join(file), text).unwrap();
+                }
+            }
+            fs::create_dir(outside.join("deep/private")).unwrap();
+            let (sub, there, swapped) = (src.join("sub"), outside.clone(), AtomicBool::new(false));
+            let swap = move |p: &Progress| {
+                if p.phase == Phase::Indexing && !swapped.swap(true, Ordering::SeqCst) {
+                    fs::rename(&sub, sub.with_file_name("aside")).unwrap();
+                    symlink(&there, &sub).unwrap();
+                }
+            };
+            sync_folders(&src, &dst, cached.then(|| caches.join("s")), None, Options { progress: Some(Arc::new(swap)), ..Options::default() });
+            assert!(fs::symlink_metadata(src.join("sub")).unwrap().is_symlink(), "never swapped");
+            for (path, entry) in Index::scan(&dst, &Filter::all(), None).unwrap().entries {
+                assert!(["sub", "sub/a", "sub/b", "sub/deep", "sub/deep/x"].contains(&path.as_str()), "{path} was sent");
+                assert!(entry.kind == EntryKind::Dir || fs::read(dst.join(&path)).unwrap() == b"its own", "what was sent as {path} isn't its own");
+            }
+        }
+    }
+
+    /// The same where files arrive: the folder a file is on its way to is
+    /// swapped for a link, and the file still ends where it began. Even a
+    /// mirror, which takes away a folder where a file goes, touches nothing
+    /// where the link leads.
+    #[test]
+    fn a_folder_swapped_for_a_link_while_it_is_written_leads_nowhere() {
+        struct SwappingSource {
+            file: RawMaliciousSource,
+            dst: PathBuf,
+            outside: PathBuf,
+        }
+
+        impl Source for SwappingSource {
+            fn index(&self) -> io::Result<Index> {
+                self.file.index()
+            }
+
+            fn read(&self, path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+                let (sub, aside) = (self.dst.join("sub"), self.dst.join("aside"));
+                if offset > 0 && !aside.exists() {
+                    let began = Instant::now();
+                    while !sub.join(part_name("file.txt")).exists() {
+                        assert!(began.elapsed() < Duration::from_secs(20), "waited 20 seconds for the receiver to begin the file");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    fs::rename(&sub, &aside)?;
+                    symlink(&self.outside, &sub)?;
+                }
+                self.file.read(path, offset, len)
+            }
+        }
+
+        let scratch_dir = crate::scratch_dirs();
+        let (dst, outside) = (scratch_dir("swap-dst"), scratch_dir("swap-outside"));
+        fs::create_dir(outside.join("file.txt")).unwrap();
+        fs::write(outside.join("file.txt/kept"), b"the person's own").unwrap();
+        // (More than one piece, and none that gets small: the first has to
+        // reach the receiver before the second is read.)
+        let mut bytes = vec![0u8; MAX_DATA_PIECE_LEN + (1 << 20)];
+        blake3::Hasher::new().finalize_xof().fill(&mut bytes);
+
+        let (a, b) = UnixStream::pair().unwrap();
+        let source = SwappingSource { file: RawMaliciousSource { path: "sub/file.txt".into(), bytes: bytes.clone() }, dst: dst.clone(), outside: outside.clone() };
+        let t = thread::spawn(move || send(a, &source, Options::default()).unwrap());
+        let got = receive(b, &dst, Options { delete_extra: true, ..Options::default() }).unwrap();
+        t.join().unwrap();
+        assert!(fs::symlink_metadata(dst.join("sub")).unwrap().is_symlink(), "never swapped");
+        assert_eq!(fs::read(outside.join("file.txt/kept")).unwrap(), b"the person's own");
+        assert!(got.errors.is_empty(), "{:?}", got.errors);
+        assert!(fs::read(dst.join("aside/file.txt")).unwrap() == bytes, "the file isn't what was sent");
     }
 
     /// A tree read as it changes: a file gone between its folder's listing
@@ -4431,19 +4443,19 @@ mod tests {
         let src = scratch_dir("gone-src");
         fs::write(src.join("a"), b"a").unwrap();
         fs::write(src.join("b"), b"b").unwrap();
-        let index = Index::scan_with(&src, &Filter::all(), None, |p| {
-            if p.ends_with("a") {
+        let index = Index::scan_with(&src, &Filter::all(), None, |path, file| {
+            if path == "a" {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "gone"));
             }
-            fs::File::open(p)
+            Ok(file)
         })
         .unwrap();
         assert!(!index.entries.contains_key("a") && index.entries.contains_key("b") && index.unread.is_empty());
-        let unreadable = Index::scan_with(&src, &Filter::all(), None, |p| {
-            if p.ends_with("a") {
+        let unreadable = Index::scan_with(&src, &Filter::all(), None, |path, file| {
+            if path == "a" {
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "no"));
             }
-            fs::File::open(p)
+            Ok(file)
         })
         .unwrap();
         assert!(unreadable.unread.contains_key("a") && unreadable.entries.contains_key("b"));
@@ -4501,7 +4513,8 @@ mod tests {
         fs::write(root.join("log"), &old).unwrap();
         let index = Index::scan(&root, &Filter::all(), None).unwrap();
         let wrong = vec![ChunkRef { len: 1, id: [7; 16] }];
-        let state = append_in_place(&root, "log", old.len() as u64, &wrong, &index).expect("appended in place");
+        let root_dir = Folder::open(&root).unwrap();
+        let state = append_in_place(&root_dir, "log", old.len() as u64, &wrong, &index).expect("appended in place");
         let mut af = ActiveFile {
             replace_dirs: false,
             path: "log".into(),
@@ -4514,10 +4527,10 @@ mod tests {
             state,
         };
         let mut buf = vec![0u8; 64 << 10];
-        apply_active_piece(&root, &mut af, &WirePiece::Copy { from: "log".into(), offset: 0, len: old.len() as u64 }, &mut buf);
-        apply_active_piece(&root, &mut af, &WirePiece::Data { raw_len: 5, codec: DataCodec::Raw, bytes: b"extra".to_vec() }, &mut buf);
+        apply_active_piece(&root_dir, &mut af, &WirePiece::Copy { from: "log".into(), offset: 0, len: old.len() as u64 }, &mut buf);
+        apply_active_piece(&root_dir, &mut af, &WirePiece::Data { raw_len: 5, codec: DataCodec::Raw, bytes: b"extra".to_vec() }, &mut buf);
         let (mut index, mut report) = (index, Report::default());
-        finish_file(&root, af, &[], &mut index, &mut report);
+        finish_file(af, &[], &mut index, &mut report);
         assert!(report.errors.iter().any(|e| e.reason.contains("aren't the sender's")), "{:?}", report.errors);
         assert_eq!(fs::read(root.join("log")).unwrap(), old);
     }
@@ -4923,7 +4936,7 @@ mod tests {
                 let source = FolderSource { root: s_dir, filter: Filter::default(), cache_path: Some(sc) };
                 send(transport, &source, Options { scoped, ..Options::default() })
             });
-            let recv_res = receive_inner(b, &dst, Options { scoped, cache_path: Some(dc), ..Options::default() }, |p| fs::File::open(p), 5);
+            let recv_res = receive_inner(b, &dst, Options { scoped, cache_path: Some(dc), ..Options::default() }, |_, file| Ok(file), 5);
             let send_res = t.join().unwrap();
             assert!(send_res.is_err(), "expected sender error on cut");
             assert!(recv_res.is_err(), "expected receiver error on cut");
@@ -4947,9 +4960,9 @@ mod tests {
                 b,
                 &dst,
                 Options { scoped, cache_path: Some(dc), ..Options::default() },
-                |p| {
+                |_, file| {
                     receiver_opens.fetch_add(1, Ordering::Relaxed);
-                    fs::File::open(p)
+                    Ok(file)
                 },
                 CHECKPOINT_FILES,
             )
@@ -5668,16 +5681,8 @@ mod tests {
 
         impl Source for MountSimSource {
             fn index(&self) -> io::Result<Index> {
-                let root_dev = fs::symlink_metadata(&self.root)?.dev();
-                Index::scan_with_dev(
-                    &self.root,
-                    &Filter::all(),
-                    None,
-                    |p| fs::File::open(p),
-                    |p, m| {
-                        if p.ends_with("other_fs") || p.ends_with("nested_fs") { root_dev.wrapping_add(1) } else { m.dev() }
-                    },
-                )
+                let elsewhere = |path: &str, dev: u64| if path.ends_with("other_fs") || path.ends_with("nested_fs") { dev.wrapping_add(1) } else { dev };
+                Index::scan_with_dev(&Folder::open(&self.root)?, &Filter::all(), None, |_, file| Ok(file), elsewhere)
             }
 
             fn read(&self, path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
@@ -5738,18 +5743,17 @@ mod tests {
 
         impl Source for SkippedSource {
             fn index(&self) -> io::Result<Index> {
-                let root_dev = fs::symlink_metadata(&self.root)?.dev();
                 Index::scan_with_dev(
-                    &self.root,
+                    &Folder::open(&self.root)?,
                     &Filter::all(),
                     None,
-                    |p| {
-                        if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("unreadable_")) {
+                    |path, file| {
+                        if path.starts_with("unreadable_") {
                             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
                         }
-                        fs::File::open(p)
+                        Ok(file)
                     },
-                    |p, m| if p.ends_with("mnt") { root_dev.wrapping_add(1) } else { m.dev() },
+                    |path, dev| if path == "mnt" { dev.wrapping_add(1) } else { dev },
                 )
             }
 

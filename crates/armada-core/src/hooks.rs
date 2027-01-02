@@ -62,7 +62,8 @@ pub fn may_hold(hook_secs: u64, secs: u32) -> bool {
     Duration::from_secs(u64::from(secs)) < HOOK_HELD_DEADLINE && HOOK_HELD_DEADLINE < Duration::from_secs(hook_secs)
 }
 /// The fields of a report the daemon reads (a report sent on has only these).
-pub const REPORT_FIELDS: &[&str] = &["hook_event_name", "session_id", "transcript_path", "source", "tool_name", "tool_input", "prompt", "reason", "agent_id", "agent_type", "error", "error_details"];
+pub const REPORT_FIELDS: &[&str] =
+    &["hook_event_name", "session_id", "transcript_path", "source", "tool_name", "tool_input", "prompt", "reason", "agent_id", "agent_type", "error", "error_details", "background_tasks"];
 /// The most of a prompt `oa hook` sends (`UserPromptSubmit`): enough to know the typed
 /// road's fixed line.
 pub const PROMPT_MAX: usize = 256;
@@ -961,8 +962,22 @@ impl ArmadaEngine {
         };
         let sender = super::follow::sender_of(caller);
         let stdout = self.agent_hook(&me, harness, report, sender, place);
-        if harness == CliKind::Claude && report["hook_event_name"] == "StopFailure" && self.ownership.programs.get().is_some() {
-            self.account_failure(caller, &me, report);
+        if harness == CliKind::Claude {
+            let event = report["hook_event_name"].as_str().unwrap_or_default();
+            if event == "StopFailure" && self.ownership.programs.get().is_some() {
+                self.account_failure(caller, &me, report);
+            }
+            // (A turn's end, for a pause the agent has acknowledged. It goes on with what this
+            // hook hands it, and Claude Code begins another once a command that it left in the
+            // background has ended. `StopFailure` doesn't say whether one runs, nor does an
+            // earlier Claude Code: then a person ends the pause.)
+            let over = event == "Stop" && stdout.is_none() && report["background_tasks"] == 0;
+            if (over || event == "UserPromptSubmit")
+                && report["agent_id"].is_null()
+                && let olo_armada_proto::Principal::Agent { spawn, .. } = caller.principal
+            {
+                self.account_rests(&me, spawn, over);
+            }
         }
         Ok(ResponseData::HookAnswer { stdout })
     }

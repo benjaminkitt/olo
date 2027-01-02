@@ -156,7 +156,7 @@ async fn a_denied_relay_does_not_reveal_the_response_body_or_redirect() {
         let peer = async {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut buf = [0; 512];
-            stream.read(&mut buf).await.unwrap();
+            assert_ne!(stream.read(&mut buf).await.unwrap(), 0, "the relay was sent no request");
             stream.write_all(response.as_bytes()).await.unwrap();
         };
         let (_, result) = tokio::join!(peer, endpoint.connect_stream());

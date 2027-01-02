@@ -1,5 +1,5 @@
 use super::*;
-use crate::projects::test_host::{ask, comes_to_show, drawn_sized, serve, shows, status};
+use crate::projects::test_host::{ask, comes_to_show, drawn_sized, drawn_until, serve, shows, status};
 use olo_armada_proto::provider_accounts::{Command, REVISION};
 use serde_json::json;
 
@@ -94,7 +94,7 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
     let missing_target = serde_json::from_value(json!({
         "revision":REVISION,"cli":"codex","action":"mode","operation":"partial","generation":2,"missing":0,"affected":[]
     })).unwrap();
-    assert!(review(missing_target, None, visit, to).is_none());
+    assert!(review(missing_target, None, None, visit, to).is_none());
     let card = ask(&window, |app, cx| {
         let preview = serde_json::from_value(json!({
             "revision":REVISION,"cli":"codex","action":"mode","operation":"first","generation":2,"target":"account_pool","missing":0,
@@ -103,7 +103,7 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
                 {"tree":"tools","handle":"kim","running":true,"jobs":[],"conflicts":["pin"]}
             ]
         })).unwrap();
-        review(preview, None, app.connect_generation, cx.messenger()).unwrap()
+        review(preview, None, None, app.connect_generation, cx.messenger()).unwrap()
     });
     ask(&card, |dialog, cx| {
         dialog.message(Choice::Accept, cx);
@@ -118,6 +118,74 @@ fn clearing_one_pin_asks_for_a_new_preview_without_accepting_either_change() {
         cli: CliKind::Codex, target: Mode::AccountPool, ..
     })));
     window.close();
+}
+
+/// The way back to Token Manager needs no account there. The person reads what agents
+/// will use before choosing Change Mode, and only where no account waits.
+#[test]
+fn a_change_to_token_manager_without_an_account_says_what_agents_will_use() {
+    use crate::{
+        projects::test_host::WAIT,
+        provider_accounts::{Event, event},
+    };
+    use olo_armada_proto::provider_accounts::Mode;
+    // (The words are compared as English says them.)
+    if !crate::projects::test_host::alone_in("en", "account_tests::a_change_to_token_manager_without_an_account_says_what_agents_will_use") {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let home = crate::test_dir::TestDir::new("return-preview");
+    let sock_path = home.join("peer");
+    let _requests = serve(&sock_path, |request| match request {
+        Request::ProviderAccounts(Command::Mode { cli, target, .. }) => Ok(ResponseData::ProviderPreview(
+            serde_json::from_value(json!({
+                "revision":REVISION,"cli":cli,"action":"mode","operation":"first","generation":2,"target":target,"missing":0,"affected":[]
+            }))
+            .unwrap(),
+        )),
+        _ => Err(("unexpected".into(), String::new())),
+    });
+    let window = open_window(WindowOptions::new("Olo Agent Armada", 870., 600.), move |cx| {
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let mut app = ArmadaApp::with_config(None, config, cx);
+        let user = UserIdentity { handle: "ana".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
+        app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+        app.status = Some(status(true));
+        app.status.as_mut().unwrap().account_pool_revision = Some(REVISION);
+        // Codex has an account there that is turned off. Claude Code has none.
+        app.pool.running = true;
+        app.pool.accounts = vec![serde_json::from_value(json!({"id":"a1","provider":"codex","label":"Work","enabled":false,"priority":0,"status":"paused"})).unwrap()];
+        app
+    });
+    let said = |cli: CliKind, target: Mode| {
+        ask(&window, move |app, cx| {
+            let visit = app.connect_generation;
+            app.message(event(Event::Request(visit, Command::Mode { revision: REVISION, cli, target })), cx);
+        });
+        let title = format!("Change how {} signs in?", cli.display_name());
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let title = title.clone();
+            let drawn = olo_kit::ask_windows(WAIT, move |cx| {
+                if cx.window_title().as_ref() != title.as_str() {
+                    return None;
+                }
+                let words: Vec<_> = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect();
+                words.iter().any(|w| w == "Change Mode").then(|| {
+                    cx.close_window();
+                    words
+                })
+            });
+            if let Some(words) = drawn.into_iter().next() {
+                return words.into_iter().filter(|w| w.starts_with("Token Manager has no")).collect::<Vec<_>>();
+            }
+            assert!(std::time::Instant::now() < deadline, "the confirmation never showed");
+        }
+    };
+    let back = [said(CliKind::Claude, Mode::TokenPool), said(CliKind::Codex, Mode::TokenPool), said(CliKind::Claude, Mode::AccountPool)];
+    window.close();
+    let none: Vec<String> = Vec::new();
+    assert_eq!(back, [vec!["Token Manager has no Claude account on this host. Until you add one, agents use Claude Code’s own sign-in.".to_owned()], none.clone(), none]);
 }
 
 const FAILED_AT: i64 = 1_797_000_000_000;
@@ -462,6 +530,16 @@ fn a_blocked_account_page_says_its_own_fault_with_the_failed_change_under_it() {
     check(!olo_kit::lint::nodes(&details).iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains(UNCHANGED))), "blocked: Details repeats the failed change");
     details.close();
 
+    // Retry can't save it any more. Only a new sign-in helps.
+    *row.lock().unwrap() = json!({
+        "phase":"blocked","reason":"save_failed","fault":true,"actions":["retry","add"],"mode_failure":failure,
+        "accounts":[{"id":"a1","label":"zoe@example.test","active":true,"disabled":false,"sign_in":1,"revision":1,
+            "eligibility":"rejected","reading":"current","windows":[]}]
+    });
+    ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
+    let asks = comes_to_show(&window, "Sign in to the active account again to let the change finish.");
+    check(asks && top(SAVE_AGAIN).is_empty(), "blocked for good: the page sends the person to a save that can't succeed");
+
     // Retry mended the fault. The page is a healthy one, and the failed change stays
     // under its heading until the host drops it.
     *row.lock().unwrap() = json!({"mode_failure":failure});
@@ -602,8 +680,10 @@ fn chosen_account_window(name: &str) -> (olo_kit::WindowHandle<ArmadaApp>, Arc<s
     (window, row, home)
 }
 
+/// The account's row in the list of accounts. (A wide window's table of programs names the
+/// account too, in a row that begins with the program.)
 fn account_row(n: &olo_kit_base::commands::UiNode) -> bool {
-    n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains("zoe@example.test"))
+    n.role == "Row" && n.name.as_deref().is_some_and(|name| name.starts_with("zoe@example.test"))
 }
 
 #[test]
@@ -689,9 +769,14 @@ fn provider_dividers_keep_the_full_failure_status_in_a_narrow_window() {
     let (window, row, _home) = chosen_account_window("provider-status");
     with_failed_change(&window, &row, true);
     let mut cut = Vec::new();
-    for words in ["Mode unchanged", "Couldn’t verify accounts"] {
-        if words != "Mode unchanged" {
-            *row.lock().unwrap() = json!({"phase":"blocked","fault":true});
+    for (words, state) in [
+        ("Mode unchanged", None),
+        ("Couldn’t verify accounts", Some(json!({"phase":"blocked","fault":true}))),
+        ("Mode change stopped", Some(json!({"phase":"switching","reason":"mode_change","fault":true}))),
+        ("Account change stopped", Some(json!({"phase":"starting","fault":true}))),
+    ] {
+        if let Some(state) = state {
+            *row.lock().unwrap() = state;
             ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
         }
         let words = tr(words);
@@ -880,6 +965,89 @@ fn a_window_with_a_title_bar_of_its_own_gives_its_page_the_height_under_it() {
         if plain.map(|h| h + crate::CSD_BAR_HEIGHT) != barred {
             wrong.push(format!("failed change {failed}: first tall at {plain:?} with no title bar and at {barred:?} with one, {} points high", crate::CSD_BAR_HEIGHT));
         }
+    }
+    window.close();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whatever stopped a change of the sign-in mode, Providers told the person to close other
+/// clients. A stopped change of the account had its Retry and no word. An agent without a
+/// message kept the account from being changed, and nothing said which agent it was.
+#[test]
+fn a_change_that_cannot_go_on_says_why() {
+    let Some(language) = crate::projects::test_host::alone_in_each(&["en", "de"], "account_tests::a_change_that_cannot_go_on_says_why") else {
+        return;
+    };
+    let _lint = olo_kit::lint::Lint::new();
+    if language == "de" {
+        return the_longest_cause_is_whole_in_every_tile();
+    }
+    let row = Arc::new(std::sync::Mutex::new(json!({
+        "mode":null,"phase":"switching","reason":"mode_change","fault":true,"actions":["retry"],"accounts":[],"change_id":"first",
+        "mode_failure":{"at":FAILED_AT,"target":"direct","cause":{"reason":"token_manager"}}
+    })));
+    let (window, _home) = account_pool_window("stopped-change", row.clone(), 1060.);
+    let said = format!("{UNCHANGED} Token Manager isn’t ready on this host. {}", crate::provider_accounts::time(FAILED_AT));
+    let mode =
+        comes_to_show(&window, &said) && shows(&window, "Retry") && !shows(&window, "Close other clients to let the change finish.") && row_of(&window, "Antigravity").contains("Mode change stopped");
+
+    let stuck = "“lead” ended twice before its fresh session began. See its terminal, then choose Retry.";
+    *row.lock().unwrap() = json!({"phase":"starting","fault":true,"actions":["retry"],"change_id":"second","stuck":stuck});
+    ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::ProvidersUpdated(app.providers.clone()))), cx));
+    let account = comes_to_show(&window, &format!("Account change stopped · {stuck}")) && shows(&window, "Retry") && row_of(&window, "Antigravity").contains("Account change stopped");
+
+    let card = ask(&window, |app, cx| {
+        let preview = serde_json::from_value(json!({
+            "revision":REVISION,"cli":"antigravity","action":"change","operation":"third","generation":2,"missing":0,
+            "affected":[{"tree":"studio","handle":"pat","running":true,"jobs":[],"conflicts":["unconfirmed"]}]
+        }))
+        .unwrap();
+        crate::account_dialog::review(preview, None, None, app.connect_generation, cx.messenger()).unwrap()
+    });
+    let listed = drawn_until(&card, |nodes| {
+        let has = |words: &[&str]| nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| words.iter().all(|part| name.contains(part))));
+        (has(&["Resolve the listed conflicts before changing the account."]) && has(&["pat", "Send it a message or stop it first"])).then(|| !has(&["Change Account"]))
+    }) == Some(true);
+    card.close();
+    window.close();
+    assert_eq!([mode, account, listed], [true; 3], "what the page says of a sign-in mode, of an account, and the preview");
+}
+
+/// A cause ends with what to do next, which a line cut short loses. This is the longest one,
+/// in German. The accounts keep a row under it, and the footer stays in the window.
+fn the_longest_cause_is_whole_in_every_tile() {
+    use olo_kit::words::tr;
+    let cause = "The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.";
+    let said = olo_kit::words::of_said(cause);
+    assert_ne!(said, cause, "the cause isn't in German");
+    let row = Arc::new(std::sync::Mutex::new(json!({"phase":"starting","fault":true,"actions":["retry"],"change_id":"third","stuck":cause})));
+    let (window, _home) = account_pool_window("stopped-tiles", row, 1060.);
+    let mut wrong = Vec::new();
+    // As the window opens, then zoomed and in each tile of a screen of 1280 × 800.
+    for (width, height) in [(1060., 680.), (1254., 753.), (618., 753.), (1254., 357.), (618., 357.), (407., 753.), (1254., 226.)] {
+        let (nodes, _) = drawn_sized(&window, width, height, |nodes| nodes.iter().any(account_row));
+        let with = |words: &str| nodes.iter().filter(|n| !n.offscreen && n.name.as_deref().is_some_and(|name| name.contains(words))).cloned().collect::<Vec<_>>();
+        let mut miss = |held: bool, what: &str| {
+            if !held {
+                wrong.push(format!("{width} × {height}: {what}"));
+            }
+        };
+        let lines = with(&said);
+        let whole = lines.iter().any(|n| {
+            let (name, wide) = (n.name.clone().unwrap(), n.width);
+            let (line, high) = ask(&window, move |_, _| {
+                let line = f32::from(style::text_width(name.clone(), style::SMALL_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL)));
+                (line, crate::providers::said_height(&name, wide + 1.) - m::TIGHT)
+            });
+            line <= wide + 0.5 || n.height >= high - 1.
+        });
+        miss(whole, "the cause is cut short");
+        miss(!with(tr("Account change stopped")).is_empty(), "nothing says that the change stopped");
+        let account = nodes.iter().find(|n| account_row(n)).unwrap();
+        let bottom = account.y + account.height;
+        miss(!account.offscreen && account.height >= m::LIST_ROW - 0.5 && lines.iter().all(|n| n.y + n.height <= account.y + 0.5), "the account's row isn't whole under the cause");
+        let footer = ["Retry", "Refresh"].map(|words| named_in(&nodes, tr(words)).iter().any(|n| n.y >= bottom - 0.5 && n.y + n.height <= height));
+        miss(footer == [true; 2], "the footer isn't under the row and in the window");
     }
     window.close();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

@@ -1,23 +1,43 @@
 #!/usr/bin/python3
-"""Exercise an embedded Rex terminal in both otalk request windows.
+"""Exercise Ask for a Change and New App with a stand-in for Claude Code.
 
-The desktop runs inside Bubblewrap with a private Rex server and fake
-agents. The default sandbox omits olo-rex. Use --rex-client PATH for a
-separate Open in Rex and Resume scenario on that same private desktop.
-Use --fixture-only to test the second client without a desktop build.
+The desktop runs inside Bubblewrap with a private Rex server and no olo-rex.
+The stand-in draws the screens that were recorded from Claude Code 2.1.358
+and runs the commands that OTalk lets Claude Code run. Nobody signs in and
+nothing leaves the sandbox.
+
+The usual run stops a request, asks for a change in Hours, reviews two
+drafts, accepts and undoes one, then builds an app in New App. Use --stops
+to see everything a window can say while Claude Code has a request. Add
+--pictures for each in light, dark and night at 1×, 1.5× and 2×.
+
+Use --open-in-rex to follow Claude Code's tab into the OTalk Rex client and
+back. The client starts for the first time, is found running, starts again
+after Quit and goes to a tab for a request of its own. Use --fixture-only to
+test the second client without a desktop build.
+
+Use --reload to restart the desktop on each page of a request and of New
+App. The page, its words and Claude Code's tab have to come back. Use
+--update to ask about a new version of an app that the person changed.
+
+Set CARGO_TARGET_DIR and TSESSION_PROFILE to use the programs of another
+build.
 """
 
 import argparse
 import base64
 import contextlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import select
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -31,41 +51,210 @@ check, wait_for, report = rex.check, rex.wait_for, rex.save_report
 SOURCE, NEW = rex.SOURCE, rex.NEW
 SAM = "Sam and the O Rings"
 GAME_SOURCE = SAM + " · Change Request"
+CLIENT = "Olo Rex Client (otalk)"
+CLIENT_SOURCE = CLIENT + " · Change Request"
 MANAGE = WORK / "management.sock"
-LAYOUTS = ("360x320", "480x432", "719x480", "720x480", "1280x800")
+CLAUDE = WORK / "bin/claude"
+CALCULATOR = "crates/otalk-examples/history/calculator-v2"
+SCREENS = "crates/otalk-kit/tests/fixtures/claude-2.1.358.txt"
+ASK = "Ask Claude Code"
+# New App has room for the terminal beside the preview from 724 points on.
+BOTH = 724
+LAYOUTS = ("360x320", "480x432", "723x480", "724x480", "1280x800")
+LEAST = {SOURCE: (400, 480), GAME_SOURCE: (400, 480), CLIENT_SOURCE: (400, 480)}
 
 
-# Let the private Pi stand-in hand its terminal to a different foreground
-# program. The replacement records any input without interpreting it.
-REPLACE = r'''
-import signal, subprocess
+# Claude Code's part. It takes the options that OTalk gives Claude Code and
+# draws a recorded screen for the size of its terminal, with its own folder
+# and request in it. It keeps what it receives. The test says what comes next
+# through a socket, one order for each connection. See `Claude.tell`.
+STAND_IN = r'''
+import json, os, re, select, signal, socket, subprocess, sys, textwrap, tty
+from pathlib import Path
 
-def change_program(*_):
-    subprocess.run(["/usr/bin/python3", "-IB", "-c", """
-import os, signal
-signal.signal(signal.SIGTTOU, signal.SIG_IGN)
-os.setpgid(0, 0)
-os.tcsetpgrp(0, os.getpgrp())
-with open("/work/other.input", "xb", buffering=0) as trace:
-    while data := os.read(0, 65536):
-        trace.write(data)
-"""], check=True)
+WORK, FOLDER = Path(__file__).resolve().parents[1], os.getcwd()
+HOME, LOG = WORK / "claude", WORK / "logs" / str(os.getpid())
+screen, yes, mark = None, False, None
 
-signal.signal(signal.SIGUSR1, change_program)
+
+def write(text):
+    data = text.encode()
+    while data:
+        data = data[os.write(1, data):]
+
+
+def end(status, said):
+    """Leave the last words on the ordinary screen, as Claude Code does."""
+    write("\x1b[?2004l\x1b[?1049l\x1b[?25h" + said.replace("\n", "\r\n") + "\r\n")
+    sys.exit(status)
+
+
+def page(width, height):
+    """The rows of the screen and the row of its empty prompt. Claude Code
+    was recorded in 100 columns."""
+    text = screens[screen].strip("\n")
+    for folder in ("/home/rae/.local/share/olo/otalk/.agent", "~/.local/share/olo/otalk/.agent"):
+        text = text.replace(folder, FOLDER)
+    said = [row for line in words.split("\n")[:3] for row in textwrap.wrap(line, width - 2) or [""]]
+    text = re.sub(r"^❯ Propose .*\n(?:  [^ ⎿].*\n)*", lambda _: "❯ " + "\n  ".join(said) + "\n", text, flags=re.M)
+    text = re.sub(r"● still working[^●·]*?\n\n", "● I’m reading how the app does this before I change it.\n\n", text)
+    if yes:
+        text = text.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust")
+    rows, lines = [], text.split("\n")
+    while lines:
+        last = row = lines.pop(0)
+        # A full row of text goes on in the next one. Set the whole sentence again.
+        while len(last) > 84 and last[-1] not in "─▔╌" and lines and (more := re.match(r"(?:▎| {1,5})\s*([\w(].*)", lines[0])):
+            last = lines.pop(0)
+            row += " " + more[1]
+        if rule := re.fullmatch(r"( ?)([─▔╌])\2{20,}", row):
+            rows.append(rule[1] + rule[2] * (width - 2 * len(rule[1])))
+        elif row.strip() == FOLDER and len(row) >= width:
+            rows += [" │ " + part for part in textwrap.wrap(FOLDER, width - 4, break_on_hyphens=False)]
+        elif foot := re.fullmatch(r"(.*?) {20,}(\S.*)", row):
+            rows.append((foot[1] + foot[2].rjust(max(0, width - len(foot[1]))))[:width])
+        elif row.strip():
+            start = re.match(r"\s*(?:[^\w\s]\s+)?(?:\d\. )?", row)[0]
+            start = start if set(start) & set("▎│") else " " * len(start)
+            rows += textwrap.wrap(row, width, subsequent_indent=start, break_on_hyphens=False)
+        elif rows[-1:] != [""]:
+            rows.append("")
+    return rows[-height:]
+
+
+def draw():
+    global mark
+    size = os.get_terminal_size(0)
+    rows = page(size.columns, size.lines)
+    fields = [i for i, row in enumerate(rows, 1) if re.match(r"❯\s*(?:$|Once fixed|Send a message)", row)]
+    mark = next((i for i, row in enumerate(rows, 1) if row.startswith("· Reticulating")), None)
+    cursor = f"\x1b[{fields[-1]};3H\x1b[?25h" if fields else "\x1b[?25l"
+    write("\x1b[?2026h\x1b[H\x1b[2J" + "\r\n".join(rows) + cursor + "\x1b[?2026l")
+
+
+def begin():
+    """The request is on the screen, and its conversation can be resumed."""
+    global screen
+    screen = "working"
+    (HOME / "chats" / conversation).write_text(FOLDER)
+
+
+def key(data):
+    global screen, yes
+    if screen == "trust" and data in (b"\x1b[A", b"\x1b[B"):
+        yes = data.endswith(b"B")
+    elif screen == "trust" and data == b"\r" and yes:
+        with (HOME / "trusted").open("a") as trusted:
+            trusted.write(FOLDER + "\n")
+        begin()
+    elif screen == "trust" and data == b"\r":
+        end(1, "Claude Code didn't start because this folder isn't trusted.\nRun claude again and choose Yes, or run it in another folder.")
+    elif screen == "permission" and data == b"\r":
+        screen = "working"
+    else:
+        return
+    draw()
+
+
+def run(command, say):
+    """Run a command of the request. Claude Code compares it with the rules
+    it was given, and asks the person about any other."""
+    rules = json.loads(options["--settings"])["permissions"]["allow"]
+    lines = [rule[5:-1] for rule in rules if rule.endswith(" " + command + ")")]
+    line = next((line for line in lines if line in words), None)
+    if line is None:
+        return dict(asks=command)
+    if say is not None:
+        said = json.dumps(say, ensure_ascii=False).replace("'", r"\u0027")
+        line = f"printf '%s\\n' '{said}' | {line}"
+    if len(line) >= 10_000:
+        return dict(asks="A command of 10,000 characters or more.")
+    done = subprocess.run(["/bin/sh", "-c", line], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return dict(status=done.returncode, out=done.stdout, err=done.stderr)
+
+
+def serve(orders):
+    global screen, yes
+    connection, _ = orders.accept()
+    with connection, connection.makefile("rwb") as stream:
+        order, reply = json.loads(stream.readline()), {}
+        if "show" in order:
+            screen, yes = order["show"], False
+            draw()
+        elif "run" in order:
+            reply = run(order["run"], order.get("say"))
+        stream.write(json.dumps(reply).encode() + b"\n")
+    if "exit" in order:
+        end(order["exit"], order["said"])
+
+
+arguments = sys.argv[1:]
+if arguments == ["--version"]:
+    print("2.1.358 (Claude Code)")
+    sys.exit()
+signs_in, options, words = arguments == ["auth", "login"], {}, ""
+if not signs_in:
+    cut = arguments.index("--")
+    options = dict(zip(arguments[:cut:2], arguments[1:cut:2], strict=True))
+    [words] = arguments[cut + 1:]
+conversation = options.get("--resume") or options.get("--session-id")
+if conversation:
+    chat = HOME / "chats" / conversation
+    if "--session-id" in options and chat.exists():
+        end(1, f"Error: Session ID {conversation} is already in use.")
+    if "--resume" in options and not (chat.exists() and chat.read_text() == FOLDER):
+        end(1, f"No conversation found with session ID: {conversation}")
+parts = re.split(r"^=== (.+)\n", (HOME / "screens.txt").read_text(), flags=re.M)
+screens = dict(zip(parts[1::2], parts[2::2]))
+
+with socket.socket(socket.AF_UNIX) as orders, LOG.with_suffix(".input").open("xb", buffering=0) as trace:
+    orders.bind(str(LOG.with_suffix(".sock")))
+    orders.listen()
+    woken, wake = socket.socketpair()
+    for end_of in (woken, wake):
+        end_of.setblocking(False)
+    signal.set_wakeup_fd(wake.fileno(), warn_on_full_buffer=False)
+    signal.signal(signal.SIGWINCH, lambda *_: None)
+    if signs_in:
+        write("Opening browser to sign in…\nIf the browser didn't open, visit:\nhttps://claude.ai/oauth/authorize?example\nPaste code here if prompted >\n")
+    else:
+        tty.setraw(0)
+        write("\x1b[?1049h\x1b[?2004h")
+        trusted = HOME / "trusted"
+        if trusted.exists() and FOLDER in trusted.read_text().splitlines():
+            begin()
+        else:
+            screen = "trust"
+        draw()
+    LOG.with_suffix(".json").write_text(json.dumps(dict(pid=os.getpid(), argv=arguments, options=options, words=words, folder=FOLDER)))
+    while True:
+        # Claude Code draws without a pause while it works.
+        ready = select.select([0, orders, woken], [], [], .05 if mark else None)[0]
+        if not ready:
+            write(f"\x1b7\x1b[{mark};1H·\x1b8")
+        if woken in ready:
+            woken.recv(64)
+            if screen:
+                draw()
+        if orders in ready:
+            serve(orders)
+        if 0 in ready:
+            data = os.read(0, 65536)
+            trace.write(data)
+            key(data)
 '''
 
 
-def replace_foreground(sid, block, pid):
-    with contextlib.closing(os.fdopen(os.pidfd_open(pid), "rb", buffering=0)) as handle:
-        check(rex.harness(sid, block, "pi") == pid, "The replacement probe needs the disposable Pi process.")
-        signal.pidfd_send_signal(handle.fileno(), signal.SIGUSR1)
-
-    def replaced():
-        fg = rex.rpc("com.superlogical.terminal.process", session_id=sid, block_id=block).get("foreground")
-        return fg and fg["pid"] != pid and (WORK / "other.input").exists() and fg
-    foreground = wait_for("the replacement program", replaced)
-    check(Path(f"/proc/{foreground['pid']}/exe").samefile("/usr/bin/python3"), "Unexpected foreground process.")
-    report("replacement", foreground)
+def install(work=WORK, source=ROOT):
+    """Put the stand-in on a PATH as `work`/bin/claude. Rex knows a program by
+    its executable, so its interpreter has that name too."""
+    for name in ("bin", "libexec", "logs", "claude/chats"):
+        (work / name).mkdir(mode=0o700, parents=True)
+    shutil.copyfile(source / SCREENS, work / "claude/screens.txt")
+    shutil.copy("/usr/bin/python3", work / "libexec/claude")
+    program = work / "bin/claude"
+    program.write_text(f"#!{work}/libexec/claude -I\n" + STAND_IN)
+    program.chmod(0o700)
 
 
 @contextlib.contextmanager
@@ -170,52 +359,140 @@ def claim(sid, block):
 
 
 def fixture():
-    options = dict(shell="none", command=["/work/bin/pi"], cwd="/work", exit={"on_completion": False})
+    options = dict(shell="none", command=[str(CLAUDE), "auth", "login"], cwd="/work", exit={"on_completion": False})
     layout = dict(block=dict(flavor="com.superlogical.terminal.shell", options=options))
     opened = rex.rpc("session.create", label="otalk", initial_windows=[dict(layout=layout)])
     sid = opened["session_id"]
-    block = opened["initial_windows"][0]["block_ids"][0]
-    pid = rex.harness(sid, block, "pi")
+    rex.rpc("session.set_window_label", session_id=sid, window_id=opened["initial_windows"][0]["window_id"], label="Sign in")
+    claude = Claude("Sign in")
     with contextlib.ExitStack() as second:
-        with claim(sid, block) as first:
-            expected = second.enter_context(claim(sid, block))
+        with claim(sid, claude.block) as first:
+            expected = second.enter_context(claim(sid, claude.block))
             check(first["owner"] != expected["owner"], "The second client did not take ownership.")
             check(owner_pid(expected["owner"]) == os.getpid(), "The owning client does not match the process.")
-        check(size(sid, block) == expected, "Detaching the first client disturbed the other client.")
+        check(claude.grid() == expected, "Detaching the first client disturbed the other client.")
         report("second-client", expected)
-    check(not size(sid, block)["owner"], "Detaching the last client did not release the pane.")
-    check(rex.harness(sid, block, "pi") == pid and not rex.received(pid),
-          "Detaching changed the foreground agent or sent input.")
-    replace_foreground(sid, block, pid)
+    check(not claude.grid()["owner"], "Detaching the last client did not release the pane.")
+    claude.unchanged()
     print("The second client sized and released its pane.")
 
 
-class Tab:
-    def __init__(self, name):
-        self.name = name
-        self.label = rex.AGENTS[name]
-        self.sid, self.wid, self.block = rex.tab(self.label)
-        self.pid = rex.harness(self.sid, self.block, self.name)
-        self.expected = b""
-        self.unchanged()
+class Claude:
+    """The stand-in in a tab that OTalk opened."""
+
+    def __init__(self, label, *before):
+        """Find the tab called `label`, or any tab, that none of `before`
+        had."""
+        self.typed = b""
+        self.serial = 0
+
+        def tab():
+            # A request's old tab closes before its new one opens, and the
+            # session goes with its last tab.
+            with contextlib.suppress(subprocess.CalledProcessError):
+                for session in rex.sessions():
+                    for window in rex.view(session["session_id"]).get("windows") or []:
+                        block = window.get("focused_block_id")
+                        if window.get("label") and label in (None, window["label"]) and block and block not in [claude.block for claude in before]:
+                            return session, window["window_id"], block, window["label"]
+
+        def running():
+            with contextlib.suppress(subprocess.CalledProcessError):
+                process = rex.rpc("com.superlogical.terminal.process", session_id=self.sid, block_id=self.block)
+                if foreground := process.get("foreground"):
+                    return json.loads((WORK / "logs" / f"{foreground['pid']}.json").read_bytes())
+
+        session, self.wid, self.block, self.label = wait_for(f"the tab {label or 'of a request'}", tab)
+        self.sid = session["session_id"]
+        check(session["label"] == "otalk" and len(rex.sessions()) == 1, "OTalk used another Rex session.")
+        started = wait_for(f"Claude Code in {self.label}", running)
+        self.pid, self.folder, self.options, self.words = (started[key] for key in ("pid", "folder", "options", "words"))
+        self.conversation = self.options.get("--resume") or self.options.get("--session-id")
+        check(Path(f"/proc/{self.pid}/exe").samefile(WORK / "libexec/claude"), "Expected the stand-in for Claude Code.")
+        report(f"start-{self.pid}", dict(started, tab=self.label, session=self.sid, window=self.wid, block=self.block))
+
+    def started(self, rules, *, resumes=None, model="claude-opus-5-6"):
+        """Check the options. A conversation has its model already, and it
+        needs the effort each time."""
+        expected = {"--effort": "high", "--settings": json.dumps({"permissions": {"allow": rules}}, separators=(",", ":"), ensure_ascii=False)}
+        if resumes:
+            expected["--resume"] = resumes
+        else:
+            expected["--session-id"] = self.conversation
+            if model:
+                expected["--model"] = model
+        check(self.options == expected, f"Unexpected options for Claude Code. {self.options}")
+
+    def tell(self, **order):
+        """Have the stand-in do something and wait until it did. `show` draws
+        a recorded screen, `run` runs a command of the request with `say` as
+        its input, and `exit` ends it with `said` as its last words."""
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(90)
+            connection.connect(str(WORK / "logs" / f"{self.pid}.sock"))
+            connection.sendall((json.dumps(order) + "\n").encode())
+            with connection.makefile("rb") as reply:
+                return json.loads(reply.readline())
+
+    def run(self, command, say=None):
+        done = self.tell(run=command, **({} if say is None else dict(say=say)))
+        check(done.get("status") == 0, f"Claude Code could not run {command}. {done}")
+        return json.loads(done["out"])
+
+    def client(self, question, operation, **values):
+        """One operation of the client command for a question about an app."""
+        self.serial += 1
+        request = dict(version=1, app=question[0], id=f"{self.pid}-{self.serial}", op=operation, **values)
+        response = self.run("client {} {}".format(*question), request)
+        report(f"client-{self.pid}-{self.serial}-{operation}", response)
+        check(response["ok"], f"OTalk refused {operation}. {response.get('error')}")
+        return response["result"]
 
     def unchanged(self):
-        check(rex.tab(self.label) == (self.sid, self.wid, self.block), f"The {self.label} tab changed.")
-        check(rex.harness(self.sid, self.block, self.name) == self.pid, f"{self.label} restarted.")
-        check(rex.received(self.pid) == self.expected, f"Unexpected bytes reached {self.label}.")
+        check(rex.received(self.pid) == self.typed, f"Unexpected bytes reached Claude Code. {rex.received(self.pid)}")
 
     def expect(self, extra):
-        self.expected += extra
-        wait_for(f"input in {self.label}", lambda: len(rex.received(self.pid)) >= len(self.expected))
+        self.typed += extra
+        wait_for(f"input in {self.label}", lambda: len(rex.received(self.pid)) >= len(self.typed))
         self.unchanged()
 
     def grid(self):
         return size(self.sid, self.block)
 
-    def released(self, label):
-        grid = wait_for("the owner to release " + self.label, lambda: (g := self.grid()) and not g["owner"] and g)
+    def closed(self):
+        def gone():
+            with contextlib.suppress(subprocess.CalledProcessError):
+                return not Path(f"/proc/{self.pid}").exists() and not any(
+                    window["window_id"] == self.wid for session in rex.sessions() for window in rex.view(session["session_id"]).get("windows") or [])
+        wait_for(f"the tab {self.label} to close", gone)
         self.unchanged()
-        report(label, dict(session=self.sid, window=self.wid, block=self.block, pid=self.pid, grid=grid))
+
+
+# A recorded screen, what the window says about it, the button beside it and
+# whether its terminal comes up by itself.
+STOPS = (
+    ("permission", "Claude Code needs your answer", None, True),
+    ("text-style", "Claude Code needs your answer", None, True),
+    ("own-key", "Claude Code needs your answer", None, True),
+    ("sign-in-method", "Claude Code needs your answer", None, True),
+    ("sign-in-code", "Claude Code needs your answer", None, True),
+    ("security-notes", "Claude Code needs your answer", None, True),
+    ("trust-home", "Claude Code needs your answer", None, True),
+    ("login", "Claude Code needs your answer", None, True),
+    ("done", "Claude Code stopped without a draft", "Ask Again", True),
+    ("rate-limit-over", "Claude Code stopped without a draft", "Ask Again", True),
+    ("limit", "Claude Code reached its usage limit", "Show Terminal", False),
+    ("limit-menu", "Claude Code reached its usage limit", None, True),
+    ("limit-cancelled", "Claude Code reached its usage limit", "Ask Again", False),
+    ("dropped", "Claude Code can’t connect", "Ask Again", False),
+    ("refused", "Claude Code can’t connect", "Ask Again", False),
+    ("refused-last", "Claude Code can’t connect", "Ask Again", False),
+    ("overloaded", "Claude Code’s service is busy", "Ask Again", False),
+    ("rate-limit", "Claude Code’s service is busy", "Ask Again", False),
+    ("refused-key", "Claude Code isn’t signed in", "Sign In…", False),
+    ("signed-out", "Claude Code isn’t signed in", "Sign In…", False),
+    ("model", "Claude Code can’t use Opus 5.6", "Ask Again", False),
+)
 
 
 class Embedded(rex.Desktop):
@@ -225,10 +502,13 @@ class Embedded(rex.Desktop):
     def terminal(self, title, focused=True):
         return self.find("Agent terminal", title, role="Terminal", enabled=True, focused=focused)
 
+    def hidden(self, title):
+        check(not self.locate("Agent terminal", title, role="Terminal"), f"The terminal in {title} came up with nothing to do in it.")
+
     def place(self, title, layout):
         # app_server takes the window frame. The breakpoint belongs to the
         # content inside the frame, including at fractional scales.
-        width, height = map(int, layout.split("x"))
+        width, height = (max(pair) for pair in zip(map(int, layout.split("x")), LEAST.get(title, (360, 320))))
         w = self.front(title)
         frame = dict(w["frame"])
         frame.update(x=47, y=47, width=width + frame["width"] - w["content"]["width"],
@@ -241,353 +521,507 @@ class Embedded(rex.Desktop):
                     content = window["content"]
                     if (content["width"], content["height"]) == (width, height):
                         return window
-        return wait_for(f"{title} at {layout}", resized)
+        return wait_for(f"{title} at {width}x{height}", resized)
 
-    def companion(self, title):
-        if self.front(title)["content"]["width"] < 720:
-            self.click("Review" if title == SOURCE else "Preview", title, "Segment")
+    def choose(self, menu, item, title, role="MenuBarItem", keys=False):
+        """Choose an item in a menu of a window with the mouse, or with the
+        arrow keys and Return. A command of an agent can't stand in for that
+        press."""
+        self.click(menu, title, role)
 
-    def choose(self, title):
-        original = self.front(title)
-        self.click("Choose Agent…", title)
-        for name in rex.AGENTS.values():
-            window, _ = self.button(name, title)
-            check(window["id"] == original["id"], "The agent picker opened in a different window.")
-        check(not any(w["title"] == "Choose an Agent" for w in self.screen()), "An external picker opened.")
-        return window
+        def items():
+            window = next(w for w in self.screen() if w["title"] == title)
+            for tree in self.menu(tree=True) if window.get("popups") else ():
+                nodes = [n for n in tree["nodes"] if n["role"] == "MenuItem"]
+                if any(n.get("name") == item and n["enabled"] for n in nodes):
+                    [popup] = window["popups"]
+                    return popup, nodes
+        popup, nodes = wait_for(f"{menu} > {item}", items)
+        if not keys:
+            node = next(n for n in nodes if n.get("name") == item)
+            self.kit("click", *(round(popup[at] + node[at] + node[by] / 2) for at, by in (("x", "width"), ("y", "height"))))
+            return
 
-    def attach(self, title, tab):
-        window, _ = self.terminal(title)
-        tab.unchanged()
-        view = rex.view(tab.sid)
-        # The embedded view owns the selected pane. Rex keeps the tab
-        # another client was viewing when the new pane was created.
-        check(view["active_window_id"] == self.original, "The embedded pane switched another Rex client's tab.")
+        def lit():
+            return next((n["name"] for n in items()[1] if n.get("selected")), None)
+        passed = [lit()]
+        while passed[-1] != item:
+            self.kit("key", 108)  # Down
+            passed.append(wait_for(f"the item below {passed[-1]}", lambda: (now := lit()) != passed[-1] and now))
+            check(len(passed) <= len(nodes) + 1, f"The arrow keys never reach {item}. {passed}")
+        self.kit("key", 28)  # Return
+
+    def decide(self, question, yes):
+        """Answer a question of OTalk. Its last button is the default and
+        leaves everything as it is. Tab goes to the first one."""
+        def asked():
+            found = [w for w in self.screen() if w["title"] == question and w["focused"] and w.get("surface") and not w.get("settling")]
+            return found and found[0]
+        window = wait_for(question, asked)
+        self.pid = window["pid"]
+        check(not any(tree.get("surface") == window["surface"] for tree in self.menu(tree=True)), f"A command can answer “{question}”")
+        self.kit("shot", OUT / (re.sub(r"\W+", "-", question.lower()).strip("-") + ".png"))
+        for key in (15, 57) if yes else (28,):
+            self.kit("key", key)
+        self.gone(question)
+
+    def shut(self, title):
+        self.ipc("close", id=self.front(title)["id"])
+        self.gone(title)
+
+    def attach(self, title, claude):
+        """Wait until the window has the tab, and check that it left the tab
+        that Rex shows elsewhere alone."""
+        window, _ = self.terminal(title, focused=False)
+        claude.unchanged()
+        check(rex.view(claude.sid)["active_window_id"] == self.original, "The window switched another Rex client's tab.")
+
         def owned():
-            grid = tab.grid()
+            grid = claude.grid()
             if grid["owner"] and owner_pid(grid["owner"]) == window["pid"]:
                 return grid
         return wait_for("the terminal grid", owned)
 
-    def takeover(self, tab):
-        before = self.attach(SOURCE, tab)
-        self.place(SOURCE, "720x480" if self.front(SOURCE)["content"]["width"] != 720 else "840x560")
-        resized = wait_for("a new grid after resizing", lambda: (g := tab.grid()) and g != before and g)
+    def takeover(self, claude):
+        """Another client takes the tab, and the person takes it back."""
+        before = self.attach(SOURCE, claude)
+        self.place(SOURCE, "700x600")
+        resized = wait_for("a new grid after resizing", lambda: (g := claude.grid()) and g != before and g)
         check(before["owner"] == resized["owner"], "The resize changed terminal owners.")
-        with claim(tab.sid, tab.block) as expected:
-            self.find(lambda n: "Another Rex client" in (n.get("name") or ""), SOURCE)
-            self.place(SOURCE, "719x480")
-            self.snapshot("other-client", SOURCE)
-            check(tab.grid() == expected, "The embedded terminal resized another client's pane.")
-            check(not self.locate("Insert Prompt", SOURCE, enabled=True), "The old owner can still insert a prompt.")
-            tab.unchanged()
-        if not self.locate("Resume", SOURCE, role="Button", enabled=True):
-            self.click("Switch…", SOURCE)
-        self.click("Resume", SOURCE)
-        resumed = self.attach(SOURCE, tab)
-        check(resumed["owner"] != expected["owner"], "Resume did not reclaim the pane.")
-        report("ownership", dict(initial=before, resized=resized, other=expected, resumed=resumed))
+        with claim(claude.sid, claude.block) as expected:
+            self.find("Claude Code is working in another window", SOURCE)
+            self.place(SOURCE, "640x540")
+            self.snapshot("elsewhere", SOURCE)
+            check(claude.grid() == expected, "The window resized another client's pane.")
+            claude.unchanged()
+            self.click("Show Terminal", SOURCE)
+            taken = self.attach(SOURCE, claude)
+            check(taken["owner"] != expected["owner"], "Show Terminal left the tab with the other client.")
+        report("ownership", dict(initial=before, resized=resized, other=expected, taken=taken))
 
-    def insert(self, title, tab, expected):
-        self.button("Insert Prompt", title)
-        self.click("Prompt…", title)
-        _, field = self.find("Prompt", title, role="TextInput")
-        text = field["value"]
-        folder = rex.check_prompt(text, tab.pid, expected)
-        check("tide chart" not in text, "A note from Hours reached the prompt.")
-        if title in (SOURCE, GAME_SOURCE):
-            check(folder.parent == self.profile / "rex", "The agent opened outside the request folder.")
-            if title == SOURCE:
-                text = text.replace(rex.ASK, rex.ASK + " Keep the week total.")
-                self.fill("Prompt", title, text)
+    def type(self, claude):
+        """Keys belong to Claude Code while its terminal has them."""
+        self.click("Agent terminal", SOURCE, "Terminal")
+        self.terminal(SOURCE)
+        # This desktop starts with an empty clipboard. What is typed after a
+        # paste of nothing still arrives.
+        self.kit("key", 29, 42, 47)  # Ctrl+Shift+V
+        self.ipc("insert_text", text="café")
+        claude.expect("café".encode())
+        # Command+Left, Command+Right and Command+Backspace go by the line.
+        line = ((125, 105), b"\x1b[H"), ((125, 106), b"\x1b[F"), ((125, 14), b"\x15")
+        for keys, value in (((15,), b"\t"), ((1,), b"\x1b"), ((29, 46), b"\x03"), *line):
+            self.kit("key", *keys)
+            claude.expect(value)
+            self.terminal(SOURCE)
+
+    def ask(self, words, *before, press=True):
+        """Ask for a change in Hours. Return the saved request and the
+        stand-in that works on it."""
+        self.fill("Requested change", SOURCE, words)
+        if press:
+            self.click(ASK, SOURCE)
         else:
-            check(str(self.profile) not in text, "The new app prompt points to the live profile.")
-        self.snapshot(tab.name + "-prompt", title)
-        self.click("Hide Prompt", title)
-        tab.unchanged()
-        self.click("Insert Prompt", title)
-        tab.expect(b"\x1b[200~" + text.encode() + b"\x1b[201~")
-        self.button("Copy Prompt", title)
-        check(not self.locate("Insert Prompt", title, enabled=True), "Input with an unsent prompt is still writable.")
-        self.snapshot(tab.name + "-inserted", title)
-        tab.unchanged()
-        self.terminal(title)
-        self.kit("key", 28)  # Return in the focused fake agent.
-        tab.expect(b"\r")
-        report(tab.name + "-input", dict(session=tab.sid, window=tab.wid, block=tab.block, pid=tab.pid,
-                                         paste_bytes=len(tab.expected) - 1, returns=1))
-        if title == SOURCE:
-            # These keys belong to the agent while its terminal has focus.
-            self.ipc("insert_text", text="café")
-            tab.expect("café".encode())
-            for keys, value in (((15,), b"\t"), ((1,), b"\x1b"), ((29, 46), b"\x03")):
-                self.kit("key", *keys)
-                tab.expect(value)
-                self.terminal(title)
-        return folder
+            self.kit("key", 29, 28)  # Ctrl+Return
+        claude = Claude("Hours change", *before)
+        [saved] = self.client("requests")["requests"]
+        check(saved["text"] == words, "The saved request changed.")
+        self.start(claude, saved, [words])
+        self.original = claude.wid
+        return saved, claude
 
-    def answer(self, saved):
+    def ways(self, saved):
+        """The ways to write the one command that a request about Hours lets
+        Claude Code run."""
+        return [f"{mark}/target/debug/otalk{mark} --profile {mark}{self.profile}{mark} client hours {saved['id']}" for mark in ("", "'", '"')]
+
+    def skill(self, claude):
+        skill = Path(re.search(r"Read the otalk skill at '(.+)'\.", claude.words)[1])
+        check(skill.read_bytes() == (ROOT / ".claude/skills/otalk/SKILL.md").read_bytes(), "Claude Code reads another skill.")
+
+    def start(self, claude, saved, asked, **options):
+        """Check what OTalk gave Claude Code for a request about Hours."""
+        ways = self.ways(saved)
+        claude.started([f"Bash({way})" for way in ways], **options)
+        check(claude.folder == str(self.profile / ".agent"), "Claude Code opened outside the request folder.")
+        for item in (*asked, ways[0], saved["id"], saved["base"]):
+            check(item in claude.words, f"Missing {item} in the prompt.")
+        check("tide chart" not in claude.words, "A note from Hours reached the prompt.")
+        self.skill(claude)
+
+    def weekly(self):
+        """The layer with a total for each project as an edit with what it
+        changes, and sample data to look at it."""
         requests = ROOT / "crates/otalk-tools/tests/hours.jsonl"
-        fixture = {r["op"]: r for r in map(json.loads, requests.read_text().splitlines())}
+        known = {r["op"]: r for r in map(json.loads, requests.read_text().splitlines())}
         layer = (ROOT / "data/otalk/layers/weekly-totals.otalk").read_text()
-        base = saved["base"]
-        change = self.client("batch", base=base, expect=fixture["batch"]["expect"],
-                             edits=[dict(edit="write", path="layers/weekly-totals.otalk", text=layer)])
+        batch = dict(expect=known["batch"]["expect"], edits=[dict(edit="write", path="layers/weekly-totals.otalk", text=layer)])
+        return batch, known["preview"]["fixture"]
+
+    def draft(self, claude, saved):
+        """Do Claude Code's part in Hours up to a checked draft."""
+        question = "hours", saved["id"]
+        batch, fixture = self.weekly()
+        change = claude.client(question, "batch", base=saved["base"], **batch)
         failed = [e for e in change["before"]["evidence"] if e["status"] == "failed"]
-        expected = fixture["batch"]["expect"][0]
+        [expected] = batch["expect"]
         check(change["valid"] and len(failed) == 1 and all(failed[0][k] == v for k, v in expected.items()),
               "Expected only the installed app to lack project subtotals.")
-        draft = change["draft"]
-        preview = self.client("preview", base=base, draft=draft, fixture=fixture["preview"]["fixture"])
+        preview = claude.client(question, "preview", base=saved["base"], draft=change["draft"], fixture=fixture)
         for side, expected in (("before", rex.DAYS), ("after", rex.PROJECTS)):
             actual = rex.totals(rex.preview_controls(preview[side]["view"]["nodes"]))
             check(actual == expected and not preview[side]["effects"], f"Unexpected {side} example.")
-        reply = self.client("reply", base=base, request=saved["id"], draft=draft,
-                            summary="Open Hours to see each project’s subtotal above the week total.")
-        check(not reply["applied"] and reply["draft"] == draft, "The reply did not wait for approval.")
-        return draft
+        return change["draft"]
 
-    def stale_review(self, draft):
-        # An editor saves while the comparison is on screen. The previous
-        # approval must retire as soon as the saved answer changes.
+    def reply(self, claude, saved, draft, summary):
+        reply = claude.client(("hours", saved["id"]), "reply", base=saved["base"], request=saved["id"], draft=draft, summary=summary)
+        check(not reply["applied"] and reply["draft"] == draft, "The reply did not wait for approval.")
+        check(self.cli("status", "hours")["revision"] == saved["base"], "The reply changed Hours before acceptance.")
+
+    def totals(self, expected):
+        """Wait until the draft's page shows these totals. Hours opens with
+        the note of an entry where its week doesn't fit beside it."""
+        def shown(nodes):
+            if any(n["role"] == "Button" and n.get("name") == "Back to Log" for n in nodes):
+                self.click("Back to Log", SOURCE)
+                return False
+            return rex.totals(nodes) == expected
+        self.wait(shown)
+
+    def details(self, title):
+        """Everything that Details says, also what has to be scrolled."""
+        window = self.front(title)
+        [tree] = [tree for tree in self.menu(tree=True) if tree.get("surface") == window["surface"]]
+        return "\n".join(filter(None, (n.get(key) for n in tree["nodes"] for key in ("name", "value"))))
+
+    def part(self, name, title=SOURCE):
+        """Choose a part of the draft. A narrow window has a menu for them."""
+        self.front(title)
+        _, control = self.find(lambda n: (n["role"], n.get("name")) in (("Segment", name), ("ComboBox", "Version")), title)
+        if control["role"] == "Segment":
+            self.click(name, title, "Segment")
+        else:
+            self.choose("Version", name, title, "ComboBox")
+
+    def review(self, name, summary):
+        """Look at both versions in the window and at the details."""
+        self.find("Your draft is ready", SOURCE)
+        window, _ = self.button("Accept", SOURCE)
+        self.totals(rex.PROJECTS)
+        self.snapshot(name, SOURCE)
+        self.part("Now")
+        self.totals(rex.DAYS)
+        self.snapshot(name + "-now", SOURCE)
+        self.part("Details")
+        said = wait_for("the details of the draft", lambda: (text := self.details(SOURCE)) and "Changed files" in text and text)
+        for item in ("Changed files", "Before", "After", "Atlas total", "Ferry total", summary):
+            check(item in said, f"Details omitted {item}.")
+        check(rex.NOTE not in said, "The draft has the live note in it.")
+        self.snapshot(name + "-details", SOURCE)
+        self.part("With the Change")
+        self.totals(rex.PROJECTS)
+        refused = self.menu(invoke_window=dict(surface=window["surface"], command="accept-draft"))
+        report("refused-accept", refused)
+        check(not refused["ok"], "The command socket accepted a change.")
+
+    def damaged(self, draft):
+        """An editor saves the draft while the person looks at it. It can't be
+        accepted until it is whole again."""
         path = self.profile / "hours" / "drafts" / f"{draft}.json"
         check(path.resolve() == path and path.parent == self.profile / "hours/drafts", "Unexpected draft path.")
         contents = path.read_bytes()
         try:
             path.write_bytes(b'{"incomplete":true}\n')
-            self.button("Refresh Review", SOURCE)
-            check(not self.locate("Accept", SOURCE, enabled=True), "A stale comparison still allows Accept.")
-            self.snapshot("stale", SOURCE)
+            self.find("Your draft couldn’t be opened", SOURCE)
+            check(not self.locate("Accept", SOURCE, role="Button"), "A damaged draft still has Accept.")
+            self.snapshot("damaged", SOURCE)
         finally:
             path.write_bytes(contents)
-        self.click("Refresh Review", SOURCE)
-        self.button("Accept", SOURCE)
-        self.snapshot("refreshed", SOURCE)
+        self.find("Your draft is ready", SOURCE)
 
-    def game(self):
-        def client(operation, **values):
-            request = dict(op=operation, version=1, app="sam", id="game-" + operation, **values)
-            response = self.cli("client", data=json.dumps(request) + "\n")
-            report("game-" + operation, response)
-            check(response["ok"], f"Sam refused {operation}. {response.get('error')}")
-            return response["result"]
-
-        self.launch("open", "sam")
-        initial, _ = self.find("Start", SAM, role="Button")
-        menu = self.menu(menus_window=initial["surface"])["entries"]
-        check(any(e["path"] == ["Game"] and e["command"] == "otalk-ask" and e["enabled"] for e in menu),
-              "Sam did not offer Ask for a Change in Change Game.")
-        check(self.menu(invoke_window=dict(surface=initial["surface"], command="otalk-ask"))["ok"],
-              "Sam declined Ask for a Change.")
-        ask = "Add a fourth course called Kite Hollow. Draw lift kites and let Sam jump higher beside them."
-        self.fill("Requested change", GAME_SOURCE, ask)
-        self.choose(GAME_SOURCE)
-        [saved] = client("requests")["requests"]
-        check(saved["text"] == ask, "The saved request changed.")
-        self.click("Codex", GAME_SOURCE)
-        tab = Tab("codex")
-        self.original = tab.wid
-        self.attach(GAME_SOURCE, tab)
-        base = saved["base"]
-        self.insert(GAME_SOURCE, tab, (ask, "app sam", "guide games", str(self.profile), saved["id"], base))
-
-        # Build a reply through the client named in the prompt. The fake
-        # terminal records keystrokes and never contacts an agent provider.
-        layer = (ROOT / "data/otalk/layers/sam-trails.otalk").read_text()
-        expected = dict(rule="sam.kites", name="Both kites carry Sam across the wide gaps.",
-                        assertion='screen.has("Kite Hollow")')
-        change = client("batch", base=base, expect=[expected],
-                        edits=[dict(edit="write", path="layers/sam-trails.otalk", text=layer)])
-        check(change["valid"], "The fourth course failed its checks.")
-        draft = change["draft"]
-        preview = client("preview", base=base, draft=draft, steps=[dict(op="press", key="4")])
-
-        def walk(nodes):
-            for node in nodes:
-                yield node
-                yield from walk(node["children"])
-
-        for side, course in (("before", "Biscuit Bay"), ("after", "Kite Hollow")):
-            controls = {n["key"]: n["props"] for n in walk(preview[side]["view"]["nodes"])}
-            check(controls["level"]["label"] == course, f"Missing {course} in {side}.")
-            check(("kite-295" in controls) == (side == "after"), "Unexpected lift kite in the preview.")
-        reply = client("reply", base=base, request=saved["id"], draft=draft)
-        check(not reply["applied"] and reply["draft"] == draft, "The game changed before approval.")
-        self.button("Accept", GAME_SOURCE)
-        self.click("Show Details", GAME_SOURCE)
-        self.button("Hide Details", GAME_SOURCE)
-        _, details = self.find("Details", GAME_SOURCE)
-        check("Kite Hollow" in details["value"] and "O ring × " in details["value"],
-              "The proposed course or the sprite count is missing from the review.")
-        self.snapshot("sam-offer", GAME_SOURCE)
-        check(self.cli("status", "sam")["revision"] == base, "Sam changed during review.")
-        self.click("Accept", GAME_SOURCE)
-        self.gone(GAME_SOURCE)
-        installed = self.cli("status", "sam")
-        check(installed["previous"] == base and "sam-trails" in installed["layers"],
-              "The approved course is missing from the installed game.")
-        report("sam-installed", installed)
-        self.front(SAM)
-        self.kit("key", 5)  # 4 selects the new course.
-        window, _ = self.find("Lift kite", SAM, role="Image")
-        check(all(initial[k] == window[k] for k in ("id", "surface", "pid")), "Accept replaced the game window.")
-        self.find("Kite Hollow", SAM, role="Button")
-        self.snapshot("sam-accepted", SAM)
-        tab.unchanged()
-        check(not self.failures, f"Review the game layouts in {self.failures}.")
-        print("Checked Change Game, Rex prompt, course preview, approval and live play.")
-
-    def ask(self):
+    def change(self):
+        """Stop a request, then ask for a change in Hours, answer a question,
+        have the draft changed, accept it and undo it."""
         self.launch("open", "hours")
         self.find("Note", "Hours", role="TextInput", value="Review the tide chart")
         self.fill("Note", "Hours", rex.NOTE)
         self.command("Source", "Ask for a Change…", "otalk-ask")
-        self.fill("Requested change", SOURCE, rex.ASK)
-        self.snapshot("ask", SOURCE)
-        self.choose(SOURCE)
-        self.snapshot("ask-picker", SOURCE)
-        check(not rex.sessions(), "Opening the picker started an agent.")
-        [saved] = self.client("requests")["requests"]
-        check(saved["text"] == rex.ASK, "The saved question changed.")
-        self.click("Codex", SOURCE)
-        tab = Tab("codex")
-        self.original = tab.wid
-        self.attach(SOURCE, tab)
-        self.button("Insert Prompt", SOURCE)
-        self.snapshot("codex", SOURCE)
-        # This desktop starts with an empty clipboard. A refused paste
-        # should leave the confirmed editor ready for the real prompt.
-        self.kit("key", 29, 42, 47)  # Ctrl+Shift+V
-        self.find(lambda n: "64 KiB" in (n.get("name") or ""), SOURCE)
-        check(self.locate("Insert Prompt", SOURCE, enabled=True), "An empty clipboard disabled Insert Prompt.")
-        tab.unchanged()
-        self.takeover(tab)
-        self.place(SOURCE, self.args.layout or "840x560")
-        self.insert(SOURCE, tab, (rex.ASK, "app hours", str(self.profile), saved["id"], saved["base"]))
-        draft = self.answer(saved)
-        # Wait for a background reply without focusing the window or its
-        # preview. A reply must never take the keyboard from the terminal.
-        if self.args.layout and int(self.args.layout.split("x")[0]) < 720:
-            self.button("Accept", SOURCE, enabled=False)
-            self.terminal(SOURCE)
-            self.companion(SOURCE)
-        else:
-            self.button("Accept", SOURCE)
-            self.terminal(SOURCE)
-        window, _ = self.button("Accept", SOURCE)
-        _, details = self.find("Details", SOURCE)
-        for label in ("Installed", "Proposed"):
-            self.find(lambda n: (n.get("name") or "").startswith(label), SOURCE)
-        check("Changed files" not in details["value"] and rex.NOTE not in details["value"], "The summary exposed the file list or the live note.")
-        check("Agent’s proposal" in details["value"] and "each project’s subtotal" in details["value"], "The agent’s explanation was missing from the overview.")
-        self.snapshot("overview", SOURCE)
-        self.click("Show Details", SOURCE)
-        self.button("Hide Details", SOURCE)
-        _, details = self.find("Details", SOURCE)
-        check("Changed files" in details["value"], "The detailed review omitted the file list.")
-        check("Changing groups keeps the weekly total." in details["value"], "The review omitted the new example.")
-        check(all(s in details["value"] for s in ("6 h 45", "Atlas total", "3 h 30", "Ferry total", "3 h 15"))
-              and rex.NOTE not in details["value"], "The review must use the bundled example and omit the live note.")
-        check("Ferry total" in details["value"].split("\nBefore\n")[0], "The totals should precede unchanged controls.")
-        self.snapshot("reply", SOURCE)
-        refused = self.menu(invoke_window=dict(surface=window["surface"], command="accept-change"))
-        report("refused-accept", refused)
-        check(not refused["ok"], "The command socket accepted a change.")
+        self.find("What should change in Hours?", SOURCE)
+        self.snapshot("form", SOURCE)
+        check(not rex.sessions(), "Opening the form started Claude Code.")
+
+        words = "Show each project in its own color."
+        _, first = self.ask(words)
+        # OTalk made this folder, so it answers Claude Code's question itself.
+        first.expect(b"\x1b[B\r")
+        self.find("Claude Code is working on your change", SOURCE)
+        self.find("Reading the app", SOURCE)
+        self.hidden(SOURCE)
+        self.click("Stop…", SOURCE)
+        first.unchanged()
+        self.decide("Stop this request?", False)
+        # A menu has the keyboard while it is open. Its items count as a
+        # press in the window all the same.
+        self.choose("Request", "Stop…", SOURCE)
+        first.unchanged()
+        self.decide("Stop this request?", True)
+        first.closed()
+        self.find("Requested change", SOURCE, role="TextInput", value=words)
+        check(not self.client("requests")["requests"], "The request is still open.")
+
+        saved, claude = self.ask(rex.ASK, first, press=False)
+        if self.args.layout:
+            self.place(SOURCE, self.args.layout)
+        self.find("Reading the app", SOURCE)
+        self.snapshot("working", SOURCE)
+        self.click("Show Terminal", SOURCE)
+        self.attach(SOURCE, claude)
+        self.snapshot("working-terminal", SOURCE)
+        self.type(claude)
+        if not self.args.layout:
+            self.takeover(claude)
+        self.click("Hide Terminal", SOURCE)
+        self.find("Reading the app", SOURCE)
+
+        # A question brings the terminal up and gives it the keyboard.
+        claude.tell(show="permission")
+        self.find("Claude Code needs your answer", SOURCE)
+        self.terminal(SOURCE)
+        self.snapshot("question", SOURCE)
+        # OTalk drops a key that comes before anyone can have read this.
+        time.sleep(.6)
+        self.kit("key", 28)  # Return
+        claude.expect(b"\r")
+        self.find("Claude Code is working on your change", SOURCE)
+        self.find("Reading the app", SOURCE)
+        self.hidden(SOURCE)
+
+        draft = self.draft(claude, saved)
+        for step in ("Checked the draft", "Looked at a preview"):
+            self.find(step, SOURCE)
+        self.snapshot("steps", SOURCE)
+        # The draft comes in while no window shows the request.
+        self.shut(SOURCE)
+        summary = "The week shows a subtotal for each project."
+        self.reply(claude, saved, draft, summary)
+        self.button("Review Draft…", "Hours")
+        self.find("Your draft is ready.", "Hours")
+        self.snapshot("notice", "Hours")
+        self.click("Review Draft…", "Hours")
+        self.find("Your draft is ready", SOURCE)
+        if self.args.layout:
+            self.place(SOURCE, self.args.layout)
+        self.review("draft", summary)
         if self.args.stale_review:
-            self.stale_review(draft)
-            # A finished reply must not strand the author outside the
-            # conversation when the source window closes.
-            self.ipc("close", id=self.front(SOURCE)["id"])
-            self.gone(SOURCE)
-            tab.released("after-review-close")
-            self.command("Source", "Ask for a Change…", "otalk-ask")
-            self.button("Accept", SOURCE)
-            self.snapshot("saved-reply", SOURCE)
-            self.choose(SOURCE)
-            self.click("Resume", SOURCE)
-            self.attach(SOURCE, tab)
-            self.companion(SOURCE)
-            self.button("Accept", SOURCE)
-            self.snapshot("resumed-reply", SOURCE)
-            self.click("Show Details", SOURCE)
-            self.button("Hide Details", SOURCE)
-            _, details = self.find("Details", SOURCE)
-            check("Changing groups keeps the weekly total." in details["value"] and "each project’s subtotal" in details["value"], "Resume lost the reviewed proposal.")
-        check(self.cli("status", "hours")["revision"] == saved["base"], "The reply changed Hours before acceptance.")
+            self.damaged(draft)
+            self.totals(rex.PROJECTS)
+
+        # The same conversation goes on with all of the words.
+        more = "Put the week’s total above the subtotals."
+        self.click("Ask for Changes…", SOURCE)
+        self.fill("What should be different?", SOURCE, more)
+        self.snapshot("revise", SOURCE)
+        self.click(ASK, SOURCE)
+        again = Claude("Hours change", claude)
+        claude.closed()
+        [revised] = self.client("requests")["requests"]
+        check(revised["id"] != saved["id"], "The old request can still answer.")
+        self.start(again, revised, [rex.ASK, more], resumes=claude.conversation)
+        self.original = again.wid
+        self.find("Claude Code is working on your change", SOURCE)
+        draft = self.draft(again, revised)
+        summary = "Open Hours to see each project’s subtotal above the week total."
+        self.reply(again, revised, draft, summary)
+        self.review("second-draft", summary)
+
         self.click("Accept", SOURCE)
-        self.gone(SOURCE)
-        self.find("Atlas total", "Hours", value=rex.PROJECTS["Atlas total"])
-        self.front("Hours")
-        self.wait(lambda nodes: rex.totals(nodes) == rex.PROJECTS and
-                  any(n.get("name") == "Note" and n.get("value") == rex.NOTE for n in nodes))
+        self.find("Your change is on", SOURCE)
+        again.closed()
         installed = self.cli("status", "hours")
         report("accepted", installed)
-        check(installed["previous"] == saved["base"] and "weekly-totals" in installed["layers"],
-              "Hours installed a different change.")
+        check(installed["previous"] == revised["base"] and "weekly-totals" in installed["layers"], "Hours installed a different change.")
+        self.snapshot("on", SOURCE)
+
+        def hours(expected):
+            self.front("Hours")
+            self.wait(lambda nodes: rex.totals(nodes) == expected and
+                      any(n.get("name") == "Note" and n.get("value") == rex.NOTE for n in nodes))
+        hours(rex.PROJECTS)
         self.snapshot("accepted-hours", "Hours")
-        tab.unchanged()
-        return tab
+        self.click("Undo Change", SOURCE)
+        self.find("Your change is off", SOURCE)
+        self.snapshot("off", SOURCE)
+        hours(rex.DAYS)
+        self.click("Done", SOURCE)
+        self.gone(SOURCE)
+        print("Checked a stopped request, two drafts of a change, Accept and Undo Change.", flush=True)
 
-    def existing(self, tab):
-        def row(node):
-            return (node.get("name") or "").startswith("Codex  otalk / Codex")
-        with claim(tab.sid, tab.block) as owner:
-            self.choose(NEW)
-            self.find(row, NEW, role="Row")
-            self.click("Refresh", NEW)
-            self.button("Refresh", NEW)
-            self.find(row, NEW, role="Row")
-            self.snapshot("running", NEW)
-            check(tab.grid() == owner and rex.view(tab.sid)["active_window_id"] == tab.wid,
-                  "Refreshing the picker changed another client's size, ownership or active tab.")
-            tab.unchanged()
-        self.click(row, NEW, "Row")
-        self.click("Use Tab", NEW)
-        self.attach(NEW, tab)
-        check(len(rex.view(tab.sid)["windows"]) == 1, "Use Tab started another agent.")
-        self.button("Copy Prompt", NEW)
-        self.snapshot("reused", NEW)
-        self.click("Detach", NEW)
-        self.button("Choose Agent…", NEW)
-        self.snapshot("detached", NEW)
-        tab.released("after-detach")
-        self.choose(NEW)
-        self.click("Resume", NEW)
-        self.attach(NEW, tab)
-        self.click("Switch…", NEW)
+    def stops(self):
+        """Show everything that the window of a request can say."""
+        self.launch("open", "hours")
+        self.find("Note", "Hours", role="TextInput")
+        self.command("Source", "Ask for a Change…", "otalk-ask")
+        self.fill("Requested change", SOURCE, rex.ASK)
+        self.choose("Request", "Save Without Asking", SOURCE)
+        self.find("Your request is saved", SOURCE)
+        self.snapshot("saved", SOURCE)
+        self.not_installed(SOURCE, "not-installed")
+        claude = Claude("Hours change")
+        [saved] = self.client("requests")["requests"]
+        self.start(claude, saved, [rex.ASK])
+        claude.expect(b"\x1b[B\r")
+        if self.args.layout:
+            self.place(SOURCE, self.args.layout)
+        self.original = claude.wid
 
-    def lost_foreground(self, sid):
-        self.click("Pi", NEW)
-        tab = Tab("pi")
-        check(tab.sid == sid, "Pi did not join the otalk session.")
-        self.attach(NEW, tab)
-        self.button("Insert Prompt", NEW)
-        replace_foreground(tab.sid, tab.block, tab.pid)
-        # Rex may not publish a process event when the replacement has
-        # written nothing. The next key or click must recheck the PID.
-        action = "process event"
-        if self.args.replacement_key:
-            self.terminal(NEW)
-            self.kit("key", 15)  # Tab in the disposable terminal.
-            action = "Tab"
-        elif self.locate("Insert Prompt", NEW, role="Button", enabled=True):
-            self.click("Insert Prompt", NEW)
-            action = "Insert Prompt"
-        self.find(lambda n: "program in this tab changed" in (n.get("name") or ""), NEW)
-        self.button("Copy Prompt", NEW)
-        check(not self.locate("Insert Prompt", NEW, enabled=True), "The replacement could receive the prompt.")
-        self.snapshot("foreground", NEW)
-        self.click("Switch…", NEW)
-        original = rex.received(tab.pid)
-        replacement = (WORK / "other.input").read_bytes()
-        report("foreground-input", dict(action=action, original_bytes=len(original), replacement_bytes=len(replacement)))
-        check(not original and not replacement, "Pi or the replacement program received unexpected input.")
-        rex.close_tab(sid, tab.wid)
+        working = "Claude Code is working on your change"
+        for name, title, action, opened in STOPS:
+            claude.tell(show="working")
+            self.find(working, SOURCE)
+            claude.tell(show=name)
+            self.find(title, SOURCE)
+            if opened:
+                self.terminal(SOURCE, focused=title == "Claude Code needs your answer")
+            else:
+                self.hidden(SOURCE)
+            if action:
+                self.button(action, SOURCE)
+            self.snapshot("stop-" + name, SOURCE)
+            claude.unchanged()
 
-    def resize_terminal(self, tab):
+        # Another client has the tab, and Claude Code asks there.
+        claude.tell(show="working")
+        self.find(working, SOURCE)
+        with claim(claude.sid, claude.block):
+            self.find("Claude Code is working in another window", SOURCE)
+            self.snapshot("elsewhere", SOURCE)
+            claude.tell(show="permission")
+            self.find("Claude Code needs your answer", SOURCE)
+            self.hidden(SOURCE)
+            self.snapshot("elsewhere-question", SOURCE)
+        self.terminal(SOURCE)
+
+        # A person's own sandbox setting lets the command write only in the
+        # folder that OTalk made.
+        claude.tell(show="working")
+        self.find(working, SOURCE)
+        questions = self.profile / "hours/questions"
+        questions.chmod(0o500)
+        refused = claude.run(f"client hours {saved['id']}", dict(version=1, app="hours", id="sandboxed", op="requests"))
+        questions.chmod(0o700)
+        report("sandboxed", refused)
+        check(not refused["ok"] and "/sandbox" in refused["error"]["message"], "A sandboxed command did not say what stops it.")
+        self.find("Claude Code can’t send its draft", SOURCE)
+        self.terminal(SOURCE, focused=False)
+        self.snapshot("sandbox", SOURCE)
+        claude.client(("hours", saved["id"]), "requests")
+        self.find(working, SOURCE)
+
+        claude.tell(show="signed-out")
+        self.click("Sign In…", SOURCE)
+        login = Claude("Hours change", claude)
+        claude.closed()
+        check(not login.options and not login.words, "The sign-in has options of a request.")
+        self.find("Sign in to Claude Code", SOURCE)
+        self.terminal(SOURCE)
+        self.snapshot("sign-in", SOURCE)
+        # The request goes on by itself after that, in its conversation.
+        login.tell(exit=0, said="Login successful.")
+        again = self.again(saved, claude, login, resumes=claude.conversation)
+        self.find(working, SOURCE)
+
+        again.tell(show="model")
+        self.click("Ask Again", SOURCE)
+        other = Claude("Hours change", claude, login, again)
+        self.start(other, saved, [rex.ASK], model=None)
+        self.find(working, SOURCE)
+        other.tell(exit=0, said=f"Resume this session with:\nclaude --resume {other.conversation}")
+        self.find("Claude Code closed before it sent a draft", SOURCE)
+        self.snapshot("closed", SOURCE)
+        self.click("Ask Again", SOURCE)
+        last = self.again(saved, claude, login, again, other, resumes=other.conversation)
+        self.find(working, SOURCE)
+
+        # Somebody changes the app in the meantime.
+        batch, _ = self.weekly()
+        change = self.client("batch", base=saved["base"], **batch)
+        self.client("apply", base=saved["base"], draft=change["draft"])
+        self.find("Hours changed after you asked", SOURCE)
+        self.snapshot("stale", SOURCE)
+        self.click("Ask Again", SOURCE)
+        fresh = Claude("Hours change", claude, login, again, other, last)
+        [renewed] = self.client("requests")["requests"]
+        check(renewed["id"] != saved["id"] and renewed["base"] != saved["base"], "The request is still for the old revision.")
+        self.start(fresh, renewed, [rex.ASK], resumes=last.conversation)
+        self.find(working, SOURCE)
+        self.original = fresh.wid
+        self.stops_in_new_app()
+
+        # The server is gone with its tabs. Nobody can say what came of it.
+        self.find(working, SOURCE)
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.connect(str(WORK / "rex.sock"))
+            pid, _, _ = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        os.kill(pid, signal.SIGKILL)
+        self.find("Claude Code’s terminal isn’t connected", SOURCE)
+        self.snapshot("lost", SOURCE)
+        print("Checked every stop, a sign-in, a changed app and a lost server.", flush=True)
+
+    def not_installed(self, title, name):
+        """Ask without Claude Code. The person installs it in another window,
+        comes back and asks again."""
+        away = CLAUDE.with_name("away")
+        CLAUDE.rename(away)
+        self.click(ASK, title)
+        self.find("Claude Code isn’t installed", title)
+        self.button("Install Claude Code…", title)
+        self.snapshot(name, title)
+        self.front("Hours")
+        away.rename(CLAUDE)
+        self.front(title)
+        self.find("Your request is saved", title)
+        self.click(ASK, title)
+
+    def again(self, saved, *before, resumes):
+        """The tab in which a request goes on, with a short message for the
+        conversation that knows the rest."""
+        claude = Claude("Hours change", *before)
+        ways = self.ways(saved)
+        claude.started([f"Bash({way})" for way in ways], resumes=resumes)
+        check(claude.words.startswith(f"Go on with my request {saved['id']}.") and claude.words.endswith("\n" + ways[0]),
+              f"Unexpected words for a request that goes on. {claude.words}")
+        return claude
+
+    def stops_in_new_app(self):
+        """What New App says beside its preview and in a narrow window."""
+        self.command("File", "New App…", "otalk-new-app")
+        self.fill("Name", NEW, rex.APP)
+        self.fill("What should it do?", NEW, rex.BRIEF)
+        self.not_installed(NEW, "new-app-not-installed")
+        claude = Claude("New app · " + rex.APP)
+        claude.expect(b"\x1b[B\r")
+        working = "Claude Code is working on your app"
+        for name, title, action in (
+                ("working", working, "Open in Rex"), ("permission", "Claude Code needs your answer", "Open in Rex"),
+                ("done", "Claude Code stopped without a draft", "Ask Again"), ("limit", "Claude Code reached its usage limit", None),
+                ("signed-out", "Claude Code isn’t signed in", "Sign In…"), ("model", "Claude Code can’t use Opus 5.6", "Ask Again")):
+            for layout in ("840x560", "480x432"):
+                claude.tell(show="working")
+                self.find(working, NEW)
+                self.place(NEW, layout)
+                claude.tell(show=name)
+                self.find(title, NEW)
+                if action:
+                    self.button(action, NEW)
+                self.snapshot(f"new-app-{name}-{layout}", NEW)
+        claude.unchanged()
+        self.shut(NEW)
+
+    def resize_terminal(self, claude):
+        self.click("Agent terminal", NEW, "Terminal")
         self.kit("key", 29, 42, 64)  # Ctrl+Shift+F6 leaves the terminal.
         self.find(lambda n: n.get("focused") and n["role"] != "Terminal", NEW)
-        tab.unchanged()
+        claude.unchanged()
         self.click("Agent terminal", NEW, "Terminal")
         _, terminal = self.terminal(NEW)
         window, grip = self.find("Terminal width", NEW, role="Splitter")
@@ -600,50 +1034,28 @@ class Embedded(rex.Desktop):
         report("drag", dict(before=terminal["width"], after=resized["width"], reported=grip["value"]))
         check(abs(resized["width"] - terminal["width"] - 40) <= 1, "The divider moved farther than the pointer.")
         check(abs(float(grip["value"]) - resized["width"]) <= 1, "The splitter reports the wrong width.")
-        tab.unchanged()
+        claude.unchanged()
         return resized["width"]
 
-    def reopen(self, app, tab):
-        width = self.resize_terminal(tab)
-        self.ipc("close", id=self.front(NEW)["id"])
-        self.gone(NEW)
-        tab.released("after-close")
+    def reopen(self, app, claude):
+        """Close New App during the work and come back to it."""
+        width = self.resize_terminal(claude)
+        self.shut(NEW)
+        wait_for("the window to let go of the tab", lambda: not claude.grid()["owner"])
         self.launch("new-app", app)
-        self.find("Name", NEW, role="TextInput", value=rex.APP)
-        self.find("What should it do?", NEW, role="TextInput", value=rex.BRIEF)
-        self.choose(NEW)
-        self.button("Resume", NEW)
+        self.find("Claude Code is working on your app", NEW)
+        self.attach(NEW, claude)
         self.snapshot("reopened", NEW)
-        self.click("Resume", NEW)
-        self.attach(NEW, tab)
-        _, terminal = self.terminal(NEW)
+        _, terminal = self.terminal(NEW, focused=False)
         check(abs(terminal["width"] - width) <= 1, "Resume changed the terminal width.")
 
-    def alternate_agents(self, sid):
-        for name in ("agy", "droid"):
-            self.click(rex.AGENTS[name], NEW)
-            tab = Tab(name)
-            check(tab.sid == sid, "Switching agents opened another session.")
-            self.attach(NEW, tab)
-            if name == "agy":
-                self.button("Insert Prompt", NEW)
-            else:
-                self.find("Copy the request and paste it in Droid.", NEW)
-                check(not self.locate("Insert Prompt", NEW, enabled=True), "Droid should use Copy Prompt.")
-                self.click("Copy Prompt", NEW)
-                self.find(lambda n: (n.get("name") or "").startswith("Copied."), NEW)
-            self.snapshot(name, NEW)
-            self.click("Switch…", NEW)
-            tab.released("after-" + name)
-            rex.close_tab(sid, tab.wid)
+    def companion(self, side):
+        """Choose a side of New App where both don't fit."""
+        if self.front(NEW)["content"]["width"] < BOTH:
+            self.click(side, NEW, "Segment")
 
-    def build(self, stage, app, operation):
-        command = [rex.DEV["PROGRAM"], "--profile", stage, operation, app]
-        return json.loads(self.run(*command))
-
-    def live_preview(self, stage, app, tab):
-        narrow = self.front(NEW)["content"]["width"] < 720
-        self.companion(NEW)
+    def live_preview(self, stage, app, claude):
+        self.companion("Preview")
         self.button("Add one", NEW)
         self.button("Create App", NEW, enabled=False)
         self.click("Add one", NEW)
@@ -651,7 +1063,7 @@ class Embedded(rex.Desktop):
         self.snapshot("interactive", NEW)
         self.click("Restart", NEW)
         self.find("total", NEW, value="0")
-        starter = self.build(stage, app, "submit-app")
+        starter = claude.run("submit-app " + app)
         check(starter["submitted"] and not starter["installed"] and starter["synthetic"], "The starter was installed.")
         self.button("Create App", NEW)
         self.click("Add one", NEW)
@@ -664,7 +1076,7 @@ class Embedded(rex.Desktop):
             prefix, code = original.split("view {", 1)
             width_limited = prefix + "view { if window.width >= 760 {" + code.rstrip() + "\n}\n"
             (source / "app.otalk").write_text(width_limited)
-            self.build(stage, app, "preview-app")
+            claude.run("preview-app " + app)
             self.find("Out of date", NEW)
             self.find(lambda n: "empty window" in (n.get("value") or ""), NEW)
             self.button("Create App", NEW, enabled=False)
@@ -680,37 +1092,34 @@ class Embedded(rex.Desktop):
         self.click("Add one", NEW)
         self.find("total", NEW, value="2")
         self.snapshot("outdated", NEW)
-        bad = subprocess.run([rex.DEV["PROGRAM"], "--profile", stage, "submit-app", app],
-                             cwd=WORK, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-        (OUT / "failed-check.txt").write_text(bad.stderr)
-        check(bad.returncode and "Check “Add one” failed." in bad.stderr
-              and "The left side was 5.0 and the right side was 1.0." in bad.stderr,
-              f"Expected the changed counter to fail its old example. {bad.stderr}")
-        if narrow:
-            self.click("Terminal", NEW, "Segment")
-        else:
-            self.click("Agent terminal", NEW, "Terminal")
+        bad = claude.tell(run="submit-app " + app)
+        (OUT / "failed-check.txt").write_text(bad["err"])
+        check(bad["status"] and "Check “Add one” failed." in bad["err"]
+              and "The left side was 5.0 and the right side was 1.0." in bad["err"],
+              f"Expected the changed counter to fail its old example. {bad}")
+        self.companion("Claude Code")
+        self.click("Agent terminal", NEW, "Terminal")
         self.terminal(NEW)
         rex.edit(source / "checks.otalk", "== 1", "== 5")
         for path in ("app.otalk", "checks.otalk", "catalogs/en.json"):
             rex.edit(source / path, "Add one", "Add five")
         rex.edit(source / "spec.md", "Add one increases the count by one", "Add five increases the count by five")
-        preview = self.build(stage, app, "preview-app")
+        preview = claude.run("preview-app " + app)
         expected = rex.review_report("preview", preview, app)
         check(not preview["submitted"] and expected != starter["sha256"], "Expected an unsubmitted repair.")
-        answer = self.build(stage, app, "submit-app")
+        answer = claude.run("submit-app " + app)
         check(answer["submitted"] and rex.review_report("submission", answer, app) == expected,
               "The submitted archive differs from the preview.")
         review = self.cli("review-app", app)
         check(review["digest"] and rex.review_report("review-app", review, app) == expected,
               "The review differs from the submission.")
-        if narrow:
-            self.button("Create App", NEW, enabled=False)
-            self.terminal(NEW)
-            self.companion(NEW)
-        else:
-            self.button("Create App", NEW)
-            self.terminal(NEW)
+        # Claude Code is done. The app that came in counts, and the preview
+        # leaves the keyboard with the terminal.
+        claude.tell(show="done")
+        self.find("Your draft is ready", NEW)
+        self.terminal(NEW)
+        self.companion("Preview")
+        self.button("Create App", NEW)
         self.click("Add five", NEW)
         self.find("total", NEW, value="5")
         self.snapshot("repaired", NEW)
@@ -719,9 +1128,9 @@ class Embedded(rex.Desktop):
         report("refused", refused)
         check(not refused["ok"] and not any(r["id"] == app for r in self.cli("list")),
               "The command socket installed the app without a physical click.")
-        tab.unchanged()
         self.click("Create App", NEW)
         self.button("Open App", NEW)
+        claude.closed()
         installed = self.cli("status", app)
         check(installed["installed"] and installed["base_sha256"] == expected and not self.cli("new-apps"),
               "The installed app differs from the approved preview.")
@@ -733,122 +1142,439 @@ class Embedded(rex.Desktop):
         self.find("total", rex.APP, value="5")
         self.snapshot("booklets", rex.APP)
 
-    def new_app(self, codex):
+    def new_app(self):
+        """Build an app while Claude Code has a tab for Hours too. That one
+        is the tab that Rex shows elsewhere."""
+        self.command("Source", "Ask for a Change…", "otalk-ask")
+        _, hours = self.ask("Add a place for a note about lunch.")
+        self.shut(SOURCE)
         self.command("File", "New App…", "otalk-new-app")
         self.fill("Name", NEW, rex.APP)
         self.fill("What should it do?", NEW, rex.BRIEF)
         self.snapshot("new-request", NEW)
-        self.existing(codex)
+        self.click(ASK, NEW)
+        claude = Claude("New app · " + rex.APP)
+        check(claude.sid == hours.sid and len(rex.view(claude.sid)["windows"]) == 2,
+              "Claude Code did not open in a new tab of the otalk session.")
         [stage] = self.cli("new-apps")
         app, root = stage["id"], Path(stage["root"])
         check(root.resolve() == root and root.name == app and root.parent.parent == self.profile.parent
               and root.parent.name.startswith(".otalk-new-"), "Expected a private sibling of the live profile.")
-        self.lost_foreground(codex.sid)
-        self.alternate_agents(codex.sid)
-        self.click("Claude", NEW)
-        tab = Tab("claude")
-        check(tab.sid == codex.sid and len(rex.view(tab.sid)["windows"]) == 2,
-              "The agent did not open in a new tab of the otalk session.")
-        self.attach(NEW, tab)
-        folder = self.insert(NEW, tab, (rex.BRIEF, str(root), "preview-app " + app, "submit-app " + app))
-        check(folder == root, "The agent opened outside the staged project.")
-        self.reopen(app, tab)
+        self.start_app(claude, app, root)
+        # This folder is new too, so OTalk answers for it again.
+        claude.expect(b"\x1b[B\r")
+        self.find("Claude Code is working on your app", NEW)
+        self.attach(NEW, claude)
+        self.snapshot("new-working", NEW)
+        self.reopen(app, claude)
         if self.args.layout:
             self.place(NEW, self.args.layout)
-        self.live_preview(root, app, tab)
-        tab.unchanged()
-        codex.unchanged()
-        check(len(rex.sessions()) == 1 and len(rex.view(tab.sid)["windows"]) == 2, "Unexpected Rex session or tab.")
+        self.live_preview(root, app, claude)
+        hours.unchanged()
+        check(len(rex.view(hours.sid)["windows"]) == 1, "Unexpected Rex tab.")
         if self.args.stale_review:
             self.launch("new-app")
             self.fill("Name", NEW, "Shelves")
             self.fill("What should it do?", NEW, "Count shelves.")
-            self.choose(NEW)
+            self.click("Defer", NEW)
+            self.gone(NEW)
             [retired] = self.cli("new-apps")
+            self.launch("new-app", retired["id"])
+            self.find("Name", NEW, role="TextInput", value="Shelves")
             self.cli("discard-app", retired["id"])
-            self.click("Droid", NEW)
-            self.find(lambda n: "Reopen the current New App request" in (n.get("name") or ""), NEW)
-            check(len(rex.view(tab.sid)["windows"]) == 2, "An agent opened in a retired folder.")
+            self.click(ASK, NEW)
+            self.find(lambda n: "draft" in (n.get("name") or "").lower() and n["role"] != "Button", NEW)
             self.snapshot("discarded", NEW)
+            check(len(rex.view(hours.sid)["windows"]) == 1, "Claude Code opened in a retired folder.")
+        print("Checked New App with a live preview, a failed check and a new app.", flush=True)
 
-    def transfer(self):
-        # Select a different pane from the server's active one. Opening the
-        # client's default tab would otherwise look like a successful handoff.
-        self.launch("new-app")
-        self.fill("Name", NEW, rex.APP)
-        self.fill("What should it do?", NEW, rex.BRIEF)
-        self.choose(NEW)
-        self.click("Codex", NEW)
-        first = Tab("codex")
-        self.original = first.wid
-        self.attach(NEW, first)
-        self.click("Switch…", NEW)
-        self.click("Claude", NEW)
-        selected = Tab("claude")
-        before = self.attach(NEW, selected)
-        check(first.sid == selected.sid and first.wid != selected.wid, "Expected two different tabs of otalk.")
-        if self.args.layout:
-            self.place(NEW, self.args.layout)
-        self.button("Open in Rex", NEW)
-        self.snapshot("before-transfer", NEW)
-        self.click("Open in Rex", NEW)
+    def start_app(self, claude, app, root):
+        """Check what OTalk gave Claude Code for a new app. It may check and
+        submit this one app and read each guide."""
+        program = "/target/debug/otalk"
+        rules = json.loads(claude.options["--settings"])["permissions"]["allow"]
+        own = [f"Bash({mark}{program}{mark} --profile {mark}{root}{mark} {command} {app})" for command in ("preview-app", "submit-app") for mark in ("", "'", '"')]
+        guide = re.compile(rf"Bash\((['\"]?){program}\1 guide [a-z-]+\)")
+        check(rules[:len(own)] == own and all(guide.fullmatch(rule) for rule in rules[len(own):]), f"Unexpected rules for a new app. {rules}")
+        claude.started(rules)
+        check(claude.folder == str(root), "Claude Code opened outside the staged project.")
+        for item in (rex.BRIEF, own[0][5:-1], own[3][5:-1]):
+            check(item in claude.words, f"Missing {item} in the prompt.")
+        check(str(self.profile) not in claude.words, "The new app prompt points to the live profile.")
+        self.skill(claude)
 
-        def focused_client():
-            for w in self.screen():
-                if not w["focused"] or w.get("settling") or not w.get("pid"):
-                    continue
-                if Path(f"/proc/{w['pid']}/exe").samefile("/target/debug/olo-rex"):
-                    return w
+    def game(self):
+        self.launch("open", "sam")
+        initial, _ = self.find("Start", SAM, role="Button")
+        menu = self.menu(menus_window=initial["surface"])["entries"]
+        check(any(e["path"] == ["Game"] and e["command"] == "otalk-ask" and e["enabled"] for e in menu),
+              "Sam did not offer Ask for a Change in Change Game.")
+        check(self.menu(invoke_window=dict(surface=initial["surface"], command="otalk-ask"))["ok"],
+              "Sam declined Ask for a Change.")
+        ask = "Add a fourth course called Kite Hollow. Draw lift kites and let Sam jump higher beside them."
+        self.fill("Requested change", GAME_SOURCE, ask)
+        self.click(ASK, GAME_SOURCE)
+        claude = Claude("Sam and the O Rings change")
+        claude.expect(b"\x1b[B\r")
+        response = self.cli("client", data=json.dumps(dict(op="requests", version=1, app="sam", id="game")) + "\n")
+        [saved] = response["result"]["requests"]
+        check(saved["text"] == ask, "The saved request changed.")
+        base = saved["base"]
+        for item in (ask, f"client sam {saved['id']}", "read games", base):
+            check(item in claude.words, f"Missing {item} in the prompt.")
+        self.find("Claude Code is working on your change", GAME_SOURCE)
+
+        layer = (ROOT / "data/otalk/layers/sam-trails.otalk").read_text()
+        expected = dict(rule="sam.kites", name="Both kites carry Sam across the wide gaps.",
+                        assertion='screen.has("Kite Hollow")')
+        question = "sam", saved["id"]
+        change = claude.client(question, "batch", base=base, expect=[expected],
+                               edits=[dict(edit="write", path="layers/sam-trails.otalk", text=layer)])
+        check(change["valid"], "The fourth course failed its checks.")
+        draft = change["draft"]
+        preview = claude.client(question, "preview", base=base, draft=draft, steps=[dict(op="press", key="4")])
+
+        def walk(nodes):
+            for node in nodes:
+                yield node
+                yield from walk(node["children"])
+
+        for side, course in (("before", "Biscuit Bay"), ("after", "Kite Hollow")):
+            controls = {n["key"]: n["props"] for n in walk(preview[side]["view"]["nodes"])}
+            check(controls["level"]["label"] == course, f"Missing {course} in {side}.")
+            check(("kite-295" in controls) == (side == "after"), "Unexpected lift kite in the preview.")
+        summary = "Choose Kite Hollow or press 4 to play the fourth course."
+        reply = claude.client(question, "reply", base=base, request=saved["id"], draft=draft, summary=summary)
+        check(not reply["applied"] and reply["draft"] == draft, "The game changed before approval.")
+        self.button("Accept", GAME_SOURCE)
+        self.snapshot("sam-draft", GAME_SOURCE)
+        self.part("Details", GAME_SOURCE)
+        said = wait_for("the details of the course", lambda: (text := self.details(GAME_SOURCE)) and "Changed files" in text and text)
+        check("Kite Hollow" in said and "O ring × " in said, "The proposed course or the sprite count is missing from the review.")
+        self.snapshot("sam-details", GAME_SOURCE)
+        check(self.cli("status", "sam")["revision"] == base, "Sam changed during review.")
+        self.click("Accept", GAME_SOURCE)
+        self.find("Your change is on", GAME_SOURCE)
+        claude.closed()
+        self.click("Done", GAME_SOURCE)
+        self.gone(GAME_SOURCE)
+        installed = self.cli("status", "sam")
+        check(installed["previous"] == base and "sam-trails" in installed["layers"],
+              "The approved course is missing from the installed game.")
+        report("sam-installed", installed)
+        self.front(SAM)
+        self.kit("key", 5)  # 4 selects the new course.
+        window, _ = self.find("Lift kite", SAM, role="Image")
+        check(all(initial[k] == window[k] for k in ("id", "surface", "pid")), "Accept replaced the game window.")
+        self.find("Kite Hollow", SAM, role="Button")
+        self.snapshot("sam-accepted", SAM)
+        check(not self.failures, f"Review the game layouts in {self.failures}.")
+        print("Checked Change Game, a course preview, approval and live play.")
+
+    def take_back(self, title, claude, taken):
+        """Take the tab back from the Rex client."""
+        self.click("Show Terminal", title)
+        self.original = claude.wid
+        grid = self.attach(title, claude)
+        check(grid["owner"] != taken["owner"], "Show Terminal left the Rex client in control.")
+        return grid
+
+    def transfer(self, step, press, title, claude):
+        """Press the button or menu item for the tab and follow it into the
+        Rex client. Return the client's window and the new grid."""
+        before = self.attach(title, claude)
+        press()
         # Observe focus before taking a picture. snapshot() itself can raise
         # a window and would mask a failed transfer.
-        client = wait_for("Olo Rex Client to take focus", focused_client)
+        client = wait_for("the Rex client to take focus", lambda: next(
+            (w for w in self.screen() if w["title"] == CLIENT and w["focused"] and not w.get("settling")), None), 60)
         pid = client["pid"]
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().decode().rstrip("\0").split("\0")
-        check(argv[1:] == ["--focus-block", "local", selected.sid, selected.block],
-              "Open in Rex passed something other than the selected local pane.")
-        expected = dict(session=selected.sid, window=selected.wid, block=selected.block,
-                        tab=selected.label, desktop_pid=pid, previous=before)
+        check(Path(f"/proc/{pid}/exe").samefile("/target/debug/otalk"), "Expected the OTalk Rex client.")
+        expected = dict(session=claude.sid, window=claude.wid, block=claude.block, tab=claude.label, client_pid=pid, previous=before)
         observations = []
 
         def transferred():
-            grid = selected.grid()
-            clients = rex.rpc("client.list")["clients"]
-            owners = {c["client_id"]: c["principal"].get("pid") for c in clients}
-            view = rex.view(selected.sid)
+            grid = claude.grid()
+            view = rex.view(claude.sid)
             front = view.get("active_window_id")
             block = next((w.get("focused_block_id") for w in view["windows"] if w["window_id"] == front), None)
-            tab = self.locate(lambda n: n.get("selected"), client["title"], role="Tab")
-            label = tab[1].get("name") if tab else None
-            terminal = self.locate(lambda n: True, client["title"], role="Terminal", focused=True)
-            current = dict(grid=grid, owner_pid=owners.get(grid["owner"]), active_window=front, focused_block=block,
-                           selected_tab=label, terminal_focused=bool(terminal),
-                           desktop_clients=[k for k, v in owners.items() if v == pid])
+            # The sidebar has tabs too, and a tab's name can end with its state.
+            selected = self.locate(lambda n: n.get("selected") and (n.get("name") or "").split(",")[0] == claude.label,
+                                   CLIENT, role="Tab")
+            terminal = self.locate(lambda n: True, CLIENT, role="Terminal", focused=True)
+            current = dict(grid=grid, owner_pid=owner_pid(grid["owner"]), active_window=front, focused_block=block,
+                           tab_selected=bool(selected), terminal_focused=bool(terminal))
             if not observations or current != observations[-1]:
                 observations.append(current)
-                report("transfer-progress", dict(expected=expected, observations=observations))
+                report(step + "-progress", dict(expected=expected, observations=observations))
             if (grid["owner"] and grid["owner"] != before["owner"] and current["owner_pid"] == pid
-                    and front == selected.wid and block == selected.block and label == selected.label and terminal):
+                    and front == claude.wid and block == claude.block and selected and terminal):
                 return grid
             time.sleep(.15)
-        during = wait_for("the desktop client to own the selected pane", transferred)
-        first.unchanged()
-        selected.unchanged()
-        self.snapshot("in-rex", client["title"])
-        self.choose(NEW)
-        self.click("Resume", NEW)
-        self.original = selected.wid
-        after = self.attach(NEW, selected)
-        check(after["owner"] != during["owner"], "Resume left the desktop client in control.")
-        self.find("Check Keep It Going and Auto Approve in Rex before pasting.", NEW)
-        self.button("Copy Prompt", NEW)
-        check(not self.locate("Insert Prompt", NEW, enabled=True), "The desktop can still automate this tab.")
+        during = wait_for("the Rex client to own the selected pane", transferred, 40)
+        # The request goes on beside it.
+        self.button("Show Terminal", title)
+        claude.unchanged()
+        self.transfers.append(dict(step=step, client=pid, window=client["id"], before=before, during=during))
+        report("transfers", self.transfers)
+        return client, during
+
+    def restarted(self, label, title, **options):
+        """Restart the desktop in place. The app starts itself again with
+        what it saved, and this has to come back in its window."""
+        self.reload(lambda _: self.locate(label, title, **options))
+        return self.find(label, title, **options)
+
+    def reloads(self):
+        """Restart the desktop on each page of a request and of New App."""
+        self.launch("open", "hours")
+        self.find("Note", "Hours", role="TextInput", value="Review the tide chart")
+        self.fill("Note", "Hours", rex.NOTE)
+        self.command("Source", "Ask for a Change…", "otalk-ask")
+        words = "Show each project in its own color."
+        self.fill("Requested change", SOURCE, words)
+        self.restarted("Requested change", SOURCE, role="TextInput", value=words)
+        check(not rex.sessions(), "The restart started Claude Code.")
+
+        saved, claude = self.ask(rex.ASK)
+        claude.expect(b"\x1b[B\r")
+        self.find("Reading the app", SOURCE)
+        self.restarted("Reading the app", SOURCE)
+        self.find("Claude Code is working on your change", SOURCE)
+        self.hidden(SOURCE)
+        self.click("Show Terminal", SOURCE)
+        self.attach(SOURCE, claude)
+        self.restarted("Hide Terminal", SOURCE, role="Button")
+        self.attach(SOURCE, claude)
+        self.snapshot("working-terminal", SOURCE)
+        self.click("Hide Terminal", SOURCE)
+        claude.tell(show="permission")
+        self.find("Claude Code needs your answer", SOURCE)
+        self.terminal(SOURCE)
+        self.restarted("Claude Code needs your answer", SOURCE)
+        self.terminal(SOURCE)
+        self.snapshot("question", SOURCE)
+        # OTalk drops a key that comes before anyone can have read this.
+        time.sleep(.6)
+        self.kit("key", 28)  # Return
+        claude.expect(b"\r")
+
+        draft = self.draft(claude, saved)
+        self.reply(claude, saved, draft, "The week shows a subtotal for each project.")
+        self.button("Accept", SOURCE)
+        self.restarted("Accept", SOURCE, role="Button", enabled=True)
+        self.totals(rex.PROJECTS)
+        self.snapshot("draft", SOURCE)
+        more = "Put the week’s total above the subtotals."
+        self.click("Ask for Changes…", SOURCE)
+        self.fill("What should be different?", SOURCE, more)
+        self.restarted("What should be different?", SOURCE, role="TextInput", value=more)
+        self.click("Back", SOURCE)
+        self.click("Accept", SOURCE)
+        self.find("Your change is on", SOURCE)
+        claude.closed()
+        self.restarted("Your change is on", SOURCE)
+        self.click("Undo Change", SOURCE)
+        self.find("Your change is off", SOURCE)
+        self.restarted("Your change is off", SOURCE)
+        self.click("Done", SOURCE)
+        self.gone(SOURCE)
+
+        self.command("File", "New App…", "otalk-new-app")
+        self.fill("Name", NEW, rex.APP)
+        self.fill("What should it do?", NEW, rex.BRIEF)
+        self.restarted("What should it do?", NEW, role="TextInput", value=rex.BRIEF)
+        self.find("Name", NEW, role="TextInput", value=rex.APP)
+        self.click(ASK, NEW)
+        claude = Claude("New app · " + rex.APP)
+        self.original = claude.wid
+        [stage] = self.cli("new-apps")
+        claude.expect(b"\x1b[B\r")
+        self.find("Claude Code is working on your app", NEW)
+        self.attach(NEW, claude)
+        width = self.resize_terminal(claude)
+        self.restarted("Claude Code is working on your app", NEW)
+        self.attach(NEW, claude)
+        _, terminal = self.terminal(NEW, focused=False)
+        check(abs(terminal["width"] - width) <= 1, "The restart changed the terminal width.")
+        self.snapshot("new-working", NEW)
+        claude.run("submit-app " + stage["id"])
+        claude.tell(show="done")
+        self.find("Your draft is ready", NEW)
+        self.button("Create App", NEW)
+        self.restarted("Create App", NEW, role="Button", enabled=True)
+        self.find("Your draft is ready", NEW)
+        self.snapshot("new-ready", NEW)
+        self.click("Create App", NEW)
+        self.button("Open App", NEW)
+        claude.closed()
+        self.restarted("Open App", NEW, role="Button", enabled=True)
+        self.snapshot("created", NEW)
+        print("Checked each page of a request and of New App after a restart of the desktop.")
+
+    def update(self):
+        """Ask Claude Code about a new version of DeskCalc, which the person
+        made wider, and update it."""
+        app, title = "calculator", "DeskCalc (otalk)"
+        page = title + " · App Update"
+        version = json.loads((ROOT / "data/otalk/apps" / app / "manifest.json").read_text())["version"]
+
+        def own(operation, **values):
+            response = self.cli("client", data=json.dumps(dict(version=1, app=app, id=operation, op=operation, **values)) + "\n")
+            check(response["ok"], f"OTalk refused {operation}. {response.get('error')}")
+            return response["result"]
+        self.cli("install", ROOT / CALCULATOR)
+        first = self.cli("status", app)["revision"]
+        wide = own("batch", base=first, edits=[dict(edit="replace", path="app.otalk", old="width 266", new="width 300")])
+        own("apply", base=first, draft=wide["draft"])
+        base = self.cli("status", app)["revision"]
+
+        self.launch("open", app)
+        self.click("Review Update…", title)
+        self.button(ASK, page)
+        self.snapshot("update", page)
+        check(not rex.sessions(), "Opening App Update started Claude Code.")
+        self.click(ASK, page)
+        claude = Claude(None)
+        self.original = claude.wid
+        [request] = set(re.findall(rf"client {app} (update-{version}-[0-9a-f]{{32}})", claude.options["--settings"]))
+        question = app, request
+        ways = [f"{mark}/target/debug/otalk{mark} --profile {mark}{self.profile}{mark} client {app} {request}" for mark in ("", "'", '"')]
+        claude.started([f"Bash({way})" for way in ways])
+        check(ways[0] in claude.words and base in claude.words, "The prompt doesn't name the request.")
+        self.skill(claude)
+        claude.expect(b"\x1b[B\r")
+        self.find("Reading the app", page)
+        self.hidden(page)
+        self.restarted("Reading the app", page)
+        self.find("Claude Code is working on the update", page)
+        self.hidden(page)
+        self.snapshot("update-working", page)
+        claude.tell(show="permission")
+        self.find("Claude Code needs your answer", page)
+        self.terminal(page)
+        # OTalk drops a key that comes before anyone can have read this.
+        time.sleep(.6)
+        self.kit("key", 28)  # Return
+        claude.expect(b"\r")
+        self.find("Reading the app", page)
+
+        # Both the person and the new version changed the source of the app.
+        source = "app.otalk"
+        known = dict(base=base, request=request)
+        check(source in claude.client(question, "update_info", **known)["conflicts"], "The update has no open choice.")
+        upstream = claude.client(question, "update_info", **known, path=source)["upstream"]
+        plan = dict(known, choices={source: dict(merge=upstream.replace("width 266", "width 300"))})
+        tried = claude.client(question, "update_plan", **plan, submit=False)
+        check(tried["valid"] and not tried["submitted"], f"The plan isn't valid. {tried}")
+        self.find("Checked the draft", page)
+        # The draft comes while the window is closed.
+        self.shut(page)
+        summary = f"DeskCalc gets version {version} and keeps your wider window."
+        sent = claude.client(question, "update_plan", **plan, summary=summary, submit=True)
+        check(sent["submitted"] and not sent["applied"] and self.cli("status", app)["revision"] == base, "The reply didn't wait for approval.")
+        self.find("Your draft is ready.", title)
+        self.snapshot("update-notice", title)
+        self.click("Review Draft…", title)
+        self.find(lambda n: summary in (n.get("value") or ""), page)
+        self.button("Update…", page)
+        self.snapshot("update-draft", page)
+        self.click("Update…", page)
+        self.decide("Update App?", True)
+        self.find(f"Version {version} is active.", page)
+        self.snapshot("updated", page)
+        claude.closed()
+        check(self.cli("status", app)["version"] == version, "The app has another version.")
+        self.click("Done", page)
+        self.gone(page)
+        width = self.front(title)["content"]["width"]
+        check(abs(width - 300) <= 1, f"The update lost the person's width. {width}")
+        print("Checked an update of an app with a change of the person's own.")
+
+    def quit_client(self, client):
+        # Raising this window would take the tab again. The command finds
+        # it where it is.
+        self.pid = client["pid"]
+        check(self.menu(invoke_window=dict(surface=client["surface"], command="quit"))["ok"], "The Rex client declined Quit.")
+        wait_for("the Rex client to exit", lambda: not Path(f"/proc/{client['pid']}/exe").exists()
+                 and not any(w["pid"] == client["pid"] for w in self.screen()), 15)
+
+    def open_in_rex(self):
+        self.transfers = []
+        data = Path(self.desktop()["XDG_DATA_HOME"])
+        receipt = data / "olo/otalk/rex/active.json"
+        check(data.resolve() == data == WORK / "desk/desks" / self.name / "home/.local/share" and not receipt.exists(),
+              "Expected a desktop where nobody has opened the Rex app.")
+        # Rex shows the tab for Hours. Opening the client's default tab would
+        # otherwise look like a successful transfer.
+        self.launch("open", "hours")
+        self.find("Note", "Hours", role="TextInput")
+        self.command("Source", "Ask for a Change…", "otalk-ask")
+        _, first = self.ask(rex.ASK)
+        first.expect(b"\x1b[B\r")
+        self.command("File", "New App…", "otalk-new-app")
+        self.fill("Name", NEW, rex.APP)
+        self.fill("What should it do?", NEW, rex.BRIEF)
+        self.click(ASK, NEW)
+        second = Claude("New app · " + rex.APP)
+        second.expect(b"\x1b[B\r")
+        self.attach(NEW, second)
+        if self.args.layout:
+            self.place(NEW, self.args.layout)
+        self.snapshot("before-transfer", NEW)
+
+        def press():
+            self.click("Open in Rex", NEW)
+        client, during = self.transfer("first-start", press, NEW, second)
+        check(receipt.is_file(), "The Rex app opened without its installation.")
+        self.snapshot("in-rex", CLIENT)
+        self.take_back(NEW, second, during)
         self.snapshot("after-transfer", NEW)
+
+        again, during = self.transfer("running", press, NEW, second)
+        check(all(again[k] == client[k] for k in ("id", "surface", "pid")), "The running client opened another window.")
+        self.take_back(NEW, second, during)
+
+        self.quit_client(client)
+        client, _ = self.transfer("started-again", press, NEW, second)
+        check(client["pid"] != again["pid"], "The first client never quit.")
+
+        # The window of a change has this in its menu.
+        self.click("Show Terminal", SOURCE)
+        self.transfer("from-a-menu", lambda: self.choose("Claude Code", "Open in Rex", SOURCE), SOURCE, first)
+        self.go_to_tab(client, first, second)
         first.unchanged()
-        selected.unchanged()
-        check(len(rex.sessions()) == 1 and len(rex.view(selected.sid)["windows"]) == 2,
-              "Open in Rex or Resume changed the session or tab count.")
-        report("transfer", dict(session=selected.sid, window=selected.wid, block=selected.block, client=pid,
-                                before=before, desktop=during, resumed=after))
+        second.unchanged()
+
+    def go_to_tab(self, client, *others):
+        """Ask for a change in the Rex client itself, which shows the tab in
+        its own workspace."""
+        self.front(CLIENT)
+        check(self.menu(invoke_window=dict(surface=client["surface"], command="otalk-ask"))["ok"],
+              "The Rex client declined Ask for a Change.")
+        self.fill("Requested change", CLIENT_SOURCE, "Show the number of tabs beside each session.")
+        self.click(ASK, CLIENT_SOURCE)
+        claude = Claude(None, *others)
+        # The client has a profile of its own, so this folder is new too.
+        claude.expect(b"\x1b[B\r")
+        check(len(rex.view(claude.sid)["windows"]) == 3, "The request has no tab of its own.")
+        self.find("Claude Code is working on your change", CLIENT_SOURCE)
+        self.click("Show Terminal", CLIENT_SOURCE)
+        window = self.front(CLIENT_SOURCE)
+        check(window["pid"] == client["pid"], "The request opened in another process.")
+        self.original = rex.view(claude.sid)["active_window_id"]
+
+        def press(keys=False):
+            self.choose("Claude Code", "Go to Tab", CLIENT_SOURCE, keys=keys)
+        shown, during = self.transfer("go-to-tab", press, CLIENT_SOURCE, claude)
+        check(all(shown[k] == client[k] for k in ("id", "surface", "pid")), "Go to Tab left the open workspace.")
+        # A request can outlast the workspace. The item opens a new one.
+        self.take_back(CLIENT_SOURCE, claude, during)
+        self.ipc("close", id=client["id"])
+        self.gone(CLIENT)
+        shown, _ = self.transfer("go-to-tab-reopened", lambda: press(keys=True), CLIENT_SOURCE, claude)
+        check(shown["pid"] == client["pid"] and shown["id"] != client["id"], "Go to Tab started a second client.")
+        claude.unchanged()
 
 
 def desktop_menus(s):
@@ -948,7 +1674,7 @@ def desktop_menus(s):
     def dismiss_request():
         window, _ = s.find("Requested change", SOURCE, role="TextInput")
         check(window["pid"] == hours["pid"], "The request opened in a different app.")
-        s.click("Cancel", SOURCE)
+        s.kit("key", 1)  # Escape
         s.gone(SOURCE)
 
     def new_app(filename, expected):
@@ -1043,7 +1769,7 @@ def desktop_menus(s):
     title = calculator + " · Change Request"
     window, _ = s.find("Requested change", title, role="TextInput", focused=True)
     check(window["pid"] == calc["pid"], "The request must belong to DeskCalc.")
-    s.click("Cancel", title)
+    s.kit("key", 1)  # Escape
     s.gone(title)
     check(not s.failures, f"Review the layout findings in {', '.join(s.failures)}.")
     print("Checked Hours, DeskCalc’s popup, the title tab, Deskbar, Command Palette and both New App launches.")
@@ -1060,16 +1786,23 @@ def desktop(args):
         s.cli("init", "atlas")
     try:
         screen = "2800x1800" if args.layout == "1280x800" else "2560x1600"
-        s.kit("start", screen, "--owner", os.getpid(), "--scale", args.scale)
+        s.kit("start", screen, *(["--session"] if args.reload or args.update else []), "--owner", os.getpid(), "--scale", args.scale)
         s.modes[args.theme] = s.appearance(args.theme)
         if args.game:
             s.game()
         elif args.desktop_menus:
             desktop_menus(s)
-        elif args.rex_client:
-            s.transfer()
+        elif args.open_in_rex:
+            s.open_in_rex()
+        elif args.stops:
+            s.stops()
+        elif args.reload:
+            s.reloads()
+        elif args.update:
+            s.update()
         else:
-            s.new_app(s.ask())
+            s.change()
+            s.new_app()
     except Exception:
         with contextlib.suppress(Exception):
             windows = s.screen()
@@ -1088,33 +1821,39 @@ def desktop(args):
             shutil.copyfile(path, OUT / ("desktop-" + path.name))
     if s.failures:
         print("Review the layout findings listed in review-findings.json.")
-    if args.rex_client:
-        print("Checked Open in Rex and Resume without sending input.")
-    elif not args.desktop_menus and not args.game:
-        print("Checked embedded terminals, a saved Hours reply and an interactive New App preview.")
+    if args.open_in_rex:
+        print("Checked Open in Rex, Show Terminal and Go to Tab in the OTalk client without sending input.")
+
 
 def exercise():
     args = argparse.Namespace(**json.loads(os.environ.pop("OT_EMBEDDED_OPTIONS")))
-    args.compact = False
     args.client_case = None
-    check(bool(shutil.which("olo-rex")) == args.rex_client, "Unexpected desktop Rex installation.")
+    check(not shutil.which("olo-rex"), "This desktop must not have the standalone Rex client.")
     if args.desktop_menus:
         return desktop(args)
-    rex.install_fakes()
-    (WORK / "bin/pi").write_text("#!/work/libexec/pi -I\n" + REPLACE + rex.HARNESS)
-    with (contextlib.nullcontext() if args.rex_client else no_management()), rex.server():
+    install()
+    # The Rex client listens on the management socket itself.
+    with (contextlib.nullcontext() if args.open_in_rex else no_management()), rex.server():
         if args.fixture_only:
             fixture()
         else:
             desktop(args)
-        if not args.rex_client and not args.game:
-            check(not (WORK / "other.input").read_bytes(), "Input reached the replacement program.")
+
+
+def pillow():
+    """The folder that Python has Pillow from, if the sandbox lacks it. The
+    desktop's pictures need it."""
+    spec = importlib.util.find_spec("PIL")
+    check(spec, "Install Pillow, or run without -I and name its folder in PYTHONPATH.")
+    packages = Path(spec.origin).resolve().parents[1]
+    return None if packages.is_relative_to("/usr") else packages
 
 
 def sandbox(scratch, out, args):
     # Expose only the named tools, examples and desktop helpers. Keep the
-    # server, both clients and the fake agents in one private PID namespace.
+    # server, both clients and the stand-in in one private PID namespace.
     uid, gid = os.getuid(), os.getgid()
+    packages = None if args.fixture_only else pillow()
     passwd = scratch / "passwd"
     passwd.write_text(f"tester:x:{uid}:{gid}:Tester:/work/home:/bin/bash\n")
     work = scratch / "work"
@@ -1136,15 +1875,16 @@ def sandbox(scratch, out, args):
         cmd += ["--ro-bind", path.resolve(), path]
     for name in ("otalk-embedded", "otalk-rex", "otalk", "tsession", "tsession-paths", "dev-build"):
         cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
+    paths = [] if args.desktop_menus else [SCREENS]
     if not args.fixture_only:
+        paths += ["data", "crates/otalk-tools/tests/hours.jsonl", ".claude/skills/otalk"] + ([CALCULATOR] if args.update else [])
         directory = rex.DEV["PROGRAM"].parent
-        binaries = {name: (args.desktop_dir or directory) / name for name in ("olo-app-server", "olo-bus", "olo-fakesound")}
+        needed = ["olo-app-server", "olo-bus", "olo-fakesound"] + (["olo-session"] if args.reload or args.update else [])
+        binaries = {name: (args.desktop_dir or directory) / name for name in needed}
         binaries["otalk"] = directory / "otalk"
         if args.desktop_menus:
             for name in ("olo-deskbar", "olo-palette"):
                 binaries[name] = (args.desktop_dir or directory) / name
-        if args.rex_client:
-            binaries["olo-rex"] = args.rex_client
         for name, binary in binaries.items():
             check(binary.is_file(), f"Missing {binary}")
             try:
@@ -1152,21 +1892,22 @@ def sandbox(scratch, out, args):
             except OSError:
                 shutil.copy2(binary, scratch / name)
             cmd += ["--ro-bind", scratch / name, "/target/debug/" + name]
-        for path in ("data", "crates/otalk-tools/tests/hours.jsonl", ".claude/skills/otalk"):
-            cmd += ["--ro-bind", ROOT / path, "/src/" + path]
+    for path in paths:
+        cmd += ["--ro-bind", ROOT / path, "/src/" + path]
+    if packages:
+        cmd += ["--ro-bind", packages, "/opt/python"]
     env = dict(HOME="/work/home", LANG="C.UTF-8", PATH="/work/bin:/target/debug:/usr/bin:/bin",
                TMPDIR="/work/tmp", XDG_RUNTIME_DIR="/work/run", XDG_STATE_HOME="/work/state",
                XDG_CONFIG_HOME="/work/config", XDG_CACHE_HOME="/work/cache", XDG_DATA_HOME="/work/data",
                OLO_REX_AGENTS_DIR="/work/agents", OLO_REX_LINK_LOCAL="/usr/bin/false",
                OLO_KEYCHAIN_SOCKET="/work/no-keychain", OLO_DATA="/src/data",
                OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", REX_SERVER_SOCKET=rex.ENDPOINT,
-               OLO_REX_MANAGE_SOCK=str(MANAGE), CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1")
-    env["OT_EMBEDDED_OPTIONS"] = json.dumps({k: v for k, v in vars(args).items()
-                                            if k not in ("out", "desktop_dir", "rex_client")} |
-                                           {"rex_client": bool(args.rex_client)})
-    cmd += ["--chdir", WORK, "--", "/usr/bin/python3", "-IB", "-c",
+               OLO_REX_MANAGE_SOCK=str(MANAGE), CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1",
+               PYTHONPATH="/opt/python")
+    env["OT_EMBEDDED_OPTIONS"] = json.dumps({k: v for k, v in vars(args).items() if k not in ("out", "desktop_dir")})
+    cmd += ["--chdir", WORK, "--", "/usr/bin/python3", "-sPB", "-c",
             'import runpy; runpy.run_path("/src/tools/dev/otalk-embedded")["exercise"]()']
-    subprocess.run(cmd, check=True, env=env, stdin=subprocess.DEVNULL, timeout=1800 if args.pictures else 480)
+    subprocess.run(cmd, check=True, env=env, stdin=subprocess.DEVNULL, timeout=3600 if args.pictures else 900)
 
 
 def main():
@@ -1174,27 +1915,30 @@ def main():
     parser.add_argument("--game", action="store_true", help="request, review and play a fourth course in Sam")
     parser.add_argument("--fixture-only", action="store_true", help="check the private server and second control client")
     parser.add_argument("--desktop-menus", action="store_true", help="exercise the Hours title tab and Deskbar on the private desktop")
-    parser.add_argument("--rex-client", type=Path, help="test Open in Rex and Resume with this olo-rex executable")
-    parser.add_argument("--desktop-dir", type=Path, help="directory containing olo-app-server, olo-bus and olo-fakesound")
+    parser.add_argument("--open-in-rex", action="store_true", help="follow Claude Code's tab into the OTalk Rex client and back")
+    parser.add_argument("--stops", action="store_true", help="show everything that the window of a request can say")
+    parser.add_argument("--reload", action="store_true", help="restart the desktop on each page of a request and of New App")
+    parser.add_argument("--update", action="store_true", help="ask about a new version of an app and update it")
+    parser.add_argument("--desktop-dir", type=Path, help="directory containing olo-app-server, olo-bus and olo-fakesound, and olo-session for --reload and --update")
     parser.add_argument("--out", type=Path, help="new folder for reports and pictures")
     parser.add_argument("--theme", choices=rex.THEMES, default="light")
     parser.add_argument("--scale", type=float, choices=rex.SCALES, default=2)
     parser.add_argument("--pictures", action="store_true", help="capture light, dark and night at 1×, 1.5× and 2×")
     parser.add_argument("--fractional", action="store_true", help="add 1.25× and 1.75× to --pictures")
-    parser.add_argument("--layout", choices=LAYOUTS, help="resize each embedded window after starting the agent")
-    parser.add_argument("--stale-review", action="store_true", help="interrupt a saved Hours reply while reviewing it")
-    parser.add_argument("--replacement-key", action="store_true", help="press Tab after Pi changes foreground programs")
+    parser.add_argument("--layout", choices=LAYOUTS, help="resize each window once Claude Code has started, if it can be that small")
+    parser.add_argument("--stale-review", action="store_true", help="damage a draft under review, preview an empty app and discard another")
     args = parser.parse_args()
-    if args.game and (args.desktop_menus or args.fixture_only or args.rex_client or args.stale_review or args.replacement_key or args.layout):
-        parser.error("Run --game separately from other scenarios.")
-    if args.desktop_menus and (args.fixture_only or args.rex_client or args.stale_review or args.replacement_key or args.layout or args.pictures):
+    chosen = [name for name in ("game", "fixture_only", "desktop_menus", "open_in_rex", "stops", "reload", "update") if getattr(args, name)]
+    if len(chosen) > 1:
+        parser.error("Run one of --game, --fixture-only, --desktop-menus, --open-in-rex, --stops, --reload and --update at a time.")
+    if args.stale_review and chosen:
+        parser.error("--stale-review belongs to the usual run.")
+    if args.layout and chosen and chosen[0] not in ("open_in_rex", "stops"):
+        parser.error("--layout belongs to the usual run, --stops and --open-in-rex.")
+    if args.desktop_menus and args.pictures:
         parser.error("Use --desktop-menus with --theme and --scale for one private screen.")
     if args.fractional and not args.pictures:
         parser.error("--fractional requires --pictures")
-    if args.rex_client and args.fixture_only:
-        parser.error("--rex-client runs separately from --fixture-only")
-    if (args.fixture_only or args.rex_client) and (args.stale_review or args.replacement_key):
-        parser.error("--stale-review and --replacement-key need the embedded workflow")
     check(os.getuid() != 0, "Run as a normal user.")
     os.umask(0o077)
     out = args.out.resolve() if args.out else Path(tempfile.mkdtemp(prefix="otalk-embedded-", dir="/var/tmp"))

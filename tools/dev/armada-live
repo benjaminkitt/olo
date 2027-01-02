@@ -6084,8 +6084,9 @@ def wait_asks(c):
     folder = c.folder("own")
     command = "printf olo-wait-asked > asked.txt"
     script = {"turns": [{"run": command, "reason": "Write asked.txt", "then": "asked.txt is written."}]} if c.harness == "codex" else None
-    # (Codex as the daemon starts it, `--approve-for-me`, has its own reviewer answer an
-    # escalation and asks no one, 2026-12-08: here it asks a person, `-a on-request`.)
+    # (Codex as the daemon starts it, with its own reviewer and no sandbox, runs a command
+    # unasked or has the reviewer answer it, and asks no one: here it asks a person,
+    # `-a on-request`.)
     h = c.start(script=script, flags=["-a", "on-request"] if c.harness == "codex" else None)
     drained(c, h)
     waiting = held_wait(c, h, "--for", "asking")

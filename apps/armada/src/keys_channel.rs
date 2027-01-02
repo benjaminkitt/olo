@@ -237,8 +237,10 @@ fn serve(reading: UnixStream, out: Arc<Mutex<UnixStream>>, answer: Answerer) -> 
 
 /// This desktop's answerer for host `label` (reached at `address`): Olo Passwords on Olo,
 /// asked as for a host (it asks the person by the host's name and address, and says which
-/// terminal); the desktop's own SSH agent elsewhere.
-pub fn desktop_answerer(label: String, address: String) -> Answerer {
+/// terminal); the desktop's own SSH agent elsewhere. `key` is the connection's
+/// [`ArmadaConn::host_identity`]: Passwords keeps the person's answer for that machine, and
+/// asks again about another one at the address.
+pub fn desktop_answerer(label: String, address: String, key: Option<String>) -> Answerer {
     let on_olo = std::env::var_os("OLO_SESSION").is_some();
     Arc::new(move |terminal: &str, msg: &[u8]| {
         // (Under test, never the person's keys: `transport::test_roads`.)
@@ -248,7 +250,7 @@ pub fn desktop_answerer(label: String, address: String) -> Answerer {
             // (The terminal by its agent's name: `TREE/HANDLE#CONN`. Said on its own: in the
             // host's name it read "Build Box (term-1) (you@build.example)".)
             let handle = terminal.split_once('/').map_or(terminal, |(_, h)| h).split('#').next().unwrap_or_default();
-            let origin = olo_keychain::SshOrigin { host: label.clone(), address: address.clone(), terminal: (!handle.is_empty()).then(|| handle.to_owned()) };
+            let origin = olo_keychain::SshOrigin { host: label.clone(), address: address.clone(), terminal: (!handle.is_empty()).then(|| handle.to_owned()), key: key.clone() };
             olo_keychain::agent::answer(msg, Some(&origin), &|request| olo_keychain::call(&request).ok())
         } else {
             desktop_agent(msg)

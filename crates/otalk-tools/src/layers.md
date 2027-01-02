@@ -13,7 +13,7 @@ DeskCalc result command.
 
 ## Bring back a feature after an update
 
-If **Enable** shows an older version, **Ask an Agent…** opens an
+If **Enable** shows an older version, **Ask Claude Code…** opens an
 editable change request. A request from this screen uses the ordinary
 `batch`, `preview` and `reply` workflow in `guide change`. For a pending
 App Update question use `guide update` instead.
@@ -76,8 +76,7 @@ Remote Desktop example below shows both files.
 Try a second draft with the layer disabled. Check the original menu
 and actions. If a saved choice names a layout the layer added, make
 the owner fall back to its normal layout while the choice is missing.
-Try Reset, then reopen the app. In your summary, name the layer and
-mention any helper left in the base app.
+Try Reset, then reopen the app.
 
 Use `@extend` on a function when you need its current result. Keep its
 signature and call `base(...)` with its arguments. For instance, an

@@ -239,6 +239,10 @@ static ACCOUNT_RUNS: [u8; olo_armada_proto::handover::ACCOUNT_RUNS.len()] = if A
 };
 
 #[used]
+#[unsafe(link_section = ".olo.account.unsettled")]
+static TAKES_UNSETTLED_RUNS: [u8; olo_armada_proto::handover::TAKES_UNSETTLED_RUNS.len()] = *olo_armada_proto::handover::TAKES_UNSETTLED_RUNS;
+
+#[used]
 #[unsafe(link_section = ".olo.accounts")]
 static ACCOUNTS: [u8; olo_armada_proto::handover::ACCOUNT_DAEMON.len()] = *olo_armada_proto::handover::ACCOUNT_DAEMON;
 
@@ -471,6 +475,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     std::hint::black_box(&TAKES_STATE_LOCK);
     std::hint::black_box(&ACCOUNTS);
     std::hint::black_box(&ACCOUNT_RUNS);
+    std::hint::black_box(&TAKES_UNSETTLED_RUNS);
     std::hint::black_box(&TAKES_FAILED_TERMINALS);
     std::hint::black_box(&TAKES_PEOPLES_SOCKET);
     std::hint::black_box(&TAKES_JOB_TERMINALS);
@@ -576,7 +581,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // Do this before adopting even the first listening socket. A job
     // can ask for a new launch as soon as that socket starts serving.
     // SAFETY: only a plan authenticated by take can supply inherited streams.
-    unsafe { engine.take_account_runs(taken.account_runs, &taken.endpoints)? };
+    unsafe { engine.take_account_runs(taken.account_runs, &taken.endpoints) };
 
     // A job can ask on its agent's socket as soon as we adopt the listener.
     engine.jobs.adopt_agent_children(taken.agent_children);
@@ -691,6 +696,12 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // the daemon already answers connections.)
     engine.start_host_sync();
     engine.start_elevation();
+    // (Token Manager answers only the daemon that listens at this socket, and may be slow or
+    // away: what an account change or the last runs left to do is taken up on a thread of its own.)
+    {
+        let engine = engine.clone();
+        let _ = std::thread::Builder::new().name("accounts".into()).spawn(move || engine.take_up_accounts());
+    }
 
     loop {
         engine.ptys.serve_spawns();
@@ -807,8 +818,9 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     }
                     Vec::new()
                 };
+                let takes_unsettled = next.as_ref().is_some_and(|n| n.takes_unsettled_runs());
                 // (The terminals file, and the jobs' where any, before the plan, which names them.)
-                let token = engine.hold_account_runs(required, &entries).map_err(std::io::Error::other).and_then(|runs| {
+                let token = engine.hold_account_runs(required, &entries, takes_unsettled).map_err(std::io::Error::other).and_then(|runs| {
                     write_handoff_file(&handoff_path, &entries)?;
                     let jobs = if job_entries.is_empty() {
                         None

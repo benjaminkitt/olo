@@ -1,8 +1,12 @@
 //! Kit-free Deskbar Glance provider for Olo Rex (`olo-rex-glance`).
 //!
-//! Connects event-driven over `rex.control.v1` to the local Rex server (zero
-//! polling!) and publishes the `"agents"` Deskbar Glance widget showing live
-//! blocked/working agents and active sessions.
+//! Started with `--glance`, it connects event-driven over `rex.control.v1` to
+//! the local Rex server (zero polling!) and publishes the `"agents"` Deskbar
+//! Glance widget showing live blocked/working agents and active sessions.
+//!
+//! A click on the widget runs this program again with the words of
+//! [`Glance::open`]. It then opens the Rex client at the pane or the session
+//! they name and ends.
 
 #[path = "glance/watch.rs"]
 mod watch;
@@ -13,15 +17,20 @@ use std::{
     os::fd::AsRawFd,
     path::Path,
     process::ExitCode,
+    time::{Duration, Instant},
 };
 
-use olo_protocol::glance::{self, Body, Entry, Glance, Line, Request, Requests, Timeline, content_path, requests_path};
+use olo_protocol::{
+    Client, Reply,
+    glance::{self, Body, Entry, Glance, Line, Request, Requests, Timeline, content_path, requests_path},
+};
 use olo_rex_client::{
     RexError,
     control::ControlClient,
     model::{ClientIdentity, ControlEvent, ProgramPriority, ProgramStatusRecord, SessionSummary, SessionView},
     transport::{discover_or_start_local_socket, local_socket_candidates},
 };
+use olo_rex_manage::open as rex;
 use olo_theme::Hue;
 use tokio::sync::mpsc;
 
@@ -122,11 +131,14 @@ impl LiveSummary {
 
         let detail = if total_panes > 0 { format!("{} pane{}", total_panes, if total_panes == 1 { "" } else { "s" }) } else { String::new() };
 
+        let open = match (items.first(), self.sessions.as_slice()) {
+            (Some(first), _) => vec!["--focus-block".into(), "local".into(), first.session_id.clone(), first.block_id.clone()],
+            (None, [only]) => vec!["--session".into(), "local".into(), only.session_id.clone()],
+            // (With several sessions, or none, the client opens where it was.)
+            (None, _) => Vec::new(),
+        };
+
         let mut lines = Vec::new();
-        let mut open = Vec::new();
-        if let Some(first) = items.first() {
-            open = vec!["--focus-block".into(), "local".into(), first.session_id.clone(), first.block_id.clone()];
-        }
         for it in items.iter().take(count) {
             let tag = match it.state.as_str() {
                 "blocked" => "Needs input",
@@ -300,9 +312,30 @@ async fn serve() -> io::Result<()> {
     }
 }
 
+/// Opens the Rex client at the place a click names, or as it was for a
+/// click that names none. Both clients call this computer's server
+/// `local`, so the place is the same in whichever one the desktop opens.
+fn clicked(words: &[String]) -> io::Result<()> {
+    let place = if words.is_empty() { Some(rex::Request::Client) } else { rex::Request::from_args(words) };
+    let place = place.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("unknown arguments: {}", words.join(" "))))?;
+    // (OTalk counts as off until the desktop's settings say it is on.)
+    let settings = Client::connect_until(Instant::now() + Duration::from_secs(3)).and_then(|mut desktop| desktop.request(&olo_protocol::Request::GetSettings));
+    if let Ok(Reply::Settings { settings }) = settings {
+        olo_xdg::experimental::set_otalk_enabled(settings.otalk_enabled());
+    }
+    rex::open(&place).map(drop).map_err(io::Error::other)
+}
+
 fn main() -> ExitCode {
     olo_crash::install();
-    let result = tokio::runtime::Builder::new_current_thread().enable_all().build().and_then(|rt| rt.block_on(serve()));
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    // Deskbar starts the provider with `--glance`. Any other start is a click.
+    let result = if words == ["--glance"] {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        runtime.and_then(|rt| rt.block_on(serve()))
+    } else {
+        clicked(&words)
+    };
     if let Err(e) = result {
         eprintln!("olo-rex-glance: {e}");
         return ExitCode::FAILURE;

@@ -230,8 +230,8 @@ step of the same preview. A separate preview starts over.
 
 Code changes cannot grant access. Check `result.summary.new_access`
 for additional permissions. If `result.summary.recheck_access` is true,
-the person should review record access again after accepting the
-change, even with no new fields. A passing assertion says
+OTalk asks the person to review record access again after they accept
+the change, even with no new fields. A passing assertion says
 nothing about the appearance of the window. Review that separately on
 an isolated Olo screen.
 
@@ -392,22 +392,25 @@ For other requests, prepare a draft with `batch` and check the result. Send
 `reply` with the app ID, current `base`, request ID in `request` and the
 checked draft ID in `draft`. The reply stays in this profile. The person
 who requested the change can review and apply that exact draft later.
-Use the optional `summary` to explain the result and answer the person's
-questions. Keep it to one line of plain text, up to 1,000 UTF-8 bytes.
-OTalk shows it under **Agent’s proposal** after the access notice.
+Use the `summary` to say what is new and how to try it, in at most two
+short sentences. If the person asked a question, answer it in one more.
+Keep it to one line of plain text, up to 1,000 UTF-8 bytes. OTalk shows
+it above the draft, or under **Details** in a small window. OTalk itself
+tells the person about the comparison, the checks, the sample data and
+record access.
 An `example` requires a `summary`. Put `width`, `height` and the step lists
 from your preview request directly in `example`. Leave out `fixture`.
 OTalk runs `example.steps` once on each version with empty records,
 then continues the proposal with `example.draft_steps`.
-Put a new command there and mention it in the summary. If nothing
-precedes it, omit `example.steps` or use `[]`. Use 1 to 32 steps in
-total and at most 8,192 bytes of JSON for the example. Optional `width`
-and `height` use whole points. Leave out personal data, secret input,
-files, grants and network requests. See `guide change` for checked
-replies and older hosts. Omit `example` for the usual sample records.
+Put a new command there. If nothing precedes it, omit `example.steps`
+or use `[]`. Use 1 to 32 steps in total and at most 8,192 bytes of JSON
+for the example. Optional `width` and `height` use whole points. Leave
+out personal data, secret input, files, grants and network requests.
+See `guide change` for checked replies and older hosts. Omit `example`
+for the usual sample records.
 Check that `result.applied` is false. The answered question leaves the
-pending `requests` list. The person can use **Compare** to try the
-examples or **Show Details** to see the changed files and checks.
+pending `requests` list. The person tries both versions under **Now**
+and **With the Change**. **Details** has the changed files and checks.
 
 ## Create a kind or match one
 
@@ -452,6 +455,8 @@ the two kinds separate, discard the draft.
 
 In the `batch` or `repair` reply, compare `result.before.evidence` for
 the previous revision with `result.report.evidence` for the draft.
+The command for one request leaves out the source, steps and effects
+of a check that passed. `result.left_out` says how to ask for them.
 To see the check itself, send `read` with the draft ID and a path
 such as `checks.otalk`. The reply gives the source in `result.text`.
 
@@ -483,6 +488,7 @@ if it restores the original text. Start a new `batch` with the changes
 you want to keep.
 
 Use `check` with a list of `rules` to force a fresh run on the active app.
+With a draft ID in `draft` and the current `base` it runs on the draft.
 Send `report` with a `rule`, a short `note`, the current `base` and a
 `kind` of `visual` or `observation` to record a problem. The rule reply
 keeps these reports separate from the last automated replay. If an

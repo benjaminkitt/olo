@@ -739,8 +739,31 @@ const AGENT_PATH_TAG: &str = "OLO_REX_AGENT_SOCK=";
 /// "Permission denied (publickey)", with the agent working beside it
 /// (Ben, 2026-11-23, the day it was built). With the keys taken back
 /// the socket goes and the file says nothing: `ssh` is as it was.
+///
+/// Several clients can give one account the keys at once: both Rex apps
+/// on a desktop, or two desktops. Each keeper has a link of its own,
+/// `active.PID`, and `agent.sock` leads to the newest one. A keeper
+/// removes its link when it ends. If `agent.sock` led there, the keeper
+/// points it at another client's link, or at the socket an older Rex had
+/// put there. It looks again afterwards, since that client may have left
+/// at the same moment. With no client left, `agent.sock` leads nowhere
+/// and `ssh` skips it. (OpenSSH keeps its own socket until the connection
+/// ends, so that socket says nothing about whether the keys are still
+/// offered.)
 const AGENT_KEPT: &str = r##"d="$HOME/.local/state/olo-rex"; [ -n "$SSH_AUTH_SOCK" ] || exit 42
-mkdir -p "$d" && chmod 700 "$d" && ln -sfn "$SSH_AUTH_SOCK" "$d/agent.sock" || exit 1
+mkdir -p "$d" && chmod 700 "$d" || exit 1
+for o in "$d"/active.*; do [ -S "$o" ] || rm -f "$o"; done
+k="$d/active.$$"; before=$(readlink "$d/agent.sock" 2> /dev/null)
+leave() {
+  rm -f "$k"
+  [ "$(readlink "$d/agent.sock" 2> /dev/null)" = "$k" ] || return 0
+  for o in "$d"/active.* "$before"; do
+    [ -S "$o" ] && ln -sfn "$o" "$d/agent.sock" && [ -S "$o" ] && return 0
+  done
+}
+trap leave EXIT
+trap 'exit 1' HUP INT TERM
+ln -sfn "$SSH_AUTH_SOCK" "$k" && ln -sfn "$k" "$d/agent.sock" || exit 1
 s="$HOME/.ssh"; c="$s/config"
 if mkdir -p "$s" 2> /dev/null && chmod 700 "$s" 2> /dev/null; then
   (
@@ -784,7 +807,7 @@ if mkdir -p "$s" 2> /dev/null && chmod 700 "$s" 2> /dev/null; then
     fi
   )
 fi
-printf 'OLO_REX_AGENT_SOCK=%s\n' "$d/agent.sock" && exec cat"##;
+printf 'OLO_REX_AGENT_SOCK=%s\n' "$d/agent.sock" && cat"##;
 
 /// What [`AGENT_KEPT`] says of itself in the file it puts beside the account's SSH config.
 const AGENT_KEPT_ABOUT: &str = r##"Olo's Rex: your SSH keys from Olo Passwords on this host, while Rex is connected and has" "# been given them (Preferences > Rex)."##;
@@ -809,24 +832,10 @@ pub fn agent_kept_for(name: &str, about: &str) -> String {
     script
 }
 
-// OpenSSH keeps its agent listener for the whole connection. Give each
-// keeper a link of its own. Removing that link on EOF makes Match -S
-// skip a stopped offer, even if another keeper uses the same listener.
-const APP_AGENT_HOLD: &str = r##"[ -n "$SSH_AUTH_SOCK" ] || exit 42
-d="$HOME/.local/state/olo-otalk"
-mkdir -p "$d" && chmod 700 "$d" || exit 1
-keeper="$d/active.$$"
-ln -sfn "$SSH_AUTH_SOCK" "$keeper" || exit 1
-trap 'rm -f "$keeper"' EXIT
-trap 'exit 1' HUP INT TERM
-SSH_AUTH_SOCK="$keeper""##;
-
+/// [`AGENT_KEPT`] for an OTalk app that the person lets use their keys
+/// on this account. `offer` names the installation and the saved host.
 fn app_agent_kept(offer: [u8; 16]) -> String {
-    let name = format!("olo-otalk-{:032x}", u128::from_be_bytes(offer));
-    let hold = APP_AGENT_HOLD.replace("olo-otalk", &name);
-    let kept = agent_kept_for(&name, "OTalk: this app offers SSH keys from Olo Passwords while connected and allowed.");
-    // The outer shell owns the EXIT trap when the keeper runs exec cat.
-    format!("{hold}\n(\n{kept}\n)")
+    agent_kept_for(&format!("olo-otalk-{:032x}", u128::from_be_bytes(offer)), "OTalk: this app offers SSH keys from Olo Passwords while connected and allowed.")
 }
 
 /// What [`agent_kept_for`]'s script says before the path it gives the agent at.
@@ -2121,6 +2130,8 @@ impl SshSessionPool {
     /// relay streams stop observing the revoked grant, and the socket kept
     /// there goes). Pins the target's currently verified SSH identity if one
     /// is already known. Nothing is forwarded until [`Self::forward_agent`].
+    /// `None` leaves the offer of an OTalk app in place, since the person
+    /// allowed that separately ([`Self::clear_app_agent`]).
     pub fn set_agent(&self, target: &SshTarget, relay: Option<AgentRelay>) {
         let expected = if relay.is_some() { self.verified(target) } else { None };
         self.set_agent_pinned(target, relay, expected);
@@ -2157,7 +2168,7 @@ impl SshSessionPool {
             let cell = self.agent_cell(target);
             let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
             let clearing = relay.is_none();
-            if clearing && offer.is_some() && slot.app_offer != offer {
+            if clearing && slot.app_offer != offer {
                 return false;
             }
             let retire = clearing || slot.app_offer != offer;
@@ -4917,6 +4928,64 @@ mod dial_tests {
         assert!(results.iter().all(|(_, verdict, verified, file_correct, expected)| verdict == expected && *verified == (*expected == Ok(true)) && *file_correct), "{results:?}");
     }
 
+    /// A keeper as a host's SSH server runs it, with the server's socket
+    /// for this connection, and the path it gives the host's programs.
+    async fn start_keeper(home: &Path, script: &str, socket: &Path) -> (tokio::process::Child, PathBuf) {
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt as _, BufReader};
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", script])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home)
+            .env("SSH_AUTH_SOCK", socket)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let line = tokio::time::timeout(Duration::from_secs(8), lines.next_line()).await.expect("waiting for the agent link").unwrap().unwrap();
+        (child, line.strip_prefix(AGENT_SOCK_TAG).unwrap().into())
+    }
+
+    /// The client ends the keeper's channel.
+    async fn stop_keeper(mut child: tokio::process::Child) {
+        drop(child.stdin.take());
+        assert!(tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("waiting for keeper EOF").unwrap().success());
+    }
+
+    /// Both Rex apps on a desktop can give one account the keys, and so can
+    /// two desktops. Programs there know one path, which has to work while
+    /// any client is left, whichever leaves first. An older Rex counts too:
+    /// it linked the path straight to its own socket.
+    #[tokio::test]
+    async fn the_agent_path_works_while_any_client_is_left() {
+        use std::os::unix::net::UnixListener;
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-rex/agent.sock".len());
+        let home = scratch.path().to_owned();
+        let sockets = ["one", "two"].map(|name| home.join(format!("{name}.sock")));
+        let _listening = sockets.each_ref().map(|path| UnixListener::bind(path).unwrap());
+        let link = home.join(".local/state/olo-rex/agent.sock");
+        for leaves_first in [0, 1] {
+            let (one, path) = start_keeper(&home, AGENT_KEPT, &sockets[0]).await;
+            let (two, again) = start_keeper(&home, AGENT_KEPT, &sockets[1]).await;
+            assert_eq!((&path, &again), (&link, &link));
+            assert_eq!(link.canonicalize().unwrap(), sockets[1]);
+            let (first, last) = if leaves_first == 0 { (one, two) } else { (two, one) };
+            stop_keeper(first).await;
+            assert_eq!(link.canonicalize().unwrap(), sockets[1 - leaves_first], "the client that is left");
+            stop_keeper(last).await;
+            assert!(!link.exists(), "neither client offers its keys now, though both sockets are still there");
+        }
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&sockets[0], &link).unwrap();
+        let (newer, _) = start_keeper(&home, AGENT_KEPT, &sockets[1]).await;
+        assert_eq!(link.canonicalize().unwrap(), sockets[1]);
+        stop_keeper(newer).await;
+        assert_eq!(link.canonicalize().unwrap(), sockets[0], "back to the older client");
+    }
+
     /// Another program of Olo's that gives an account the keys (Olo Agent Armada) keeps
     /// them beside Rex's, not in their place: each its own link to its own connection's
     /// agent and its own file, both read by the account's ssh, each saying whose it is.
@@ -4925,30 +4994,6 @@ mod dial_tests {
     #[tokio::test]
     async fn another_programs_keys_are_kept_beside_rexs() {
         use std::os::unix::net::{UnixListener, UnixStream};
-        use std::process::Stdio;
-        use tokio::io::{AsyncBufReadExt as _, BufReader};
-
-        async fn start(home: &Path, script: &str, socket: &Path) -> (tokio::process::Child, PathBuf) {
-            let mut child = tokio::process::Command::new("sh")
-                .args(["-c", script])
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("HOME", home)
-                .env("SSH_AUTH_SOCK", socket)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-            let line = tokio::time::timeout(Duration::from_secs(8), lines.next_line()).await.expect("waiting for the agent link").unwrap().unwrap();
-            (child, line.strip_prefix(AGENT_SOCK_TAG).unwrap().into())
-        }
-
-        async fn stop(mut child: tokio::process::Child) {
-            drop(child.stdin.take());
-            assert!(tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("waiting for keeper EOF").unwrap().success());
-        }
 
         let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-otalk-00000000000000000000000000000000/agent.sock".len());
         let home = scratch.path().to_owned();
@@ -4957,16 +5002,11 @@ mod dial_tests {
         let other = agent_kept_for("olo-armada-keys", "Olo Agent Armada: your SSH keys, while it is connected.");
         // (One lock for the one config both change: each its own, a line could be lost.)
         assert!(other.contains(r#"9>"$s/.olo-rex.flock""#) && other.contains(r#"l="$s/.olo-rex.lock""#), "{other}");
-        let run = |script: &str, sock: &std::path::Path| {
-            let out = std::process::Command::new("sh").arg("-c").arg(script).env("HOME", &home).env("SSH_AUTH_SOCK", sock).stdin(std::process::Stdio::null()).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).trim().strip_prefix(AGENT_SOCK_TAG).expect("tagged path").to_owned()
-        };
-        let rex_link = run(AGENT_KEPT, &rex_sock);
-        let other_link = run(&other, &other_sock);
-        assert_eq!(other_link, home.join(".local/state/olo-armada-keys/agent.sock").to_str().unwrap());
-        assert_eq!(std::fs::read_link(&rex_link).unwrap(), rex_sock);
-        assert_eq!(std::fs::read_link(&other_link).unwrap(), other_sock);
+        let (rex, rex_link) = start_keeper(&home, AGENT_KEPT, &rex_sock).await;
+        let (armada, other_link) = start_keeper(&home, &other, &other_sock).await;
+        assert_eq!(other_link, home.join(".local/state/olo-armada-keys/agent.sock"));
+        assert_eq!(rex_link.canonicalize().unwrap(), rex_sock);
+        assert_eq!(other_link.canonicalize().unwrap(), other_sock);
         let config = std::fs::read_to_string(home.join(".ssh/config")).unwrap();
         assert_eq!(config, "Include ~/.ssh/olo-armada-keys.conf\n\nInclude ~/.ssh/olo-rex.conf\n\n");
         let own = std::fs::read_to_string(home.join(".ssh/olo-armada-keys.conf")).unwrap();
@@ -4978,28 +5018,30 @@ mod dial_tests {
         let second = app_agent_kept([0xab; 16]);
         let sockets = ["first", "second"].map(|name| home.join(format!("{name}.sock")));
         let _listeners = sockets.each_ref().map(|path| UnixListener::bind(path).unwrap());
-        let (original, first_link) = start(&home, &first, &sockets[0]).await;
-        let (newer, second_link) = start(&home, &second, &sockets[1]).await;
+        let (original, first_link) = start_keeper(&home, &first, &sockets[0]).await;
+        let (newer, second_link) = start_keeper(&home, &second, &sockets[1]).await;
         let config_with_apps = std::fs::read_to_string(home.join(".ssh/config")).unwrap();
         assert_eq!(config_with_apps.lines().filter(|l| l.starts_with("Include ~/.ssh/olo-otalk-")).count(), 2);
         assert!(config_with_apps.ends_with(&config));
-        let (replacement, again) = start(&home, &first, &sockets[0]).await;
+        let (replacement, again) = start_keeper(&home, &first, &sockets[0]).await;
         assert_eq!(again, first_link);
-        stop(original).await;
+        stop_keeper(original).await;
         assert_eq!(first_link.canonicalize().unwrap(), sockets[0]);
         assert_eq!(second_link.canonicalize().unwrap(), sockets[1]);
         assert_eq!(std::fs::read_to_string(home.join(".ssh/config")).unwrap(), config_with_apps);
         // The first Include must fall through when its relay stops.
         // Both SSH transports and their listening sockets remain up.
-        stop(newer).await;
+        stop_keeper(newer).await;
         assert!(!second_link.exists());
         UnixStream::connect(&sockets[1]).expect("the underlying listener is still up");
         UnixStream::connect(&first_link).expect("the remaining app still offers its agent");
-        stop(replacement).await;
+        stop_keeper(replacement).await;
         assert!(!first_link.exists());
         for live in [rex_link, other_link] {
             UnixStream::connect(live).expect("the other connection still offers its agent");
         }
+        stop_keeper(rex).await;
+        stop_keeper(armada).await;
         let no_sock = std::process::Command::new("sh").arg("-c").arg(&other).env("HOME", &home).env_remove("SSH_AUTH_SOCK").stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(no_sock.status.code(), Some(AGENT_UNSUPPORTED_EXIT as i32));
     }
@@ -5010,8 +5052,8 @@ mod dial_tests {
     /// was (a config that is a link stays one); and `ssh` itself reads
     /// it as meant: the link's path is its agent while the socket is
     /// there and the shell has none of its own, and not otherwise.
-    #[test]
-    fn ssh_on_the_host_finds_the_agent_with_no_variable() {
+    #[tokio::test]
+    async fn ssh_on_the_host_finds_the_agent_with_no_variable() {
         use std::os::unix::net::UnixListener;
         let scratch = crate::script_dir();
         let home = scratch.path().to_owned();
@@ -5050,6 +5092,7 @@ mod dial_tests {
             String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix("identityagent ").map(str::to_owned)).unwrap_or_default()
         };
         if std::process::Command::new("ssh").arg("-V").output().is_ok() {
+            let (keeper, _) = start_keeper(&home, AGENT_KEPT, &forwarded).await;
             assert_eq!(agent(None), link.to_str().unwrap(), "a shell with no agent: Olo's");
             assert_eq!(agent(Some(&home.join("gone.sock"))), link.to_str().unwrap(), "a shell whose agent is gone: Olo's");
             // A live agent with nothing in it (the host's own openssh
@@ -5065,9 +5108,9 @@ mod dial_tests {
             let began = std::time::Instant::now();
             assert_eq!(agent(Some(&forwarded)), link.to_str().unwrap(), "a shell whose agent never answers: Olo's");
             assert!(began.elapsed() < Duration::from_secs(5), "{:?}", began.elapsed());
-            // The keys taken back: the socket goes, and ssh is as it was.
-            drop(_listening);
-            std::fs::remove_file(&forwarded).unwrap();
+            // The keys taken back: ssh is as it was, though the SSH
+            // server keeps its socket until the connection ends.
+            stop_keeper(keeper).await;
             assert_eq!(agent(None), "");
         }
         // Without SSH_AUTH_SOCK (AllowAgentForwarding no): distinct exit 42
@@ -5115,7 +5158,6 @@ mod dial_tests {
         // that says only this (seen on the rig: none was made, and
         // ssh there went on without the agent).
         std::fs::remove_file(home.join(".ssh/config")).unwrap();
-        let _listening = UnixListener::bind(&forwarded).unwrap();
         run();
         assert_eq!(std::fs::read_to_string(home.join(".ssh/config")).unwrap(), "Include ~/.ssh/olo-rex.conf\n\n");
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(home.join(".ssh/config")).unwrap().permissions()) & 0o777, 0o600);
@@ -6596,6 +6638,7 @@ mod round3_mock_server_tests {
             assert_eq!(replaced.await.unwrap(), AgentForwardEnd::Stopped);
             let (_, mut current) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
             assert!(!pool.clear_app_agent(&target, first));
+            pool.set_agent(&target, None);
             assert!(pool.has_app_agent(&target, second));
             assert!(matches!(current.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
             assert!(pool.clear_app_agent(&target, second));

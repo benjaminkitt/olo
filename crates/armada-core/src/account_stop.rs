@@ -1,7 +1,7 @@
 //! A quota pause closes admission, but the same worker keeps reading
 //! its terminal until the run exits and the last save is confirmed.
 use super::*;
-use crate::db::{StoredAgent, handoff::{Offer, caller::{hold, Cause}}, quota::Action};
+use crate::db::{StoredAgent, handoff::Offer, quota::Action};
 use olo_armada_proto::{AgentState, EventKind, Principal, activity::AccountStep};
 
 pub(super) enum RosterState<'a> {
@@ -23,13 +23,35 @@ impl<'a> RosterState<'a> {
             Self::Held(pause) => pause.collect(spawn).unwrap_or(false),
         }
     }
+
+    /// The program of `start` ended, or never began, before its conversation was known. Nobody
+    /// waits for that conversation any more, and there is nothing of it to hand over.
+    pub(super) fn never_began(&mut self, start: &Start) {
+        match self {
+            // (A pause that isn't saved yet still names it. It leaves the change after that.)
+            Self::Active(starts) if starts.intent.is_some() => {
+                starts.gone(start);
+            }
+            Self::Active(starts) => {
+                if starts.admission.finish(start) {
+                    starts.finished(start.spawn);
+                }
+            }
+            Self::Held(pause) => {
+                pause.never_began(start);
+            }
+        }
+    }
 }
 
 pub(super) enum Event {
     Ack(Principal),
+    /// A turn of this run is over with nothing of it still at work, or another began.
+    Rests(Principal, bool),
     Offer(Sender<Option<Offer>>),
     Confirm(Offer, Sender<bool>),
-    Saved(u64, bool),
+    /// The run's last save ended: with what, where it failed.
+    Saved(u64, Option<State>),
     Done(u64, Outcome),
     Ready(Run, String, Sender<Option<Instruction>>),
 }
@@ -51,11 +73,16 @@ pub(super) struct Drain {
     pub(super) limit: Option<Action>,
     pub(super) busy: bool,
     retried_pause: bool,
-    failed_save: bool,
+    told_unsaved: bool,
     pub(super) terminal: Option<(Run, String)>,
     ended: Option<Run>,
     saved: bool,
     jobs_done: bool,
+    // What open pages were last told of: how many runs the pause has, and how many of them
+    // are still starting, have yet to pause, are paused, stopped and saved.
+    shown: Option<[usize; 6]>,
+    // The run was an earlier daemon's. Its work is ended once its sign-in is saved.
+    cut_off: bool,
 }
 
 impl ArmadaEngine {
@@ -69,7 +96,34 @@ impl ArmadaEngine {
             if let Some(worker) = self.meter_for(agent.manifest.cli) {
                 let _ = worker.tx.send(Request::Drain(Event::Ack(ep.principal())));
             }
+            // (Only a look from now on can tell that the turn it did so in is over.)
+            self.with_run(&(tree.to_owned(), handle.to_owned()), |m| m.rests = None);
         }
+    }
+
+    /// The program of run `spawn` says that its turn is over with nothing of it still at work
+    /// (`rests`), or that another began. A run that has acknowledged a pause is paused then.
+    pub(in crate::engine) fn account_rests(&self, me: &StoredAgent, spawn: u64, rests: bool) {
+        if !self.db.account_blocked(me) { return }
+        if self.takes_account_runs() { self.mode_rests(me, spawn, rests); }
+        if let Some(worker) = self.meter_for(me.manifest.cli) {
+            let run = Principal::Agent { agent_id: me.agent_id.clone(), spawn };
+            let _ = worker.tx.send(Request::Drain(Event::Rests(run, rests)));
+        }
+    }
+
+    /// What a look at Antigravity's screen and transcript says of that (`idle`: its screen is
+    /// at its prompt, and no command of its own runs behind it). A look from before the last
+    /// line given to it (`submissions`) says nothing of the turn which that line began.
+    pub(in crate::engine) fn agy_rests(&self, me: &StoredAgent, spawn: u64, submissions: u64, idle: bool) {
+        let key = (me.manifest.tree_id.clone(), me.manifest.handle.clone());
+        let record = self.with_run(&key, |m| m.turn_record.as_ref().map(|(_, record)| record.clone()));
+        let rests = idle && record.is_some_and(|record| {
+            let record = record.lock().unwrap_or_else(|e| e.into_inner());
+            record.under_way.is_none() && !record.has_unread()
+        });
+        let told = self.with_run(&key, |m| m.prompt.submissions != submissions || m.rests.replace(rests) == Some(rests));
+        if !told { self.account_rests(me, spawn, rests); }
     }
 
     pub(crate) fn account_stop_offer(&self, cli: CliKind) -> Option<Offer> {
@@ -82,13 +136,29 @@ impl ArmadaEngine {
 }
 
 impl Drain {
+    /// For a change whose daemon ended while `run` was pausing or stopping ([`Change::cut_off`]).
+    pub(super) fn cut_off(run: Run) -> Self {
+        Self { limit: Some(Action::Pause), terminal: Some((run.clone(), String::new())), ended: Some(run), cut_off: true, ..Self::default() }
+    }
+
+    /// The run it waited for ended before its conversation was known. What a change held back
+    /// for that agent is free again, and the change has nothing more to wait for.
+    pub(super) fn never_began(&mut self, engine: &ArmadaEngine, spawn: u64) {
+        if let Some((run, _)) = self.terminal.take_if(|(run, _)| run.spawn == spawn) {
+            let_go(engine, &run);
+        }
+    }
+
     pub(super) fn advance<'a>(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, state: RosterState<'a>, action: Action, spawn: u64, terminal: &str) -> RosterState<'a> {
         let action = self.limit.unwrap_or(Action::None).max(action);
         if action == Action::Stop { engine.stop_private_login(source.program); }
         self.limit = Some(action);
         let mut pause = match state {
             RosterState::Active(starts) => match starts.close(engine.clock_ms(), action) {
-                Ok(pause) => Box::new(pause),
+                Ok(pause) => {
+                    self.shown = None;
+                    Box::new(pause)
+                }
                 Err((_, starts)) => {
                     // Keep the same intent. Retry once without depending
                     // on a later reading. A persistent failure stays shut.
@@ -107,6 +177,7 @@ impl Drain {
             RosterState::Held(pause) => pause,
         };
         if pause.retry().is_err() || pause.change.limit(&engine.db, action).is_err() {
+            self.show(engine, &pause.change);
             return RosterState::Held(pause);
         }
         let mut member = pause.launches.live.values().find(|r| r.spawn == spawn).cloned();
@@ -131,7 +202,19 @@ impl Drain {
             }
             self.drive(engine, source, &pause);
         }
+        self.show(engine, &pause.change);
         RosterState::Held(pause)
+    }
+
+    /// Tells open pages when what they show of a pause has changed: it began, or another of
+    /// its runs is paused, stopped or saved. A reading that changes none of it tells nobody.
+    fn show(&mut self, engine: &ArmadaEngine, change: &Change) {
+        let mut counts = olo_armada_proto::provider_accounts::Counts::default();
+        change.counts(&mut counts);
+        let now = [counts.runs, counts.pending, counts.missing, counts.paused, counts.stopped, counts.saved];
+        if self.shown.replace(now) != Some(now) {
+            engine.account_view_changed();
+        }
     }
 
     pub(super) fn refresh(&mut self, roster: &RosterState<'_>) {
@@ -152,9 +235,15 @@ impl Drain {
                 if pause.change.stopping(&run) {
                     if let Some(engine) = engine.upgrade() && pause.change.exited(&engine.db, &run).is_ok() {
                         self.ended = Some(run);
+                        self.show(&engine, &pause.change);
                     }
                 } else if pause.manual(&run) {
                     let _ = pause.retry();
+                    self.terminal = None;
+                    if let Some(engine) = engine.upgrade() {
+                        let_go(&engine, &run);
+                        self.show(&engine, &pause.change);
+                    }
                 }
             }
         }
@@ -179,6 +268,9 @@ impl Drain {
             Event::Ack(caller) => {
                 if !pause.change.receipt(db, &caller).unwrap_or(false) { return }
             }
+            Event::Rests(caller, rests) => {
+                if !pause.change.rests(db, &caller, rests).unwrap_or(false) { return }
+            }
             Event::Ready(run, id, reply) => {
                 let result = self.terminal.as_ref()
                     .filter(|(current, terminal)| run.resolves_to(current) && *terminal == id)
@@ -187,8 +279,8 @@ impl Drain {
                 return;
             }
             Event::Done(spawn, result) => {
-                let Some((run, _)) = self.terminal.clone().filter(|(r, _)| r.spawn == spawn) else { return };
                 self.busy = false;
+                let Some((run, _)) = self.terminal.clone().filter(|(r, _)| r.spawn == spawn) else { return };
                 match result {
                     Outcome::Stale => return,
                     Outcome::Notice => {}
@@ -196,17 +288,28 @@ impl Drain {
                     Outcome::Work(false) => {
                         // The terminal can already be gone. Retry the
                         // remaining owned work independently of the PTY.
-                        self.retry_work(engine, source, pause, &run);
+                        self.retry_work(engine, source, pause, &run, false);
                         return;
                     }
                 }
             }
-            Event::Saved(spawn, ok) => {
-                if self.ended.as_ref().is_none_or(|r| r.spawn != spawn) { return }
-                self.saved = ok;
-                self.failed_save = !ok;
-                if !ok {
-                    self.fault(engine, AccountStep::SaveBlocked, "Armada could not confirm the final account save. Check the managed folder before retrying.");
+            Event::Saved(spawn, failed) => {
+                let Some(run) = self.ended.clone().filter(|r| r.spawn == spawn) else { return };
+                self.saved = failed.is_none();
+                if let Some(why) = failed {
+                    // (The program's projects have heard which sign-in it waits for.)
+                    if why == State::GivenUp { return }
+                    // (After a restart of the computer Token Manager can come up later. The
+                    // save is asked for again when it does.)
+                    let passing = self.cut_off && matches!(why, State::Retry | State::Busy);
+                    if !passing && !std::mem::replace(&mut self.told_unsaved, true) {
+                        self.fault(engine, AccountStep::SaveBlocked { given_up: false }, "Armada could not confirm the final account save. Check the managed folder before retrying.");
+                    }
+                    return;
+                }
+                if self.cut_off && !self.jobs_done {
+                    if !self.busy { self.retry_work(engine, source, pause, &run, false); }
+                    return;
                 }
             }
         }
@@ -217,29 +320,29 @@ impl Drain {
         } else {
             self.drive(engine, source, pause);
         }
+        self.show(engine, &pause.change);
     }
 
-    pub(super) fn fault(&self, engine: &ArmadaEngine, step: AccountStep, words: &str) {
-        if let Some((run, _)) = &self.terminal && let Ok(agent) = engine.db.get_agent_by_id(&run.agent) {
-            let handle = &agent.manifest.handle;
-            let _ = engine.emit(&run.tree, Some(&run.agent), Some(handle), EventKind::StateChanged,
-                format!("{handle}: {words}"), serde_json::json!({"account_stop_blocked":true,"program":agent.manifest.cli,"account_step":step}), None);
-        }
+    /// Says so in the Activity of the agent it waits for. `false` where there is none.
+    pub(super) fn fault(&self, engine: &ArmadaEngine, step: AccountStep, words: &str) -> bool {
+        let Some((run, _)) = &self.terminal else { return false };
+        let Ok(agent) = engine.db.get_agent_by_id(&run.agent) else { return false };
+        let handle = &agent.manifest.handle;
+        let _ = engine.emit(&run.tree, Some(&run.agent), Some(handle), EventKind::StateChanged,
+            format!("{handle}: {words}"), serde_json::json!({"account_stop_blocked":true,"program":agent.manifest.cli,"account_step":step}), None);
+        true
     }
 
-    pub(super) fn unsaved(&self) -> Option<u64> {
-        self.ended.as_ref().filter(|_| self.failed_save).map(|run|run.spawn)
-    }
-
+    /// A person asked for the save again. They hear of it where that one fails too.
     pub(super) fn retrying_save(&mut self) {
-        self.failed_save = false;
+        self.told_unsaved = false;
     }
 
     pub(super) fn resume(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, pause: &mut Paused<'_>) -> bool {
         if pause.retry().is_err() { return false }
         if let Some(run) = self.ended.clone() {
             if !self.jobs_done {
-                self.retry_work(engine, source, pause, &run);
+                self.retry_work(engine, source, pause, &run, true);
                 return self.busy;
             }
             if !self.saved { return false }
@@ -250,10 +353,10 @@ impl Drain {
         self.busy
     }
 
-    fn retry_work(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, pause: &mut Paused<'_>, run: &Run) {
+    fn retry_work(&mut self, engine: &Arc<ArmadaEngine>, source: &Source, pause: &mut Paused<'_>, run: &Run, asked: bool) {
         let Some(worker) = engine.meter_for(source.program) else { return };
         if !Arc::ptr_eq(&worker.gate, &pause.launches.worker) { return }
-        if !pause.change.retry_work(&engine.db, run).unwrap_or(false) {
+        if !pause.change.retry_work(&engine.db, run, asked).unwrap_or(false) {
             self.fault(engine, AccountStep::StopBlocked, "Armada could not verify that all work ended. Check this agent's jobs, pins and locks before changing accounts.");
             return;
         }
@@ -306,32 +409,34 @@ impl Drain {
         let Ok(agent) = engine.db.get_agent_by_id(&run.agent) else { return };
         let handle = &agent.manifest.handle;
         let copy = source.keep(engine, &agent, run, change.id());
-        if copy.is_none() && hold(&engine.db, &run.tree, Cause::Project, change.id()).is_err() { return }
         let Ok(missing) = change.synced(&engine.db, run, copy.clone()) else { return };
         engine.lead_news(change, if copy.is_some() { News::Empty } else { News::Repair }, Some(&run.agent));
         if change.settled() && let Some(worker) = engine.meter_for(source.program) {
-            let _ = worker.tx.send(Request::Select(SelectionEvent::Resume));
+            let _ = worker.tx.send(Request::LookAgain(false));
         }
         let (step, message) = if copy.is_none() {
-            (AccountStep::RepairTranscript, format!("Restore the transcript for {handle} in its original workspace, then retry the account change."))
+            (AccountStep::RepairTranscript, format!("Armada could not save the transcript of {handle}. Choose another conversation for {handle} before you start it again."))
         } else if missing {
             (AccountStep::MissingHandoff, format!("{handle} stopped without a handoff. Its next session will start with the saved transcript."))
         } else {
-            (AccountStep::Saved, format!("{handle} finished its handoff. Armada saved the sign-in and transcript."))
+            (AccountStep::Saved, format!("{handle} paused. Armada saved the sign-in and transcript."))
         };
         let _ = engine.emit(&run.tree, Some(&run.agent), Some(handle), EventKind::StateChanged, message,
             serde_json::json!({"account_change":change.id(),"transcript":copy,"missing_handoff":missing,"program":source.program,"account_step":step}), None);
     }
 }
 
-fn check_run(engine: &ArmadaEngine, source: &Source, run: &Run, handle: &str, id: &str) -> Option<()> {
-    if !run.session.is_empty() {
-        return engine.match_run(source, run, handle, id, false).ok();
+// An agent of a change was stopped by hand, or had nothing to hand over.
+fn let_go(engine: &ArmadaEngine, run: &Run) {
+    let Ok(agent) = engine.db.get_agent_by_id(&run.agent) else { return };
+    engine.release_account_sources(&run.tree, &agent.manifest.handle);
+    if let Some(worker) = engine.meter_for(agent.manifest.cli) {
+        let _ = worker.tx.send(Request::LookAgain(false));
     }
-    let agent = engine.db.get_agent(&run.tree, handle).ok()?;
-    let pty = engine.ptys.get(&run.tree, handle)?;
-    (agent.agent_id == run.agent && agent.manifest.cli == source.program && agent.manifest.cwd == run.cwd
-        && !pty.personal && pty.run == run.spawn && pty.pty_id == id && pty.is_alive()).then_some(())
+}
+
+fn check_run(engine: &ArmadaEngine, source: &Source, run: &Run, handle: &str, id: &str) -> Option<()> {
+    engine.match_run(source, run, handle, id, false).ok()
 }
 
 impl Worker {
@@ -403,11 +508,13 @@ impl Worker {
 }
 
 impl Source {
+    /// Copies the transcript of a run that has ended. (Its folder is this account's for good, so
+    /// the pool isn't asked. It can be away for a moment.)
     pub(super) fn keep(&self, engine: &ArmadaEngine, agent: &StoredAgent, run: &Run, change: &str) -> Option<String> {
         use crate::conversations::{Store, managed_record};
         let m = &agent.manifest;
         if m.tree_id != run.tree || m.cwd != run.cwd || m.cli != self.program || agent.lineage.fresh_unconfirmed
-            || agent.lineage.conversation_id.as_ref() != Some(&run.session) || Source::read(engine, m.cli).ok()? != *self
+            || agent.lineage.conversation_id.as_ref() != Some(&run.session)
         {
             return None;
         }
@@ -477,7 +584,7 @@ impl News {
                 }
                 message
             }
-            Self::Repair => format!("{list} cannot restart until the transcript is repaired."),
+            Self::Repair => format!("Armada could not save the transcript of {list}. A person has to choose another conversation before it starts again."),
             Self::Back => format!("{list} {verb} working again."),
         }
     }
@@ -532,7 +639,7 @@ impl ArmadaEngine {
         let mut reasons = std::collections::BTreeMap::<_,Vec<String>>::new();
         for child in change.children().iter().filter(|c| c.parent == lead.agent_id && !c.released && c.run.is_some()) {
             let reason = if self.db.get_agent_by_id(&child.agent).is_ok_and(|a| self.db.account_blocked(&a)) {
-                "waiting for quota or a project repair"
+                "waiting for quota"
             } else if child.stopped.is_some() {
                 "waiting to restart"
             } else { continue };
@@ -571,4 +678,23 @@ fn a_verified_stop_interrupts_a_full_sign_in_queue() {
         // program and let go of the stage.
         assert_eq!(peer.read(&mut [0]).unwrap_err().kind(), waiting, "what the pool heard at the stop");
     });
+}
+
+/// Providers went on saying Ready, with Change Account beside it, for as long as a change that
+/// an agent's `oa` or a quota reading had begun went on. Only Refresh corrected it.
+#[test]
+fn an_open_providers_page_hears_once_that_a_change_began() {
+    let (engine, _dir) = crate::engine::tests::test_engine();
+    let owner = Account { program: CliKind::Codex, id: "000000000000000a", generation: 4, sign_in: 2 };
+    let state = RosterState::Active(Box::new(Launches::new(&engine.db, owner, &engine.endpoints)));
+    // (The page asked for its rows when it was opened.)
+    engine.provider_configs();
+    let pushes = engine.subscribe_push();
+    let told = || pushes.try_iter().filter(|p| matches!(p, olo_armada_proto::ServerPush::ProvidersUpdated(_))).count();
+    let mut drain = Drain::default();
+    let state = drain.advance(&engine, &owner.into(), state, Action::Pause, 1, "terminal");
+    assert_eq!(told(), 1, "pushes as the change began");
+    // The next reading over the same limit changes nothing that the page shows.
+    drain.advance(&engine, &owner.into(), state, Action::Pause, 1, "terminal");
+    assert_eq!(told(), 0, "pushes for a reading that changed nothing");
 }

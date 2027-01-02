@@ -1424,7 +1424,7 @@ fn a_registered_terminal_cannot_settle_a_different_run() {
     assert_eq!(number, session.run);
     assert!(!starts.collect(number));
     session.write_input(b"done\n".to_vec()).unwrap();
-    assert_eq!(rx.recv_timeout(Duration::from_secs(75)).unwrap(), TerminalEnd::Exited);
+    assert_eq!(rx.recv_timeout(Duration::from_secs(75)).unwrap(), TerminalEnd::Exited { code: 0, signal: None });
     assert!(!slot.inspect(|| (receipt, vec![("late".into(), cwd.to_owned())])));
     assert!(!starts.collect(number));
     assert!(starts.admission.contains(&slot.ticket.start));
@@ -1455,18 +1455,18 @@ fn an_update_cannot_pass_a_reserved_or_unconfirmed_start() {
     assert!(engine.ownership.programs.get().is_none());
     let worker = Worker::start(&engine, Source::from(OWNER)).unwrap();
     let first = worker.reserve("studio", "kim-id", "/studio").unwrap();
-    assert!(worker.freeze().is_err());
+    assert!(worker.freeze(true).is_err());
     let number = first.number();
     drop(first);
-    assert!(worker.freeze().unwrap().is_empty());
+    assert!(worker.freeze(true).unwrap().is_empty());
     assert!(worker.reserve("elsewhere", "sue-id", "/elsewhere").is_err());
     worker.thaw();
     let mut kim = worker.reserve("studio", "kim-id", "/studio").unwrap();
     assert!(kim.number() > number);
     assert!(kim.producer.take().unwrap().submit(launch).unwrap().is_ok());
     drop(kim);
-    // A registered terminal has no conversation yet.
-    assert!(worker.freeze().is_err());
+    // Its terminal is registered, and no connection to the pool can go with it.
+    assert!(worker.freeze(true).is_err());
     assert!(worker.reserve("studio", "kim-id", "/studio").is_err());
 }
 
@@ -1482,7 +1482,6 @@ fn losing_ownership_withdraws_a_dispatch_already_issued() {
     worker.retire();
     assert!(kim.producer.take().unwrap().submit(|_| panic!("started after ownership changed")).is_none());
     drop(kim);
-    assert!(worker.freeze().is_err());
     assert!(worker.reserve("elsewhere", "sue-id", "/elsewhere").is_err());
 }
 
@@ -1517,10 +1516,9 @@ fn adopted_exit(paused: bool) {
     let session = crate::pool::managed::Session::for_update_test(stream, &dir.join("run"));
     let change = paused.then(|| Change::begin(&engine.db, OWNER, vec![run.clone()], vec![], 40, crate::db::quota::Action::Pause).unwrap());
     let worker = Worker::resume(&engine, Source::from(OWNER), Some((run, "kim-pty".into(), session, change))).unwrap();
-    worker.reported_exit(OLD, "kim-pty", -1);
     worker.reported_exit(OLD - 1, "kim-pty", 0);
     worker.reported_exit(OLD, "other-pty", 0);
-    let parked = worker.freeze().unwrap();
+    let parked = worker.freeze(false).unwrap();
     assert_eq!(parked.len(), 1);
     drop(parked);
     worker.thaw();
@@ -1528,7 +1526,7 @@ fn adopted_exit(paused: bool) {
     worker.ending(OLD, "kim-pty");
     worker.forwarded("other-pty", 0);
     let wait = worker.saving().unwrap().expect("restart passed a pending exit");
-    assert!(worker.freeze().is_err());
+    assert!(worker.freeze(true).is_err());
     let stop = crate::pool::managed::Cancel::new().unwrap();
     stop.cancel();
     assert!(stop.wait(Some(&wait)).is_err());

@@ -2092,7 +2092,7 @@ impl ArmadaApp {
         let ended = move |again| {
             messenger.send(Msg::KeysChannelEnded(number, again));
         };
-        let answer = crate::keys_channel::desktop_answerer(host.label.clone(), host.address.clone());
+        let answer = crate::keys_channel::desktop_answerer(host.label.clone(), host.address.clone(), conn.host_identity());
         let answer = crate::keys_channel::for_host(host, answer);
         match crate::keys_channel::KeysChannel::open(conn.clone(), crate::keys_channel::writer_id(), answer, ended) {
             Ok(channel) => {
@@ -4399,7 +4399,7 @@ impl ArmadaApp {
                         messenger.send(Msg::ChooseStartConversation(project, target));
                         return Ok(text);
                     }
-                    if reply.error_code.as_deref() == Some("integration")
+                    if matches!(reply.error_code.as_deref(), Some("integration" | "account_hold"))
                         && let Some(reason) = reply.error.as_deref()
                     {
                         return Err(olo_kit::words::of_said(reason));

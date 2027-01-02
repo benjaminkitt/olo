@@ -5,7 +5,8 @@
 //! not until the next restart … make it so the dialog has both an
 //! 'Approve Always' and 'Approve Once' with 'Approve Always' the primary
 //! choice"). Kept in the vault (`vault::Allowed`), so across restarts and
-//! upgrades; taken back, the program is asked again the next time.
+//! upgrades; taken back, the person is asked again the next time the
+//! program wants it.
 
 use chrono::{DateTime, Utc};
 use olo_kit::{
@@ -14,7 +15,7 @@ use olo_kit::{
     widgets::{Button, ScrollView, StringView, button_row},
 };
 
-use crate::{app, store::Job};
+use crate::{app, store::Job, vault::Allowed};
 
 /// A row's height: the program's name, and the item under it.
 const ROW: f32 = 46.0;
@@ -55,15 +56,19 @@ impl View for AllowedView {
         agent::protect(cx, !a.app_login.grants.is_empty());
         let message = match (a.allowed.is_empty(), a.app_login.grants.is_empty()) {
             (true, true) => olo_kit::words::tr("No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back."),
-            (false, true) => olo_kit::words::tr("These apps may have these items whenever they ask. Take one back and the app is asked again the next time."),
+            (false, true) => olo_kit::words::tr("These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time."),
             (true, false) => olo_kit::words::tr("Saved logins"),
             (false, false) => olo_kit::words::tr("App permissions"),
         };
         let mut rows = div().w_full().flex().flex_col();
         for allowed in &a.allowed {
-            let name = crate::program_name(&allowed.program).to_owned();
-            let item = format!("{}, {}", a.reference_named(&allowed.reference), since(&allowed.since));
-            let (program, reference) = (allowed.program.clone(), allowed.reference.clone());
+            let name = crate::asker_name(allowed);
+            // (An app's ID tells it from another of the same name. A long
+            // name is cut before it, not with it.)
+            let id = allowed.app.as_ref().map_or_else(String::new, |app| format!(" ({})", app.app_id));
+            let what = a.reference_named(&allowed.reference);
+            let item = format!("{what}, {}", since(&allowed.since));
+            let allowed = allowed.clone();
             rows = rows.child(
                 div()
                     .w_full()
@@ -74,21 +79,35 @@ impl View for AllowedView {
                     .items_center()
                     .gap(px(m::SPACING))
                     .child({
-                        let (name, item): (SharedString, SharedString) = (name.into(), item.into());
-                        let key = style::key((&name, &item));
+                        let short: SharedString = name.strip_suffix(&id).unwrap_or(&name).to_owned().into();
+                        let (name, id, what, item): (SharedString, SharedString, SharedString, SharedString) = (name.into(), id.into(), what.into(), item.into());
+                        let key = style::key((&name, &id, &item));
                         canvas(move |g, b| {
                             let p = theme::palette();
                             let width = b.size.width;
                             let font = style::ui_font(FontWeight::NORMAL);
-                            let t = style::label_fit(g, b.left(), b.center().y - px(8.0), style::Align::Left, name.clone(), style::PLAIN_SIZE, font.clone(), style::c(p.list_item_text), width);
-                            let d = style::label_fit(g, b.left(), b.center().y + px(9.0), style::Align::Left, item.clone(), style::SMALL_SIZE, font, style::disabled_text(&p), width);
+                            let (y, ink) = (b.center().y - px(8.0), style::c(p.list_item_text));
+                            // (With a point to spare, as each part begins on a
+                            // device pixel.)
+                            let left = if id.is_empty() { width } else { width - style::text_width(id.clone(), style::PLAIN_SIZE, font.clone()) - px(1.0) };
+                            let mut t = style::label_fit(g, b.left(), y, style::Align::Left, short.clone(), style::PLAIN_SIZE, font.clone(), ink, left.max(width * 0.25));
+                            if !id.is_empty() {
+                                t = t.union(&style::label_fit(g, t.right(), y, style::Align::Left, id.clone(), style::PLAIN_SIZE, font.clone(), ink, b.right() - t.right()));
+                            }
+                            // (The day is shown whole, or in the tip alone.)
+                            let whole = style::text_width(item.clone(), style::SMALL_SIZE, font.clone()) <= width;
+                            let shown = if whole { &item } else { &what };
+                            let d = style::label_fit(g, b.left(), b.center().y + px(9.0), style::Align::Left, shown.clone(), style::SMALL_SIZE, font, style::disabled_text(&p), width);
+                            if !whole {
+                                g.note_cut(item.clone(), d);
+                            }
                             agent::record(g, agent::Node { role: "ListItem", name: Some(name.clone()), value: Some(item.clone()), bounds: t.union(&d), enabled: true, ..Default::default() });
                         })
                         .paint_key(key)
                         .flex_1()
                         .h_full()
                     })
-                    .child(Button::new("Take Back").on_click(move |_: &ClickEvent, _| app().take_back(&program, &reference))),
+                    .child(Button::new("Take Back").on_click(move |_: &ClickEvent, _| app().take_back(&allowed))),
             );
         }
         // The old permission can still be here after an app is installed
@@ -163,10 +182,10 @@ impl crate::Passwords {
         self.allowed_window = Some(olo_kit::open_window(options, AllowedView::new));
     }
 
-    /// What `program` was allowed of `reference`, taken back.
-    pub fn take_back(&mut self, program: &str, reference: &str) {
-        self.allowed.retain(|a| (a.program.as_str(), a.reference.as_str()) != (program, reference));
-        self.store.send(Job::TakeBack { program: program.to_owned(), reference: reference.to_owned() });
+    /// An approval for good, taken back.
+    pub fn take_back(&mut self, allowed: &Allowed) {
+        self.allowed.retain(|a| !a.same(allowed));
+        self.store.send(Job::TakeBack(allowed.clone()));
         self.changed();
     }
 }
@@ -188,7 +207,7 @@ mod tests {
         let (sheet, worker) = {
             let mut a = app();
             let worker = a.store.hold(tx);
-            a.allowed.push(crate::vault::Allowed { program: "olo-weather".into(), reference: "op://Personal/Weather/key".into(), since: chrono::Utc::now() });
+            a.allowed.push(crate::vault::Allowed { program: "olo-weather".into(), app: None, reference: "op://Personal/Weather/key".into(), since: chrono::Utc::now() });
             a.app_login.grants = [1, 2]
                 .map(|number| {
                     let mut scope = crate::vault::app_login::tests::scope();

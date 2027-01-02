@@ -23,6 +23,10 @@ pub enum Message {
 
 /// One view per connection. Actual size shows one remote pixel per display
 /// pixel. The local scroll bars pan the desktop and the wheel goes to it.
+///
+/// While its window is out of sight, the surface keeps the newest frame
+/// and neither scales nor paints it. The host forwards
+/// [`View::window_shown`], and that frame shows when the window returns.
 pub struct RemoteSurface {
     frame: Option<Arc<RenderImage>>,
     fit: bool,
@@ -37,7 +41,11 @@ pub struct RemoteSurface {
     target: Cell<Option<Dimensions>>,
     me: Messenger<Message>,
     resizing: Option<Resize>,
-    scaled: Option<Arc<RenderImage>>,
+    /// The picture scaled to the canvas, with the id of its frame.
+    scaled: Option<(usize, Arc<RenderImage>)>,
+    /// The window has returned and no frame has come since. The client
+    /// sends none out of sight, so the next one can differ a lot.
+    returned: bool,
 }
 
 struct Resize {
@@ -66,6 +74,7 @@ impl RemoteSurface {
             me: cx.messenger(),
             resizing: None,
             scaled: None,
+            returned: false,
         }
     }
 
@@ -102,9 +111,11 @@ impl RemoteSurface {
             self.scaled = None;
         }
         self.frame = Some(image);
-        if self.target.get().is_some() {
+        if std::mem::take(&mut self.returned) {
+            self.show_newest(cx);
+        } else if self.target.get().is_some() {
             self.resize(cx);
-        } else {
+        } else if cx.is_window_shown() {
             cx.invalidate_at_frame();
         }
     }
@@ -138,21 +149,52 @@ impl RemoteSurface {
     pub fn set_cursor_hidden(&mut self, hidden: bool, cx: &mut Cx<Self>) {
         if self.cursor_hidden != hidden {
             self.cursor_hidden = hidden;
-            cx.invalidate();
+            if cx.is_window_shown() {
+                cx.invalidate();
+            }
         }
     }
 
+    /// Show the newest frame at once, unscaled until a worker has scaled
+    /// it. An older picture doesn't stay up meanwhile.
+    fn show_newest(&mut self, cx: &mut Cx<Self>) {
+        let Some(newest) = self.frame.as_ref().map(|frame| frame.id.0) else { return };
+        if self.scaled.as_ref().is_some_and(|(frame, _)| *frame != newest) {
+            self.scaled = None;
+        }
+        // A worker can still be scaling an earlier frame. Retire its
+        // result as `clear` does.
+        if let Some(resize) = &mut self.resizing
+            && resize.frame != newest
+        {
+            resize.from = (0, 0);
+        }
+        cx.invalidate();
+        self.resize(cx);
+    }
+
     // One resize at a time. Frames arriving meanwhile replace the source
-    // for the next one, so a slow worker never builds up a queue.
+    // for the next one, so a slow worker never builds up a queue. Out of
+    // sight, the newest frame waits for the window to return.
     fn resize(&mut self, cx: &mut Cx<Self>) {
         let (Some(src), Some(to)) = (&self.frame, self.target.get()) else { return };
-        if self.resizing.is_some() {
+        let done = self.scaled.as_ref().is_some_and(|(frame, image)| *frame == src.id.0 && dimensions(image) == to);
+        if done || self.resizing.is_some() || !cx.is_window_shown() {
             return;
         }
         let from = dimensions(src);
         self.resizing = Some(Resize { frame: src.id.0, from, to });
         let src = src.clone();
         cx.work(move || resized(&src, from, to), Message::Resized);
+    }
+
+    /// The image to paint for `src`, the newest frame. While a worker
+    /// scales it, the previous image stays under the pointer.
+    fn image<'a>(&'a self, src: &'a Arc<RenderImage>) -> &'a Arc<RenderImage> {
+        match &self.scaled {
+            Some((_, image)) if self.target.get() == Some(dimensions(image)) => image,
+            _ => src,
+        }
     }
 
     fn paint(&self, g: &mut Painter, canvas: Bounds<Pixels>, focused: bool) {
@@ -174,9 +216,7 @@ impl RemoteSurface {
         if self.target.replace(target) != target && target.is_some() {
             self.me.send(Message::Resize);
         }
-        // While resizing, keep the previous image under the pointer.
-        let image = self.scaled.as_ref().filter(|image| target == Some(dimensions(image))).unwrap_or(src);
-        let _ = g.paint_image(pic, Default::default(), image.clone(), 0, false);
+        let _ = g.paint_image(pic, Default::default(), self.image(src).clone(), 0, false);
         if self.cursor_hidden && !self.view_only {
             g.set_cursor_style(CursorStyle::None, pic);
         }
@@ -216,15 +256,30 @@ impl View for RemoteSurface {
         }
     }
 
+    /// Show the newest frame as soon as the window returns, because an
+    /// idle remote screen sends no other. The first frame to come after
+    /// that shows at once too.
+    fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        self.returned = shown;
+        if shown {
+            self.show_newest(cx);
+        }
+    }
+
     fn message(&mut self, message: Message, cx: &mut Cx<Self>) {
         match message {
             Message::Resize => self.resize(cx),
             Message::Resized(image) => {
                 let Some(done) = self.resizing.take() else { return };
+                // Out of sight, nobody needs it. The return scales the
+                // frame that is newest by then.
+                if !cx.is_window_shown() {
+                    return;
+                }
                 let Some(src) = &self.frame else { return };
                 let current = self.target.get() == Some(done.to) && dimensions(src) == done.from;
                 if current {
-                    self.scaled = image;
+                    self.scaled = image.map(|image| (done.frame, image));
                     cx.invalidate_at_frame();
                 }
                 if !current || src.id.0 != done.frame {
@@ -239,7 +294,7 @@ impl View for RemoteSurface {
         let focused = cx.is_focused();
         let mut canvas = cx.canvas(move |v, g, b| v.paint(g, b, focused)).size_full().flex_shrink_0().paint_key(style::key((
             self.frame.as_ref().map(|f| f.id),
-            self.scaled.as_ref().map(|f| f.id),
+            self.scaled.as_ref().map(|(_, f)| f.id),
             self.fit,
             self.cursor_hidden,
             self.view_only,

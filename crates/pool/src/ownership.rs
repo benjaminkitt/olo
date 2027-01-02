@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 #[path = "native.rs"]
@@ -45,16 +46,13 @@ struct Program {
     pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<managed::Publication>,
+    // Token Manager's rows that wait while Account Pool has the program.
+    // An earlier release needs the field and refuses a return while one of
+    // these rows has a sign-in.
     parked: Vec<String>,
 }
 
 impl Program {
-    fn proxy_ready(&self, provider: Provider, saved: &store::Saved) -> bool {
-        !self.parked.iter().any(|id| saved.credentials.contains_key(id))
-            && saved.accounts.iter().any(|a| a.provider == provider && a.enabled
-                && saved.credentials.get(&a.id).is_some_and(|c| !c.access.is_empty()))
-    }
-
     fn switching(&self) -> bool {
         self.selection.as_ref().is_some_and(|state| !state.ready())
     }
@@ -278,13 +276,25 @@ pub struct Change {
 
 pub(super) const BUSY: &str = "Token Manager’s store is busy.";
 
+/// How long a step waits for a lock that is held for a moment: the pool's
+/// own save, which a step sets off, or an agent that Armada is starting.
+/// A change that meets `BUSY` half-way stays there until a person chooses
+/// Retry. A step takes up to four locks, and the daemon waits 20 s for it.
+pub(crate) const STEP_WAIT: Duration = Duration::from_secs(1);
+
 impl Change {
     // Armada and the pool hold this folder shared while starting an
     // agent, installing credentials or handing over to another build.
     // The folder exists even before the first ownership record.
     fn lock_change() -> Result<std::fs::File, String> {
         let folder = std::fs::File::open(olo_xdg::config_dir()).map_err(|e| e.to_string())?;
-        folder.try_lock().map_err(|_| BUSY)?;
+        let began = Instant::now();
+        while folder.try_lock().is_err() {
+            if began.elapsed() >= STEP_WAIT {
+                return Err(BUSY.into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(folder)
     }
 
@@ -324,19 +334,12 @@ impl Change {
     /// Record intent first. A restart during the drain must keep this
     /// program held even if there was no ownership file before the change.
     pub fn begin(&self, pool: &crate::gateway::Shared) -> Result<(), String> {
-        self.begin_checked(pool, false)
-    }
-
-    fn begin_checked(&self, pool: &crate::gateway::Shared, private: bool) -> Result<(), String> {
         let _folder = Self::lock_change()?;
         let _idle = managed::idle(self.provider).map_err(|_| BUSY)?;
         let result = pool.ownership_step(
             false,
             |store| self.current(store),
             |store, (mut doc, mut row)| {
-                if private && self.target == Mode::TokenPool && !row.proxy_ready(self.provider, &store.read()?) {
-                    return Err("Sign in separately for Token Manager before returning.".into());
-                }
                 if row.pending.is_none() {
                     row.generation = row.generation.checked_add(1).ok_or("Token Manager’s ownership generation is exhausted.")?;
                     row.selection = None;
@@ -364,7 +367,10 @@ impl Change {
     }
 
     /// Run on a worker once the handoff and the drain are complete.
-    /// A return to Token Manager needs independent sign-ins.
+    /// Going back to Token Manager brings its accounts back as they were.
+    /// The pool has used none of their sign-ins since it parked them. One
+    /// that a client on this computer shares can be spent or expired by
+    /// then. It is renewed or refused at its next use, as after any pause.
     pub fn finish(&self, pool: &crate::gateway::Shared) -> Result<(), String> {
         let _folder = Self::lock_change()?;
         let _idle = managed::idle(self.provider).map_err(|_| BUSY)?;
@@ -382,9 +388,6 @@ impl Change {
             |store| self.current(store),
             |store, (mut doc, mut row)| {
                 let saved = store.read()?;
-                if self.target == Mode::TokenPool && !row.proxy_ready(p, &saved) {
-                    return Err("Sign in separately for Token Manager before returning.".into());
-                }
                 let pending = row.pending.as_mut().ok_or("Token Manager’s ownership record has changed.")?;
                 clients::require_accounts(true)?;
                 if self.target == Mode::AccountPool {
@@ -395,9 +398,6 @@ impl Change {
                         self.save(store, &mut doc, &row)?;
                     }
                 } else {
-                    if row.parked.iter().any(|id| saved.credentials.contains_key(id)) {
-                        return Err("Sign in separately for Token Manager before returning.".into());
-                    }
                     row.parked.clear();
                 }
                 row.mode = self.target;
@@ -409,11 +409,23 @@ impl Change {
                 Ok(())
             },
         );
+        if result.is_ok() && self.target == Mode::TokenPool {
+            // Leaving took the proxy out of the client's settings. Until it
+            // is back there the program uses its own sign-in, and Providers
+            // says so. The host's next start tries again.
+            let pointed = match pool.wait_proxy_ready(Duration::ZERO).error {
+                Some(why) => Err(why),
+                None => clients::set(p, true, crate::intercept::port()),
+            };
+            match pointed {
+                Ok(()) => pool.set_paused(p, false),
+                Err(why) => tracing::warn!("pool: {} isn’t pointed at Token Manager again: {why}", p.client()),
+            }
+        }
         pool.nudge();
         result
     }
 }
-
 
 fn current_row(store: &store::Store, p: Provider) -> Result<(Document, Program), String> {
     let stale = "Token Manager’s ownership record has changed.";
@@ -441,33 +453,40 @@ pub(crate) enum Step {
 
 // Sent only to the daemon on the private socket. Reopen the sealed row and
 // compare it with the running pool before reporting either side of a change.
+// `proxy_ready` says whether Token Manager can read its accounts. Which
+// accounts it has, and how they stand, is no reason to refuse a return.
 fn inspect(pool: &crate::gateway::Shared, provider: Provider) -> Result<serde_json::Value, String> {
-    pool.ownership_step(false, |store| {
-        let row = current_row(store, provider)?.1;
-        let saved = store.read()?;
-        let proxy_ready = row.proxy_ready(provider, &saved);
-        let entries = LOCAL.get().ok_or(BUSY)?.entries.lock().unwrap();
-        let entry = &entries[&provider];
-        if row.switching() || entry.program.as_ref() != Ok(&row) { return Err(BUSY.into()) }
-        Ok(serde_json::json!({
-            "managed":"ok", "revision":REVISION, "provider":provider, "generation":row.generation,
-            "mode":row.mode, "pending":row.pending.as_ref().map(|p| &p.id),
-            "target":row.pending.as_ref().map(|p| p.target), "proxy_ready":proxy_ready,
-            "busy":entry.active != 0
-        }))
-    }, |_, view| Ok(view))
+    let opens = |store: &store::Store| current_row(store, provider).map(|_| store.read().is_ok());
+    let proxy_ready = match pool.ownership_step(false, opens, |_, ready| Ok(ready)) {
+        // The vault was damaged or its key was gone when the pool started.
+        Err(why) if why == crate::gateway::CLOSED => false,
+        ready => ready?,
+    };
+    let entries = LOCAL.get().ok_or(BUSY)?.entries.lock().unwrap();
+    let entry = &entries[&provider];
+    let row = entry.program.as_ref().map_err(|why| why.message(provider.client()))?;
+    if row.switching() { return Err(BUSY.into()) }
+    Ok(serde_json::json!({
+        "managed":"ok", "revision":REVISION, "provider":provider, "generation":row.generation,
+        "mode":row.mode, "pending":row.pending.as_ref().map(|p| &p.id),
+        "target":row.pending.as_ref().map(|p| p.target), "proxy_ready":proxy_ready,
+        "busy":entry.active != 0
+    }))
 }
 
 impl Change {
     pub(super) fn step(&self, pool: &crate::gateway::Shared, step: Step) -> Result<serde_json::Value, String> {
         let view = inspect(pool, self.provider)?;
-        if matches!(step, Step::Inspect) { return Ok(view) }
-        if self.target == Mode::TokenPool && view["proxy_ready"] != true {
-            return Err("Sign in separately for Token Manager before returning.".into());
+        // Every step needs the vault. Only the question before a return is
+        // answered without it, so that Armada can say what is wrong.
+        let asks = matches!(step, Step::Inspect);
+        if view["proxy_ready"] != true && !(asks && self.target == Mode::TokenPool) {
+            return Err(crate::gateway::CLOSED.into());
         }
+        if asks { return Ok(view) }
         match step {
             Step::Inspect => unreachable!(),
-            Step::Begin => self.begin_checked(pool, true)?,
+            Step::Begin => self.begin(pool)?,
             Step::Drain => {
                 if view["pending"] != self.id || view["target"] != serde_json::json!(self.target)
                     || view["generation"].as_u64() != self.generation.checked_add(1) {

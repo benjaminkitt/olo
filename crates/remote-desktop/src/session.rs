@@ -8,7 +8,10 @@ use std::{
         unix::net::UnixStream,
     },
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 
 use ironrdp_server::ServerEvent;
@@ -117,6 +120,12 @@ pub struct Session {
     pub gfx_decided: watch::Sender<bool>,
     /// A refresh or a decoder reset needs a complete picture even on a still desktop.
     pub redraw: AtomicBool,
+    /// The device wants no pictures: its window is out of sight (RDP's
+    /// Suppress Output).
+    suppressed: AtomicBool,
+    /// The device has had a whole picture since its screen was last made:
+    /// on connecting, for a new size, or for new graphics surfaces.
+    pictured: AtomicBool,
     /// Whether app_server's remote session is still open: false before
     /// Enter, and once it has closed or the capture has ended (the end of
     /// the connection).
@@ -157,6 +166,8 @@ impl Session {
             frames: Frames::default(),
             gfx_decided: watch::channel(false).0,
             redraw: AtomicBool::new(false),
+            suppressed: AtomicBool::new(false),
+            pictured: AtomicBool::new(false),
             open: watch::channel(false).0,
             conducting: watch::channel(false).0,
             shown: Mutex::new(None),
@@ -296,6 +307,28 @@ impl Session {
         let mut held = m.lock().unwrap();
         held.changes = held.changes.wrapping_add(1);
         cv.notify_all();
+    }
+
+    /// The device wants no pictures now, or wants them again.
+    pub fn set_suppressed(&self, suppressed: bool) {
+        if self.suppressed.swap(suppressed, SeqCst) != suppressed {
+            self.wake.poke();
+        }
+    }
+
+    /// The device has a whole picture now, or a new screen without one.
+    pub fn set_pictured(&self, pictured: bool) {
+        if self.pictured.swap(pictured, SeqCst) != pictured {
+            self.wake.poke();
+        }
+    }
+
+    /// Whether the screen is neither captured nor sent for now. A device
+    /// that wants no pictures still gets its first one. Windows' own client
+    /// can say so while it signs in, and its screen stays frozen for good
+    /// if that picture is held back (IronRDP's `DisplayContext`).
+    pub fn resting(&self) -> bool {
+        self.suppressed.load(SeqCst) && self.pictured.load(SeqCst)
     }
 
     /// Wait until the session's task has given the computer back and

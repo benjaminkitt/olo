@@ -1,0 +1,50 @@
+
+
+● Step 1.
+
+● Write(list.txt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Create file
+ list.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   1 pear 1 of the made-up list
+   2 pear 2 of the made-up list
+   3 pear 3 of the made-up list
+   4 pear 4 of the made-up list
+   5 pear 5 of the made-up list
+   6 pear 6 of the made-up list
+   7 pear 7 of the made-up list
+   8 pear 8 of the made-up list
+   9 pear 9 of the made-up list
+  10 pear 10 of the made-up list
+  11 pear 11 of the made-up list
+  12 pear 12 of the made-up list
+  13 pear 13 of the made-up list
+  14 pear 14 of the made-up list
+  15 pear 15 of the made-up list
+  16 pear 16 of the made-up list
+  17 pear 17 of the made-up list
+  18 pear 18 of the made-up list
+  19 pear 19 of the made-up list
+  20 pear 20 of the made-up list
+  21 pear 21 of the made-up list
+  22 pear 22 of the made-up list
+  23 pear 23 of the made-up list
+  24 pear 24 of the made-up list
+  25 pear 25 of the made-up list
+  26 pear 26 of the made-up list
+  27 pear 27 of the made-up list
+  28 pear 28 of the made-up list
+  29 pear 29 of the made-up list
+  30 pear 30 of the made-up list
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to create list.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+      session (shift+tab)
+   3. No
+
+ tab to amend · esc to cancel

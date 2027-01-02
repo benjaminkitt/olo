@@ -31,7 +31,7 @@ pub fn open(profile: Profile, file: Option<PathBuf>) -> Result<()> {
     olo_kit::run("olo.otalk.packages", move |_| {
         let saved = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Reading>(&s).ok());
         let path = saved.as_ref().map(|r| r.path.clone()).or(file);
-        let options = WindowOptions::new("otalk Packages", 620., 480.).min_size(380., 210.);
+        let options = WindowOptions::new("OTalk Packages", 620., 480.).min_size(380., 210.);
         olo_kit::open_window(options, move |cx| Viewer::new(profile, path, saved, cx));
     });
     Ok(())
@@ -484,7 +484,7 @@ mod tests {
             let profile = Profile::new(Some(&dir.path().join("profile"))).unwrap();
             let file = dir.path().join("notes.otpack");
             otalk_package::Package::create("notes", "Notes", "sample").unwrap().pack(&file).unwrap();
-            let window = olo_kit::open_window(WindowOptions::new("otalk Packages", 620., 480.), move |cx| Viewer::new(profile, Some(file), None, cx));
+            let window = olo_kit::open_window(WindowOptions::new("OTalk Packages", 620., 480.), move |cx| Viewer::new(profile, Some(file), None, cx));
             lint::until_drawn(&window, "the package inspection", |app, _| app.doc.is_some() || app.issue.is_some());
             let nodes = lint::nodes(&window);
             let report = lint::drawn(&window, |cx| cx.update_main_view(|app: &mut Viewer, cx| app.text.read(cx).text().to_owned()).unwrap());

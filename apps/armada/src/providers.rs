@@ -622,7 +622,7 @@ impl ArmadaApp {
     }
 
     /// The pool's accounts that serve `cli`'s provider.
-    fn pool_accounts_for(&self, cli: CliKind) -> usize {
+    pub(super) fn pool_accounts_for(&self, cli: CliKind) -> usize {
         let provider = match cli {
             CliKind::Claude => "claude",
             CliKind::Codex => "codex",

@@ -190,6 +190,10 @@ pub struct WindowMeta {
     /// (`keep_alerts_above`) until it or its parent is given the
     /// keyboard.
     pub kept_back: Cell<bool>,
+    /// It opened as an alert that names no parent. An app can take the
+    /// word for that (xdg_dialog) back before it closes the window, as
+    /// Olo's kit does, so it is read as the window opens.
+    pub(crate) opened_as_alert: Cell<bool>,
     /// Held for its parent (`layout::hold_for_parent`): how many times
     /// the keyboard had gone to another window by then
     /// (`AnvilState::keyboard_moves`). Released, it takes the keyboard
@@ -478,6 +482,7 @@ impl WindowElement {
             restored_focus: Cell::new(None),
             focus_when_drawn: Cell::new(None),
             kept_back: Cell::new(false),
+            opened_as_alert: Cell::new(false),
             held_at: Cell::new(None),
             born_in: Cell::new(None),
             focus_before: Default::default(),
@@ -2103,6 +2108,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
         settings.rex.notify_minded_subagents = current.rex.notify_minded_subagents;
         settings.rex.notify_minded_subagents_omitted.0 = false;
     }
+    // Whether a host may save files here and read them, from a client
+    // built when one switch said both.
+    settings.rex.keep_file_choices(&current.rex);
 }
 
 /// `output` is set to mirror another.
@@ -2808,6 +2816,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         let changed = infos != self.last_window_infos;
         self.sync_bundles(&infos, changed);
+        self.sync_app_icons();
         if changed {
             self.overview_names_changed();
             self.backend_data.wake(None);
@@ -3497,7 +3506,6 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// presses walk it; the arrows move about the rows (`twitch_move`).
     pub fn twitch_step(&mut self, apps: bool, all: bool, back: bool) {
         if self.twitch.as_ref().is_none_or(|t| (t.apps, t.all) != (apps, all)) {
-            crate::twitcher::recheck();
             let (rows, displays, on) = self.twitch_rows(apps, all);
             let mut order: Vec<(usize, usize)> = rows.iter().enumerate().flat_map(|(r, row)| (0..row.1.len()).map(move |i| (r, i))).collect();
             if order.len() < 2 {
@@ -3660,7 +3668,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 .filter_map(|id| self.window_by_id(*id))
                 .map(|w| crate::twitcher::Entry {
                     app_id: w.app_id(),
-                    title: (!t.apps).then(|| w.window_label()),
+                    title: (!t.apps || crate::twitcher::named_by_window(&w.app_id())).then(|| w.window_label()).filter(|title| !title.trim().is_empty()),
                     mark: if t.apps { Default::default() } else { w.decoration().mark.clone() },
                     display: t.on.get(&w.id()).copied().unwrap_or(0),
                 })
@@ -7569,6 +7577,38 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.rex.notify_minded_subagents);
+    }
+
+    /// A client from when one switch let a host both save files here and
+    /// read them sends that switch with everything it saves, on only where
+    /// both are. Its save must not let a host do more, nor take away what
+    /// the person chose. Turned off there, both go off.
+    #[test]
+    fn an_older_clients_save_never_lets_a_host_read_files() {
+        let saved = |was: (bool, bool), turned: Option<bool>| {
+            let mut current = Settings::default();
+            current.rex.local = olo_protocol::RexGrants { save_files: was.0, read_files: was.1, ..Default::default() };
+            current.rex.hosts.push(olo_protocol::RexHost { id: "h1".into(), grants: current.rex.local, ..Default::default() });
+            let mut wire = serde_json::to_value(&current).unwrap();
+            for grants in ["/rex/local", "/rex/hosts/0/grants"] {
+                let grants = wire.pointer_mut(grants).unwrap().as_object_mut().unwrap();
+                grants.remove("save_files");
+                grants.remove("read_files");
+                if let Some(on) = turned {
+                    grants.insert("send_files".into(), on.into());
+                }
+            }
+            let olo_protocol::Request::SetSettings { settings: mut sent } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": wire })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut sent, &current);
+            [sent.rex.local, sent.rex.hosts[0].grants].map(|g| (g.save_files, g.read_files))
+        };
+        for was in [(false, false), (true, false), (false, true), (true, true)] {
+            assert_eq!(saved(was, None), [was; 2], "another setting changed there");
+            assert_eq!(saved(was, Some(true)), [was; 2], "turned on there");
+        }
+        assert_eq!(saved((true, true), Some(false)), [(false, false); 2], "turned off there");
     }
 
     #[test]

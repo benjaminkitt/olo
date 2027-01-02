@@ -515,7 +515,7 @@ fn connect_until(socket: &Path, deadline: Instant, cancel: &AtomicBool, wake: Op
                 }
                 retry = (retry * 2).min(Duration::from_millis(100));
             }
-            Err(_) => return Err(io::Error::other(olo_kit_base::words::tr("Rex isn’t running. Open Rex to browse files on remote hosts."))),
+            Err(_) => return Err(io::Error::other(olo_folder_view::fs::rex_stopped())),
         }
     }
 }
@@ -633,7 +633,7 @@ pub fn host_state(host: &str) -> HostState {
             let err = val.get("error").and_then(Value::as_str).map(str::to_owned);
             HostState::from_wire(st, err)
         }
-        Err(e) if e.contains("isn’t running") => HostState::RexNotRunning,
+        Err(e) if e == olo_folder_view::fs::rex_stopped() => HostState::RexNotRunning,
         Err(e) => HostState::Error(e),
     }
 }

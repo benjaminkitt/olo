@@ -211,6 +211,8 @@ pub struct Calls {
     sequence: AtomicU64,
     daemon_wire: AtomicU32,
     line: std::sync::OnceLock<std::sync::Weak<NavigationLine>>,
+    /// The key that the host proved as this connection was made ([`ArmadaConn::host_identity`]).
+    host_key: Arc<std::sync::OnceLock<String>>,
     // A slow detach on one host must not hold up another host's grid.
     pub(super) terminal_commands: crate::terminal_work::Lane,
     pub(super) legacy_jobs: crate::terminal_work::Lane,
@@ -242,6 +244,7 @@ impl Default for Calls {
             sequence: AtomicU64::new(1),
             daemon_wire: AtomicU32::new(0),
             line: Default::default(),
+            host_key: Default::default(),
             terminal_commands: Default::default(),
             legacy_jobs: Default::default(),
             ssh_picture_gate: Arc::new(SshPictureGate::default()),
@@ -481,13 +484,14 @@ impl ArmadaConn {
         // (Whether the host's daemon is older than `bridge`: found by the first bridge
         // started, QUIC's or the SSH fallback's, and kept for this connection alone.)
         let older = AtomicBool::new(false);
+        let calls = Arc::<Calls>::default();
 
         // (The person's SSH keys reach the host's terminals by the keys channel, not by an
         // agent forwarded: `keys_channel.rs`.)
         let connected = rt.block_on(during_dial(
             Some(sign_in),
             until(Some(deadline), async {
-                let (handle, key_info, rtt, peer) = connect_and_auth_ssh_timed(&ssh_user, &ssh_host, ssh_port, &auth, None, sign_in).await?;
+                let (handle, key_info, rtt, peer) = connect_and_auth_ssh_timed(&ssh_user, &ssh_host, ssh_port, &auth, None, sign_in, &calls.host_key).await?;
                 let ssh = Arc::new(handle);
                 // Try primary CNSA 2.0 QUIC bridge first; if UDP is firewalled or bound loopback-only
                 // on a remote host, fall back transparently to SSH-multiplexed `stdio-bridge`.
@@ -529,8 +533,8 @@ impl ArmadaConn {
         };
 
         Ok(match connected {
-            Connected::Quic { conn, ssh, token, user } => Self::RemoteQuic { rt: Arc::new(rt), conn, ssh, token, user, next_id: Arc::default(), older: older.into_inner() },
-            Connected::SshStdio { ssh, user, key_fp, rtt } => Self::RemoteSshStdio { rt: Arc::new(rt), ssh, user, key_fp, next_id: Arc::default(), older: Arc::new(older), rtt },
+            Connected::Quic { conn, ssh, token, user } => Self::RemoteQuic { rt: Arc::new(rt), conn, ssh, token, user, next_id: calls, older: older.into_inner() },
+            Connected::SshStdio { ssh, user, key_fp, rtt } => Self::RemoteSshStdio { rt: Arc::new(rt), ssh, user, key_fp, next_id: calls, older: Arc::new(older), rtt },
         })
     }
 
@@ -613,6 +617,17 @@ impl ArmadaConn {
             Self::LocalUnix { .. } => false,
             Self::RemoteQuic { older, .. } => *older,
             Self::RemoteSshStdio { older, .. } => older.load(Ordering::Relaxed),
+        }
+    }
+
+    /// What Passwords knows this connection's host by (`olo_keychain::SshOrigin::key`): the
+    /// key that the host proved as the connection was made, or the socket of a daemon on
+    /// this computer, which has no key to prove. None where no check passed.
+    pub(crate) fn host_identity(&self) -> Option<String> {
+        match self {
+            #[cfg(unix)]
+            Self::LocalUnix { sock_path, .. } => Some(format!("unix:{}", sock_path.display())),
+            Self::RemoteQuic { next_id, .. } | Self::RemoteSshStdio { next_id, .. } => next_id.host_key.get().cloned(),
         }
     }
 
@@ -1371,9 +1386,8 @@ impl ArmadaConn {
     }
 
     pub fn open_login(&self, ticket: String, program: olo_armada_proto::CliKind, supported: Option<u8>) -> Result<std::os::unix::net::UnixStream, String> {
-        use olo_armada_proto::account_login::{HEADER, Open, VERSION, WITH_REASON};
-        let version = if supported.is_some_and(|v| v >= WITH_REASON) { WITH_REASON } else { VERSION };
-        let open = Open { version, ticket, program, user: self.user().clone() };
+        use olo_armada_proto::account_login::{HEADER, Open, spoken};
+        let open = Open { version: spoken(supported), ticket, program, user: self.user().clone() };
         let header = serde_json::to_string(&open).map_err(|e| e.to_string())?;
         match self {
             Self::LocalUnix { sock_path, .. } => local_stream(sock_path, format!("{HEADER} {header}\n")),
@@ -3153,6 +3167,8 @@ pub struct SshClientHandler {
     host: String,
     port: u16,
     unverified: Arc<std::sync::Mutex<Option<Unverified>>>,
+    /// The host's key once it passed the check. Only that check writes it, and only once.
+    host_key: Arc<std::sync::OnceLock<String>>,
     round_trip: Option<Duration>,
     came: (std::time::Instant, u64),
     /// In-process test server's ephemeral host key fingerprint (`test_rpc`), never touching `~/.ssh`.
@@ -3178,7 +3194,12 @@ impl russh::client::Handler for SshClientHandler {
             }
         };
         let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, &path) {
-            Ok(true) => return Ok(true),
+            Ok(true) => {
+                if let Some(openssh) = pubkey_openssh_line(&key) {
+                    let _ = self.host_key.set(openssh);
+                }
+                return Ok(true);
+            }
             Ok(false) => match identity.certificate().map_or_else(|| pubkey_openssh_line(&key), |cert| cert.to_openssh().ok()) {
                 Some(openssh) => {
                     Unverified::Unknown(HostKey { host: self.host.clone(), port: self.port, kind: key.algorithm().to_string().trim_start_matches("ssh-").to_uppercase(), fingerprint, openssh })
@@ -3221,12 +3242,13 @@ pub async fn connect_and_auth_ssh(
     auth: &SshAuth,
     key_passphrase: Option<&str>,
 ) -> Result<(russh::client::Handle<SshClientHandler>, AuthenticatedKeyInfo), String> {
-    let (handle, info, _, _) = connect_and_auth_ssh_timed(ssh_user, ssh_host, ssh_port, auth, key_passphrase, &SignIn::default()).await?;
+    let (handle, info, _, _) = connect_and_auth_ssh_timed(ssh_user, ssh_host, ssh_port, auth, key_passphrase, &SignIn::default(), &Arc::default()).await?;
     Ok((handle, info))
 }
 
 /// [`connect_and_auth_ssh`], also returning the TCP connect round trip measured before SSH
 /// key exchange (used for initial link RTT and far-host window/compression choices).
+/// `host_key` is this connection's own, given the host's key as it passes the check.
 async fn connect_and_auth_ssh_timed(
     ssh_user: &str,
     ssh_host: &str,
@@ -3234,6 +3256,7 @@ async fn connect_and_auth_ssh_timed(
     auth: &SshAuth,
     key_passphrase: Option<&str>,
     sign_in: &SignIn,
+    host_key: &Arc<std::sync::OnceLock<String>>,
 ) -> Result<(russh::client::Handle<SshClientHandler>, AuthenticatedKeyInfo, Duration, IpAddr), String> {
     #[cfg(test)]
     test_roads::host(ssh_host, ssh_port, "SSH");
@@ -3259,6 +3282,7 @@ async fn connect_and_auth_ssh_timed(
             host: ssh_host.to_owned(),
             port: ssh_port,
             unverified: unverified.clone(),
+            host_key: host_key.clone(),
             round_trip: Some(opened_in),
             came: (std::time::Instant::now(), 0),
             #[cfg(test)]
@@ -4430,7 +4454,7 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         listener.set_nonblocking(true).unwrap();
         let conn = crate::activity_tab::tests::file_control_conn(path);
-        for (advertised, expected) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(3), 2)] {
+        for (advertised, expected) in [(None, 1), (Some(1), 1), (Some(2), 2), (Some(3), 3), (Some(4), 3)] {
             let mut listing = serde_json::json!({"revision": 1, "programs": []});
             if let Some(v) = advertised {
                 listing["login_version"] = v.into();
@@ -4950,8 +4974,15 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, format!("{} {}\n", key.host, key.openssh)).unwrap();
             let identity = russh::keys::PublicKey::from_openssh(&key.openssh).unwrap().into();
-            let mut handler =
-                SshClientHandler { host: key.host.clone(), port: key.port, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
+            let mut handler = SshClientHandler {
+                host: key.host.clone(),
+                port: key.port,
+                unverified: Default::default(),
+                host_key: Default::default(),
+                round_trip: None,
+                came: (std::time::Instant::now(), 0),
+                accept_fingerprint: None,
+            };
             assert!(!russh::client::Handler::check_server_key(&mut handler, &identity).await.unwrap());
             assert!(matches!(handler.unverified.lock().unwrap().take(), Some(Unverified::Unreadable(_))));
             std::fs::remove_file(&path).unwrap();
@@ -5016,7 +5047,15 @@ mod tests {
         cert.valid_principal(host).unwrap();
         let cert = PublicKeyOrCertificate::from(cert.sign(&signer).unwrap());
         let raw = PublicKeyOrCertificate::from(leaf.public_key().clone());
-        let mut handler = SshClientHandler { host: host.into(), port: 22, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
+        let mut handler = SshClientHandler {
+            host: host.into(),
+            port: 22,
+            unverified: Default::default(),
+            host_key: Default::default(),
+            round_trip: None,
+            came: (std::time::Instant::now(), 0),
+            accept_fingerprint: None,
+        };
         let leaf = leaf.public_key().to_openssh().unwrap();
         let signer = signer.public_key().to_openssh().unwrap();
         assert!(!russh::client::Handler::check_server_key(&mut handler, &cert).await.unwrap());
@@ -5042,6 +5081,81 @@ mod tests {
         let why = handler.unverified.lock().unwrap().take();
         let error = std::fs::File::open(path).unwrap_err().to_string();
         assert!(matches!(why, Some(Unverified::Unreadable(ref why)) if *why == error), "{why:?}");
+        // Only these tests can skip the check. Nothing above passed it either.
+        handler.accept_fingerprint = Some(raw.public_key().fingerprint(HashAlg::Sha256).to_string());
+        assert!(russh::client::Handler::check_server_key(&mut handler, &raw).await.unwrap());
+        assert_eq!(handler.host_key.get(), None, "a key that passed no check was kept");
+    }
+
+    /// Passwords keeps an answer about a host's terminals for the machine that was asked
+    /// about, by the key it proved here. Another machine at the same address is refused until
+    /// the person trusts it, and its connection then names its own key. A daemon on this
+    /// computer has no key, so its connection names its socket.
+    #[test]
+    fn a_connection_tells_passwords_which_machine_it_reached() {
+        use russh::keys::{
+            PrivateKey,
+            ssh_key::{LineEnding, private::Ed25519Keypair},
+        };
+
+        const TEST: &str = "transport::tests::a_connection_tells_passwords_which_machine_it_reached";
+        let mut folder = None;
+        if olo_kit::lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("host-key"));
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", home.parent().unwrap());
+        })
+        .is_some()
+        {
+            return;
+        }
+        struct Machine;
+        impl russh::server::Handler for Machine {
+            type Error = russh::Error;
+            async fn auth_publickey(&mut self, _user: &str, _key: russh::server::VerifiedPublicKey<'_>) -> Result<russh::server::Auth, Self::Error> {
+                Ok(russh::server::Auth::Accept)
+            }
+        }
+        let key = |seed: u8| PrivateKey::from(Ed25519Keypair::from_seed(&[seed; 32]));
+        let home = std::env::current_dir().unwrap();
+        let known = known_hosts_file().unwrap();
+        std::fs::create_dir(known.parent().unwrap()).unwrap();
+        std::fs::write(home.join("id"), key(9).to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+        // Each connection reaches the machine that has the address at the time.
+        let there = Arc::new(std::sync::Mutex::new(key(1)));
+        let machine = there.clone();
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(1).build().unwrap();
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        rt.spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let mut config = russh::server::Config::default();
+                config.keys.push(machine.lock().unwrap().clone());
+                tokio::spawn(async move {
+                    let _ = russh::server::run_stream(Arc::new(config), stream, Machine).await;
+                });
+            }
+        });
+        let _road = test_roads::host_started(port, None);
+        let user = LocalUserConfig::default();
+        let named = |host: serde_json::Value| {
+            let host: HostEntry = serde_json::from_value(host).unwrap();
+            ArmadaConn::connect_until(&host, &user, &SignIn::default(), Instant::now() + CONNECT_WAIT).map(|conn| conn.host_identity())
+        };
+        let far = || named(serde_json::json!({ "id": "far", "label": "Build", "address": format!("dana@127.0.0.1:{port}"), "ssh_auth": { "kind": "key_file", "path": home.join("id") } }));
+        let trust = |seed: u8| {
+            let key = key(seed).public_key().to_openssh().unwrap();
+            std::fs::write(&known, format!("[127.0.0.1]:{port} {key}\n")).unwrap();
+            key
+        };
+        let first = trust(1);
+        assert_eq!(far(), Ok(Some(first)));
+        *there.lock().unwrap() = key(2);
+        assert!(far().is_err(), "another machine was taken for the one that the person trusts");
+        let second = trust(2);
+        assert_eq!(far(), Ok(Some(second)));
+        let here = |socket: &str| named(serde_json::json!({ "id": "here", "label": "Here", "address": "local", "socket_path": home.join(socket) })).unwrap();
+        assert!(here("a.sock").is_some(), "Passwords would ask about every request of this computer's daemon");
+        assert_ne!(here("a.sock"), here("b.sock"));
     }
 
     /// Under test the app takes no road out but to a test's own: a host that names no
@@ -5121,7 +5235,7 @@ mod tests {
             let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             drop(rt.block_on(connect_and_auth_ssh("sam", "127.0.0.1", port, &SshAuth::Auto, None)));
         });
-        let answer = crate::keys_channel::desktop_answerer("box".into(), "sam@build-02.example.net".into());
+        let answer = crate::keys_channel::desktop_answerer("box".into(), "sam@build-02.example.net".into(), None);
         refused("the desktop's SSH keys", &["the person's SSH keys"], &|| drop(answer("box/sam#1", &[11])));
         let mine = ArmadaConn::LocalUnix {
             sock_path: dir.join("d.sock"),
@@ -6154,6 +6268,7 @@ pub(crate) mod test_rpc {
                 host: "127.0.0.1".into(),
                 port: addr.port(),
                 unverified: Arc::new(std::sync::Mutex::new(None)),
+                host_key: Arc::default(),
                 round_trip: Some(rtt),
                 came: (std::time::Instant::now(), 0),
                 accept_fingerprint: Some(host_fp),
@@ -6204,6 +6319,7 @@ pub(crate) mod test_rpc {
                 host: "127.0.0.1".into(),
                 port: ssh_addr.port(),
                 unverified: Arc::new(std::sync::Mutex::new(None)),
+                host_key: Arc::default(),
                 round_trip: Some(Duration::from_millis(5)),
                 came: (std::time::Instant::now(), 0),
                 accept_fingerprint: Some(host_fp),
@@ -6403,6 +6519,7 @@ pub(crate) mod test_rpc {
                 host: "127.0.0.1".into(),
                 port: ssh_addr.port(),
                 unverified: Arc::new(std::sync::Mutex::new(None)),
+                host_key: Arc::default(),
                 round_trip: Some(Duration::from_millis(5)),
                 came: (std::time::Instant::now(), 0),
                 accept_fingerprint: Some(host_fp),

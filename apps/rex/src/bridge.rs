@@ -142,6 +142,10 @@ pub struct BridgeRequest {
     pub args: Vec<String>,
     #[serde(default)]
     pub payload: Value,
+    /// Which host this is, for Passwords' question about its `op`. This
+    /// client fills it in, and nothing that the host sends can set it.
+    #[serde(skip)]
+    pub origin: olo_keychain::carrier::OpOrigin,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -175,8 +179,13 @@ pub struct Carried {
 }
 
 impl BridgeResponse {
+    /// (The host's `olo` prints this as it is, so it ends its own line.)
     pub fn err(msg: impl Into<String>) -> Self {
-        Self { ok: false, stdout: None, stderr: Some(msg.into()), data: None, carried: Vec::new() }
+        let mut said = msg.into();
+        if !said.ends_with('\n') {
+            said.push('\n');
+        }
+        Self { ok: false, stdout: None, stderr: Some(said), data: None, carried: Vec::new() }
     }
 
     /// Not something this host may do (its permission is off in
@@ -509,11 +518,14 @@ fn picture(path: &str) -> Option<Vec<u8>> {
 
 /// A host's `op` run here as [`OpCarry`] has it: what it wrote to its
 /// `-o` files and, where it isn't text, what it printed, carried back.
-async fn run_op(op: &Path, carry: &OpCarry, host_label: &str) -> BridgeResponse {
+async fn run_op(op: &Path, carry: &OpCarry, host_label: &str, origin: &olo_keychain::carrier::OpOrigin) -> BridgeResponse {
+    use olo_keychain::carrier::{HOST_LABEL, HOST_ORIGIN};
     use tokio::io::AsyncWriteExt;
     let mut command = tokio::process::Command::new(op);
+    // (Always set, so that neither comes from this client's environment.)
+    command.env(HOST_LABEL, host_label).env(HOST_ORIGIN, json!(origin).to_string());
     // (`OLO_REX_OP_DIR`: the only folder it may read or write a file in.)
-    command.args(&carry.args).env("OLO_REX_REMOTE_HOST", host_label).env("OLO_REX_OP_DIR", &carry.dir).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    command.args(&carry.args).env("OLO_REX_OP_DIR", &carry.dir).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     // (Its folder, so no path it is given means one of this computer's.)
     if carry.dir.is_dir() {
         command.current_dir(&carry.dir);
@@ -616,7 +628,7 @@ pub async fn handle_bridge_request(
     match req.cmd.as_str() {
         "open" => {
             if !policy.allow_open_url {
-                return BridgeResponse::refused(format!("Olo Bridge: URL opening is disabled for host '{host_label}' (see Preferences ▸ Olo Rex Client)"));
+                return may_not(host_label, "open links or files on the Olo desktop", "Open links on this computer");
             }
             let [target] = req.args.as_slice() else { return BridgeResponse::err("expected one URL or file path") };
             if target.contains('\0') || target.trim().is_empty() {
@@ -650,7 +662,7 @@ pub async fn handle_bridge_request(
         }
         "op" => {
             if !policy.allow_passwords_op {
-                return BridgeResponse::refused(format!("Olo Bridge: Passwords (`op`) forwarding is disabled for host '{host_label}'"));
+                return may_not(host_label, "get items from Passwords on the Olo desktop", "Get items from Passwords");
             }
             // Olo's `olo-op` answers it here, asking Passwords (which asks
             // the person, naming the host), with nothing of this
@@ -661,13 +673,13 @@ pub async fn handle_bridge_request(
             let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
             let dir = runtime.join(format!("olo-rex-op-{}", uuid::Uuid::new_v4().simple()));
             match OpCarry::of(&req.args, &req.payload, dir) {
-                Ok(carry) => run_op(&op_bin, &carry, host_label).await,
+                Ok(carry) => run_op(&op_bin, &carry, host_label, &req.origin).await,
                 Err(e) => BridgeResponse::err(format!("Olo Bridge: {e}")),
             }
         }
         "screen" => {
             if !policy.allow_agent_screens {
-                return BridgeResponse::refused(format!("Olo Bridge: Agent Screens (`olo-screen`) is disabled for host '{host_label}'"));
+                return may_not(host_label, "use Agent Screens on the Olo desktop", "Use Agent Screens and start programs on them without asking");
             }
             let Some(screen_bin) = program("olo-screen") else {
                 return BridgeResponse::err("olo-screen is not installed on this Olo desktop");
@@ -772,9 +784,22 @@ pub fn resolve_desktop_path(raw: &str) -> Result<PathBuf, String> {
     Err(format!("expected a `rex://local/…` URI or absolute path on the desktop, got `{raw}`"))
 }
 
+/// The answer to a host that asks for what it may not do. It says where
+/// the person can allow that, and names the permission as Preferences does.
+fn may_not(host_label: &str, what: &str, permission: &str) -> BridgeResponse {
+    BridgeResponse::refused(format!("Olo Bridge: host '{host_label}' may not {what} (Preferences ▸ Olo Rex Client: {permission})"))
+}
+
+/// The answer to a host that may not read files here. Leave to send them
+/// (`olo send`, `olo sync`) isn't leave to read: until 2027.01.01 it was,
+/// and nothing in Preferences said so.
+fn may_not_read(host_label: &str) -> BridgeResponse {
+    may_not(host_label, "read files on the Olo desktop", "Read any file on this computer")
+}
+
 async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args: &[String]) -> BridgeResponse {
-    if !policy.allow_send_files {
-        return BridgeResponse::refused(format!("Olo Bridge: file access is disabled for host '{host_label}' (Preferences ▸ Olo Rex Client: Send files to Downloads on this computer)"));
+    if !policy.allow_read_files {
+        return may_not_read(host_label);
     }
     let mut as_json = false;
     let mut dest: Option<String> = None;
@@ -828,7 +853,12 @@ async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args
         return BridgeResponse::err(format!("olo get: {} is not a regular file", path.display()));
     }
     if meta.len() > FILE_MOST {
-        return BridgeResponse::err(format!("olo get: {} is {} bytes (exceeds the {} MiB bridge limit; use `olo sync --to-host` for large files)", path.display(), meta.len(), FILE_MOST >> 20));
+        return BridgeResponse::err(format!(
+            "olo get: {} is {} bytes, over the {} MiB limit. Ask the person to put it in Downloads ▸ Rex ▸ {host_label} ▸ NAME on the desktop, then run `olo sync NAME --to-host`.",
+            path.display(),
+            meta.len(),
+            FILE_MOST >> 20
+        ));
     }
     let Some(abs) = path.to_str() else {
         return BridgeResponse::err("olo get: the desktop path isn't valid UTF-8");
@@ -844,8 +874,8 @@ async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args
 }
 
 async fn handle_ls_local_dir(host_label: &str, policy: &HostBridgePolicy, args: &[String]) -> BridgeResponse {
-    if !policy.allow_send_files {
-        return BridgeResponse::refused(format!("Olo Bridge: file access is disabled for host '{host_label}' (Preferences ▸ Olo Rex Client: Send files to Downloads on this computer)"));
+    if !policy.allow_read_files {
+        return may_not_read(host_label);
     }
     let mut as_json = false;
     let mut show_all = false;
@@ -997,7 +1027,7 @@ async fn open_target(parsed: Target, final_target: String) -> Result<String, Str
 
 /// Query Olo Passwords for an `op://` secret reference on a worker thread.
 pub fn fetch_op_reference(reference: &str, purpose: &str) -> Result<String, String> {
-    let req = olo_keychain::Request::Reference { reference: reference.to_owned(), purpose: purpose.to_owned() };
+    let req = olo_keychain::Request::Reference { reference: reference.to_owned(), purpose: purpose.to_owned(), app: crate::app_ssh::identity() };
     match olo_keychain::call(&req) {
         Ok(olo_keychain::Response::Secrets { ref values }) => values.first().cloned().ok_or_else(|| "No matching secret returned from Olo Passwords".to_owned()),
         Ok(olo_keychain::Response::Locked) => Err("Olo Passwords is locked".to_owned()),
@@ -1205,10 +1235,11 @@ pub const COMMANDS: [&str; 11] = ["xdg-open", "x-www-browser", "sensible-browser
 pub const COMMANDS_DIR: &str = ".local/share/olo/rex-commands";
 /// The line each shell's startup file is given (and only that line is
 /// taken off again): the folder first on PATH, and `$BROWSER` its
-/// `xdg-open`, in a Rex session alone.
-const COMMANDS_LINE: &str = r#"[ -n "${REX_SESSION:-}" ] && [ -d "$HOME/.local/share/olo/rex-commands" ] && case ":$PATH:" in *":$HOME/.local/share/olo/rex-commands:"*) ;; *) PATH="$HOME/.local/share/olo/rex-commands:$PATH"; BROWSER=xdg-open; export PATH BROWSER ;; esac # Olo Rex: desktop commands"#;
+/// `xdg-open`, in a Rex session alone. (Rex 1.0.1 sets `REX_BLOCK` in a
+/// pane and no longer `REX_SESSION`.)
+const COMMANDS_LINE: &str = r#"[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ] && [ -d "$HOME/.local/share/olo/rex-commands" ] && case ":$PATH:" in *":$HOME/.local/share/olo/rex-commands:"*) ;; *) PATH="$HOME/.local/share/olo/rex-commands:$PATH"; BROWSER=xdg-open; export PATH BROWSER ;; esac # Olo Rex: desktop commands"#;
 /// The same for fish, in a file of its own.
-const COMMANDS_FISH: &str = "if set -q REX_SESSION; and test -d $HOME/.local/share/olo/rex-commands; and not contains $HOME/.local/share/olo/rex-commands $PATH; set -gx PATH $HOME/.local/share/olo/rex-commands $PATH; set -gx BROWSER xdg-open; end # Olo Rex: desktop commands\n";
+const COMMANDS_FISH: &str = "if set -q REX_BLOCK; or set -q REX_SESSION; and test -d $HOME/.local/share/olo/rex-commands; and not contains $HOME/.local/share/olo/rex-commands $PATH; set -gx PATH $HOME/.local/share/olo/rex-commands $PATH; set -gx BROWSER xdg-open; end # Olo Rex: desktop commands\n";
 
 /// Which desktop commands this Olo carries (what the install leaves
 /// beside them, `.olo-commands`): a host with another Olo's is given
@@ -1217,7 +1248,7 @@ pub fn commands_stamp() -> String {
     let mut hash = 0xcbf29ce484222325u64;
     // (Its names too: one added is put on every host as it connects.)
     let names = COMMANDS.join(" ");
-    for byte in SHIM.bytes().chain(SKILL_OLO.bytes()).chain(SKILL_LUA.bytes()).chain(COMMANDS_LINE.bytes()).chain(names.bytes()) {
+    for byte in SHIM.bytes().chain(SKILL_OLO.bytes()).chain(SKILL_LUA.bytes()).chain(COMMANDS_LINE.bytes()).chain(COMMANDS_FISH.bytes()).chain(names.bytes()) {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
@@ -1385,25 +1416,36 @@ mod tests {
         assert_eq!(delivered.try_recv().unwrap(), (Some("work".into()), Some("two".into()), payload));
     }
 
-    /// What isn't granted is refused, by name, and nothing is run; and
-    /// with the status the skill promises and the host's stand-ins wait
-    /// for (69: then the host's own program is run), not a plain failure.
+    /// What isn't granted is refused, and nothing is run. The answer names
+    /// the permission and ends its line. It has the status the skill
+    /// promises and the host's stand-ins wait for (69: then the host's own
+    /// program is run), not a plain failure's.
     #[tokio::test]
     async fn what_a_host_isnt_granted_is_refused() {
         let forward: LocalhostForwardFn = Arc::new(|_, _| Box::pin(async { unreachable!() }));
-        let refused = |answer: &BridgeResponse| !answer.ok && serde_json::to_value(answer).unwrap()["data"]["code"] == 69;
-        for (cmd, word) in [("open", "URL opening"), ("op", "Passwords"), ("screen", "Agent Screens")] {
+        let refused = |answer: &BridgeResponse, permission: &str| {
+            let said = answer.stderr.as_deref().unwrap_or_default();
+            let names = said.contains("'build'") && said.ends_with(&format!("(Preferences ▸ Olo Rex Client: {permission})\n"));
+            names && !answer.ok && serde_json::to_value(answer).unwrap()["data"]["code"] == 69
+        };
+        for (cmd, permission) in [("open", "Open links on this computer"), ("op", "Get items from Passwords"), ("screen", "Use Agent Screens and start programs on them without asking")] {
             let req = BridgeRequest { cmd: cmd.into(), args: vec!["x".into()], ..Default::default() };
             let answer = handle_bridge_request("build", &HostBridgePolicy::remote_default(), req, &forward, &|_| {}).await;
-            assert!(refused(&answer) && answer.stderr.as_deref().is_some_and(|e| e.contains(word) && e.contains("build")), "{cmd}: {answer:?}");
+            assert!(refused(&answer, permission), "{cmd}: {answer:?}");
         }
-        let none = HostBridgePolicy::default();
-        assert!(refused(&handle_get_local_file("build", &none, &["/etc/hostname".into()]).await));
-        assert!(refused(&handle_ls_local_dir("build", &none, &["/etc".into()]).await));
+        // (Everything else is allowed here, sending files too. That is no
+        // leave to read a file of this computer or to list a folder.)
+        let all_but_reading = HostBridgePolicy { allow_read_files: false, ..HostBridgePolicy::local_default() };
+        for (cmd, path) in [("get", "/etc/hostname"), ("ls", "/etc")] {
+            let req = BridgeRequest { cmd: cmd.into(), args: vec![path.into()], ..Default::default() };
+            let answer = handle_bridge_request("build", &all_but_reading, req, &forward, &|_| {}).await;
+            assert!(refused(&answer, "Read any file on this computer"), "{cmd}: {answer:?}");
+            assert!(answer.stdout.is_none() && answer.carried.is_empty(), "{cmd}: {answer:?}");
+        }
         // (A failure that isn't a refusal stays one: the host's own program isn't its answer.)
         let allowed = HostBridgePolicy { allow_open_url: true, ..Default::default() };
         let answer = handle_bridge_request("build", &allowed, BridgeRequest { cmd: "open".into(), ..Default::default() }, &forward, &|_| {}).await;
-        assert!(!answer.ok && answer.data.is_none(), "{answer:?}");
+        assert!(!answer.ok && answer.data.is_none() && answer.stderr.as_deref().is_some_and(|e| e.ends_with('\n')), "{answer:?}");
     }
 
     /// A command that answers in time is answered at once; one that
@@ -1542,7 +1584,7 @@ mod tests {
         let dir = scratch.path().join("input");
         let mut carry = OpCarry::of(&["inject".into(), "-i".into(), "from".into()], &json!({"files":{"from":"e30="}}), dir.clone()).unwrap();
         carry.args = vec!["--exact".into(), "bridge::tests::canceling_a_forwarded_op_stops_its_helper_and_removes_its_inputs".into()];
-        let task = tokio::spawn(async move { run_op(&std::env::current_exe().unwrap(), &carry, "waiting-op-fixture").await });
+        let task = tokio::spawn(async move { run_op(&std::env::current_exe().unwrap(), &carry, "waiting-op-fixture", &Default::default()).await });
         let (mut peer, _) = timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
@@ -1599,7 +1641,7 @@ printf '%s\n' "$file"
             [vec!["inject", "-o", "result", "--file-mode=0200"], vec!["read", "REF", "-o", "ignored", "--file-mode", "000", "--out-file=result", "--file-mode", "+644"]].into_iter().enumerate()
         {
             let c = OpCarry::of(&args.into_iter().map(String::from).collect::<Vec<_>>(), &Value::Null, scratch.path().join(i.to_string())).unwrap();
-            let r = run_op(&op, &c, "test").await;
+            let r = run_op(&op, &c, "test", &Default::default()).await;
             assert!(r.ok, "{r:?}");
             assert_eq!(r.carried.len(), 1, "{r:?}");
             assert_eq!(r.carried[0].to.as_deref(), Some("result"));
@@ -1615,12 +1657,12 @@ printf '%s\n' "$file"
         for (command, expected) in [("inject", false), ("read REF -h=false", false), ("document get ID", false), ("item template get login", false), ("inject -h", true), ("item list", true)] {
             let args = format!("{command} -o result").split_whitespace().map(String::from).collect::<Vec<_>>();
             let c = OpCarry::of(&args, &Value::Null, scratch.path().join("carry")).unwrap();
-            let r = run_op(Path::new("/bin/true"), &c, "test").await;
+            let r = run_op(Path::new("/bin/true"), &c, "test", &Default::default()).await;
             assert_eq!(r.ok, expected, "{command}: {r:?}");
             if !expected {
                 assert!(r.stderr.unwrap().contains("result"));
             }
-            let failure = run_op(Path::new("/bin/false"), &c, "test").await;
+            let failure = run_op(Path::new("/bin/false"), &c, "test", &Default::default()).await;
             assert_eq!(failure.data.unwrap()["code"], 1);
         }
     }
@@ -2067,19 +2109,18 @@ mod commands_tests {
         assert_eq!(bashrc.matches("# Olo Rex: desktop commands").count(), 1, "{bashrc}");
         assert_eq!(std::fs::read_to_string(home.join(".profile")).unwrap().matches("# Olo Rex: desktop commands").count(), 1);
         assert!(!home.join(".zshrc").exists(), "a startup file the shell there doesn't have isn't made");
-        // (In a Rex session alone, the folder first on PATH.)
-        let path_in = |session: bool| {
+        // (In a Rex session alone, the folder first on PATH. Rex 1.0.1
+        // names the pane there, and an older one the session too.)
+        let path_in = |rex: Option<(&str, &str)>| {
             let mut c = std::process::Command::new("sh");
-            c.arg("-c").arg(". \"$HOME/.profile\"; printf %s \"$PATH\"").env("HOME", &home).env("PATH", "/usr/bin:/bin");
-            if session {
-                c.env("REX_SESSION", "session:1");
-            } else {
-                c.env_remove("REX_SESSION");
-            }
+            c.arg("-c").arg(". \"$HOME/.profile\"; printf %s \"$PATH\"").env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin").envs(rex);
             String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned()
         };
-        assert!(path_in(true).starts_with(&format!("{}/{COMMANDS_DIR}:", home.display())), "{}", path_in(true));
-        assert_eq!(path_in(false), "/usr/bin:/bin");
+        for rex in [("REX_BLOCK", "block:1"), ("REX_SESSION", "session:1")] {
+            let path = path_in(Some(rex));
+            assert!(path.starts_with(&format!("{}/{COMMANDS_DIR}:", home.display())), "{rex:?}: {path}");
+        }
+        assert_eq!(path_in(None), "/usr/bin:/bin");
         // (Another Olo's are seen not to be this one's.)
         std::fs::write(home.join(COMMANDS_DIR).join(".olo-commands"), "0000\n").unwrap();
         assert_eq!(commands_there(&run(PRESENT).1), (true, false));
@@ -2393,11 +2434,11 @@ mod commands_tests {
                 .env("PATH", format!("{}:{}:/usr/bin:/bin", shims.display(), own.display()))
                 .env("LOG", &log)
                 .env("OLO_STATUS", status.to_string())
-                .env("OLO_PASTED", "from the desktop");
+                .env("OLO_PASTED", "from the desktop")
+                .env_remove("REX_SESSION")
+                .env_remove("REX_BLOCK");
             if session {
-                c.env("REX_SESSION", "session:1");
-            } else {
-                c.env_remove("REX_SESSION");
+                c.env("REX_BLOCK", "block:1");
             }
             c.stdin(if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() }).stdout(std::process::Stdio::piped());
             let mut child = c.spawn().unwrap();
@@ -2448,7 +2489,7 @@ mod commands_tests {
         let literal = "note\u{fffd}.txt";
         std::fs::write(dir.join(literal), b"the literal name").unwrap();
         std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"note\xff.txt")), b"other").unwrap();
-        let allow = HostBridgePolicy { allow_send_files: true, ..Default::default() };
+        let allow = HostBridgePolicy { allow_read_files: true, ..Default::default() };
         let uri = olo_kit_base::tracker::RexPath::local(dir).unwrap().to_uri();
         let listing = handle_ls_local_dir("dev-box", &allow, &[uri.clone(), "--json".into()]).await;
         let reply: Value = serde_json::from_str(listing.stdout.as_deref().unwrap()).unwrap();
@@ -2481,7 +2522,7 @@ mod commands_tests {
         let r_deny = handle_get_local_file("dev-box", &denied, &[uri.clone()]).await;
         assert!(!r_deny.ok);
 
-        let allow = HostBridgePolicy { allow_send_files: true, ..Default::default() };
+        let allow = HostBridgePolicy { allow_read_files: true, ..Default::default() };
         std::fs::create_dir(dir.join("sub/inbox")).unwrap();
         std::os::unix::fs::symlink("sub/inbox", dir.join("desk")).unwrap();
         std::fs::write(dir.join("sub/my shot.txt"), b"through the link").unwrap();
@@ -2501,6 +2542,12 @@ mod commands_tests {
         assert_eq!(r_get.carried.len(), 1);
         assert_eq!(r_get.carried[0].bytes, b"hello desktop");
         assert_eq!(r_get.carried[0].to.as_deref(), Some("/tmp/dest.txt"));
+        // (A file over the limit isn't taken into memory. Its answer is a
+        // failure, not a refusal.)
+        let image = dir.join("disk.img");
+        std::fs::File::create(&image).unwrap().set_len(FILE_MOST + 1).unwrap();
+        let over = handle_get_local_file("dev-box", &allow, &[image.display().to_string()]).await;
+        assert!(!over.ok && over.data.is_none() && over.carried.is_empty() && over.stderr.as_deref().is_some_and(|e| e.contains("32 MiB")), "{:?}", over.stderr);
 
         let dir_uri = olo_kit_base::tracker::RexPath::local(&dir).unwrap().to_uri();
         let r_ls = handle_ls_local_dir("dev-box", &allow, &[dir_uri.clone(), "--json".into()]).await;

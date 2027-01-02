@@ -409,6 +409,10 @@ impl Next {
         olo_armada_proto::handover::takes_account_runs(&self.file)
     }
 
+    pub fn takes_unsettled_runs(&self) -> bool {
+        olo_armada_proto::handover::takes_unsettled_runs(&self.file)
+    }
+
     pub fn takes_failed_terminals(&self) -> bool {
         olo_armada_proto::handover::takes_failed_terminals(&self.file)
     }

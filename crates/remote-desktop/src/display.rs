@@ -12,6 +12,17 @@
 //! coded is sent; the session's task passes keys and sizes to app_server.
 //! A still screen sends another picture only when the device asks for one.
 //!
+//! A bitmap is the whole desktop, 33 MB at 4K. While IronRDP writes one,
+//! the next is captured and waits for its turn. A newer one takes its
+//! place, so a slow link never holds more than those two.
+//!
+//! A device whose window is out of sight asks for no pictures (RDP's
+//! Suppress Output). Nothing is captured, coded or sent for it until it
+//! wants them again, not even the pointer's picture, and both threads
+//! sleep ([`Session::resting`]). Then it gets the whole screen and the
+//! pointer as they are now. Its input, the clipboard and the sound go on
+//! meanwhile.
+//!
 //! Before sign-in the device sees the login screen. When the person signs
 //! in there, the same connection follows them into their new session:
 //! the session's task waits for its app_server's socket and enters it, and
@@ -21,7 +32,13 @@ use std::{
     num::{NonZeroU16, NonZeroUsize},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, atomic::Ordering::SeqCst},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
+    },
     time::{Duration, Instant},
 };
 
@@ -44,8 +61,13 @@ use crate::{
 
 /// Frames a second, at most.
 const FPS: u32 = 30;
-/// Frames sent and not yet acknowledged by the device, at most: what
-/// keeps a slow link from filling with old pictures.
+/// The same while a bitmap waits for its turn. A newer frame is copied
+/// over it, and it can't go meanwhile. A device that takes this many or
+/// more never has to wait for such a copy.
+const WAITING_FPS: u32 = 10;
+/// H.264 frames sent and not yet acknowledged by the device, at most:
+/// what keeps a slow link from filling with old pictures. A device
+/// acknowledges no bitmap. Only one of those waits, in the [`Slot`].
 const IN_FLIGHT: usize = 2;
 /// How long a device that opened EGFX may take to make it ready before
 /// its pictures go as bitmaps: only a guard.
@@ -100,6 +122,7 @@ impl GfxHandler {
         if self.session.gfx_decided.send_replace(true) {
             // A fresh capability exchange clears the client's surfaces.
             self.session.redraw.store(true, SeqCst);
+            self.session.set_pictured(false);
         }
         self.session.wake.poke();
         self.session.notify_frames();
@@ -188,7 +211,9 @@ impl RdpServerDisplay for Display {
 
     async fn updates(&mut self, ctx: DisplayContext) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
         if let Some(rx) = &self.updates {
-            return Ok(Box::new(Updates { retired: None, rx: Arc::clone(rx), session: Arc::clone(&self.session) }));
+            // (A reactivation: the device has made its screen anew.)
+            self.session.set_pictured(false);
+            return Ok(Box::new(Updates { retired: None, rx: Arc::clone(rx), suppressed: ctx.display_suppressed, session: Arc::clone(&self.session) }));
         }
         let scale = self.session.scale.lock().unwrap().map_or(1.0, |s| f64::from(s) / 100.0);
         let asked = fitted(self.size.width, self.size.height, scale);
@@ -234,11 +259,12 @@ impl RdpServerDisplay for Display {
             pipeline.code(entered);
         }
         conduct(Arc::clone(&self.session), conducting, desktop_conn, pipeline, capture_ended, entered, runtime);
-        Ok(Box::new(Updates { retired: None, rx, session: Arc::clone(&self.session) }))
+        Ok(Box::new(Updates { retired: None, rx, suppressed: ctx.display_suppressed, session: Arc::clone(&self.session) }))
     }
 
     // IronRDP asks for this on Refresh Rect and when the client resumes
-    // output. Olo sends the whole picture in either case.
+    // output, unless it can repeat the last bitmap by itself. Olo sends
+    // the whole picture in either case.
     fn request_redraw(&mut self, _area: ironrdp_pdu::geometry::InclusiveRectangle) {
         self.session.redraw.store(true, SeqCst);
         self.session.wake.poke();
@@ -257,24 +283,35 @@ impl RdpServerDisplay for Display {
 
 enum Update {
     Picture(DisplayUpdate),
+    // The whole desktop. `written` hears once it's on the wire.
+    Bitmap { image: BitmapUpdate, written: tokio::sync::oneshot::Sender<()> },
     // A graphics surface will replace a bitmap at the same size.
     Reset { size: DesktopSize, generation: watch::Receiver<bool>, retired: tokio::sync::oneshot::Sender<()> },
 }
 
 struct Updates {
+    /// Who waits until IronRDP is done with the last update.
     retired: Option<tokio::sync::oneshot::Sender<()>>,
     rx: Arc<tokio::sync::Mutex<mpsc::Receiver<Update>>>,
+    /// IronRDP keeps here whether the device wants no pictures.
+    suppressed: Arc<AtomicBool>,
     session: Arc<Session>,
 }
 
 #[async_trait::async_trait]
 impl RdpServerDisplayUpdates for Updates {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
-        // IronRDP has consumed the previous GraphicsResize and retired
-        // its old bitmap. The first graphics batch can now go to the client.
+        // IronRDP asks for an update only once the last one is on the wire.
+        // After a bitmap the next one can go. After a GraphicsResize
+        // IronRDP has retired its old bitmap, and the first graphics batch
+        // can go to the client.
         if let Some(retired) = self.retired.take() {
             let _ = retired.send(());
         }
+        // IronRDP sets the flag and says nothing more. It asks for an
+        // update anew after each message from the device, so this sees
+        // every change without watching for one.
+        self.session.set_suppressed(self.suppressed.load(Relaxed));
         let mut open = self.session.open.subscribe();
         let mut rx = self.rx.lock().await;
         loop {
@@ -284,6 +321,16 @@ impl RdpServerDisplayUpdates for Updates {
             };
             match update {
                 None => return Ok(None),
+                // This picture was on its way when the device turned them
+                // off. Ask for a new one, because the capture thread can
+                // miss a short pause. A pointer or a new size is sent only
+                // once, so it still goes.
+                Some(Update::Bitmap { .. }) if self.session.resting() => self.session.redraw.store(true, SeqCst),
+                Some(Update::Bitmap { image, written }) => {
+                    self.retired = Some(written);
+                    self.session.set_pictured(true);
+                    return Ok(Some(DisplayUpdate::Bitmap(image)));
+                }
                 Some(Update::Picture(picture)) => return Ok(Some(picture)),
                 Some(Update::Reset { size, generation, retired }) => {
                     // Check on the connection task. A reset delivered
@@ -539,7 +586,8 @@ pub struct Slot {
 }
 
 impl Slot {
-    /// Keep the newest picture when the graphics channel changes or stalls.
+    /// Keep the newest picture when the graphics channel changes or
+    /// stalls, or while IronRDP writes the last bitmap.
     fn put_back(&mut self, frame: Frame) {
         self.coding = false;
         if self.frame.is_none() {
@@ -651,12 +699,16 @@ fn capture(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<U
 fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Update>, mut capture: Capture) -> Result<(), String> {
     use std::os::fd::AsRawFd as _;
 
-    let following = capture.follow_cursor().is_ok();
+    // (Where app_server follows no pointer, the device keeps its own.)
+    let _ = capture.follow_cursor();
     let conn = capture.fd()?;
     let every = Duration::from_secs(1) / FPS;
     let mut asked_at: Option<Instant> = None;
     let mut pointer = Pointer::default();
     let mut redraw = false;
+    let mut resting = false;
+    // The device is back from a rest, and no frame has come since.
+    let mut returned = false;
     loop {
         session.wake.drain();
         if session.stopping() || !*session.open.borrow() {
@@ -665,6 +717,28 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
         if capture.stopped() {
             return Err("app_server ended the capture".into());
         }
+        if resting != session.resting() {
+            resting = !resting;
+            if resting {
+                // Take back the frame asked for, or app_server draws it
+                // at the next change. The first frame of a new capture is
+                // the whole picture as it is when asked for, even at rest.
+                // The same goes for the pointer's picture.
+                capture.begin_anew()?;
+                capture.unfollow_cursor()?;
+                redraw = true;
+                let mut held = session.frames.0.lock().unwrap();
+                (held.frame, held.spare) = (None, None);
+            } else {
+                // That frame also answers every refresh asked for so far.
+                session.redraw.store(false, SeqCst);
+                let _ = capture.follow_cursor();
+                // (Serials start again, and the first can equal the last
+                // one sent.)
+                pointer.serial = 0;
+                returned = true;
+            }
+        }
         if !redraw && session.redraw.swap(false, SeqCst) {
             // An outstanding request waits for damage. A new capture of
             // the same display returns the current picture even at rest.
@@ -672,13 +746,14 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
             redraw = true;
             continue;
         }
-        if capture.awaiting_constraints() {
-            // Keep listening for Stop while the display prepares the new capture.
+        if resting || capture.awaiting_constraints() {
+            // Keep listening for Stop while the device wants no pictures
+            // and while the display prepares the new capture.
             wait(conn.as_raw_fd(), session.wake.fd(), None);
             capture.poll().map_err(|e| format!("app_server: {e}"))?;
             continue;
         }
-        if following && let Some((cursor, true)) = capture.cursor() {
+        if let Some((cursor, true)) = capture.cursor() {
             pointer.send(tx, &cursor, capture.cursor_image());
         }
         if !capture.waiting() {
@@ -690,8 +765,11 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
             };
             let (in_flight, most) = window(gfx);
             let most = if most == 0 { IN_FLIGHT } else { IN_FLIGHT.min(most) };
+            // A bitmap that waits for its turn is replaced by a newer one.
+            let replace = busy && !gfx.is_some_and(|g| g.lock().unwrap().is_ready());
+            let every = if replace { Duration::from_secs(1) / WAITING_FPS } else { every };
             let due = asked_at.map_or(Duration::ZERO, |a| (a + every).saturating_duration_since(Instant::now()));
-            if busy || in_flight + usize::from(coding) >= most {
+            if !replace && (busy || in_flight + usize::from(coding) >= most) {
                 wait(conn.as_raw_fd(), session.wake.fd(), None);
             } else if due > Duration::ZERO {
                 wait(conn.as_raw_fd(), session.wake.fd(), Some(due));
@@ -706,6 +784,13 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
         wait(conn.as_raw_fd(), session.wake.fd(), None);
         // (Some(Err): a new size, which the next request takes.)
         if let Some(Ok(())) = capture.poll().map_err(|e| format!("app_server: {e}"))? {
+            // app_server has said where the pointer is by now, unless it's
+            // hidden. The device still shows it then, so hide it there too.
+            if std::mem::take(&mut returned)
+                && let Some((cursor, _)) = capture.cursor()
+            {
+                pointer.send(tx, &cursor, capture.cursor_image());
+            }
             let Some((w, h)) = capture.frame_size() else { continue };
             let (m, cv) = &*session.frames;
             let mut held = m.lock().unwrap();
@@ -830,6 +915,19 @@ impl Writer {
         })
     }
 
+    // Until the last bitmap is on the wire, or `next_update` has dropped it
+    // because the device rests. The end of the connection ends this too.
+    fn wait_for_bitmap(&self, session: &Session, on_the_wire: &mut tokio::sync::oneshot::Receiver<()>) {
+        let mut open = session.open.subscribe();
+        self.runtime.block_on(async {
+            tokio::select! {
+                _ = session.stopped() => {}
+                _ = open.wait_for(|open| !*open) => {}
+                _ = on_the_wire => {}
+            }
+        });
+    }
+
     fn send(&self, session: &Session, channel: u32, pdus: Vec<ironrdp_dvc::DvcMessage>, untracked: Option<watch::Receiver<bool>>) -> Result<Delivery, String> {
         let messages = || ironrdp_dvc::encode_dvc_messages(channel, pdus, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).map_err(|e| format!("{e:?}"));
         let Some(mut generation) = untracked else {
@@ -885,6 +983,8 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Upda
     let mut again = false;
     let mut key = false;
     let mut bitmap_cached = false;
+    // Answers once the last bitmap is.
+    let mut on_the_wire: Option<tokio::sync::oneshot::Receiver<()>> = None;
     loop {
         // The newest frame; while EGFX isn't ready yet, it's held.
         let (frame, seen) = {
@@ -1011,6 +1111,7 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Upda
                     }
                 }
                 match writer.send(session, channel, messages, untracked)? {
+                    Delivery::Sent if failed.is_none() => session.set_pictured(true),
                     Delivery::Sent => {}
                     Delivery::Reset => {
                         encoder = None;
@@ -1051,6 +1152,14 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Upda
                 }
             }
             Some(frame.data)
+        } else if let Some(answer) = &mut on_the_wire
+            && matches!(answer.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty))
+        {
+            // IronRDP hasn't written the last bitmap yet. Until then this
+            // one waits in the slot (where a newer one replaces it).
+            m.lock().unwrap().put_back(frame);
+            writer.wait_for_bitmap(session, answer);
+            continue;
         } else {
             // Bitmaps; a new size reactivates the connection at it first
             // (a device without EGFX may still ask for one).
@@ -1070,9 +1179,11 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Upda
                 stride: NonZeroUsize::new(frame.width as usize * 4).ok_or("stride")?,
                 data: frame.data.into(),
             };
-            if tx.blocking_send(Update::Picture(DisplayUpdate::Bitmap(bitmap))).is_err() {
+            let (written, answer) = tokio::sync::oneshot::channel();
+            if tx.blocking_send(Update::Bitmap { image: bitmap, written }).is_err() {
                 return Ok(());
             }
+            on_the_wire = Some(answer);
             bitmap_cached = true;
             None
         };
@@ -1096,6 +1207,8 @@ mod test_live;
 
 #[cfg(test)]
 mod tests {
+    mod pause;
+
     use super::*;
     use ironrdp_dvc::DvcProcessor;
     use ironrdp_egfx::{
@@ -1124,7 +1237,7 @@ mod tests {
         let session = session();
         session.open.send_replace(true);
         let (tx, rx) = mpsc::channel(events.len());
-        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), session };
+        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), suppressed: Arc::default(), session };
         let sending = tokio::task::spawn_blocking(move || {
             let mut pointer = Pointer::default();
             let pixels = [24, 48, 96, 255].repeat(16 * 16);
@@ -1250,7 +1363,7 @@ mod tests {
         let picture = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
         session.stop();
         coding.join().unwrap().unwrap();
-        let Some(Update::Picture(DisplayUpdate::Bitmap(image))) = picture.expect("waited for a declined graphics pipeline") else { panic!("no desktop bitmap") };
+        let Some(Update::Bitmap { image, .. }) = picture.expect("waited for a declined graphics pipeline") else { panic!("no desktop bitmap") };
         assert_eq!(&image.data[..], &pixels);
     }
 
@@ -1272,7 +1385,7 @@ mod tests {
         let gfx = Arc::new(Mutex::new(GraphicsPipelineServer::new(Box::new(GfxHandler { session: Arc::clone(&session) }))));
         gfx.lock().unwrap().start(1).unwrap();
         let (tx, rx) = mpsc::channel(1);
-        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), session: Arc::clone(&session) };
+        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), suppressed: Arc::default(), session: Arc::clone(&session) };
         let (worker, output, pictures) = (Arc::clone(&session), Arc::clone(&gfx), tx.clone());
         let writer = Writer::new();
         let coding = tokio::task::spawn_blocking(move || code(&worker, Some(&output), &pictures, Size { width: 640, height: 480, scale: 1.0 }, Duration::ZERO, writer));
@@ -1370,7 +1483,7 @@ mod tests {
             session.open.send_replace(true);
             let (tx, rx) = mpsc::channel(8);
             let (send, gfx) = oneshot::channel();
-            let updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), session: Arc::clone(&session) };
+            let updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), suppressed: Arc::default(), session: Arc::clone(&session) };
             let mut server = RdpServer::builder()
                 .with_addr(addr)
                 .with_hybrid(Arc::clone(&identity.tls), identity.public_key.clone())
@@ -1530,7 +1643,7 @@ mod tests {
             // finish negotiating after it has received two bitmaps.
             let _ = finished.send(code(&worker, Some(&output), &tx, size, Duration::ZERO, writer));
         });
-        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), session: Arc::clone(&session) };
+        let mut updates = Updates { retired: None, rx: Arc::new(tokio::sync::Mutex::new(rx)), suppressed: Arc::default(), session: Arc::clone(&session) };
         let mut first = None;
         let redraw = tokio::time::timeout(Duration::from_secs(10), async {
             while let Some(update) = updates.next_update().await.unwrap() {

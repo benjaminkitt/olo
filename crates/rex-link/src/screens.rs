@@ -1338,9 +1338,9 @@ pub(crate) fn find_running_screen_pinned_checked(name: &str) -> io::Result<Optio
 }
 
 /// Whether `exe` (resolved from `/proc/PID/exe`) is an Olo viewer or Rex
-/// helper permitted to hold a screen's `.control` lock (matches
-/// `crates/screen-pane/src/screens.rs::is_controller_exe`, excluding unrelated
-/// binaries such as `olo-screenshot`).
+/// helper. A `.control` marker without a start time counts only for one of
+/// these (matches `crates/screen-pane/src/screens.rs::is_controller_exe`,
+/// excluding unrelated binaries such as `olo-screenshot`).
 pub(crate) fn is_controller_exe(exe: &Path) -> bool {
     let Some(raw) = exe.file_name().and_then(|n| n.to_str()) else { return false };
     let clean = raw.trim_end_matches(" (deleted)");
@@ -1376,8 +1376,10 @@ pub(crate) fn open_stable_control_lock(path: &Path) -> io::Result<std::fs::File>
     Ok(file)
 }
 
-/// Whether `pid` is a live (non-zombie) controller process, optionally verified
-/// against its expected `/proc/{pid}/stat` start ticks to reject PID reuse (Finding 8).
+/// Whether `pid` is a live (non-zombie) controller process. Its recorded
+/// `/proc/{pid}/stat` start ticks reject PID reuse (Finding 8) and identify it
+/// whichever program it is: the OTalk Rex client runs as `olo-otalk`, as every
+/// OTalk app does. Without them it has to be a viewer or helper by name.
 pub(crate) fn is_controller_pid_alive_with_ticks(pid: i32, expected_ticks: Option<u64>) -> bool {
     if pid <= 0 {
         return false;
@@ -1386,10 +1388,10 @@ pub(crate) fn is_controller_pid_alive_with_ticks(pid: i32, expected_ticks: Optio
     if matches!(state, b'Z' | b'X' | b'x') {
         return false;
     }
-    if expected_ticks.is_some_and(|want| actual != want) {
-        return false;
+    match expected_ticks {
+        Some(started) => actual == started,
+        None => std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_controller_exe(&exe)),
     }
-    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_controller_exe(&exe))
 }
 
 /// Read the active controller `(pid, expected_ticks)` from `NAME.control` and

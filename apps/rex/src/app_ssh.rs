@@ -3,8 +3,10 @@
 //! on the native side of the workspace.
 
 use olo_keychain::{
-    Request, Response,
+    CallError, Request, Response,
+    app_login::Owner,
     app_ssh::{Query, Reply, Scope, Ticket},
+    carrier::Shipped,
     rex::Proof,
 };
 use olo_kit::{
@@ -16,8 +18,9 @@ use std::{
     fmt,
     net::Shutdown,
     os::unix::net::UnixStream,
+    path::Path,
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -85,7 +88,7 @@ pub fn login_epoch(app: &InstalledApp) -> u64 {
 // Runs on the sign-in worker. Check the installation again before
 // accepting a choice that may have taken time in Passwords.
 pub(crate) fn login_scope(host: &str, peer: &Verified) -> Option<olo_keychain::app_login::Scope> {
-    use olo_keychain::app_login::{Owner, Purpose, Scope};
+    use olo_keychain::app_login::{Purpose, Scope};
     let (app, revision) = LOGIN.get()?;
     if RETIRED.load(Ordering::Acquire)
         || crate::alternate::profile().is_none()
@@ -131,6 +134,81 @@ pub fn install(access: RememberedAccess, app_id: String, app: String) {
 
 fn owner() -> Option<&'static Arc<Installation>> {
     INSTALLED.get().filter(|owner| !owner.retired.load(Ordering::Acquire) && owner.access.enabled())
+}
+
+/// The lock that tells Passwords this process is Rex, until the app quits.
+struct Held {
+    lock: Option<Shipped>,
+    quit: bool,
+}
+
+static HELD: Mutex<Held> = Mutex::new(Held { lock: None, quit: false });
+
+fn held() -> MutexGuard<'static, Held> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The Rex app that Olo ships speaks for hosts as the standalone client
+/// does. Any other OTalk app needs a permit for each account.
+pub(crate) fn shipped() -> bool {
+    owner().is_some() && held().lock.is_some()
+}
+
+/// Let go of the lock if the app was disabled or replaced, or if it quits.
+/// A process that quit can run on without windows for hours, while the
+/// clipboard has what it copied. The person may start the app again by then.
+fn release(quit: bool) {
+    let over = quit || owner().is_none();
+    let mut held = held();
+    held.quit |= quit;
+    if over {
+        held.lock = None;
+    }
+}
+
+/// Claim that lock, then call `claimed`. An earlier process of the app has
+/// it until the app quits there, so this waits on a thread of its own.
+/// A personal app and another profile are refused.
+pub(crate) fn claim(claimed: impl FnOnce() + Send + 'static) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    let Some((installed, folder)) = owner().zip(crate::alternate::profile().and_then(Path::parent)) else { return };
+    if ASKED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    installed.access.add_observer(|| release(false));
+    olo_kit::on_looper_exit(|| release(true));
+    let wait = move || {
+        match Shipped::claim(folder) {
+            // (The app can have quit while this waited.)
+            Ok(lock) => {
+                let mut held = held();
+                if !held.quit {
+                    held.lock = Some(lock);
+                }
+            }
+            Err(why) => return tracing::info!("Rex: Passwords won't take this app for the shipped one: {why}"),
+        }
+        release(false);
+        if shipped() {
+            claimed();
+        }
+    };
+    if let Err(why) = std::thread::Builder::new().name("rex-app-claim".into()).spawn(wait) {
+        tracing::warn!("Rex: {why}");
+    }
+}
+
+/// The name of the OTalk app that this process runs.
+pub(crate) fn app() -> Option<String> {
+    INSTALLED.get().map(|owner| owner.app.clone())
+}
+
+/// The app again, as Passwords tells it from the others that run OTalk's
+/// program. It is the same app after an edit, so it has no revision here.
+/// The standalone client is a program of its own and has none of this.
+pub(crate) fn identity() -> Option<Owner> {
+    let owner = owner()?;
+    Some(Owner { installation: owner.access.installation()?, epoch: 0, app_id: owner.app_id.clone(), app: owner.app.clone() })
 }
 
 pub(crate) fn access() -> Option<&'static RememberedAccess> {
@@ -388,15 +466,51 @@ impl Permit {
     /// Only the native SSH forwarding callback can make these two requests.
     /// Never pass through a different keychain operation or an unexpected reply.
     pub(crate) fn relay(&self, request: &Request) -> Option<Response> {
-        let expected = |origin: &olo_keychain::SshOrigin| origin.host == self.route.target.scope.host_id && origin.address == self.account() && origin.terminal.is_none();
-        match request {
-            Request::SshKeysFor { origin } if expected(origin) => self.exchange(Query::Keys { ticket: self.ticket() }).filter(|r| matches!(r, Response::SshKeys { .. })),
-            Request::SshSignFor { origin, key, data, flags } if expected(origin) => {
-                self.exchange(Query::Sign { ticket: self.ticket(), key: key.clone(), data: data.clone(), flags: *flags }).filter(|r| matches!(r, Response::SshSignature { .. }))
-            }
-            _ => None,
-        }
+        let (Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. }) = request else { return None };
+        let expected = origin.host == self.route.target.scope.host_id && origin.address == self.account() && origin.terminal.is_none();
+        expected.then(|| self.answer(request)).flatten().filter(|reply| fits(request, reply))
     }
+
+    fn answer(&self, request: &Request) -> Option<Response> {
+        let ticket = self.ticket();
+        self.exchange(match request {
+            Request::SshKeysFor { .. } => Query::Keys { ticket },
+            Request::SshSignFor { key, data, flags, .. } => Query::Sign { ticket, key: key.clone(), data: data.clone(), flags: *flags },
+            _ => return None,
+        })
+    }
+}
+
+fn fits(request: &Request, reply: &Response) -> bool {
+    matches!((request, reply), (Request::SshKeysFor { .. }, Response::SshKeys { .. }) | (Request::SshSignFor { .. }, Response::SshSignature { .. }))
+}
+
+/// Ask Passwords for the saved host `host`, which proved to be `peer`.
+/// The standalone client and the shipped app send the same request, and
+/// Passwords asks the person about that host. An earlier release let the
+/// person choose Always Allow for the app on one account. That choice
+/// still answers for the account with no question.
+pub(crate) fn ask(host: &str, peer: Option<&Verified>, request: &Request) -> Result<Response, CallError> {
+    if shipped()
+        && let Some(reply) = peer.and_then(|peer| remembered(host, peer, request))
+    {
+        return Ok(reply);
+    }
+    olo_keychain::call(request)
+}
+
+fn remembered(host: &str, peer: &Verified, request: &Request) -> Option<Response> {
+    let permit = restore(host, peer, connection()?)?;
+    let mut reply = permit.answer(request)?;
+    if matches!(reply, Response::Locked) && matches!(olo_keychain::call(&Request::Unlock), Ok(Response::Unlocked)) {
+        reply = permit.answer(request)?;
+    }
+    (fits(request, &reply) || matches!(reply, Response::Locked)).then_some(reply)
+}
+
+/// Whether the person chose Always Allow for this account.
+pub(crate) fn remembers(host: &str, peer: &Verified) -> bool {
+    owner().and_then(|app| app.target(host, peer)).is_some_and(|target| target.owner.access.receipt(&target.key).is_some())
 }
 
 /// Recover a candidate without I/O. The hub must call check on a worker

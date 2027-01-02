@@ -17,8 +17,8 @@ use std::{
 };
 
 use olo_interface::{
-    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, LocalWindow, ParentElement, SharedString, Styled as _, View, WindowCx, WindowHandle,
-    WindowId, canvas, div, point, px, size,
+    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, LocalWindow, MouseDownEvent, ParentElement, SharedString, Styled as _, View, WindowCx,
+    WindowHandle, WindowId, canvas, div, point, px, size,
 };
 use olo_kit_base::metrics as m;
 use smallvec::SmallVec;
@@ -546,6 +546,28 @@ pub struct Alert {
     /// The button that answers and leaves the alert open
     /// ([`open_alert_keeping`]: Copy Link beside OK).
     keeps: Option<usize>,
+    /// Another program asks, so the person may not have seen it yet.
+    hold: Option<Hold>,
+}
+
+/// How long a question from another program must have been in front, with
+/// no key or mouse button pressed, before its buttons work.
+const HOLD: Duration = Duration::from_secs(1);
+
+/// A question from another program can open while the person types or
+/// clicks somewhere else. Return in a terminal once allowed another host
+/// to use Passwords that way, and a double click on one question also
+/// answered the one under it.
+#[derive(Default)]
+struct Hold {
+    /// When its buttons work. None while another window has the keyboard.
+    until: Option<Instant>,
+    /// Its buttons work.
+    over: bool,
+    /// A wake for `until` is set.
+    waking: bool,
+    /// Tab was the last key, then.
+    tab: Option<Instant>,
 }
 
 struct AlertWording {
@@ -576,6 +598,8 @@ pub enum AlertMessage {
     Choose(usize),
     /// A second of its countdown is up.
     Tick,
+    /// Its buttons may work now.
+    Held,
 }
 
 impl Alert {
@@ -614,6 +638,56 @@ impl Alert {
         cx.set_window_title(crate::words::tr(title));
         self.buttons = buttons.iter().map(|&key| SharedString::new(crate::words::tr(key))).collect();
         cx.invalidate();
+    }
+
+    /// Whether the buttons wait until the question has been in front for a
+    /// moment with no key or mouse button pressed. [`open_access_alert`] and the protected
+    /// alerts that open over no window of the program start that way. Turn
+    /// it off for a question that the person's own action opened.
+    pub fn hold(&mut self, on: bool, cx: &mut Cx<Self>) {
+        self.hold = on.then(Hold::default);
+        if on && cx.is_window_active() {
+            self.hold_again(cx);
+        }
+        cx.invalidate();
+    }
+
+    /// Start the wait from the beginning.
+    fn hold_again(&mut self, cx: &mut Cx<Self>) {
+        let Some(hold) = &mut self.hold else { return };
+        hold.until = Some(Instant::now() + HOLD);
+        if std::mem::take(&mut hold.over) {
+            cx.invalidate();
+        }
+        if !std::mem::replace(&mut hold.waking, true) {
+            cx.after(HOLD, AlertMessage::Held);
+        }
+    }
+
+    /// Take a key that was meant for another window. Once the buttons
+    /// work, only the keys that choose one of them are this question's. An
+    /// arrow isn't: Up and Return repeat a command in a terminal. Nor are
+    /// Tab and a quick Return, which complete a command there and run it.
+    fn hold_key(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
+        let Some(hold) = &mut self.hold else { return };
+        let key = e.keystroke.key.as_str();
+        let tab = std::mem::replace(&mut hold.tab, (key == "tab").then(Instant::now));
+        let chooses = match key {
+            "enter" | "space" => tab.is_none_or(|tab| tab.elapsed() >= HOLD / 2),
+            _ => matches!(key, "tab" | "escape"),
+        };
+        if !hold.over || e.is_held || !chooses {
+            self.hold_again(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Someone who clicks again and again where a button comes up hasn't
+    /// read the question.
+    fn hold_click(&mut self, _: &MouseDownEvent, cx: &mut Cx<Self>) {
+        if self.hold.as_ref().is_some_and(|hold| !hold.over) {
+            self.hold_again(cx);
+        }
     }
 
     fn choose(&mut self, choice: Option<usize>, cx: &mut Cx<Self>) {
@@ -658,6 +732,19 @@ impl View for Alert {
         match message {
             AlertMessage::Choose(i) if self.keeps == Some(i) && !self.done => self.answer(Some(i), cx),
             AlertMessage::Choose(i) => self.choose(Some(i), cx),
+            AlertMessage::Held => {
+                let Some(hold) = &mut self.hold else { return };
+                hold.waking = false;
+                let Some(until) = hold.until else { return };
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    hold.over = true;
+                    cx.invalidate();
+                } else {
+                    hold.waking = true;
+                    cx.after(left, AlertMessage::Held);
+                }
+            }
             AlertMessage::Tick => {
                 self.ticking = false;
                 match &self.timeout {
@@ -668,6 +755,16 @@ impl View for Alert {
                     _ => cx.invalidate(),
                 }
             }
+        }
+    }
+
+    /// The question above it may have closed under the same click.
+    fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
+        if active {
+            self.hold_again(cx);
+        } else if let Some(hold) = &mut self.hold {
+            (hold.until, hold.over) = (None, false);
+            cx.invalidate();
         }
     }
 
@@ -692,9 +789,13 @@ impl View for Alert {
         let n = self.buttons.len();
         let labels: Vec<&str> = self.buttons.iter().map(|b| b.as_ref()).collect();
         let each = alert_button_width(&labels);
+        let ready = self.hold.as_ref().is_none_or(|hold| hold.over);
         // (Return takes the last: the window's default button.)
         let row = alert_buttons(
-            self.buttons.iter().enumerate().map(|(i, label)| super::Button::new(label.clone()).min_width(each).default(i + 1 == n).on_click(cx.msg(AlertMessage::Choose(i))).into_element()),
+            self.buttons
+                .iter()
+                .enumerate()
+                .map(|(i, label)| super::Button::new(label.clone()).min_width(each).default(i + 1 == n).enabled(ready).on_click(cx.msg(AlertMessage::Choose(i))).into_element()),
         );
         let countdown = self.countdown(cx);
         let body = if matches!(self.on_choose, Chosen::Protected(_)) { message_body(&self.message, plain_paragraph) } else { message(self.message.clone()) };
@@ -704,6 +805,8 @@ impl View for Alert {
         div()
             .size_full()
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::hold_key))
+            .on_any_mouse_down(cx.listener(Self::hold_click))
             // Escape takes Cancel where there is one, else the first, when
             // there's more than one (`alert`).
             .on_key_down(cx.listener(move |alert: &mut Self, e: &KeyDownEvent, cx| {
@@ -764,6 +867,7 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
         chain: None,
         escape,
         keeps: None,
+        hold: None,
     };
     (crate::WindowOptions::alert(title.to_owned(), width, height), alert)
 }
@@ -1238,8 +1342,16 @@ pub fn open_app_alert_escaping(title: &str, icon: &str, message: &str, buttons: 
     app_choice(title, icon, message, buttons, AppChoice::Escape(escape), on_choose)
 }
 
+/// Ask whether another program may have or change something. Escape takes
+/// button `escape`. Its buttons work once it has been in front for a
+/// moment with no key pressed ([`Alert::hold`]).
+pub fn open_access_alert(title: &str, icon: &str, message: &str, buttons: &[&str], escape: usize, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    app_choice(title, icon, message, buttons, AppChoice::Access(escape), on_choose)
+}
+
 /// Ask the person to approve a permission. The alert has no agent commands.
 /// Put Cancel last so both Return and Escape leave permissions unchanged.
+/// Its buttons wait as in [`open_access_alert`].
 pub fn open_protected_alert(title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
     app_choice(title, icon, message, buttons, AppChoice::Protected(None), on_choose)
 }
@@ -1252,20 +1364,23 @@ pub fn open_protected_alert_over(parent: WindowId, title: &str, icon: &str, mess
 }
 
 /// Open a protected question over another process's exported window.
-/// The caller keeps that window alive through the decision.
+/// The caller keeps that window alive through the decision. Its buttons
+/// wait as in [`open_access_alert`].
 pub fn open_protected_alert_over_foreign(parent: String, title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
     app_choice(title, icon, message, buttons, AppChoice::Foreign(parent), on_choose)
 }
 
 enum AppChoice {
     Escape(usize),
+    Access(usize),
     Protected(Option<WindowId>),
     Foreign(String),
 }
 
 fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], choice: AppChoice, on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
-    let protected = !matches!(choice, AppChoice::Escape(_));
-    let escape = if let AppChoice::Escape(index) = &choice { *index } else { buttons.len().saturating_sub(1) };
+    let protected = !matches!(choice, AppChoice::Escape(_) | AppChoice::Access(_));
+    let held = matches!(choice, AppChoice::Access(_) | AppChoice::Protected(None) | AppChoice::Foreign(_));
+    let escape = if let AppChoice::Escape(index) | AppChoice::Access(index) = &choice { *index } else { buttons.len().saturating_sub(1) };
     let (title, icon, message) = (title.to_owned(), icon.to_owned(), message.to_owned());
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
     let on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync> = Arc::new(on_choose);
@@ -1280,6 +1395,7 @@ fn app_choice(title: &str, icon: &str, message: &str, buttons: &[&str], choice: 
         let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
         let mut alert = alert(&title, &icon, &message, &labels, None, callback(on_choose)).1;
         alert.escape = escape;
+        alert.hold = held.then(Hold::default);
         alert.focus.focus(cx);
         alert
     };

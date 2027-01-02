@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::hub::client::Source;
+use olo_rex_manage::serving::Client;
 use std::{
     io::{self, Read},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
     sync::{LazyLock, RwLock},
 };
@@ -241,6 +242,25 @@ fn preferences() -> Preferences {
     CHOICES.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Where the choices are kept. The desktop's two clients share them, so
+/// the shortcut shows the same tab in whichever one runs. A demo keeps none.
+fn folder() -> Option<PathBuf> {
+    match crate::alternate::client() {
+        Some(Client::Standalone) => Some(olo_xdg::data_dir().join("otalk/rex/terminal")),
+        _ => crate::alternate::profile().map(Path::to_owned),
+    }
+}
+
+/// For the standalone client, as it starts. OTalk loads them as it prepares
+/// its own.
+pub(crate) fn restore_quick_terminal() {
+    if let Some(dir) = folder()
+        && let Err(e) = load_quick_terminal(&dir)
+    {
+        tracing::warn!(%e, "Could not read Quick Terminal settings");
+    }
+}
+
 pub(crate) fn load_quick_terminal(dir: &Path) -> io::Result<()> {
     let file = match std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(dir.join(FILE)) {
         Ok(file) => file,
@@ -271,14 +291,17 @@ fn write_preferences(dir: &Path, prefs: &Preferences) -> io::Result<()> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "The Quick Terminal settings file is too large."));
     }
+    // (The standalone client can be first here. OTalk refuses a folder that
+    // others can open.)
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     olo_kit::store::write_private(&dir.join(FILE), &bytes)
 }
 
 fn save() {
-    let Some(dir) = crate::alternate::profile() else { return };
+    let Some(dir) = folder() else { return };
     the_hub().rt.spawn_blocking(move || {
         let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
-        if let Err(e) = write_preferences(dir, &preferences()) {
+        if let Err(e) = write_preferences(&dir, &preferences()) {
             tracing::warn!(%e, "Could not save Quick Terminal settings");
         }
     });
@@ -318,36 +341,24 @@ fn hide(window: WindowHandle<RexWindow>) {
 
 pub(super) fn markers(host: &str, session: &str) -> HashMap<String, &'static str> {
     let mut marks = HashMap::new();
-    if crate::alternate::profile().is_some() {
-        for slot in wins().map.values() {
-            if let Some(pin) = &slot.selection.pinned
-                && pin.location() == (host, session)
-            {
-                marks.insert(pin.address.tab.clone(), "In another window");
-            }
-        }
-        if let Some(address) = &CHOICES.read().unwrap_or_else(|e| e.into_inner()).target
-            && address.host == host
-            && address.session == session
+    for slot in wins().map.values() {
+        if let Some(pin) = &slot.selection.pinned
+            && pin.location() == (host, session)
         {
-            marks.insert(address.tab.clone(), "Quick Terminal");
+            marks.insert(pin.address.tab.clone(), if pin.quick { "Quick Terminal" } else { "In another window" });
         }
+    }
+    // OTalk marks its tab while it is hidden too, and the tab's menu there
+    // can return it. The standalone client has no such menu, so its tab is
+    // an ordinary one until the shortcut shows it again.
+    if crate::alternate::profile().is_some()
+        && let Some(address) = &CHOICES.read().unwrap_or_else(|e| e.into_inner()).target
+        && address.host == host
+        && address.session == session
+    {
+        marks.insert(address.tab.clone(), "Quick Terminal");
     }
     marks
-}
-
-fn marker(host: &str, session: &str, tab: &str) -> Option<&'static str> {
-    if crate::alternate::profile().is_none() {
-        return None;
-    }
-    let address = Address::new(host, session, tab);
-    if CHOICES.read().unwrap_or_else(|e| e.into_inner()).target.as_ref() == Some(&address) {
-        Some("Quick Terminal")
-    } else if window_for(&address).is_some() {
-        Some("In another window")
-    } else {
-        None
-    }
 }
 
 use crate::workspace::HOST_CHANGED;
@@ -435,9 +446,6 @@ impl Drop for Opening {
 }
 
 fn present(source: Option<WinId>, ticket: Opening, drag: bool) -> ProviderRun {
-    if crate::alternate::profile().is_none() {
-        return ProviderRun::unsupported("Open this tab in the OTalk client.");
-    }
     if let Some(window) = ticket.target.as_ref().and_then(window_for) {
         reveal(window);
         return ProviderRun::done(Value::Null);
@@ -456,6 +464,29 @@ fn present(source: Option<WinId>, ticket: Opening, drag: bool) -> ProviderRun {
     })
 }
 
+/// Opens a window that [`present`] or [`return_tab`] asked the standalone
+/// client for. OTalk opens those of its own.
+pub(crate) fn open_requested(request: crate::NewWorkspace) {
+    if request.cancelled() {
+        return;
+    }
+    let crate::NewWorkspace { state, opened, .. } = request;
+    let pin = state.as_ref().and_then(|state| state.pinned.clone());
+    let id = open_native_workspace(state);
+    let Some(opened) = opened else { return };
+    let Some(pin) = pin.filter(PinnedWorkspace::quick) else {
+        let _ = opened.send(id.0);
+        return;
+    };
+    // (From here on the shortcut hides it. The command that asked for it
+    // can have given up meanwhile.)
+    if !pin.acknowledge(id, opened)
+        && let Some(window) = wins().map.get(&id).map(|slot| slot.handle.clone())
+    {
+        hide(window);
+    }
+}
+
 pub(super) fn toggle(source: Option<WinId>) -> ProviderRun {
     let Some(ticket) = Opening::reserve(true, preferences().target) else { return ProviderRun::done(Value::Null) };
     if let Some(view) = quick_window() {
@@ -467,7 +498,7 @@ pub(super) fn toggle(source: Option<WinId>) -> ProviderRun {
 
 /// Desktop shortcuts can arrive before any normal workspace was opened.
 pub fn toggle_quick_terminal() {
-    let Some(hub) = app_hub().filter(|_| crate::alternate::profile().is_some()) else { return };
+    let Some(hub) = app_hub() else { return };
     let source = wins().map.iter().find(|(_, s)| s.role == WinRole::Workspace && s.selection.active && s.selection.pinned.is_none()).map(|(id, _)| *id);
     let run = toggle(source);
     hub.rt.spawn(async move {
@@ -489,7 +520,7 @@ pub(super) fn detach(source: WinId, host: &str, session: &str, tab: &str, drag: 
 }
 
 pub(super) fn reveal_tab(source: WinId, host: &str, session: &str, tab: &str) -> bool {
-    if marker(host, session, tab).is_none() {
+    if !markers(host, session).contains_key(tab) {
         return false;
     }
     detach(source, host, session, tab, false).local(source);
@@ -759,11 +790,15 @@ pub(super) fn theme_for(quick: bool, original: Arc<TerminalTheme>, settings: &Se
     if !quick {
         return original;
     }
-    let mode = match preferences().appearance {
+    let (mode, scheme) = match preferences().appearance {
         Appearance::Inherit => return original,
-        Appearance::Light => "light",
-        Appearance::Dark => "dark",
+        Appearance::Light => ("light", SchemeChoice::Light),
+        Appearance::Dark => ("dark", SchemeChoice::Dark),
     };
+    if crate::alternate::profile().is_none() {
+        let settings = Settings { scheme_choice: scheme, ..settings.clone() };
+        return Arc::new(crate::themes::resolve_theme(&settings, &theme::palette()));
+    }
     let mut choice = crate::settings::otalk::current().as_ref().clone();
     if choice.apply("client.setting.interface.appearance.scheme", &json!({"value":mode})).is_err() {
         return original;
@@ -791,7 +826,7 @@ pub(super) fn placeholder(source: WinId, pin: PinnedWorkspace) -> Element {
 
 impl RexWindow {
     pub(super) fn elsewhere(&self, session: &olo_rex_client::SessionView) -> Option<PinnedWorkspace> {
-        if crate::alternate::profile().is_none() || self.presentation.pinned.is_some() {
+        if self.presentation.pinned.is_some() {
             return None;
         }
         let tab = session.active_window().or_else(|| session.windows.first())?;
@@ -963,6 +998,51 @@ mod tests {
         assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
         gone.recv_timeout(Duration::from_secs(5)).expect("the restored terminal should hide too");
         assert!(matches!(toggle(None), ProviderRun::Pending(_)));
+    }
+
+    /// The desktop's shortcut reaches the standalone client while that one
+    /// runs. It has no OTalk kit to open the window for it.
+    #[test]
+    fn the_standalone_client_shows_and_hides_quick_terminal_in_place_of_its_tab() {
+        use super::super::client_tests::{Desk, select_copy_test_pane};
+        use olo_kit::lint::drawn;
+
+        let Some(desk) = Desk::open("ui::quick_terminal::tests::the_standalone_client_shows_and_hides_quick_terminal_in_place_of_its_tab") else { return };
+        let _pane = select_copy_test_pane(&desk);
+        let target = Address::new("work", "S", "W");
+        CHOICES.write().unwrap().target = Some(target.clone());
+        let covered = || drawn(&desk.window, |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == "This tab is open in Quick Terminal.")));
+        assert!(!covered(), "the tab is an ordinary one while Quick Terminal is hidden");
+
+        let request = || {
+            let (pin, pending) = Opening::reserve(true, Some(target.clone())).unwrap().pin(target.clone(), None, false);
+            let mut request = crate::NewWorkspace::restore(Some(pin.state()));
+            let (send, opened) = tokio::sync::oneshot::channel();
+            request.opened = Some(send);
+            (request, pending, opened)
+        };
+        let (shown, _pending, mut opened) = request();
+        open_requested(shown);
+        assert!(opened.try_recv().is_ok(), "the command hears of the window");
+        let quick = quick_window().expect("Quick Terminal is open");
+        let (closed, done) = std::sync::mpsc::channel();
+        quick.looper().on_end(move || {
+            let _ = closed.send(());
+        });
+        assert!(drawn(&quick, |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|name| name.as_ref() == "Return Tab"))));
+        assert!(covered(), "one tab in two windows would have two sizes");
+        let refused = drawn(&quick, |cx| cx.update_main_view(|view: &mut RexWindow, cx| matches!(view.run_command("client.tab.new", None, cx), ProviderRun::Ready(Err(_)))).unwrap());
+        assert!(refused, "a new tab would open out of sight");
+
+        assert!(matches!(toggle(None), ProviderRun::Ready(Ok(Value::Null))));
+        done.recv_timeout(Duration::from_secs(5)).expect("the shortcut hides it again");
+        assert!(!covered());
+
+        // The command gave up before the window opened.
+        let (late, _pending, receiver) = request();
+        drop(receiver);
+        open_requested(late);
+        assert!(quick_window().is_none());
     }
 
     #[test]

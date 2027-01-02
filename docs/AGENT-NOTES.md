@@ -1306,6 +1306,13 @@ Found while building Remote Desktop's service on `ironrdp-server`
   and give the display an updates stream that never yields. The
   server's `select!` is unbiased, so a stream that ends at once can end
   the session before the reason goes out (`display::Denied`).
+- Suppress Output is only a flag (`DisplayContext::display_suppressed`).
+  IronRDP wakes nobody, but it makes a new `next_update()` future after
+  every client message. On a bitmap connection a resume doesn't reach
+  `request_redraw` while IronRDP has its own copy of the last bitmap. It
+  sends that copy first, which can be old. During a reactivation its
+  acceptor keeps only input. A Suppress Output or Refresh Rect that
+  arrives then ends the connection.
 
 ### A listening Unix socket in /proc/net/unix (2026-12-22, #152)
 
@@ -1890,6 +1897,16 @@ binary shows `hub::tests::wha…`. In a test of async code, order steps
 with channels (`oneshot`), never with a lock held across an await or a
 sleep that stands for "it has got there by now"; and give every wait in
 a test a deadline that fails it.
+
+### A thread that waits in `Handle::block_on` panics when the runtime ends (2027-01-01)
+
+Rex's runtime ends when the person quits (`HubRuntime::new`), while the
+process can run on for the clipboard. A thread outside the runtime, or a
+`spawn_blocking` closure, that waits in `Handle::block_on` for a timer or
+a socket panics at that moment, and the person gets a crash report for an
+app they closed. End such a wait before the runtime ends (`shutdown_app`
+does it for Agent Screens), or give the thread a small runtime of its own
+(`server::local::built_from`).
 
 ### A pool is asked over its socket; a host's is its own, and this host's is other agents' (2026-12-01)
 
@@ -2847,9 +2864,13 @@ unstripped twin of the static daemon, built from the same commit.
   NEW_CRATE::{module, …}` at its root, which `crate::module::…` then
   finds. Tracker's view moved with no edit to `items.rs` that way.
 - **`tools/dev/words` reads the words of `apps/*` and of named crates
-  only** (`in_code`: `crates/kit`, `crates/folder-view`): a crate whose
-  windows say words is added there, or `words gather` never sees a new
-  one of its words.
+  only** (`in_code`: `crates/kit`, `crates/folder-view`, `crates/preview`,
+  `crates/rex-panels`, `crates/diskbackup-ui` and `crates/otalk-kit`). Add
+  a crate whose windows say words there, or `words gather` never sees a
+  new one of its words. `crates/otalk-kit` was missing until 2027-01-01,
+  and its new windows had no translations. Files that only tests use are
+  left out. A `mod tests;` near the top of a file no longer hides the
+  code below it.
 
 ### The compiler panics writing olo-kit's metadata in a tree moved between commits (2026-12-08)
 
@@ -7729,11 +7750,11 @@ their host's"):
   is taken only then (a thread-local list).
 - **A live case that needs Codex to ask a person starts it with `-a
   on-request`** (`c.start(…, flags=["-a", "on-request"])`,
-  2026-12-08). As the daemon starts Codex by default
-  (`--approve-for-me`), an escalated command goes to Codex's own
-  reviewer (the mock's log: "Codex's own: auto review, answered
-  allow") and no box comes; a case waiting for one ends "could not be
-  tried: ran it without asking".
+  2026-12-08). As the daemon starts Codex by default (its own
+  reviewer, no sandbox: `harness::CODEX_AUTO_MODE`), a command runs
+  unasked or goes to that reviewer (the mock's log: "Codex's own: auto
+  review, answered allow"). No box comes either way, and a case waiting
+  for one ends "could not be tried: ran it without asking".
 - **`jato dev clippy -p … -- -D warnings` stops on other crates' old
   lints** (`olo-interface`'s build script, `olo-images`, `olo-rex-term`
   are not clean under this toolchain), before the packages you asked
@@ -8367,14 +8388,14 @@ a retained drawing without repainting it.
   failed: Post "https://oauth2.googleapis.com/token": …` (and a log line with
   "network error"); a refused code gives `oauth2: "invalid_grant"`. An
   account with more than one plan gets "Select a plan:" and "Enter plan number
-  (1-N, or q to cancel): " first; agy may already have saved a token by then.
-  `agy login --status` exits 0 when signed in.
+  (1-N, or q to cancel): " first. `agy login --status` exits 0 when signed in.
 - `agy login --help` prints to stderr. In a fresh home, `--help` and `login
   --status` write nothing, and `login --no-browser` writes nothing while it
-  waits for the code. It saves the token once the code is accepted, which
-  can come before the plan list, as above. The full-screen `agy` writes its
-  settings, logs, caches and conversations into `$HOME/.gemini` (folders
-  0755, most files 0644).
+  waits for the code. With an accepted code and a plan, 1.6.7 writes
+  `antigravity-oauth-token-unified` and an empty marker, and exits with 0. A
+  q at its plan list exits with 1 and saves nothing (2027-01-01). The
+  full-screen `agy` writes its settings, logs, caches and conversations into
+  `$HOME/.gemini` (folders 0755, most files 0644).
 - agy's file has no fixed place for its version (2026-12-20, issue #211). Go
   packs a program's strings by length: `1.5.30\n` sat after `\0LINUX\0`
   only because both are seven bytes, and 1.6.1 keeps `1.6.1\n` after
@@ -8411,19 +8432,28 @@ a retained drawing without repainting it.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy
   login --no-browser` makes no folder and changes no mode up to the code's
-  exchange. Its save after a real code has not been traced. agy never opens
-  or reads the marker, so the pool writes an empty one. A full-screen `agy`
-  with no arguments asks for a browser, which the pool's home has none of,
-  and comes to "No account added". agy may have saved a token by its plan
-  list, and what it exits with after a q there has not been seen, so the
-  daemon takes Add Account's sign-in only after agy exits with 0. Any other
-  end has the pool discard the sign-in's folder, and the dialog shows "No
-  account added" above what agy printed.
+  exchange. agy never reads the marker, so the pool writes an empty one. A
+  full-screen `agy` with no arguments asks for a browser, which the
+  pool's home has none of. The daemon takes Add Account's sign-in only after
+  agy exits with 0. Any other end has the pool discard the sign-in's folder,
+  and the dialog shows "Antigravity didn't finish signing in." above what agy
+  printed.
 - To probe `agy` safely, give it a home of its own under your temporary
   folder, `DBUS_SESSION_BUS_ADDRESS` at a socket that isn't there, made-up
   codes and tokens, and `https_proxy` at a closed port such as
   `http://127.0.0.1:9`, so nothing reaches Google. `strace -f -e
   trace=openat,newfstatat` shows which token file it reads.
+
+**Take a sign-in fixture from the real client** (2027-01-01):
+- Account Pool refused every sign-in from Claude Code 2.1.358 in the
+  releases v2026.12.13 to v2027.01.01, and the tests passed. Their fixture had
+  a form that Claude Code never writes.
+- Run the client's own login in `bwrap` with no network, an empty home and
+  `HTTPS_PROXY` at a stand-in server inside the sandbox. The files it leaves
+  are the fixture.
+- Claude Code also prints "Login successful." for a Console account and when
+  the server names nobody. Only its files tell whether Account Pool can save
+  the sign-in.
 
 **Antigravity (`agy` 1.5.18) keyring, sign-in isolation & `jato` target binaries** (2026-11-28):
 - `agy` 1.5.18 stores its OAuth sign-in in the login keyring (`service=gemini`,
@@ -10594,12 +10624,11 @@ the pointer resting exactly over a new dialog's button. Move the
 pointer to the title tab before opening **Change App** as a user would.
 Olo guards a click on a button that appeared under a stationary pointer.
 
-For a saved agent request, verify the draft from the real **Ask for a
+For a saved request, verify the draft from the real **Ask for a
 Change** window. Use the named profile with `requests`, `outline`,
 `batch`, `preview` and `reply`. Check the returned ID, effects and
-revision. A checked reply enables comparison without changing the
-running app. A test that waits only for **Refresh Review** can miss the
-successful reply, which already shows **Compare**.
+revision. After a checked reply the window shows both versions and
+**Accept**. The running app stays as it is until then.
 
 Check an OTalk review on a second display with a document on each
 display. Open **Review Access** on one and **Review Update…** on the
@@ -10609,9 +10638,9 @@ alone cannot match a dialog whose parent disappeared. The first layout
 of its owner is a safe time to reopen it. Never infer the intended
 owner from the keyboard in a worker.
 
-Move **Ask for a Change** near a corner occupied by Deskbar and continue
-to the agent chooser. The larger window needs room for its frame on
-that display. Check once before a reload and once after. Keep an empty
+Move **New App** near a corner occupied by Deskbar and choose **Ask
+Claude Code**. The larger window needs room for its frame on that
+display. Check once before a reload and once after. Keep an empty
 surface out of placement calculations until the client provides a real
 size. An early resize request once left DeskCalc at one pixel square.
 Also check a deliberate overlap and a change of display origin. Those
@@ -10679,3 +10708,154 @@ When repeating an exported Viewer test away from its build folder,
 point `OLO_DATA` to the checkout's `data` directory. Otherwise an older
 installed catalog can leave the playback controls translated and the
 new trim controls in English.
+
+## OTalk's Rex client works without Olo Rex Client (2027-01-01)
+
+The owner, 2027-01-01: "nothing in the otalk rex client should require
+the non-otalk version: it should be able to operate 100% on its own with
+all features and functionality working." Until then seven things needed
+a running `olo-rex`: SSH key forwarding, `olo op`, Tracker's host
+folders, the live Preferences pages, Agent Screens, the palette index
+and notification clicks. A lead who read that code took the split for a
+design decision and told the owner so. The answer was: "that dependency
+is NOT deliberate, it is a misunderstanding of my intent by the coding
+agent that built it".
+
+If a feature of one Rex client needs the other program, treat that as a
+fault, and ask the owner before you call it deliberate.
+
+The first fix let both clients run at once, and one took over when the
+other quit. Later that day the owner decided that only one of them may
+run ("One Rex client at a time" in HACKING). Each still does everything
+without the other. Don't write code for the case that both are open.
+
+- Either client can serve the desktop (`olo_rex_manage::serving`). The
+  one that runs does.
+- A desktop program that shows something in Rex calls
+  `olo_rex_manage::open`. It never starts `olo-rex` by name.
+- A personal OTalk app with Rex in it can run beside either client. A
+  host counts the clients of one desktop as one and asks one of them
+  (`crates/rex-link/src/desktop.rs`). Before, `olo` commands on a host
+  exited with 69 while two were connected to it.
+- The desktops of `tools/dev/otalk-rex --client` and
+  `tools/dev/otalk-embedded` have no `olo-rex`, so a new dependence
+  fails there first. Only the work list's check adds it, because that
+  check runs in either client.
+
+## A permission's label says everything its switch allows (2027-01-01)
+
+Until 2027-01-01 the Rex switch "Send files to Downloads on this
+computer" also let a host read any file on the desktop. `olo get` and
+`olo ls` came a day after `olo send` and checked its permission, and
+nobody read the label again. "Use Agent Screens" also let a host start
+programs without asking.
+
+Before a request checks an existing switch, read its label in
+`apps/preferences/src/rex.rs` as a person who has never seen the code.
+If the label doesn't say what the request does, give the request a
+switch of its own or change the label, and have the upgrade keep what
+the person already allowed. Check too what keeps running after the
+switch goes off.
+
+Reading files has its own switch now, and a host that could send files
+before keeps both. "Host permissions: what each switch allows" in
+HACKING.md lists what still goes past a label. Those are the owner's to
+decide.
+
+## A dev host needs `cmake` for Sound Recorder's speech library (2027-01-01)
+
+`whisper-rs-sys`, which `crates/sound-recorder` pulls in, builds
+whisper.cpp with CMake. Without `cmake`, any check that reaches that
+crate stops with "failed to run custom build command for
+`whisper-rs-sys`" and, lower down, "is `cmake` not installed?".
+`tools/needs.txt` has listed it since 2026-12-31, and
+`tools/setup.sh --check` reports it when it is missing. Install the
+package (`sudo dnf install cmake`; Fedora 45 has 4.3.0).
+
+This host had none until 2027-01-01. A lead had unpacked Fedora's
+package in a scratch folder and put a wrapper on its own PATH, so the
+next shell failed again. The wrapper also set `LD_LIBRARY_PATH` for
+everything CMake started. That is why Jato reported "environment changed
+(LD_LIBRARY_PATH)" for the C++ objects in the first build with the
+installed package.
+
+## AirPlay's command tests asked the live session's notification service (2027-01-01)
+
+`crates/airplay/tests/cli.rs` gave each `olo-airplay` its own state and
+runtime folders but left `DBUS_SESSION_BUS_ADDRESS` as the shell had it.
+In a Rex pane inside an Olo session, the four tests that `show` a
+stand-in display called `BeforeSharing` on that session's notification
+service. The service read its sharing state again, found no share and
+refused ("could not confirm a quiet screen for sharing"), so the four
+tests failed. The session wasn't changed, because the request alone
+can't turn quiet on (`In::BeforeSharing` in
+`apps/notifications/src/main.rs`). The release suite's guest has no
+session bus, so the suite never showed the fault. `command()` now
+removes the variable. The bus address then falls back to a socket in the
+test's own `XDG_RUNTIME_DIR`, where there is none.
+
+A test that starts a program sets or removes every address that leads to
+a session: `WAYLAND_DISPLAY`, `OLO_SOCKET`, `XDG_RUNTIME_DIR` and
+`DBUS_SESSION_BUS_ADDRESS`. When a test fails only in a Rex pane, look at
+what the child inherited.
+
+## Codex children of `olo agent` kept a sandbox by mistake (2027-01-01)
+
+On 2026-12-08 the owner settled that Codex agents run with no sandbox.
+That change went into Armada alone. `olo agent start codex` still passed
+`--approve-for-me`, which turns Codex's sandbox on, so a child couldn't
+write outside its folder or reach the network. It now passes the same
+three `-c` settings as Armada. A rule about how agents start has to be
+changed in both places: `StartSpec::build_command` in
+`crates/rex-link/src/agents/spec.rs` and `CODEX_AUTO_MODE` in
+`crates/armada-core/src/harness.rs`.
+
+## Claude Code's stops and questions, recorded offline (2027-01-01)
+
+The screens in `crates/agent-screen/tests/fixtures/claude-2.1.358-*.txt`
+were drawn by the real Claude Code with no account and no network. It
+ran under `bwrap --unshare-net --clearenv` in a private tmux server. Its
+home folder was made up, with a `.claude/.credentials.json`, a
+`.claude.json` and repositories of its own. `ANTHROPIC_BASE_URL` pointed
+at a small stand-in for the Messages API inside the sandbox. A recording
+made this way holds nothing of the person's.
+
+- **Usage limit.** The stand-in answers 429 with the
+  `anthropic-ratelimit-unified-*` headers. With the reset less than 24
+  hours away Claude Code waits and goes on by itself. Otherwise it opens
+  its menu. Only the rows under its field say that it still waits:
+  "Continuing automatically at 10:15pm", then "Continuing shortly" for
+  about 75 s after the reset. The "∷ Usage limit reached" notice stays
+  in the conversation after Esc, a restart or another sign-in.
+- **Failed turn.** It ends in "∷ API Error: …" with the hint "Send a
+  message to try again" in the field. That hint is no draft. A turn that
+  ended well has a row such as "✻ Churned for 0s · done 8:52 PM".
+- **Retry.** The row over the field says "retrying in 1s · attempt
+  2/10". It can wrap and has no "…". With words in the field the foot
+  loses "esc to interrupt", so that row alone shows that the turn goes
+  on.
+- **Diff panel.** It needs `"tui": "fullscreen"` in `settings.json`, 110
+  columns or more and an edit in a repository. `/diff` opens it. Its
+  text stands in the same rows as the conversation, right of a "│".
+- **Folder trust.** Claude Code asks where `.claude.json` has no
+  `hasTrustDialogAccepted` for the folder or one above it. It asks
+  "Trust this folder?", or "Trust this repository?" with the root alone
+  in a folder further down, with "Opened from FOLDER" under the root in
+  a worktree outside it. Where the root is the home folder it asks
+  "Trust this repository and your home folder?". Settings of a folder's
+  own can bring the question back ("An earlier Yes doesn't cover it").
+  `--add-dir` and `/add-dir` ask under "Adding a new directory:", `/cd`
+  under "Moving to a new directory:". A long path wraps behind "│", four
+  cells narrower than the rule above it. In a short pane its middle is
+  left out ("… [+65 chars] …") and a "Trusting:" row comes under the
+  keys. In nine rows or fewer the yes isn't drawn.
+
+## A launch outlives the program that sent it (2027-01-01)
+
+A launch handed to a running app waits in that app's socket. The program
+that sent it gives up after 3 seconds, and the launch stays. A client
+that was stopped with SIGSTOP opened five windows when it went on, one
+for each try of a single click. The listener now drops a launch whose
+program has closed the connection (`Listener::receive` in
+`crates/kit-base/src/instance.rs`). If you send a request again after a
+timeout, check what the receiver does with the first one.

@@ -76,13 +76,7 @@ impl Scene {
         let palette = theme::palette();
         let icon = |app: &str, px: u32| {
             let mut icons = icons.borrow_mut();
-            icons
-                .entry((app.to_owned(), px))
-                .or_insert_with(|| {
-                    let name = twitcher::app_details(app).1;
-                    olo_xdg::load_icon(&name, px).or_else(|| olo_xdg::load_icon("application", px)).and_then(twitcher::to_pixmap).map(Arc::new)
-                })
-                .clone()
+            icons.entry((app.to_owned(), px)).or_insert_with(|| twitcher::icon(&twitcher::app_details(app).1, px)).clone()
         };
         let mut cuts = panel::Cuts::default();
         let body = if self.open {

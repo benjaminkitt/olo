@@ -66,7 +66,7 @@ impl RexWindow {
             "session.switch" | "session.new.on_host" | "pane.go_to" if remote.is_none() => {
                 return Some(self.choose_workspace(provider, cx));
             }
-            "session.new" | "client.tab.new" | "window.new" if remote.is_none() && crate::alternate::profile().is_some() => {
+            "session.new" | "client.tab.new" | "window.new" if remote.is_none() && (crate::alternate::profile().is_some() || self.presentation.pinned.is_some()) => {
                 return Some(self.create_workspace(provider != "session.new", cx));
             }
             "client.quick_terminal.toggle" | "client.tab.move_to_new_window" if remote.is_some() => {

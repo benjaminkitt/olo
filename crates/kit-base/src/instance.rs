@@ -69,7 +69,10 @@ const HELLO: &str = "olo-instance 2";
 /// How long a launch waits for the running copy to take it.
 pub(crate) const TAKEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
-pub(crate) fn socket_path(app_id: &str) -> PathBuf {
+/// Where the copy of `app_id` on this display takes launches. A copy that
+/// quits removes the file. One that runs itself again leaves it there, and
+/// for a moment nobody answers ([`running`]).
+pub fn socket_path(app_id: &str) -> PathBuf {
     socket_on(app_id, &olo_xdg::display_name())
 }
 
@@ -327,7 +330,12 @@ impl Listener {
     }
 
     fn receive(mut s: UnixStream, deliver: impl FnOnce(Launch)) {
-        let _ = s.write_all(format!("{HELLO}\n").as_bytes());
+        // While this whole program is stopped its launches stay in the
+        // socket. If the greeting can't be written, the launching process
+        // gave up long ago ([`Launch::take`]).
+        if s.write_all(format!("{HELLO}\n").as_bytes()).is_err() {
+            return;
+        }
         let mut line = String::new();
         let Ok(reader) = s.try_clone() else { return };
         if BufReader::new(reader).read_line(&mut line).is_ok()
@@ -533,12 +541,18 @@ mod tests {
     }
 
     /// A launch the launching process gave up on isn't to be opened too.
+    /// A copy that was stopped for a while finds it still in its socket,
+    /// before one that somebody waits for.
     #[test]
     fn a_launch_given_up_on_is_not_taken() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let launch = Launch { taken: Some(tx), ..Launch::new(vec![], None) };
-        drop(rx);
-        assert!(!launch.take());
-        assert!(Launch::new(vec![], None).take());
+        let root = crate::test_dir::with_limit("launch-", 60);
+        let path = root.path().join("app");
+        let stopped = Listener::bind(path.clone()).unwrap();
+        let mut gave_up = UnixStream::connect(&path).unwrap();
+        writeln!(gave_up, "{}", serde_json::to_string(&Launch::new(vec!["first".into()], None)).unwrap()).unwrap();
+        drop(gave_up);
+        let goes_on = std::thread::spawn(move || stopped.wait().unwrap());
+        assert!(send(path, &["second".into()]));
+        assert_eq!(goes_on.join().unwrap().args, ["second"]);
     }
 }

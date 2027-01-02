@@ -41,6 +41,9 @@ You can also launch a menu item from a terminal on the same desktop
 with `olo-otalk bundled quiz`. To drive Deskbar, invoke
 `otalk-app:quiz` on its window. Substitute another bundled package ID
 for `quiz`. Both routes require the experimental setting.
+`olo-otalk bundled rex` also takes one of
+[Rex’s desktop links](rex/README.md#desktop-links) or the absolute path
+of a folder, and opens Rex there.
 
 To turn OTalk off, close its windows and clear the checkbox. You can
 turn it back on without reinstalling your apps. The desktop keeps
@@ -519,8 +522,13 @@ preset selects a 49 px airbrush.
 ## Try Olo Rex Client in OTalk
 
 Enable OTalk in Preferences and choose **O ▸ OTalk Apps ▸ Olo Rex Client**.
-To try a separate copy from a terminal, choose an unused profile. For
-the standalone pilot, replace the first line with `host=bin/otalk`.
+It can’t be open together with the Olo Rex Client in
+**O ▸ Applications**. If that one is open, an alert asks you to quit it
+first. Your sessions keep running.
+
+To try a separate copy from a terminal, choose an unused profile. It can
+stay open beside either client. For the standalone pilot, replace the
+first line with `host=bin/otalk`.
 
 ```sh
 host=olo-otalk
@@ -550,8 +558,13 @@ parts of the window use the color.
 
 Choose **Hosts ▸ Add Host…** to add another computer. Select a remote
 host before choosing **Hosts ▸ Set Up This Host’s Account…**.
-**View ▸ Host Tools** opens the tools in this OTalk profile. The
-separate Rex client can stay closed.
+**View ▸ Host Tools** opens the tools in this OTalk profile.
+
+The client in **O ▸ OTalk Apps** also works with the rest of the
+desktop, and it needs nothing from the one in **O ▸ Applications**.
+Tracker opens folders on your connected hosts, Preferences lists the
+hosts, Agent Screens shows their screens and Command Palette finds your
+sessions. A copy in another profile serves only its own windows.
 
 When a saved SSH host asks for your password, Rex checks the host key
 before offering **Choose from Passwords…**. You can still type your
@@ -653,10 +666,12 @@ problem and waits for you to retry or choose another agent.
 
 To let programs in a remote SSH account sign in elsewhere with keys
 from Passwords, choose **View ▸ Host Tools**. On the **Permissions**
-page, open **SSH Agent Forwarding…**. A personal app can offer this button
-too. Opening it gives the app no keys. Check the verified account
-before you request access. See [SSH agent forwarding](rex/README.md#ssh-agent-forwarding)
-for the approval steps and how to stop forwarding.
+page, open **SSH Agent Forwarding…**. OTalk Rex needs only the host
+permission it names there, and Passwords asks about each host. A personal
+app can offer this button too. Opening it gives the app no keys. Check
+the verified account before you request access for that app. See
+[SSH agent forwarding](rex/README.md#ssh-agent-forwarding) for the
+approval steps and how to stop forwarding.
 
 Each profile keeps its terminal preferences under `rex/terminal`.
 Search Preferences by label or exact setting ID. Use the scope menu to
@@ -722,29 +737,30 @@ If your changes fit the new version, choose **Compare** to see both
 versions with example data. Choose **Update…** and confirm to change
 all open windows. **Cancel** leaves them as they are.
 
-If your changes conflict, choose **Ask an Agent…**. Pick an agent or
-resume its terminal. The agent can see the previous release, your
-source edits and Olo’s update. It asks about the features you use.
-For instance, you might ask it to keep Network first in Activity or
-use the new order and keep your other settings. Tell it which changes
-to adapt or leave out. It can check a proposal without reading your
-documents or updating the app.
+If your changes conflict, choose **Ask Claude Code**. It starts at once,
+as in [Ask for a change](#ask-for-a-change). Claude Code can see the
+previous release, your source edits and Olo’s update. It asks about the
+features you use. For instance, you might ask it to keep Network first
+in Activity or use the new order and keep your other settings. Tell it
+which changes to adapt or leave out. It can check a draft without
+reading your documents or updating the app.
 
-The review shows the agent’s summary when the checks pass. Choose
-**Compare** to try the result with example data, **Ask for a Revision…**
-to request another change or **Update…** to accept. An agent can
-open both examples at the feature you asked about, such as the session
-color picker in Rex. If the proposal adds a command, the agent can
-show its result in the proposed version alone. If the two examples
-won't fit side by side, choose
-**Current version** or **Proposed version** at the top. Look beside the
-version name for the app's menu. For example, try **Layout** in the
+The review shows Claude Code’s summary when the checks pass. Choose
+**Compare** to try the result with example data, **Ask for Changes…** to
+request another draft or **Update…** to accept. Claude Code can open
+both examples at the feature you asked about, such as the session color
+picker in Rex. If the draft adds a command, Claude Code can show its
+result in the new version alone. If the two examples won’t fit side by
+side, choose **Now** or **With the Update** at the top. Look beside the
+version name for the app’s menu. For example, try **Layout** in the
 Activity update. The other example keeps its own settings.
 
-Choose **Later** and reopen the review to find the same request or proposal.
-**Cancel Request** stops a pending request from accepting a reply.
-If Olo reloads while you write a revision request, the review returns
-with your instructions. You still decide when to send them.
+Claude Code goes on while the review is closed. A bar in the app tells
+you when your draft is ready or when Claude Code needs an answer. Reopen
+the review to find the request or the draft. **Stop…** ends a request
+while Claude Code works on it, and **Cancel Request** ends one that
+waits. If Olo reloads while you write what should be different, the
+review returns with your words. You still decide when to send them.
 The update grants no new permissions. Check the service and window
 before allowing any new access.
 
@@ -917,11 +933,12 @@ bin/otalk --profile "$sam" check sam
 bin/otalk --profile "$sam" open sam
 ```
 
-## Ask an agent
+## Ask for a change
 
 Right-click the Hours title tab or its button in Deskbar. Choose
-**Change App** and then **Ask for a Change…**. You can also choose **Show Rules…**, select a
-rule and use its Change menu. Write what should change and how you will
+**Change App** and then **Ask for a Change…**. You can also choose
+**Show Rules…**, select a rule and choose **Change ▸ Ask for a Change…**.
+Write what should change and how you will
 check it. For example, “Group this week’s entries by project. Keep the
 weekly total.”
 
@@ -945,79 +962,80 @@ it in Manage Layers and choose **Check**. You can discard the draft
 after checking if you want the layer to stay off.
 
 A feature you left off during an app update may still need work.
-If **Enable** shows the older version, choose **Ask an Agent…**.
+If **Enable** shows the older version, choose **Ask Claude Code…**.
 Review the request and edit it before sending. If you already have
-a request, **Resume Request…** opens it. The feature stays off
-until you accept a checked proposal. You can turn it off again
+a request, **Show Request…** opens it. The feature stays off
+until you accept a checked draft. You can turn it off again
 in **Manage Layers…**.
 
 These two menus need the matching Olo Palette and Deskbar. If either
 menu is missing, focus Hours, open Olo’s **Command Palette**, type “Ask
-for a Change” and choose the command for Hours. You can keep Rex running.
+for a Change” and choose the command for Hours.
 If you minimized a request, choosing it again brings that window to
 the front with your text intact.
 
-Choose **Ask with Rex** and **Choose Agent…**. This saves your request.
-Starting with r7, the terminal opens inside the source window. You can
-leave an older Olo Rex Client running. The pilot talks directly to the
-local Rex server. Install Rex and the agent you want on this computer.
+Choose **Ask Claude Code** or press Ctrl+Return. This saves your request
+and starts Claude Code with it. OTalk asks only Claude Code, with Opus
+5.6 on high effort. Your own Claude Code settings stay as they are.
+Install Rex and Claude Code on this computer first. Olo Rex Client
+doesn’t have to be open. If Claude Code is missing or signed out, the
+window offers **Install Claude Code…** or **Sign In…**. If your account
+can’t use Opus 5.6, **Ask Again** starts with the model you chose in
+Claude Code.
 
-* Select a running local agent and choose **Use Tab**, or double-click
-  its row. Remote sessions and managed subagents stay out of the list.
-* To start an installed agent, choose **Codex**, **Claude**,
-  **Antigravity** (`agy`), **Droid** or **Pi**. Rex opens a new tab in
-  the local `otalk` session, creating the session on the first request.
-* Choose **Prompt…** to read or edit the instructions. They include the
-  executable, a copy of the otalk skill and the saved request. Answer
-  folder or account questions in the terminal. **Insert Prompt** fills
-  the agent’s empty input. Press Return in the terminal to send it.
-  Use **Copy Prompt** for Droid, for a session shared with a desktop
-  Rex client or if otalk cannot confirm that the input is empty.
-  Before pasting, turn off **Keep It Going** and **Auto Approve** for
-  this pane in Rex. Another client can send Return even while you edit.
-* Drag the divider to resize the terminal. In a narrow window, switch
-  between **Terminal** and **Review**. The agent keeps running while
-  you read the reply. You can keep talking to it in the same terminal.
-  Tab, Escape and Return go to the terminal when it has focus.
+Claude Code works in a new tab of the local Rex session “otalk”. OTalk
+uses no other tab. The window lists what Claude Code did, such as “Wrote
+a draft” and “Checked the draft”.
+
+* Choose **Show Terminal** to watch or to write to Claude Code, and
+  **Hide Terminal** to go back to the list. The terminal comes up by
+  itself when Claude Code asks you something or stops without a draft.
+* Tab, Escape and Return go to the terminal when it has focus.
   Ctrl+Shift+F6 moves to the next control in the window.
+* **Claude Code ▸ Open in Rex** shows the tab in Olo Rex Client. **Show
+  Terminal** brings it back to the window. In Olo Rex Client itself the
+  menu item is **Go to Tab**.
+* **Stop…** ends the request and closes the tab. Your words are kept, so
+  you can change them and ask again.
 
-**Detach** returns to the request. Closing the window also leaves the
-agent running. Reopen the request and choose **Choose Agent… > Resume**
-to return to its terminal. **Switch…** lets you choose another agent.
-**Open in Rex** hands the tab to the desktop client. When another client
-takes the tab, otalk stops writing to it and leaves its size alone.
+You can close the window while Claude Code works. A bar in the app tells
+you when your draft is ready, when Claude Code needs an answer or when
+it stopped without a draft. Choose **Review Draft…** or **Show
+Request…** there, or **Later** to put the bar away. **Ask for a
+Change…** opens the same request. To keep a request without asking,
+choose **Request ▸ Save Without Asking**.
 
-The prompt leaves out your records and unsaved window contents.
-An agent runs with its usual account permissions and may send what
-you give it to its provider. Choose a tab you trust. Editing the prompt
-keeps the original saved question and its revision in otalk.
+The request leaves out your records and unsaved window contents. Claude
+Code runs with your account’s permissions and may send what it reads to
+its provider. OTalk lets it run the commands for this request without a
+question. For everything else it follows your own Claude Code settings.
 
-Choose **Save here for later** and **Ask** to work without Rex. An agent
-on this computer can retrieve the saved question with `requests` and
-attach a checked draft with `reply`. The embedded window watches for the
-reply. If needed, use **Check for Reply**. Read **Installed**, **Proposed**
-and the access notice. If the agent sent an explanation, you can read
-it under **Agent’s proposal** when you reopen the request, even without
-the terminal. When the agent sends an example, OTalk tries the shared
-steps in both versions with empty records. The proposal can then run
-a new command. For example, you can see the result of choosing
-**Traffic first** in Activity alongside the installed layout.
-**Show Details** lists changed files and checks. **Compare** opens
-both windows after the example steps so you can continue from there.
-OTalk fits both windows on the comparison screen. Without an example,
-each window starts with the app’s usual sample data.
-**Accept** applies the reviewed
-change and closes a separate review window. If you started in **Edit
-Source…**, the editor stays open. If the draft changes, review it again.
-**Defer** saves the reply for later and closes a separate review window.
-Reopen **Ask for a Change…** to return to the reply.
-**Edit** starts a new question and keeps the old request ID separate.
+OTalk checks a draft again when it arrives. You can then try both
+versions in the window with example data. Choose **Now** or **With the
+Change** at the top. **Details** lists the checks, the access the draft
+asks for and the changed files. If Claude Code sends an example, both
+versions start after its steps, and the draft can also show the result
+of a new command. For example, you can see **Traffic first** chosen in
+Activity and go back to the installed layout with **Now**. Without an
+example, each version starts with the app’s usual sample data.
 
-To use the r6 external picker instead, set `OLO_OTALK_EXTERNAL_REX=1`
-when starting otalk. Only that option requires a desktop client with
-management protocol 5 or later.
+**Accept** turns on the change. Your app stays as it is until then.
+**Ask for Changes…** tells Claude Code what should be different, in the
+same conversation. **Decline…** deletes the draft. If Claude Code sends
+a newer draft, the page shows that one.
 
-## Build an app in Rex
+After you accept, **Undo Change** takes the change back and **Done**
+closes the page. The source editor stays open if you started there. To
+turn the change off later, use **Manage Layers…**. If the draft edited
+the app’s own source, choose **Edit Source…** and then **Revision ▸ Undo
+Code Change**. After such a draft, an app that uses your records asks for
+access to them again. The page says so before you go back to the app.
+
+Another program on this computer can answer a saved request too. It
+reads the request with `requests` and sends a checked draft with
+`reply`. See [Use the client directly](#use-the-client-directly).
+
+## Build an app
 
 Click the **O** at the top of Deskbar. Choose **New App…** at the bottom
 of the menu.
@@ -1027,22 +1045,25 @@ for `otalk`. It uses the default profile. To choose a particular pilot
 and profile, run `bin/otalk --profile "$profile" new-app` there.
 
 Give the app a name and describe
-its behavior. Choose **Choose Agent…** and review the prompt as above.
+its behavior. Choose **Ask Claude Code**. It works in a Rex tab as
+above, and the window shows its terminal beside **Preview**. **Defer**
+saves the request and closes the window.
 
-The agent edits a standalone starter in a separate folder beside the
+Claude Code edits a standalone starter in a separate folder beside the
 profile. Click the controls in **Preview** to try the app with example
-data. In narrow windows, switch between **Terminal** and **Preview**.
+data. In narrow windows, switch between **Claude Code** and **Preview**.
 The preview runs in a sandbox with simulated file panels. Protected
 fields show a placeholder. If the app defines a menu with `Commands`,
 try it beside **Preview**. **Restart** resets the example data.
 
 New App checks saved edits. If a change breaks a check, the last
-working preview stays on screen with an **Out of date** label. Ask the
-agent to fix the failure. The agent can run `preview-app` and use
+working preview stays on screen with an **Out of date** label. Tell
+Claude Code to fix the failure. It can run `preview-app` and use
 `submit-app` to offer a checked package. Review the preview, checks,
 collections and requested access. Changes to the package or its local
 data mapping require a new review. **Create App** installs the reviewed
-version without granting access. Use **Open App** to try it.
+version without granting access and closes Claude Code’s tab. Use **Open
+App** to try it.
 
 To return later, choose **Resume Latest** or list pending requests with
 `otalk --profile "$profile" new-apps`. Pass the request ID to

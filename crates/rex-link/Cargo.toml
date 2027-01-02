@@ -118,6 +118,12 @@ required-features = ["agents"]
 name = "agents_live"
 required-features = ["agents"]
 
+# Which of a desktop's two clients a host asks: the shipped `olo` and the
+# helper's `agent targets`, on a Rex server of the test's own.
+[[test]]
+name = "desktop"
+required-features = ["agents"]
+
 # Agent Screens of a host's own: where `olo screen` goes on a host, and
 # the helper's `screen` with an Olo made up for the test.
 [[test]]

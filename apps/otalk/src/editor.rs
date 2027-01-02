@@ -27,8 +27,8 @@ impl TrustedHost for Editor {
         screen(preview::start(&self.profile, &self.app, draft)?)
     }
 
-    fn compare_reviewed(&self, reply: &otalk_tools::requests::CheckedReply, token: &otalk_tools::requests::ReviewToken, cancel: otalk_check::StopFlag) -> Result<String> {
-        screen(preview::start_with_review(&self.profile, &self.app, &reply.draft, Some((reply, token)), cancel)?)
+    fn compare_live(&self, reply: &otalk_tools::requests::CheckedReply, token: &otalk_tools::requests::ReviewToken, cancel: otalk_check::StopFlag) -> Result<Box<[otalk_kit::Desktop; 2]>> {
+        preview::live(&self.profile, &self.app, reply, token, &cancel)
     }
 
     fn review_example(&self) -> Result<otalk_check::Fixture> {
@@ -131,16 +131,8 @@ impl TrustedHost for Editor {
         otalk_tools::requests::ask_with_summary(&self.profile.registry(), &self.app, &request.id, &request.base, request.rule.as_deref(), &request.text)
     }
 
-    fn choose_agent(&self, request: &ChangeRequest, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+    fn agent_request(&self, request: &ChangeRequest, cancel: &std::sync::atomic::AtomicBool) -> Result<otalk_kit::agent::Request> {
         crate::rex::change(&self.profile, &self.app, request, cancel)
-    }
-
-    fn agent_request(&self, request: &ChangeRequest, cancel: &std::sync::atomic::AtomicBool) -> Result<Option<otalk_kit::agent::Request>> {
-        if crate::rex::external() {
-            self.choose_agent(request, cancel)?;
-            return Ok(None);
-        }
-        crate::rex::embedded_change(&self.profile, &self.app, request, cancel).map(Some)
     }
 
     fn new_app(&self) -> Result<()> {

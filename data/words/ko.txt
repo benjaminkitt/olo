@@ -1201,6 +1201,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 {}에 에이전트 화면이 설정되지 않음
 
+Agent screens aren’t set up on {}.
+{}에 에이전트 화면이 설정되어 있지 않습니다.
+
 Agent Screens can use items shared with their project.
 에이전트 화면은 프로젝트와 공유된 항목을 사용할 수 있습니다.
 
@@ -1519,6 +1522,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 잠자기 허용 ({}까지 깨어 있음)
 
+Allow This Host
+이 호스트 허용
+
 Allow This Session
 이 세션 허용
 
@@ -1528,8 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 휴대전화에서 허용
 
+Allow one op command on “{}” to use your passwords?
+‘{}’의 op 명령 하나만 내 비밀번호를 사용하도록 허용할까요?
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 ‘{}’의 프로그램이 내 SSH 키로 로그인하도록 허용할까요? 그곳의 터미널이 {}를 통해 요청했습니다.
+
+Allow programs on “{}” to use your passwords?
+‘{}’의 프로그램이 내 비밀번호를 사용하도록 허용할까요?
 
 Allow rule
 허용 규칙
@@ -1578,6 +1590,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 ‘{0}’에서 {1}{2} 사용을 허용할까요? ‘항상’을 선택하면 파일 ▸ 허용된 앱…에서 취소할 때까지 계속 허용합니다.
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+‘{0}’에서 {1}{2} 사용을 허용할까요? Passwords는 어떤 OTalk 앱이 요청하는지 알 수 없으므로 매번 묻습니다.
 
 Allowed with {}
 {} 인증으로 허용됨
@@ -2392,6 +2407,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 {1}에서 ‘{0}’이(가) 요청했습니다.
 
+Asked by “{}” through {}.
+‘{}’이(가) {}를 통해 요청했습니다.
+
 Asked by “{}”.
 ‘{}’이(가) 요청했습니다.
 
@@ -2625,6 +2643,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 자동 승인은 해당 프로그램 자체의 훅이 알리는 상자에만 응답하며, Pi에는 그런 훅이 없습니다.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+자동 승인이 질문 전체를 볼 수 없으므로 직접 답해야 합니다.
+
+Auto Approve can’t see this edit
+자동 승인이 이 편집을 볼 수 없음
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+자동 승인이 이 편집을 볼 수 없으므로 직접 답해야 합니다.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+자동 승인이 이 편집을 볼 수 없으므로 직접 답해야 합니다. Ctrl+A를 누르면 표시됩니다.
 
 Auto Approve disabled.
 자동 승인을 껐습니다.
@@ -3466,6 +3496,9 @@ Can’t run
 Can’t sign in
 로그인할 수 없음
 
+Can’t start a screen on {} right now.
+지금은 {}에서 화면을 시작할 수 없습니다.
+
 Cap unwritten data in memory
 메모리의 미기록 데이터 제한
 
@@ -4171,6 +4204,9 @@ Client secret:
 Clients
 클라이언트
 
+Clipboard
+클립보드
+
 Clock
 시계
 
@@ -4281,6 +4317,12 @@ Codex의 사용 한도 메뉴가 변경되었습니다. 터미널에서 옵션�
 
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Codex의 사용 한도 메뉴가 계속 열려 있습니다. 터미널에서 옵션을 선택하세요.
+
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex의 질문에 편집 내용이 표시되지 않습니다. 보려면 터미널에서 Ctrl+A를 누르세요.
+
+Codex’s question may not show everything the tool is given.
+Codex의 질문에 도구로 전달되는 내용이 모두 표시되지 않을 수 있습니다.
 
 Coding Agents
 코딩 에이전트
@@ -4539,6 +4581,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 다시 연결하세요.
+
+Connect it in Olo Rex Client to browse its files.
+이 호스트의 파일을 탐색하려면 Olo Rex Client에서 연결하세요.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 컴퓨터 본체의 포트에 연결하거나 같은 허브의 다른 카메라를 분리하세요.
@@ -5089,6 +5134,15 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 해당 계정을 옮길 수 없습니다
 
+Couldn’t open folder
+폴더를 열 수 없음
+
+Couldn’t open the folder
+폴더를 열 수 없습니다
+
+Couldn’t open folder on {}
+{}의 폴더를 열 수 없음
+
 Couldn’t open that
 열 수 없습니다
 
@@ -5115,6 +5169,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 로그인 키 모음에 접근할 수 없습니다: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Olo Rex Client에서 이 호스트에 연결할 수 없습니다.
 
 Couldn’t reach {}
 {}에 연결할 수 없음
@@ -5190,6 +5247,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 표시할 수 없습니다: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+{}을(를) Olo Rex Client에 표시할 수 없습니다. {}
 
 Couldn’t sign out ({}).
 로그아웃할 수 없습니다({}).
@@ -5812,6 +5872,9 @@ Desktop Background
 Desktop Color
 데스크톱 색상
 
+Desktop Commands
+데스크톱 명령
+
 Destination
 대상
 
@@ -6333,6 +6396,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 다운로드 ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+다운로드 ▸ Rex ▸ {}은(는) 링크이므로 Rex가 그곳에 파일을 저장하지 않습니다. 폴더로 바꾸세요.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+다운로드 ▸ Rex ▸ {}은(는) 링크입니다. Rex는 환경설정에서 이 호스트의 “이 컴퓨터의 모든 파일 읽기” 옵션이 켜져 있는 동안에만 링크를 따라갑니다.
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 창을 탭으로 끄는 동안 자리에 놓거나 그 자리의 글자를 누르면 창이 그곳으로 갑니다. 다른 창의 자리에 놓으면 두 창이 서로 바뀝니다. Escape를 누르면 모두 원래대로 돌아갑니다.
@@ -8132,13 +8201,16 @@ From your next login, Passwords can be ssh’s agent here too.
 다음 로그인부터 여기서도 Passwords를 SSH 에이전트로 사용할 수 있습니다.
 
 From {}
-{}부터
+{}에서
 
 From {} and {}
 {} 및 {}에게서
 
 From {} to {}
 {}에서 {}까지
+
+From day {}
+{}부터
 
 From:
 시작:
@@ -8769,6 +8841,9 @@ Host deprovisioned and restored cleanly.
 
 Host is disconnected
 호스트 연결이 끊겼습니다
+
+Host reported more screens than Rex can publish.
+호스트가 보고한 화면이 Rex가 게시할 수 있는 수보다 많습니다.
 
 Host {} Account
 호스트 {} 계정
@@ -9577,8 +9652,8 @@ Installing the typing helper
 Checking for Olo releases
 Olo 릴리스 확인 중
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-에이전트 화면을 설치하기 전에 Rex 탭에서 입력 도우미를 업데이트하세요.
+Update the typing helper in the Rex section before installing Agent Screens.
+에이전트 화면을 설치하기 전에 Rex 섹션에서 입력 도우미를 업데이트하세요.
 
 Stop the running screens ({}) before updating.
 업데이트하기 전에 실행 중인 화면({})을 중지하세요.
@@ -9718,8 +9793,8 @@ Ask for a Change…
 Review Access…
 접근 권한 검토…
 
-otalk Packages
-otalk 패키지
+OTalk Packages
+OTalk 패키지
 
 Open Package
 패키지 열기
@@ -9772,9 +9847,6 @@ Revoke Access
 Apply Mapping
 매핑 적용
 
-Couldn’t open the agent picker
-에이전트 선택 창을 열 수 없습니다
-
 Open Private Preview
 비공개 미리보기 열기
 
@@ -9789,12 +9861,6 @@ A session on {} wants to run this command.
 
 Run Command
 명령 실행
-
-Or look at the camera.
-또는 카메라를 바라보세요.
-
-You can also use Touch ID or look at the camera.
-Touch ID를 사용하거나 카메라를 바라볼 수도 있습니다.
 
 You can also use Touch ID to approve the command.
 Touch ID로 명령을 승인할 수도 있습니다.
@@ -10056,6 +10122,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 호스트와의 연결을 유지하는 앱입니다. 열면 여기로 포워딩된 포트를 확인하고 포트를 포워딩할 수 있습니다.
+
+It is being moved to {}.
+{}(으)로 이동 중입니다.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 호스트를 쓰는 모든 사람에게서 삭제됩니다. 이 컴퓨터에 저장한 것은 남습니다. 남겨 두고 눈앞에서 치우려면 대신 보관하세요.
@@ -11302,6 +11371,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 탭 메뉴의 ‘계속 진행’은 코딩 에이전트가 2분 동안 조용하면 다음 문구를 입력합니다. 시간당 한 번만 보내며 비워 두면 “Please continue”를 입력합니다.
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+계속 진행: 메시지가 에이전트 입력란에 있지만 전송되지 않음
+
 Keep It Going: said once, waiting for {} to work
 계속 진행: 한 번 보냄, {}이(가) 작업하기를 기다리는 중
 
@@ -12160,6 +12232,9 @@ Link-Local Only
 Link:
 링크:
 
+Links
+링크
+
 Link’s rate
 연결 속도
 
@@ -12210,6 +12285,9 @@ Loading picture…
 
 Local
 로컬
+
+Local Servers
+로컬 서버
 
 Local Unix socket
 로컬 Unix 소켓
@@ -14543,7 +14621,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 {}에게 보낸 메시지를 호스트가 확인해 주지 않았습니다({}). 전송되지 않았을 수 있습니다.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-앱은 먼저 요청해야 항목에 접근할 수 있습니다. 요청 시 ‘항상 승인’을 선택하면 계속 허용하며 여기서 허가를 취소할 수 있습니다.
+앱은 먼저 요청해야 항목에 접근할 수 있습니다. 요청 시 ‘항상 허용’을 선택하면 계속 허용하며 여기서 허가를 취소할 수 있습니다.
 
 No app opens these
 이 형식을 여는 앱 없음
@@ -15655,8 +15733,17 @@ Olo Rex Client가 호스트에 “{}” 닫기를 요청하지 못했습니다.
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client가 어떤 탭이 닫혔는지 확인하지 못했습니다.
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client에서 열지 못했습니다.
+
+Olo Rex Client couldn’t start.
+Olo Rex Client를 시작하지 못했습니다.
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client에는 이 호스트를 위한 그런 윈도우가 없습니다.
+
+Olo Rex Client isn’t installed.
+Olo Rex Client가 설치되어 있지 않습니다.
 
 Olo Rex Client isn’t running
 Olo Rex Client가 실행 중이 아닙니다
@@ -15976,8 +16063,8 @@ Olo 언어:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo 모듈은 로드될 때 커널을 확인하며, 이 커널에는 들어가지 않았습니다. 이유는 Olo Doctor가 알려 줍니다.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-그러면 Passwords가 잠기거나 마지막 사용 후 10분이 지날 때까지 Olo 앱이 이 키로 로그인할 수 있습니다. 키 자체는 이 컴퓨터에 남습니다.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+그러면 Passwords가 잠기거나 마지막 사용 후 10분이 지날 때까지 {}에서 이 키로 로그인할 수 있습니다. 키 자체는 이 컴퓨터에 남습니다.
 
 Olo’s own copy
 Olo 자체 사본
@@ -16846,6 +16933,9 @@ Password Item:
 Password lock
 암호 잠금
 
+Password sharing for remote host screens isn’t available yet.
+원격 호스트 화면과의 비밀번호 공유는 아직 사용할 수 없습니다.
+
 Password:
 암호:
 
@@ -16881,6 +16971,9 @@ Passwords에 연결할 수 없습니다({}).
 
 Passwords can’t be reached ({}). Is it running?
 Passwords에 연결할 수 없습니다({}). 실행 중인지 확인하세요.
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords에서 이 호스트의 신원을 확인할 수 없으므로 요청마다 따로 승인해야 합니다.
 
 Passwords couldn’t give its logins: {}
 Passwords에서 로그인 정보를 가져올 수 없습니다: {}
@@ -17833,6 +17926,9 @@ Question reaction
 Read
 읽기
 
+Read Any File
+모든 파일 읽기
+
 Read Quota Now
 지금 사용 한도 읽기
 
@@ -17841,6 +17937,9 @@ Read Settings
 
 Read and set the clipboard
 클립보드 읽기 및 쓰기
+
+Read any file on this computer
+이 컴퓨터의 모든 파일 읽기
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 선택한 백업에 필요한 데이터를 저장 위치에서 전부 다시 읽어 실제 복원할 때처럼 각 조각을 검사합니다
@@ -18000,6 +18099,9 @@ Reconnect
 
 Reconnect Local Clients
 로컬 클라이언트 다시 연결
+
+Reconnect to it in Olo Rex Client to see its screens again.
+화면을 다시 보려면 Olo Rex Client에서 호스트에 다시 연결하세요.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 이 화면을 다시 보려면 Olo Rex Client에서 호스트에 다시 연결하세요.
@@ -18958,6 +19060,9 @@ Rex and Olo on this host.
 Rex and Olo there:
 그 호스트의 Rex와 Olo:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex에 이 호스트의 확인된 SSH 키가 없으므로 Rex의 연결이 끊어질 때도 접근 권한이 만료됩니다.
+
 Rex isn’t installed
 Rex가 설치되지 않음
 
@@ -19474,6 +19579,9 @@ Screens
 Screens on this computer
 이 컴퓨터의 화면
 
+Screens on this host will appear once it’s connected.
+연결되면 이 호스트의 화면이 표시됩니다.
+
 Screens on {}
 {}의 화면
 
@@ -19693,6 +19801,9 @@ Send
 Send Code
 코드 보내기
 
+Send Files
+파일 보내기
+
 Send Key
 키 보내기
 
@@ -19711,8 +19822,8 @@ Send after:
 Send at the pace the network can carry
 네트워크가 감당할 수 있는 속도로 전송
 
-Send files to Downloads on this computer
-이 컴퓨터의 다운로드로 파일 보내기
+Send and sync files in Downloads on this computer
+이 컴퓨터의 다운로드로 파일 보내기 및 동기화
 
 Send to Back
 맨 뒤로 보내기
@@ -19968,6 +20079,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 {}{}에서 컴퓨터 전체에 설정했습니다.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Olo Rex Client에서 설정하면 {}의 화면이 여기에 표시됩니다.
 
 Set up ({} looks).
 설정됨 (모습 {}개).
@@ -21160,6 +21274,12 @@ Step {} of 4
 Step {} of {}
 {1}단계 중 {0}단계
 
+Your turn
+내 차례
+
+Waiting for you
+응답 대기 중
+
 Step {} of {} · {} of {} changed files copied
 {1}단계 중 {0}단계 · 바뀐 파일 {3}개 중 {2}개 복사됨
 
@@ -21427,6 +21547,12 @@ Stopped part way, {}
 Stopped the screen {}.
 화면 {}을(를) 중지했습니다.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+환경설정에서 이 호스트의 “해당 호스트의 로컬 서버에 접속” 옵션이 꺼져 있는 동안 중지됩니다.
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+환경설정에서 이 호스트의 “이 컴퓨터의 다운로드로 파일 보내기 및 동기화” 옵션이 꺼져 있는 동안 중지됩니다.
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, 에이전트, 서비스, 타이머 및 crontab도 중지됩니다. SSH 연결은 유지됩니다.
 
@@ -21621,6 +21747,30 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 실행 중인 데몬을 새 빌드로 전환
+
+Restart the daemon on {}?
+{}의 데몬을 다시 시작할까요?
+
+Restart the daemon on this computer?
+이 컴퓨터의 데몬을 다시 시작할까요?
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+새 빌드가 설치되었지만, 이전 빌드의 Account Pool에 결함이 있어 실행 중인 데몬은 다시 시작해야만 새 빌드로 전환할 수 있습니다.
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+other: 다시 시작하면 이 호스트에서 실행 중인 에이전트와 터미널(총 {n}개) 및 모든 작업이 중지됩니다.
+
+You can start the agents again afterward, and they continue their conversations.
+그 후 에이전트를 다시 시작하면 대화를 이어 갑니다.
+
+A restart ends the jobs still running on this host.
+다시 시작하면 이 호스트에서 아직 실행 중인 작업이 종료됩니다.
+
+Restart Daemon
+데몬 재시작
+
+olo-armadad can’t switch to the new build by itself.
+olo-armadad가 스스로 새 빌드로 전환할 수 없습니다.
 
 Switch to Battery Saver:
 배터리 절약으로 전환:
@@ -22561,6 +22711,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 호스트의 홈 폴더 아래 경로입니다(예: src/name).
 
+The folder on this computer was removed.
+이 컴퓨터의 폴더가 제거되었습니다.
+
 The hand-written ones: not fine-tuned yet
 수작업 규칙: 아직 추가 학습 전
 
@@ -22659,6 +22812,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 호스트가 화면에 대해 알려 주기를 멈췄습니다.
+
+The host you asked for isn’t in Olo Rex Client.
+요청한 호스트가 Olo Rex Client에 없습니다.
 
 The host’s answer wasn’t understood.
 호스트의 응답을 이해하지 못했습니다.
@@ -23347,8 +23503,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 적외선 카메라가 없습니다.
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-이 앱들은 요청할 때마다 나열된 항목에 접근할 수 있습니다. 허가를 취소하면 다음 요청 때 다시 묻습니다.
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+이 앱들은 요청할 때마다 나열된 항목에 접근할 수 있습니다. 허가를 취소하면 다음번에 Passwords가 다시 묻습니다.
 
 These didn’t start on {}: {}.
 {}에서 시작되지 않은 항목: {}.
@@ -23469,6 +23625,12 @@ This approval also covers other commands in the same session.
 
 This approval also covers other commands in this terminal.
 이 승인은 이 터미널의 다른 명령에도 적용됩니다.
+
+This approval covers that host only.
+이 승인은 해당 호스트에만 적용됩니다.
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+이 주소의 SSH 키가 이전에 허용한 키와 다릅니다. 호스트가 다시 설치되었거나 다른 컴퓨터가 대신 응답하고 있을 수 있습니다.
 
 This backup was made by a newer Olo.
 더 최신 Olo에서 만든 백업입니다.
@@ -23667,6 +23829,9 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 이 호스트의 Olo Agent Armada는 이전 버전입니다. {}(으)로 업데이트하면 여기에서 스킬을 설치할 수 있습니다.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+에이전트 화면을 설정하려면 먼저 이 호스트의 Olo 도우미를 업데이트해야 합니다.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 이 호스트의 금고는 아직 첨부 항목과 태그를 보관할 수 없습니다. 함께 가져오려면 가져오기 전에 ‘설정…’으로 금고를 설정하세요.
@@ -23945,7 +24110,19 @@ To Do
 시작 전
 
 To allow it, you can also {}.
-{} 방법으로도 허용할 수 있습니다.
+{}로도 허용할 수 있습니다.
+
+use Touch ID
+Touch ID
+
+touch your security key
+보안 키 터치
+
+look at the camera
+카메라 보기
+
+{} or {}
+{} 또는 {}
 
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 나머지도 가져오려면 ‘설정…’으로 이 호스트의 금고를 설정하고 다시 가져오세요. 새 항목으로 추가되므로 불완전한 항목은 제거하세요.
@@ -23981,6 +24158,9 @@ To watch this screen live on “{}”, choose {}.
 “{}”의 이 화면을 실시간으로 보려면 “{}” 메뉴를 선택하세요.
 
 To {}
+{}(으)로
+
+Backup to {}
 {}에게
 
 To {}.
@@ -24433,6 +24613,9 @@ Told {}.
 Tomorrow
 내일
 
+Too long for Auto Approve
+자동 승인이 전체를 볼 수 없음
+
 Took
 소요 시간
 
@@ -24871,6 +25054,9 @@ Typing on Hosts
 Typing test:
 입력 테스트:
 
+UI Remote Control
+UI 원격 제어
+
 URL
 URL
 
@@ -25165,6 +25351,9 @@ Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 연속되지 않은 작업을 내보내려면 이 호스트에서 Olo를 업데이트하세요.
 
+Update Olo on this host to take control.
+제어하려면 이 호스트의 Olo를 업데이트하세요.
+
 Update Olo on {}
 {}의 Olo를 업데이트하세요
 
@@ -25456,8 +25645,8 @@ Usage credits: {}
 Use
 사용
 
-Use Agent Screens
-에이전트 화면 사용
+Use Agent Screens and start programs on them without asking
+에이전트 화면을 사용하고 묻지 않고 프로그램 실행
 
 Use Battery Saver automatically
 배터리 절약 자동 사용
@@ -27862,6 +28051,9 @@ mirrored
 misses, the last 24 hours
 지난 24시간의 캐시 미스
 
+more than one Rex host is named “{}”
+이름이 ‘{}’인 Rex 호스트가 여러 개입니다
+
 more than {} files in ~/.ssh Set Up didn’t look in
 설정이 살펴보지 않은 ~/.ssh의 파일 {}개 초과
 
@@ -27886,6 +28078,9 @@ new session
 no
 아니요
 
+no Rex host is named “{}”
+이름이 ‘{}’인 Rex 호스트가 없습니다
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 SSH 에이전트 소켓을 찾을 수 없음(Olo Passwords, 1Password SSH agent 또는 ssh-agent를 시작하세요)
 
@@ -27897,6 +28092,9 @@ no agents
 
 no display ports
 디스플레이 포트 없음
+
+no folder here to keep it in
+여기에 보관할 폴더가 없음
 
 no limit
 제한 없음
@@ -28597,6 +28795,9 @@ the screen
 the secret at {}
 {}의 비밀 정보
 
+the “{}” of “{}” in {}
+{2}에 있는 ‘{1}’의 ‘{0}’ 필드
+
 the server answered {}
 서버 응답: {}
 
@@ -28647,6 +28848,9 @@ other: 이 백업 {n}개에 필요한
 
 this computer
 이 컴퓨터
+
+this computer has no screen named “{}”
+이 컴퓨터에 이름이 ‘{}’인 화면이 없습니다
 
 this connection still uses it
 이 연결이 아직 사용 중
@@ -28981,6 +29185,9 @@ other: 에이전트 {n}개가 기다리고 있습니다: 승인, 질문 또는 �
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 other: 에이전트 {n}개의 소켓이 로그인의 런타임 폴더에 있고, 이 계정은 lingering이 꺼져 있습니다. 마지막 로그인이 끝나면 소켓이 사라지고 해당 에이전트는 끊깁니다. 호스트에서 이 계정으로 실행: {} (또는 다시 시작하세요. 새 실행의 소켓은 데몬 전용 폴더에 있습니다).
 
+{n} archived
+other: {n}개 보관됨
+
 {n} archived items aren’t
 other: 보관된 항목 {n}개는 제외
 
@@ -29290,6 +29497,9 @@ other: 다른 프로젝트에 화면 {n}개가 있습니다.
 {n} screens in other projects
 other: 다른 프로젝트의 화면 {n}개
 
+{n} screens last seen
+other: 마지막 확인 시 화면 {n}개
+
 {n} screens reloaded.
 other: 화면 {n}개가 다시 로드되었습니다.
 
@@ -29319,6 +29529,9 @@ other: 공유 {n}건(제어 포함). 클릭해 중지하세요.
 
 {n} slots
 other: 슬롯 {n}개
+
+{n} stopped
+other: {n}개 중지됨
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 other: 중지된 화면 {n}개가 숨겨져 있습니다. 보려면 중지된 항목 표시를 선택하세요.
@@ -29892,6 +30105,9 @@ Armada가 읽은 뒤 {}이(가) 바뀌었습니다. 읽으려면 Armada를 다�
 
 {} has no releases.
 {}에 릴리스가 없습니다.
+
+{} has no screen named “{}”
+{}에 이름이 ‘{}’인 화면이 없습니다
 
 {} has this in its inbox: it’s given to it at its prompt.
 {}의 받은 알림에 있습니다. 프롬프트에서 전달됩니다.
@@ -31336,11 +31552,17 @@ other: ‘{}’ 외 {n}개가 아직 실행 중이며 중지됩니다.
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: 이 창에서 ‘{}’ 외 프로그램 {n}개가 아직 실행 중입니다. 그래도 닫을까요?
 
+“{}” can change your passwords.
+“{}”에서 비밀번호를 변경할 수 있습니다.
+
 “{}” can sign in with your SSH keys.
 “{}”에서 SSH 키로 로그인할 수 있습니다.
 
 “{}” can use the requested item.
 “{}”에서 요청한 항목을 사용할 수 있습니다.
+
+“{}” can use your passwords.
+“{}”에서 비밀번호를 사용할 수 있습니다.
 
 “{}” can’t be found.
 ‘{}’ 항목을 찾을 수 없습니다.
@@ -31512,6 +31734,9 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 
 “{}” isn’t known
 ‘{}’ 항목을 알 수 없습니다
+
+“{}” isn’t reachable.
+‘{}’에 연결할 수 없습니다.
 
 “{}” isn’t there any more
 ‘{}’ 항목이 더 이상 없습니다
@@ -34057,6 +34282,81 @@ Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 이 버전에서는 Account Pool을 실행할 수 없습니다. 호환되는 Olo 버전을 설치하세요.
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+이 호스트의 Account Pool에 활성 {} 계정이 없습니다. 제공자에서 계정을 추가한 다음 다시 시도하세요.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 ‘{}’을(를) 중지하세요.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool은 호스트 하나에서 {0} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 프로젝트 ‘{2}’의 ‘{1}’을(를) 중지하세요.
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다. 이 에이전트를 시작하기 전에 실행 중인 에이전트를 중지하세요.
+
+The last run with this account is still ending. Try again in a moment.
+이 계정의 마지막 실행이 아직 종료되는 중입니다. 잠시 후 다시 시도하세요.
+
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용합니다. 종료한 다음 다시 시도하세요.
+
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’(프로세스 {})이(가) 이 계정의 로그인 폴더를 아직 사용하는지 확인하는 것을 Linux가 Armada에 허용하지 않습니다. 종료한 다음 다시 시도하세요.
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{}의 로그인 방식이나 사용할 계정을 변경하는 중입니다. 제공자에서 진행 상황을 확인한 다음 다시 시도하세요.
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+이 프로젝트의 다른 곳에서 계정 전환이 아직 끝나지 않았습니다. 제공자에서 진행 상황을 확인한 다음 다시 시도하세요.
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+계정 전환이 완료되지 않았습니다. 제공자에서 필요한 작업을 확인한 다음 에이전트를 다시 시작하세요.
+
+See the daemon’s log on the host, then choose Retry.
+호스트의 데몬 로그를 확인한 다음 ‘다시 시도’를 선택하세요.
+
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+‘{}’ 에이전트가 새 세션이 시작되기 전에 두 번 종료되었습니다. 터미널을 확인한 다음 ‘다시 시도’를 선택하세요.
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+이 호스트에서 누군가 {} 계정에 로그인하고 있습니다. 해당 로그인을 마치거나 취소한 다음 다시 시도하세요.
+
+Armada is updating itself on this host. Try again in a moment.
+Armada가 이 호스트에서 업데이트되는 중입니다. 잠시 후 다시 시도하세요.
+
+“{}” is starting. Try again when it has started.
+‘{}’ 에이전트가 시작 중입니다. 시작된 후 다시 시도하세요.
+
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+‘{}’ 에이전트는 아직 첫 프롬프트를 받지 않았으며, 새 빌드는 이런 실행을 이어받을 수 없습니다. 프롬프트를 보내거나 중지한 다음 다시 업데이트하세요.
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+호스트의 Token Manager가 응답하지 않았습니다. 잠시 후 다시 시도하세요. 그래도 응답하지 않으면 다시 시작하세요.
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager가 로그인이나 할당량 확인에 이 계정을 사용하고 있습니다. 끝나면 다시 시도하세요.
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada가 이 호스트에서 계정 기록을 읽거나 저장하지 못했습니다. 그곳의 데몬 로그를 확인한 다음 다시 시도하세요.
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada가 이 계정을 아직 사용하는 프로그램이 있는지 확인하지 못했습니다. 호스트의 데몬 로그를 확인한 다음 다시 시도하세요.
+
+This agent or its account changed while it was starting. Start it again.
+시작하는 동안 이 에이전트나 해당 계정이 변경되었습니다. 다시 시작하세요.
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+이 에이전트의 옵션이나 계정 폴더의 설정이 Account Pool의 로그인 정보를 대체하게 됩니다. 해당 항목을 제거한 다음 다시 시도하세요.
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+이 호스트에 있는 활성 계정의 로그인 정보가 불완전하거나 Token Manager가 마지막으로 저장한 정보가 아닙니다. 덮어쓴 내용은 없습니다. 제공자에서 해당 계정에 다시 로그인하세요.
+
+The start was canceled.
+시작이 취소되었습니다.
+
+Remove the HOME override before starting this managed program.
+Account Pool에서 관리하는 이 프로그램을 시작하기 전에 HOME 재정의를 제거하세요.
+
 Host Port
 호스트 포트
 
@@ -34372,6 +34672,9 @@ No account added
 Account added
 계정 추가됨
 
+Saved sign-in replaced
+저장된 로그인 정보를 교체했습니다
+
 This account is already active.
 이 계정은 이미 활성 상태입니다.
 
@@ -34380,6 +34683,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 이 대기 계정의 로그인 정보를 교체할까요?
+
+Replace the sign-in for the active account?
+활성 계정의 로그인 정보를 교체할까요?
 
 The sign-in terminal disconnected.
 로그인 터미널 연결이 끊어졌습니다.
@@ -34405,8 +34711,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool에서 이전 로그인 정보를 삭제합니다. 계정은 대기 상태로 유지됩니다.
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool에서 이전 로그인 정보를 삭제합니다. 계정은 활성 상태로 유지됩니다.
+
 Account Pool kept the existing sign-in.
 Account Pool에서 기존 로그인 정보를 유지했습니다.
+
+Account Pool discarded the old sign-in.
+Account Pool에서 이전 로그인 정보를 삭제했습니다.
 
 The program keeps its account and continues working.
 프로그램은 같은 계정으로 계속 작업합니다.
@@ -34416,6 +34728,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 “다시 시도”를 선택하면 새 로그인 터미널이 열립니다.
+
+The sign-in terminal couldn’t open.
+로그인 터미널을 열지 못했습니다.
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+호스트가 연결되어 있고 다른 {} 로그인이 열려 있지 않은지 확인한 다음 다시 시도하세요.
+
+Check that {} is installed on the host, then try again.
+호스트에 {}이(가) 설치되어 있는지 확인한 다음 다시 시도하세요.
+
+Account Pool isn’t ready on the host.
+호스트의 Account Pool이 준비되지 않았습니다.
+
+Check that Token Manager is running there and the disk has free space, then try again.
+그곳에서 Token Manager가 실행 중이고 디스크에 여유 공간이 있는지 확인한 다음 다시 시도하세요.
+
+Another change to {} accounts is in progress.
+{} 계정에 대한 다른 변경이 진행 중입니다.
+
+{} didn’t finish signing in.
+{} 로그인이 완료되지 않았습니다.
+
+Account Pool found no {} sign-in to save.
+Account Pool에서 저장할 {} 로그인 정보를 찾지 못했습니다.
+
+Try again. If {} says it signed in, update Olo on the host.
+다시 시도하세요. {}에 로그인되었다고 표시되면 호스트에서 Olo를 업데이트하세요.
+
+Account Pool can’t read this {} sign-in.
+Account Pool에서 이 {} 로그인 정보를 읽을 수 없습니다.
+
+Update Olo and {} on the host, then try again.
+호스트에서 Olo와 {}을(를) 업데이트한 다음 다시 시도하세요.
+
+{} didn’t say which account signed in.
+{}에서 어느 계정으로 로그인했는지 알려 주지 않았습니다.
+
+This sign-in names two different accounts or organizations.
+이 로그인 정보에 서로 다른 두 계정이나 조직이 들어 있습니다.
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool은 이 종류의 {} 계정을 지원하지 않습니다.
+
+Try again with a personal Google account.
+개인 Google 계정으로 다시 시도하세요.
+
+Try again with a subscription account, not an API key.
+API 키가 아닌 구독 계정으로 다시 시도하세요.
+
+Token Manager already has this sign-in.
+Token Manager에 이 로그인 정보가 이미 있습니다.
+
+Remove it from Token Manager, then try again.
+Token Manager에서 제거한 다음 다시 시도하세요.
+
+The host’s {} accounts changed during sign-in.
+로그인하는 동안 호스트의 {} 계정이 변경되었습니다.
+
+Check them in Providers, then try again.
+제공자에서 확인한 다음 다시 시도하세요.
+
+Account Pool stopped answering.
+Account Pool이 더 이상 응답하지 않습니다.
+
+It may have saved the account. Check Providers before you try again.
+계정이 저장되었을 수 있습니다. 다시 시도하기 전에 제공자를 확인하세요.
+
+The host didn’t say why. Update Olo on the host, then try again.
+호스트가 이유를 알려 주지 않았습니다. 호스트에서 Olo를 업데이트한 다음 다시 시도하세요.
+
+Update Olo on this computer to see the host’s reason, then try again.
+호스트가 알려 준 이유를 보려면 이 컴퓨터에서 Olo를 업데이트한 다음 다시 시도하세요.
 
 Incorrect password
 잘못된 암호입니다
@@ -34754,7 +35138,7 @@ Another Olo installation is running.
 다른 Olo 설치가 진행 중입니다.
 
 Wait for it to finish, then try again.
-설치가 끝나면 다시 시도하세요.
+끝나면 다시 시도하세요.
 
 Make some room in your home folder, then try again.
 홈 폴더에 여유 공간을 확보하고 다시 시도하세요.
@@ -38891,7 +39275,7 @@ Replace Shortcut
 단축키 바꾸기
 
 Account Pool
-계정 풀
+Account Pool
 
 Stopping
 중지 중
@@ -38962,11 +39346,29 @@ Token Manager isn’t ready on this host.
 Another change was in progress.
 다른 변경이 진행 중이었습니다.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+활동 탭과 호스트의 데몬 로그를 확인한 다음 ‘다시 시도’를 선택하세요.
+
 Preview the change again.
 변경 내용을 다시 미리 보세요.
 
 Mode unchanged
 모드 변경 안 됨
+
+Mode change stopped
+모드 변경 중지됨
+
+Account change stopped
+계정 전환 중지됨
+
+Claude Code accounts
+Claude Code 계정
+
+Codex accounts
+Codex 계정
+
+Antigravity accounts
+Antigravity 계정
 
 Active
 사용 중
@@ -39006,6 +39408,9 @@ Add an account to sign in on this host.
 
 Close other clients to let the change finish.
 다른 클라이언트를 닫아 변경을 마치세요.
+
+Sign in to the active account again to let the change finish.
+활성 계정에 다시 로그인하여 변경을 마치세요.
 
 Armada will resume work when quota returns.
 할당량이 회복되면 Armada가 작업을 재개합니다.
@@ -39082,6 +39487,12 @@ Change how {} signs in?
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} 프로그램은 이 호스트의 모든 프로젝트에서 {} 방식을 사용합니다. 실행 중인 에이전트는 일시 중지한 후 새 세션을 시작합니다.
 
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} 프로그램은 이 호스트의 모든 프로젝트에서 {} 방식을 사용합니다. 실행 중인 에이전트는 인계 내용을 작성하고 중지합니다. 계정이 준비되면 그중 하나가 새 세션을 시작합니다. Account Pool은 {} 에이전트를 한 번에 하나만 실행합니다.
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+이 호스트의 Token Manager에 {} 계정이 없습니다. 계정을 추가할 때까지 에이전트는 {} 자체 로그인을 사용합니다.
+
 {} with {} ({}-bit key).
 {}, {}({}비트 키).
 
@@ -39118,8 +39529,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 프로그램 설정과 API 키 확인
 
-Verify the current session
-현재 세션 확인
+Send it a message or stop it first
+먼저 메시지를 보내거나 중지하세요
 
 Job for {}
 {} 작업
@@ -39132,6 +39543,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 로그인 방식을 변경하기 전에 표시된 충돌을 해결하세요.
+
+Resolve the listed conflicts before changing the account.
+계정을 전환하기 전에 표시된 충돌을 해결하세요.
 
 Share these agents’ transcripts across accounts
 이 에이전트의 대화 기록을 계정 간에 공유
@@ -39157,6 +39571,9 @@ Armada가 로그인 방식 변경을 마치지 못했습니다. 제공자 탭을
 Account added.
 계정을 추가했습니다.
 
+Saved sign-in replaced.
+저장된 로그인 정보를 교체했습니다.
+
 No account added.
 추가된 계정이 없습니다.
 
@@ -39178,8 +39595,8 @@ Armada가 {} 로그인 정보와 대화 기록을 저장했습니다.
 {} stopped without a handoff. The next session will use the saved transcript.
 {} 에이전트가 인계 없이 중지했습니다. 다음 세션은 저장된 대화 기록을 사용합니다.
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-원래 작업 공간에 {} 대화 기록을 복구한 후 계정 전환을 다시 시도하세요.
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada가 {0} 대화 기록을 저장하지 못했습니다. 다시 시작하기 전에 {0}에 사용할 다른 대화를 선택하세요.
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada가 {} 저장 결과를 확인하지 못했습니다. 원본 파일은 이 호스트에 남아 있습니다.
@@ -39208,11 +39625,14 @@ Armada가 사용 중인 계정을 전환했습니다.
 {} couldn’t resume. Check Providers.
 {} 에이전트가 작업을 재개하지 못했습니다. 제공자 탭을 확인하세요.
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} 에이전트는 중지된 상태로 유지됩니다. Account Pool은 호스트 하나에서 {} 에이전트를 한 번에 하나만 실행합니다.
+
 Armada finished the account handoff.
 Armada가 계정 인계를 마쳤습니다.
 
 {n} Account Pool faults
-other: 계정 풀 오류 {n}건
+other: Account Pool 오류 {n}건
 
 {} of {} paused
 {1}개 중 {0}개 일시 중지
@@ -41116,8 +41536,8 @@ Olo Rex Client에서 화면을 실시간으로 표시합니다.
 Quits everything running on the screen. The screen stays in the list, stopped.
 화면에서 실행 중인 모든 프로그램을 종료합니다. 중지된 화면은 목록에 남습니다.
 
-Install puts the typing helper there first (the Rex tab’s).
-먼저 Rex 탭의 입력 도우미를 설치합니다.
+Install adds the typing helper first (in the Rex section).
+먼저 입력 도우미를 설치합니다(Rex 섹션).
 
 needs the typing helper first
 입력 도우미가 먼저 필요함
@@ -42228,6 +42648,9 @@ signals
 
 Allow {} to sign this release?
 {} 에이전트가 이 릴리스에 서명하도록 허용할까요?
+
+Approve Always
+항상 허용
 
 Approve Once
 한 번 허용
@@ -46600,8 +47023,29 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 프로그램 또는 연결이 종료 요청과 일치하지 않습니다. 세션을 닫기 전에 패널과 포트 포워딩을 확인하세요.
 
+This Rex link is incomplete or invalid.
+이 Rex 링크가 불완전하거나 유효하지 않습니다.
+
+Couldn’t open the Rex link
+Rex 링크를 열 수 없습니다
+
+This Rex session link is incomplete or invalid.
+Rex 세션의 링크가 불완전하거나 유효하지 않습니다.
+
 This saved host link is incomplete or invalid.
 저장된 호스트의 링크가 불완전하거나 유효하지 않습니다.
+
+The linked Rex session, tab or pane is no longer available.
+링크된 Rex 세션, 탭 또는 패널을 더 이상 사용할 수 없습니다.
+
+Rex has too many pending requests. Try again after the current ones finish.
+Rex에 대기 중인 요청이 너무 많습니다. 현재 요청이 끝난 후 다시 시도하세요.
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex에서 제한 시간 안에 요청한 창 또는 연결을 찾지 못했습니다.
+
+The workspace closed before it appeared.
+Rex 창이 나타나기 전에 닫혔습니다.
 
 Blocks
 프로그램 블록
@@ -46678,17 +47122,11 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Droid의 입력란이 비어 있는지 확인할 수 없습니다. 프롬프트를 복사해 Droid에 붙여넣으세요.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-다시 시도하기 전에 Olo Rex Client에서 “otalk” 세션을 확인하세요. 탭이 이미 열렸을 수 있습니다.
-
 Checking the selected tab…
 선택한 탭 확인 중…
 
 Checking the tab before placing your prompt…
 프롬프트를 넣기 전에 탭 확인 중…
-
-Choose Agent…
-에이전트 선택…
 
 Choose Settings
 설정 선택
@@ -46720,9 +47158,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 {}의 설정 파일을 선택하세요. Rex는 직접 입력된 값만 읽고 명령은 건너뜁니다.
 
-Choose an Agent
-에이전트 선택
-
 Choose an SSH agent socket before connecting.
 연결하기 전에 SSH 에이전트 소켓을 선택하세요.
 
@@ -46753,9 +47188,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 먼저 환경설정 ▸ 실험 기능에서 OTalk을 켜세요.
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Olo Rex Client에서 열린 요청을 마친 후 에이전트를 다시 선택하세요.
-
 Import Terminal Settings
 터미널 설정 가져오기
 
@@ -46764,9 +47196,6 @@ Install Skill
 
 Install {} before starting it in Olo Rex Client.
 Olo Rex Client에서 시작하기 전에 {} 프로그램을 설치하세요.
-
-Install {} to start it here.
-여기서 시작하려면 {} 프로그램을 설치하세요.
 
 Installing the skill…
 스킬 설치 중…
@@ -46777,11 +47206,8 @@ Looking for coding agent folders…
 Looking for local agents…
 로컬 에이전트 찾는 중…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-이름이 “otalk”인 Rex 세션이 여러 개입니다. 에이전트를 시작하기 전에 하나의 이름을 변경하세요.
-
-No local agents are running.
-실행 중인 로컬 에이전트가 없습니다.
+More than one Rex session is named “otalk”. Rename one, then ask again.
+이름이 ‘otalk’인 Rex 세션이 여러 개입니다. 하나의 이름을 변경한 다음 다시 요청하세요.
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client가 에이전트 입력란이 비어 있는지 확인하지 못했습니다. 요청을 복사할 수 있습니다.
@@ -46791,12 +47217,6 @@ Olo Rex Client가 확인을 받지 못했습니다. 다시 붙여넣기 전에 �
 
 Open setup in the OTalk Rex client.
 OTalk용 Rex 클라이언트에서 설정을 여세요.
-
-Opening {} in a new tab…
-새 탭에서 {} 여는 중…
-
-Place in Tab
-탭에 넣기
 
 Place the prompt, then press Return in the terminal to send it.
 프롬프트를 넣은 후 터미널에서 Enter 키를 눌러 보내세요.
@@ -46828,8 +47248,11 @@ Rex가 스킬을 새 이름으로 추가하지 못했습니다.
 Timed out waiting for Rex.
 Rex가 제시간에 응답하지 않았습니다.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex가 실행 중이 아닙니다. 원격 호스트의 파일을 탐색하려면 Rex를 여세요.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client가 실행 중이 아닙니다. 원격 호스트의 파일을 탐색하려면 앱을 여세요.
+
+Open it to browse files on remote hosts.
+원격 호스트의 파일을 탐색하려면 앱을 여세요.
 
 Rex couldn’t find your home folder.
 Rex가 홈 폴더를 찾지 못했습니다.
@@ -46846,14 +47269,8 @@ Rex가 스킬을 제거했습니다.
 Rex restored your earlier preferences.
 Rex가 이전 환경설정을 복원했습니다.
 
-Running here
-여기서 실행 중
-
 Saving preferences…
 환경설정 저장 중…
-
-Session and folder
-세션 및 폴더
 
 Set Up Coding Agents
 코딩 에이전트 설정
@@ -46861,20 +47278,14 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 사용자 지정 SSH 에이전트를 선택하기 전에 소켓 경로를 지정하세요.
 
-Show exact text
-원문 보기
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 선택한 패널을 표시하고 “모든 패널에 입력”을 끄거나 요청을 복사하세요.
 
-Start in a new “otalk” tab
-새 “otalk” 탭에서 시작
-
-Switch Agent…
-에이전트 변경…
-
 That SSH agent is not available on this desktop.
 이 데스크톱에서는 해당 SSH 에이전트를 사용할 수 없습니다.
+
+The clipboard didn’t accept the prompt.
+프롬프트를 클립보드에 복사할 수 없습니다.
 
 The configuration exceeds 2 MiB.
 설정 크기가 2 MiB를 초과합니다.
@@ -46887,9 +47298,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 iTerm2 파일에 환경설정이 없습니다.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-프롬프트에는 otalk 스킬 경로와 요청이 포함됩니다. 넣기 전에 편집할 수 있습니다.
 
 The selected pane changed. Check the tab before placing the prompt.
 선택한 패널이 변경되었습니다. 프롬프트를 넣기 전에 탭을 확인하세요.
@@ -46918,9 +47326,6 @@ This folder is already in use or linked. Rex will leave it alone.
 This tab already has text. Clear it first or choose another agent.
 이 탭에 이미 텍스트가 있습니다. 지우거나 다른 에이전트를 선택하세요.
 
-This tab changed. Choose another agent.
-이 탭이 변경되었습니다. 다른 에이전트를 선택하세요.
-
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 이 패널에서 “계속 진행”과 “자동 승인”을 끄거나 요청을 복사하세요.
 
@@ -46929,9 +47334,6 @@ Undo Import
 
 Undo Setup
 설정 실행 취소
-
-Use Tab
-탭 사용
 
 Use a nonempty prompt of up to 24 KiB without control characters.
 제어 문자 없이 24 KiB 이하의 프롬프트를 입력하세요. 비워 둘 수 없습니다.
@@ -46960,17 +47362,8 @@ Another window is saving a draft. Try again.
 App created.
 앱이 만들어졌습니다.
 
-Check for Preview
-미리보기 확인
-
-Checked. Choose Create App to add it.
-확인했습니다. “앱 만들기”를 선택해 추가하세요.
-
 Checked. Review the preview before creating the app.
 확인했습니다. 앱을 만들기 전에 미리보기를 검토하세요.
-
-Checking the agent’s prompt…
-에이전트 입력란 확인 중…
 
 Choose Preview to try the app.
 “미리보기”를 선택해 앱을 사용해 보세요.
@@ -46981,41 +47374,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 제어 문자나 “..” 경로 구성 요소가 없는 절대 폴더 경로를 선택하세요.
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-다른 에이전트를 선택하세요. Ctrl+Shift+F6을 누르면 포커스가 터미널 밖으로 이동합니다.
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-재개할 탭을 저장하지 못했습니다. 실행 중인 에이전트 목록에서 다시 연결하세요.
-
 Create App
 앱 만들기
 
 Creating app…
 앱 만드는 중…
 
-Detach
-분리
-
-Edit the prompt before you insert it.
-프롬프트를 넣기 전에 편집하세요.
-
 Enter a month and year in “{}”, such as 08/2029.
 “{}”에 08/2029와 같이 월과 연도를 입력하세요.
 
 Enter a name and describe what the app should do.
 이름을 입력하고 앱의 기능을 설명하세요.
-
-Hide Prompt
-프롬프트 숨기기
-
-Insert Prompt
-프롬프트 넣기
-
-Install an agent or choose a running tab.
-에이전트를 설치하거나 실행 중인 탭을 선택하세요.
-
-Looking for agents…
-에이전트 찾는 중…
 
 New App
 새 앱
@@ -47029,9 +47398,6 @@ Open App
 Open in Rex
 Rex에서 열기
 
-Opening Rex…
-Rex 여는 중…
-
 Opening app…
 앱 여는 중…
 
@@ -47044,20 +47410,8 @@ Opening preview…
 Opening request…
 요청 여는 중…
 
-Opening the tab in Rex…
-Rex에서 탭 여는 중…
-
 Preparing the request…
 요청 준비 중…
-
-Prompt inserted. Press Return in the terminal to send it.
-프롬프트를 넣었습니다. 터미널에서 Enter 키를 눌러 보내세요.
-
-Prompt…
-프롬프트…
-
-Reopen this request’s {} terminal.
-이 요청의 {} 터미널을 다시 엽니다.
 
 Resume Draft
 초안 재개
@@ -47071,17 +47425,11 @@ Review failed
 Saving canceled.
 저장을 취소했습니다.
 
-Switch…
-전환…
-
 Terminal width
 터미널 너비
 
-The local Rex server did not answer.
-로컬 Rex 서버가 응답하지 않았습니다.
-
-The original request is saved. Choose an agent for this draft.
-원래 요청이 저장되었습니다. 이 초안에 사용할 에이전트를 선택하세요.
+The original request is saved. Ask Claude Code to work on this draft.
+원래 요청이 저장되었습니다. Claude Code에 이 초안 작업을 요청하세요.
 
 The preview belongs to a different request.
 다른 요청의 미리보기입니다.
@@ -47098,17 +47446,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk 요청은 줄바꿈을 포함해 24 KiB 이하의 일반 텍스트로 작성하세요.
 
-Waiting for the agent to submit this app.
-에이전트가 앱을 제출할 때까지 기다리는 중…
+Waiting for Claude Code to submit this app.
+Claude Code가 앱을 제출하기를 기다리고 있습니다.
 
-Waiting for the agent’s prompt…
-에이전트의 입력을 기다리는 중…
+Wait for Claude Code to submit a checked app.
+Claude Code가 검사를 마친 앱을 제출할 때까지 기다리세요.
+
+This request changed. Reopen the current draft.
+이 요청이 변경되었습니다. 현재 초안을 다시 여세요.
 
 What should it do?
 어떤 기능이 필요한가요?
-
-You last used {}. Start it in a new tab.
-마지막으로 {} 에이전트를 사용했습니다. 새 탭에서 시작합니다.
 
 Choose a tab.
 탭을 선택하세요.
@@ -52147,6 +52495,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 이 창에 다시 연결하려면 같은 프로필로 Olo Rex Client (otalk)를 다시 여세요.
 
+Only one Olo Rex Client can be open at a time
+Olo Rex Client는 한 번에 하나만 열 수 있습니다
+
+The one from Applications is open. Quit it first, then open this one.
+‘응용 프로그램’ 메뉴의 클라이언트가 열려 있습니다. 먼저 종료한 다음 이 클라이언트를 여세요.
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+‘OTalk 앱’ 메뉴의 클라이언트가 열려 있습니다. 먼저 종료한 다음 이 클라이언트를 여세요.
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+이미 열려 있습니다. 응답이 돌아오지 않으면 활성 상태 보기에서 ‘강제 종료’를 선택한 다음 다시 여세요. 세션은 계속 실행됩니다.
+
 Repeat columns
 반복할 열
 
@@ -53488,9 +53848,6 @@ Combined source
 Comparison closed.
 비교를 닫았습니다.
 
-Current version
-현재 버전
-
 Discard Combined Source?
 병합한 소스 코드를 버릴까요?
 
@@ -53533,8 +53890,8 @@ Preparing both versions…
 Previous version
 이전 버전
 
-Proposed version
-제안된 버전
+With the Update
+업데이트 후
 
 Removed in this version.
 이 버전에서 삭제되었습니다.
@@ -53671,38 +54028,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 이미지로 붙여넣기
 
-Agent’s proposal
-에이전트의 제안
+Start Move
+이동 시작
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-터미널에서 에이전트의 질문에 답하세요. 이 검토 창을 다시 열려면 앱 창 제목을 오른쪽 클릭하고 ‘{}’ 항목을 선택하세요.
+Drop Here
+여기에 놓기
+
+Cancel Move
+이동 취소
+
+Choose a drop target.
+놓을 위치를 선택하세요.
+
+Claude Code’s draft
+Claude Code의 초안
 
 Ask an Agent…
 에이전트에게 요청…
 
-Ask for a Revision…
+Ask for Changes…
 수정 요청…
 
 Cancel Request
 요청 취소
 
-Cancel the update request?
-업데이트 요청을 취소할까요?
+Stop this request?
+이 요청을 중지할까요?
+
+Claude Code stops working on it. Your words are kept.
+Claude Code가 작업을 멈춥니다. 입력한 내용은 보관됩니다.
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code가 작업을 멈춥니다. {} 앱은 그대로 유지됩니다.
+
+Stop Request
+요청 중지
 
 Changes to this app
 이 앱의 변경 사항
 
-Check for Reply
-답장 확인
+What should be different?
+무엇이 달라져야 하나요?
 
-Describe what you’d like the agent to change.
-에이전트가 무엇을 변경하면 좋을지 설명하세요.
+For example: Use smaller letters.
+예: 글자를 더 작게 해 주세요.
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code가 초안을 수정해 새 초안을 보냅니다. {} 앱은 그대로 유지됩니다.
 
 Hide Code
 코드 숨기기
 
-Keep Waiting
-계속 기다리기
+Keep Working
+작업 계속
 
 Olo can keep your changes with this update.
 이번 업데이트에서는 Olo가 사용자의 변경 사항을 유지할 수 있습니다.
@@ -53713,38 +54091,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 제가 변경한 내용과 새 버전을 비교해 주세요. 충돌이 있으면 어떤 변경 사항을 유지하거나 수정하거나 제외할지 결정하기 전에 제게 물어보세요. 결과를 이해하기 쉽게 설명해 주세요.
 
-Preparing the update for an agent…
-에이전트에게 보낼 업데이트를 준비하는 중…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-제안을 검토하고 두 버전을 비교하세요. 아직 바뀐 내용은 없습니다.
-
-Review with an agent
-에이전트와 함께 검토
+Review the draft and compare the two versions. Nothing has changed yet.
+초안을 검토하고 두 버전을 비교하세요. 아직 바뀐 내용은 없습니다.
 
 Show Code
 코드 표시
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-일부 변경 사항은 어떻게 처리할지 정해야 합니다. 이번 업데이트에 그대로 반영할지, 수정해서 반영할지, 제외할지 에이전트와 상의할 수 있습니다.
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+일부 변경 사항은 어떻게 처리할지 정해야 합니다. 이번 업데이트에 그대로 반영할지, 수정해서 반영할지, 제외할지 Claude Code와 상의할 수 있습니다.
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-에이전트가 더 이상 이 요청에 답할 수 없습니다. 앱은 현재 상태로 유지됩니다.
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+Claude Code가 충돌하는 변경 사항에 대해 질문하고 초안을 보냅니다. 사용 여부는 직접 결정하세요.
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-에이전트가 충돌하는 변경 사항에 대해 질문하고 업데이트를 제안합니다. 적용 여부는 직접 결정하세요.
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-에이전트의 제안이 검사를 통과하지 못했습니다. 수정을 요청하거나 현재 버전을 유지하세요.
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+초안이 검사를 통과하지 못했습니다. 수정을 요청하거나 현재 버전을 유지하세요.
 
 The update needs your input.
 업데이트를 계속하려면 결정이 필요합니다.
 
-This proposal is out of date. Refresh the review before continuing.
-이 제안은 최신 상태가 아닙니다. 계속하기 전에 검토 화면을 새로 고치세요.
+The draft changed. Refresh the review before continuing.
+초안이 변경되었습니다. 계속하기 전에 검토 화면을 새로 고치세요.
 
-Waiting for your agent
-에이전트 응답 대기 중
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Claude Code가 보낸 후 변경되거나 삭제되었습니다. 새 초안을 요청하세요.
 
 Your changes
 내 변경 사항
@@ -54202,6 +54571,36 @@ Remove Layer…
 Copy Safe Start Command
 안전 모드로 시작하는 명령 복사
 
+Undo Code Change
+코드 변경 실행 취소
+
+Redo Code Change
+코드 변경 다시 실행
+
+Show Rule for Selection
+선택 항목의 규칙 보기
+
+Show Specification
+사양 보기
+
+Show Check
+검사 보기
+
+Show Problem
+문제 보기
+
+Confirm Expected Failures
+예상된 실패 확인
+
+otalk Guide
+otalk 가이드
+
+Discard Draft
+초안 버리기
+
+Discard your edits since the last revision?
+마지막 리비전 이후의 편집 내용을 버릴까요?
+
 Check first.
 먼저 “확인”을 누르세요.
 
@@ -54226,8 +54625,8 @@ OTalk이 예제 데이터로 두 버전에서 같은 단계를 실행했습니�
 OTalk tried extra steps in the proposed version using sample data.
 OTalk이 예제 데이터로 제안된 버전에서 추가 단계를 실행했습니다.
 
-Base app
-기본 앱
+With the Change
+변경 후
 
 Current app
 현재 앱
@@ -54244,56 +54643,305 @@ Request for {}
 Requested change
 요청한 변경 사항
 
-Describe what should change and how to check it.
-무엇을 바꿀지, 어떻게 확인할지 설명하세요.
+For example: Show each button’s keyboard shortcut.
+예: 각 버튼의 키보드 단축키를 표시해 주세요.
 
-Ask with Rex
-Rex로 요청
+Ask Claude Code
+Claude Code에 요청
 
-Save here for later
-나중을 위해 여기에 저장
+Ask Claude Code…
+Claude Code에 요청…
 
-Your records and notes stay out of the prompt.
-레코드와 메모는 프롬프트에 포함되지 않습니다.
+Ask Claude Code Again
+다시 요청
 
-No reply yet. Your request is saved here.
-아직 답장이 없습니다. 요청은 여기에 저장되어 있습니다.
+Save Without Asking
+요청하지 않고 저장
 
-Edit canceled.
-편집을 취소했습니다.
+Your records and notes stay out of the request.
+레코드와 메모는 요청에 포함되지 않습니다.
 
-Request cleared.
-요청 내용을 지웠습니다.
+Describe the change
+변경할 내용 설명
 
-Request saved.
-요청을 저장했습니다.
+Claude Code writes a draft
+Claude Code가 초안 작성
 
-Request saved here.
-요청을 여기에 저장했습니다.
+Review the draft
+초안 검토
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code가 사용해 볼 수 있는 초안을 작성합니다. {} 앱은 초안을 수락할 때까지 그대로 유지됩니다.
+
+Edit Request…
+요청 편집…
+
+Show Request…
+요청 보기…
+
+Hide Request
+요청 숨기기
+
+Install Claude Code…
+Claude Code 설치…
+
+Hide Terminal
+터미널 숨기기
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+Ctrl+Shift+F6을 누르면 포커스가 터미널 밖으로 이동합니다.
 
 Write a request of up to 16 KiB.
 요청을 16 KiB 이내로 작성하세요.
 
-Checking for a reply…
-답장 확인 중…
+Your draft has arrived
+초안이 도착했습니다
 
-Saving the request…
-요청 저장 중…
+OTalk is checking it before you try it.
+사용해 보기 전에 OTalk이 초안을 검사합니다.
 
-The app changed since you asked. Review your request before asking again.
-요청한 뒤에 앱이 변경되었습니다. 다시 요청하기 전에 내용을 검토하세요.
+Checking the draft
+초안 검사 중
 
-Opening the agent picker…
-에이전트 선택 창 여는 중…
+Checked the draft
+초안 검사 완료
 
-Choose an agent in Rex.
-Rex에서 에이전트를 선택하세요.
+Reading the app
+앱 살펴보는 중
 
-Choose an agent in Rex. Your request is saved here.
-Rex에서 에이전트를 선택하세요. 요청은 여기에 저장되어 있습니다.
+Wrote a draft
+초안 작성 완료
 
-Rex couldn’t open. Your request is saved here.
-Rex를 열 수 없습니다. 요청은 여기에 저장되어 있습니다.
+Correcting the draft
+초안 수정 중
+
+Corrected the draft
+초안 수정 완료
+
+Looking at a preview
+미리보기 확인 중
+
+Looked at a preview
+미리보기 확인 완료
+
+Working on the draft
+초안 작업 중
+
+Sending the draft
+초안 보내는 중
+
+{} changed after this draft was written
+이 초안이 작성된 후 {} 앱이 변경되었습니다
+
+Ask again for a draft that fits {} as it is now.
+현재의 {} 앱에 맞는 초안을 다시 요청하세요.
+
+Claude Code couldn’t start
+Claude Code를 시작하지 못했습니다
+
+This request couldn’t be stopped
+이 요청을 중지할 수 없습니다
+
+A draft is being saved. Try again.
+초안을 저장하는 중입니다. 다시 시도하세요.
+
+The app is being updated. Try again.
+앱을 업데이트하는 중입니다. 다시 시도하세요.
+
+This request changed. Ask again.
+이 요청이 변경되었습니다. 다시 요청하세요.
+
+This request was stopped. Ask again.
+이 요청이 중지되었습니다. 다시 요청하세요.
+
+The app changed. Ask again.
+앱이 변경되었습니다. 다시 요청하세요.
+
+Claude Code needs a UTF-8 path.
+Claude Code에는 UTF-8 경로가 필요합니다.
+
+It ended with status {}.
+종료 코드 {}(으)로 종료되었습니다.
+
+Couldn’t connect to the Rex server on this computer.
+이 컴퓨터의 Rex 서버에 연결할 수 없습니다.
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+탭이 열렸을 수 있습니다. 다시 시도하기 전에 Rex의 ‘otalk’ 세션을 확인하세요.
+
+Use a Rex server running under your account.
+내 계정으로 실행 중인 Rex 서버를 사용하세요.
+
+Check the permissions of OTalk’s own folder.
+OTalk 전용 폴더의 권한을 확인하세요.
+
+Another app is opening the “otalk” session. Try again.
+다른 앱이 ‘otalk’ 세션을 여는 중입니다. 다시 시도하세요.
+
+The terminal disconnected.
+터미널 연결이 끊어졌습니다.
+
+The terminal is catching up. Wait a moment before you type again.
+터미널이 밀린 입력을 처리하고 있습니다. 잠시 기다린 다음 다시 입력하세요.
+
+The terminal takes up to 64 KiB of text at once.
+터미널은 한 번에 64 KiB까지의 텍스트를 받습니다.
+
+The text has a control character. The terminal doesn’t take it.
+텍스트에 제어 문자가 있습니다. 터미널에서 받을 수 없습니다.
+
+The terminal can’t take this text as it is.
+터미널에서 이 텍스트를 그대로 받을 수 없습니다.
+
+The terminal takes one line of text here.
+여기서는 터미널이 텍스트를 한 줄만 받습니다.
+
+The terminal didn’t open in time.
+터미널이 제시간에 열리지 않았습니다.
+
+Couldn’t draw the terminal.
+터미널을 표시할 수 없습니다.
+
+The clipboard didn’t answer. Paste the text again.
+클립보드가 응답하지 않았습니다. 텍스트를 다시 붙여넣으세요.
+
+Claude Code needs your answer.
+Claude Code에서 답변을 기다립니다.
+
+Claude Code stopped without a draft.
+Claude Code가 초안 없이 중단되었습니다.
+
+Claude Code stopped without a draft
+Claude Code가 초안 없이 중단되었습니다
+
+Read its last message below. You can answer it there or ask again.
+아래에서 마지막 메시지를 읽어 보세요. 그곳에서 답하거나 다시 요청할 수 있습니다.
+
+Claude Code closed before it sent a draft
+Claude Code가 초안을 보내기 전에 종료되었습니다
+
+Ask again and it goes on from where it was.
+다시 요청하면 중단된 부분부터 계속합니다.
+
+Claude Code can’t send its draft
+Claude Code가 초안을 보낼 수 없습니다
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+샌드박스 설정 때문에 보낼 수 없습니다. 아래에 /sandbox를 입력하고 ‘No sandbox’를 선택한 다음 다시 요청하세요.
+
+Claude Code’s terminal isn’t connected
+Claude Code의 터미널이 연결되어 있지 않습니다
+
+It may still be working. Show the terminal to connect again.
+아직 작업 중일 수 있습니다. 터미널을 표시하면 다시 연결됩니다.
+
+{} changed after you asked
+요청한 후 {} 앱이 변경되었습니다
+
+Your request is saved
+요청이 저장되었습니다
+
+Ask Claude Code to work on this draft.
+Claude Code에 이 초안 작업을 요청하세요.
+
+Ask Claude Code when you’re ready.
+준비되면 Claude Code에 요청하세요.
+
+Claude Code is working on your change
+Claude Code가 변경 작업을 하고 있습니다
+
+Claude Code is working on the update
+Claude Code가 업데이트 작업을 하고 있습니다
+
+Claude Code is working on your app
+Claude Code가 앱을 만들고 있습니다
+
+You can close this window. Resume Latest in New App brings it back.
+이 창은 닫아도 됩니다. ‘새 앱’에서 ‘최근 초안 재개’를 선택하면 초안으로 돌아옵니다.
+
+You can close this window. The draft will be here when you come back.
+이 창은 닫아도 됩니다. 돌아오면 초안이 여기에 있습니다.
+
+Claude Code is working in another window
+Claude Code가 다른 창에서 작업하고 있습니다
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Olo Rex Client에서 작업을 지켜보고 답할 수 있습니다. 초안이 준비되면 여기에 나타납니다.
+
+Claude Code needs your answer
+Claude Code에서 답변을 기다립니다
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Olo Rex Client에서 답하거나 ‘터미널 보기’를 선택하세요.
+
+Choose an answer below with the arrow keys, then press Return.
+아래에서 방향키로 답변을 선택한 다음 Enter 키를 누르세요.
+
+Type your answer below, then press Return.
+아래에 답변을 입력한 다음 Enter 키를 누르세요.
+
+Sign in to Claude Code
+Claude Code에 로그인하세요
+
+Finish in your browser. Claude Code then starts on your request.
+브라우저에서 마치세요. 그러면 Claude Code가 요청 작업을 시작합니다.
+
+Tell Claude Code if something should be different.
+바꾸고 싶은 점이 있으면 Claude Code에 알려 주세요.
+
+Claude Code reached its usage limit
+Claude Code가 사용 한도에 도달했습니다
+
+Claude Code isn’t installed
+Claude Code가 설치되어 있지 않습니다
+
+Install it on this computer, then ask again. Your request is kept.
+이 컴퓨터에 설치한 다음 다시 요청하세요. 요청 내용은 보관됩니다.
+
+Claude Code isn’t signed in
+Claude Code에 로그인되어 있지 않습니다
+
+Sign in once. Claude Code then starts on your request.
+한 번만 로그인하세요. 그러면 Claude Code가 요청 작업을 시작합니다.
+
+Choose below what Claude Code does until the limit resets.
+한도가 초기화될 때까지 Claude Code가 할 일을 아래에서 선택하세요.
+
+The limit resets at {}. Ask again then.
+한도는 {}에 초기화됩니다. 그때 다시 요청하세요.
+
+The limit resets on {} at {}. Ask again then.
+한도는 {} {}에 초기화됩니다. 그때 다시 요청하세요.
+
+Ask again when the limit resets.
+한도가 초기화되면 다시 요청하세요.
+
+The limit resets at {}. Claude Code then goes on by itself.
+한도는 {}에 초기화됩니다. 그러면 Claude Code가 자동으로 계속합니다.
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+한도는 {} {}에 초기화됩니다. 그러면 Claude Code가 자동으로 계속합니다.
+
+Claude Code goes on by itself when the limit resets.
+한도가 초기화되면 Claude Code가 자동으로 계속합니다.
+
+Claude Code can’t use Opus 5.6
+Claude Code에서 Opus 5.6을 사용할 수 없습니다
+
+Ask again to use the model you chose in Claude Code.
+Claude Code에서 선택한 모델을 사용하려면 다시 요청하세요.
+
+Claude Code can’t connect
+Claude Code를 연결할 수 없습니다
+
+Check the network, then ask again.
+네트워크를 확인한 다음 다시 요청하세요.
+
+Claude Code’s service is busy
+Claude Code 서비스가 혼잡합니다
+
+Wait a moment, then ask again.
+잠시 기다린 다음 다시 요청하세요.
 
 Request not saved. {}
 요청을 저장하지 못했습니다. {}
@@ -54301,26 +54949,122 @@ Request not saved. {}
 Check canceled.
 확인을 취소했습니다.
 
-The review is still open.
-검토 창은 열려 있습니다.
+Your draft is ready
+초안이 준비되었습니다
 
-Review the reply before accepting it.
-수락하기 전에 답장을 검토하세요.
+Your draft is ready.
+초안이 준비되었습니다.
 
-The reply failed its checks. The app is unchanged.
-답장이 검사를 통과하지 못했습니다. 앱은 변경되지 않았습니다.
+Try it below with example data. {} stays as it is until you accept the draft.
+아래에서 예제 데이터로 사용해 보세요. {} 앱은 초안을 수락할 때까지 그대로 유지됩니다.
 
-The reply changed. Refresh the review.
-답장이 변경되었습니다. 검토 화면을 새로 고치세요.
+{} stays as it is until you accept the draft.
+{} 앱은 초안을 수락할 때까지 그대로 유지됩니다.
 
-Refresh Review
-검토 새로 고침
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code가 새 초안을 보냈습니다. {} 앱은 초안을 수락할 때까지 그대로 유지됩니다.
 
-Applying the reply…
-답장 적용 중…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+여기에서는 {} 앱을 예제 데이터로 실행할 수 없습니다. 앱은 초안을 수락할 때까지 그대로 유지됩니다.
 
-The reply is no longer available.
-더 이상 이 답장을 사용할 수 없습니다.
+Make this window taller to try the draft. {} stays as it is until you accept it.
+초안을 사용해 보려면 이 창의 높이를 늘리세요. {} 앱은 초안을 수락할 때까지 그대로 유지됩니다.
+
+The draft changes how {} saves its data.
+이 초안은 {} 앱이 데이터를 저장하는 방식을 바꿉니다.
+
+Checks
+검사
+
+Copy Details
+세부 사항 복사
+
+Compare Windows
+창 비교
+
+Review Draft…
+초안 검토…
+
+Decline…
+거부…
+
+Decline this draft?
+이 초안을 거부할까요?
+
+The draft is deleted. {} stays as it is.
+초안이 삭제됩니다. {} 앱은 그대로 유지됩니다.
+
+Decline Draft
+초안 거부
+
+Keep Draft
+초안 유지
+
+The draft didn’t pass its checks
+초안이 검사를 통과하지 못했습니다
+
+Ask again for a draft that passes. {} stays as it is.
+검사를 통과하는 초안을 다시 요청하세요. {} 앱은 그대로 유지됩니다.
+
+Your draft couldn’t be opened
+초안을 열 수 없습니다
+
+The draft changed. Look at it again before you accept it.
+초안이 변경되었습니다. 수락하기 전에 다시 확인하세요.
+
+Turning on your change…
+변경 사항을 켜는 중…
+
+Your change couldn’t be turned on
+변경 사항을 켤 수 없습니다
+
+The draft couldn’t be turned on. {}
+초안을 켤 수 없습니다. {}
+
+{} couldn’t run the draft. It stays as it is.
+{} 앱에서 초안을 실행할 수 없습니다. 앱은 그대로 유지됩니다.
+
+Your change is on
+변경 사항이 켜졌습니다
+
+{} asks for access to its records again, because its code changed.
+{} 앱의 코드가 변경되어 레코드 접근 권한을 다시 요청합니다.
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+나중에 끄려면 앱 창 제목을 오른쪽 클릭하고 ‘{}’ 항목을 선택하세요.
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+나중에 되돌리려면 앱 창 제목을 오른쪽 클릭하고 ‘{0}’ 항목을 선택하세요. 그런 다음 {2} 메뉴에서 ‘{1}’ 항목을 선택하세요.
+
+Undo Change
+변경 되돌리기
+
+Turning off your change…
+변경 사항을 끄는 중…
+
+Your change is off
+변경 사항이 꺼졌습니다
+
+{} is as it was before.
+{} 앱이 이전 상태로 돌아갔습니다.
+
+Your change couldn’t be turned off
+변경 사항을 끌 수 없습니다
+
+The draft is no longer available.
+더 이상 이 초안을 사용할 수 없습니다.
+
+The draft was edited after Claude Code sent it. Ask again.
+Claude Code가 보낸 후 초안이 편집되었습니다. 다시 요청하세요.
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Claude Code가 보낸 후 초안이 편집되었습니다. 수정을 요청하세요.
+
+Reopen the original request.
+원래 요청을 다시 여세요.
+
+The app’s window cannot show this draft. {}
+앱 창에서 이 초안을 표시할 수 없습니다. {}
 
 Apply canceled.
 적용을 취소했습니다.
@@ -54400,20 +55144,17 @@ Rex 사이드바
 Olo’s bridge
 Olo 브리지
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-‘{}’ 레이어는 버전 {}용으로 작성되었습니다. 에이전트에게 버전 {}에서 확인해 달라고 요청하세요.
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+‘{}’ 레이어는 버전 {}용으로 작성되었습니다. Claude Code에 버전 {}에서 확인해 달라고 요청하세요.
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-‘{}’ 레이어는 버전 {}부터 {}까지 사용하도록 작성되었습니다. 에이전트에게 버전 {}에서 확인해 달라고 요청하세요.
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+‘{}’ 레이어는 버전 {}부터 {}까지 사용하도록 작성되었습니다. Claude Code에 버전 {}에서 확인해 달라고 요청하세요.
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-에이전트가 변경 사항을 조정하거나 원하는 부분을 유지하거나 제외할 수 있습니다. 결과를 승인할지는 직접 결정합니다.
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code가 변경 사항을 조정하거나 원하는 부분을 유지하거나 제외할 수 있습니다. 결과를 승인할지는 직접 결정합니다.
 
 The app changed. Copy your edits before discarding this draft.
 앱이 변경되었습니다. 이 초안을 버리기 전에 편집한 내용을 복사하세요.
-
-Resume Request…
-요청 재개…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 “{}” 기능을 버전 {}에서 다시 켤 수 있도록 도와주세요. 필요하면 수정하고 제가 변경한 다른 기능도 계속 작동하는지 확인해 주세요.
@@ -55039,6 +55780,15 @@ Rex가 SSH 계정을 확인하고 있습니다…
 Turn on “{}” in Host Permissions.
 “호스트 권한”에서 “{}” 옵션을 켜세요.
 
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+“호스트 권한”에서 “{}” 옵션이 켜져 있습니다. 이 호스트의 프로그램이 내 키를 사용하기 전에 Passwords가 묻습니다.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+“호스트 권한”에서 “{}” 옵션이 켜져 있습니다. 이 계정에 “항상 허용”을 선택했으므로 Passwords가 묻지 않습니다. “접근 권한 검토”에서 허용을 취소할 수 있습니다.
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Rex가 이 호스트에 다시 연결할 때까지 전달이 중지됩니다. 계속 꺼 두려면 “호스트 권한”에서 “{}” 옵션을 끄세요.
+
 SSH agent forwarding is unavailable in this window.
 이 창에서는 SSH 에이전트를 전달할 수 없습니다.
 
@@ -55230,9 +55980,6 @@ Olo can’t save this change without losing an IPv4 address label.
 
 Olo can’t change the address or router without losing other saved addresses.
 IP 주소나 라우터를 바꾸면 저장된 다른 주소가 사라지므로 Olo에서 변경할 수 없습니다.
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-‘{}’를 선택하면 현재 버전이 유지되며 에이전트가 계속 요청에 답할 수 있습니다. 더 이상 답변을 받지 않으려면 ‘{}’, ‘{}’ 순으로 선택하세요.
 
 To request a change to this layer, choose “{}”, then “{}”.
 이 레이어의 변경을 요청하려면 ‘{}’, ‘{}’ 순으로 선택하세요.

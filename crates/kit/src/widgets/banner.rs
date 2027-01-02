@@ -406,6 +406,37 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
     div().relative().w_full().child(back).child(row).into_element()
 }
 
+/// What a box over a terminal is drawn on, as large as the box. Agents
+/// read it as a Status that says `name`.
+fn raised_back(name: SharedString) -> Element {
+    let key = style::key(&name);
+    canvas(move |g, b| {
+        let p = theme::palette();
+        // (Edged as a button is, a line round it and a bevel inside: the
+        // bevel alone hardly showed in dark.)
+        style::fill_rect(g, b, style::c(p.panel_background));
+        style::frame_rect(g, b, style::shade(&p, p.panel_background, 1.6));
+        style::bevel(g, style::inset(g, b, 1.0), style::c(p.shine), style::shade(&p, p.panel_background, 1.2));
+        g.agent(agent::Node { role: "Status", name: Some(name.clone()), bounds: b, enabled: true, ..Default::default() });
+    })
+    .paint_key(key)
+    .absolute()
+    .inset_0()
+}
+
+/// A word about what a terminal shows, over it in the panel of
+/// [`countdown_box`] and with nothing to press: `lead` (a mark) beside
+/// `text`, which wraps to `width` points where it is given. Clicks and
+/// the wheel go to the terminal beneath.
+pub(super) fn note_box(lead: Element, text: SharedString, width: Option<f32>) -> Element {
+    let back = raised_back(text.clone());
+    let words = match width {
+        Some(width) => div().w(px(width)).child(StringView::new(text).wrap(true)).into_element(),
+        None => StringView::new(text).into_element(),
+    };
+    div().relative().flex().flex_row().items_center().gap(px(m::MARK_GAP)).p(px(m::TIGHT)).child(back).child(lead).child(words).into_element()
+}
+
 /// The app updates this countdown as it approaches a decision. The
 /// raised panel shows `lead` (a mark), `text` ("Yes in 12 s") and a Stop
 /// button. Stop moves below the words when space runs short. Agents
@@ -435,19 +466,7 @@ pub fn countdown_box_about(
         Some((about, _)) => format!("{text}: {about}").into(),
         None => text.clone(),
     };
-    let key = style::key(&name);
-    let back = canvas(move |g, b| {
-        let p = theme::palette();
-        // (Edged as a button is, a line round it and a bevel inside: the
-        // bevel alone hardly showed in dark.)
-        style::fill_rect(g, b, style::c(p.panel_background));
-        style::frame_rect(g, b, style::shade(&p, p.panel_background, 1.6));
-        style::bevel(g, style::inset(g, b, 1.0), style::c(p.shine), style::shade(&p, p.panel_background, 1.2));
-        g.agent(agent::Node { role: "Status", name: Some(name.clone()), bounds: b, enabled: true, ..Default::default() });
-    })
-    .paint_key(key)
-    .absolute()
-    .inset_0();
+    let back = raised_back(name);
     // A single line and its button share one height and baseline.
     // With a second line, center the small button beside both lines.
     let stop = crate::widgets::Button::new("Stop").id(id).on_click(on_stop);
@@ -534,6 +553,53 @@ mod tests {
         drawn(&window, |_| ());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["stop", "press", "release"]);
         window.close();
+    }
+
+    /// It lies over a question that the person is to read and answer. In
+    /// a narrow pane its words stay inside it, and a click or a turn of
+    /// the wheel on it is the program's.
+    #[test]
+    fn a_note_over_a_terminal_fits_the_pane_and_takes_no_click() {
+        use crate::lint::{DRAWN_GUARD, Lint, drawn, until_drawn};
+        use crate::widgets::agent_marks::auto_approve_unseen_in_pane;
+        use olo_interface::{Cx, InteractiveElement as _, MouseButton, View};
+        use std::sync::mpsc;
+
+        struct Pane(mpsc::Sender<()>, bool);
+        impl View for Pane {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let pressed = self.0.clone();
+                let terminal = div().size_full().on_mouse_down(MouseButton::Left, move |_, _| pressed.send(()).unwrap());
+                div().relative().size_full().child(terminal).child(auto_approve_unseen_in_pane(f32::from(cx.viewport_size().width), self.1))
+            }
+        }
+
+        let _lint = Lint::new();
+        let part = [(700., "Auto Approve can’t see all of this question, so it’s yours to answer."), (400., "Too long for Auto Approve"), (200., "Too long for Auto Approve")];
+        let edit = [
+            (700., "Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it."),
+            (430., "Auto Approve can’t see this edit, so it’s yours to answer."),
+            (200., "Auto Approve can’t see this edit"),
+        ];
+        for (of_an_edit, notes) in [(false, part), (true, edit)] {
+            let (tx, rx) = mpsc::channel();
+            let window = crate::open_window(crate::WindowOptions::new("Note", 700., 200.), move |_| Pane(tx, of_an_edit));
+            for (width, says) in notes {
+                drawn(&window, move |cx| cx.resize_window(olo_interface::size(px(width), px(200.))));
+                until_drawn(&window, "the pane's width", move |_, cx| cx.viewport_size().width == px(width) && !cx.resize_pending() && !cx.commit_held());
+                let nodes = drawn(&window, |cx| crate::agent::tree(cx).nodes);
+                let said = |status: bool| nodes.iter().find(|n| (n.role == "Status") == status && n.name.as_deref() == Some(says)).unwrap_or_else(|| panic!("“{says}” at {width}: {nodes:?}"));
+                let (note, words) = (said(true), said(false));
+                assert!(note.x >= m::SPACING && note.x + note.width <= width - m::SPACING, "at {width}: {note:?}");
+                assert!(words.x > note.x && words.x + words.width <= note.x + note.width && words.y >= note.y && words.y + words.height <= note.y + note.height, "at {width}: {words:?} in {note:?}");
+                let middle = point(px(note.x + note.width / 2.), px(note.y + note.height / 2.));
+                drawn(&window, move |cx| cx.headless_click(middle)).recv_timeout(DRAWN_GUARD).unwrap();
+                drawn(&window, |_| ());
+                assert_eq!(rx.try_iter().count(), 1, "the terminal's click at {width}");
+            }
+            window.close();
+        }
     }
 
     #[test]

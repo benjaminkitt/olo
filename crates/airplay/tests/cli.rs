@@ -156,13 +156,17 @@ fn playing_status_failure_ends_a_live_show_before_claiming_it_paused() {
 
 /// The command, with its pairings and its plays said in folders of the
 /// test's own (never the person's: a film of theirs may be playing), and
-/// these receivers and no others (`olo_airplay::RECEIVERS_ENV`).
+/// these receivers and no others (`olo_airplay::RECEIVERS_ENV`). It has
+/// no session bus either. From a shell inside an Olo session, `show`
+/// would otherwise ask that session's notification service about its
+/// screen and fail when the service refuses.
 fn command(state: &std::path::Path, receivers: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_olo-airplay"));
     command
         .env("XDG_STATE_HOME", state)
         .env("XDG_RUNTIME_DIR", state.join("run"))
         .env(olo_airplay::RECEIVERS_ENV, receivers)
+        .env_remove("DBUS_SESSION_BUS_ADDRESS")
         .env_remove("OLO_AIRPLAY_DIR")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("OLO_SOCKET");

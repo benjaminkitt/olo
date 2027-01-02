@@ -3,6 +3,7 @@
 //! window needs to know.
 
 use std::{
+    cell::Cell,
     os::fd::OwnedFd,
     path::PathBuf,
     sync::{
@@ -407,11 +408,16 @@ impl Session {
         let drawn_in = Arc::new(AtomicU64::new(0));
         let wake = {
             let (pending, proxy, drawn_in) = (pending.clone(), proxy.clone(), drawn_in.clone());
+            // When this shell last asked for a look at the names. Terminal's
+            // thread sets `TITLES_DUE` only once it takes that message, so
+            // without this a flood would send a busy one a message for every
+            // chunk.
+            let asked = Cell::new(None::<Instant>);
             move |draw| {
-                if draw {
-                    if pending.swap(true, Ordering::AcqRel) {
-                        return;
-                    }
+                // A folder report draws nothing and can still change the saved
+                // layout. It leaves the flag free for the next change to the
+                // screen.
+                if draw && !pending.swap(true, Ordering::AcqRel) {
                     // Tell the window directly when we know which one draws this shell.
                     let w = drawn_in.load(Ordering::Acquire);
                     if w == 0 || !crate::ui::screens_changed(crate::ui::WindowId(w - 1)) {
@@ -419,9 +425,15 @@ impl Session {
                         return;
                     }
                 }
-                // A folder report can affect the saved layout. Leave the
-                // pending flag free for the next change to the screen.
-                if !TITLES_DUE.load(Ordering::Acquire) {
+                // The names and folders are looked at whether or not anything
+                // draws this shell. A tab whose program sets no title is named
+                // after the program in front, and only a look shows that it
+                // ended. People leave a build in a tab behind another, or in a
+                // minimized window, and read its name to see if it is done.
+                // That is worth waking Terminal's thread for one look every
+                // 400 ms while a shell prints. A quiet shell asks for none.
+                if !TITLES_DUE.load(Ordering::Acquire) && asked.get().is_none_or(|at| at.elapsed() >= crate::RETITLE_AFTER) {
+                    asked.set(Some(Instant::now()));
                     proxy.send(Message(id, TermEvent::Printed));
                 }
             }
@@ -1083,6 +1095,53 @@ mod tests {
         title("Finished");
         assert_eq!(session.term.lock().grid()[Line(0)][Column(1)].c, 'X');
         assert_eq!(replies.drain(), io::light_or_dark(false));
+    }
+
+    // A tab whose program sets no title is named after the program in front.
+    // Its name has to follow while nothing draws it: behind another tab, or in
+    // a window out of sight. It stayed "make" long after the build had ended.
+    #[test]
+    fn a_shell_nothing_draws_still_says_it_printed_but_never_floods_terminal() {
+        // The first is a tab behind another. No window has the other ID, so
+        // that shell's first output sends its wakeup here too.
+        for window in [None, Some(crate::ui::WindowId(u64::MAX - 1))] {
+            let (send, events) = mpsc::channel();
+            let proxy = Proxy::new(move |message| {
+                if let Ok(message) = message.downcast::<Message>() {
+                    let _ = send.send(message.1);
+                }
+            });
+            let link = Link::test_offline();
+            let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
+            session.drawn_in(window);
+            link.test_output(session.id, "Compiling");
+            assert!(matches!(events.recv_timeout(WAKE_GUARD), Ok(TermEvent::Wakeup)));
+
+            // Nothing draws it, so `woke()` is never called. Another test in
+            // this process can have a look due already. Clear that each time.
+            let print = |text| {
+                TITLES_DUE.store(false, Ordering::Release);
+                link.test_output(session.id, text);
+            };
+            let began = Instant::now();
+            loop {
+                print("Finished");
+                match events.recv_timeout(Duration::from_millis(200)) {
+                    Ok(TermEvent::Printed) => break,
+                    Ok(_) => panic!("the shell asked to be drawn again before its first drawing"),
+                    Err(_) => assert!(began.elapsed() < WAKE_GUARD, "Terminal never heard that the shell printed"),
+                }
+            }
+
+            // Nothing takes these messages, as when Terminal is busy. The
+            // title arrives after every message the flood sent.
+            (0..1000).for_each(|_| print("Finished\r\n"));
+            print("\x1b]2;Done\x07");
+            let next = || events.recv_timeout(WAKE_GUARD).expect("the title never arrived");
+            let more = std::iter::repeat_with(next).take_while(|event| !matches!(event, TermEvent::Title(_))).count();
+            let took = began.elapsed();
+            assert!(more as u128 <= took.as_millis() / crate::RETITLE_AFTER.as_millis(), "{more} more messages for Terminal in {took:?}");
+        }
     }
 
     #[test]

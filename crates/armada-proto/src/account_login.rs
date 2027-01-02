@@ -12,25 +12,85 @@ use zeroize::Zeroizing;
 pub const HEADER: &str = "ACCOUNT_LOGIN";
 /// The original terminal protocol, used unless the host advertises a newer one.
 pub const VERSION: u8 = 1;
+/// NoAccount can carry one of the first three reasons. An app of this
+/// version takes any other for a broken connection.
 pub const WITH_REASON: u8 = 2;
+/// NoAccount can carry any reason. The app shows one it doesn't know as no
+/// known reason, so a later host can add reasons without a new version.
+/// From this version on an app can also be asked `Renew` and told `Replaced`.
+pub const ANY_REASON: u8 = 3;
 
-/// A reason on the private NoAccount frame. No provider output goes in it.
+/// The version an app opens with: the newest that it and the host know.
+/// A host that advertises none knows the first.
+pub fn spoken(supported: Option<u8>) -> u8 {
+    supported.unwrap_or(VERSION).clamp(VERSION, ANY_REASON)
+}
+
+/// Why no account was added, on the private NoAccount frame. No provider
+/// output goes in it. Each app has its own words for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Failure {
     TimedOut = 1,
     Stopped = 2,
+    /// The program is missing or couldn't be started.
     CouldNotStart = 3,
+    /// Account Pool couldn't be reached, or couldn't make the private folder.
+    NotReady = 4,
+    /// Another change to this program's accounts is in progress.
+    Busy = 5,
+    /// The program ended before it signed in.
+    Unfinished = 6,
+    /// The program ended well, but left no sign-in where Account Pool looks.
+    NoSignIn = 7,
+    /// The sign-in has a form that Account Pool doesn't know.
+    Unreadable = 8,
+    /// The sign-in doesn't say whose it is.
+    Unnamed = 9,
+    /// The sign-in's files name two accounts or two organizations.
+    Mixed = 10,
+    /// An API key, or an account of a kind that Account Pool doesn't take.
+    OtherKind = 11,
+    /// Token Manager has the same sign-in.
+    InTokenManager = 12,
+    /// The host's accounts changed during the sign-in.
+    Changed = 13,
+    /// Account Pool never answered the save, which can still have happened.
+    NoAnswer = 14,
 }
 
 impl Failure {
+    const ALL: [Self; 14] = [
+        Self::TimedOut,
+        Self::Stopped,
+        Self::CouldNotStart,
+        Self::NotReady,
+        Self::Busy,
+        Self::Unfinished,
+        Self::NoSignIn,
+        Self::Unreadable,
+        Self::Unnamed,
+        Self::Mixed,
+        Self::OtherKind,
+        Self::InTokenManager,
+        Self::Changed,
+        Self::NoAnswer,
+    ];
+
+    /// None: the host gave no reason, or one that this version doesn't know.
     pub fn read(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [1] => Some(Self::TimedOut),
-            [2] => Some(Self::Stopped),
-            [3] => Some(Self::CouldNotStart),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|why| bytes == [*why as u8])
+    }
+
+    /// What NoAccount carries to an app that opened with `version`: this
+    /// reason, the nearest one the app knows, or none.
+    pub fn told(self, version: u8) -> Option<u8> {
+        let why = match (version, self) {
+            (ANY_REASON.., _) | (WITH_REASON, Self::TimedOut | Self::Stopped | Self::CouldNotStart) => self,
+            (WITH_REASON, Self::NotReady) => Self::CouldNotStart,
+            _ => return None,
+        };
+        Some(why as u8)
     }
 }
 
@@ -62,6 +122,12 @@ impl Open {
 pub enum Kind {
     Start = 1, Attach, Input, Size, Close, Cancel, Confirm, Decline, Retry,
     Key, Output, Exited, NoAccount, SaveFailed, Standby, AlreadyActive, InUse, Added,
+    /// The account is the active one and no program uses it. Asks, as Standby does of an
+    /// account on standby, whether to replace its saved sign-in.
+    Renew,
+    /// The person agreed to one of those two questions, and the new sign-in is saved in place
+    /// of the old one. An app of an earlier version is told `Added`.
+    Replaced,
 }
 
 impl Kind {
@@ -75,12 +141,8 @@ impl Kind {
         }
     }
 
-    fn valid_reason(self, bytes: &[u8]) -> bool {
-        self != Self::NoAccount || bytes.is_empty() || Failure::read(bytes).is_some()
-    }
-
     pub fn send(self, mut to: impl Write, bytes: &[u8]) -> io::Result<()> {
-        if !self.accepts(bytes.len()) || !self.valid_reason(bytes) {
+        if !self.accepts(bytes.len()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let [hi, lo] = (bytes.len() as u16).to_be_bytes();
@@ -95,13 +157,10 @@ impl Kind {
         let [tag, hi, lo] = header;
         let n = u16::from_be_bytes([hi, lo]) as usize;
         let kind = [Start, Attach, Input, Size, Close, Cancel, Confirm, Decline, Retry,
-            Key, Output, Exited, NoAccount, SaveFailed, Standby, AlreadyActive, InUse, Added]
+            Key, Output, Exited, NoAccount, SaveFailed, Standby, AlreadyActive, InUse, Added, Renew, Replaced]
             .into_iter().find(|k| *k as u8 == tag && k.accepts(n)).ok_or(io::ErrorKind::InvalidData)?;
         let mut bytes = Zeroizing::new(vec![0; n]);
         from.read_exact(&mut bytes)?;
-        if !kind.valid_reason(&bytes) {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
         Ok((kind, bytes))
     }
 }
@@ -232,7 +291,6 @@ fn bridges_bind_their_user_and_a_bad_frame_cannot_become_input() {
     let mut update = open;
     update.version = WITH_REASON;
     assert_eq!(Open::forwarded(&serde_json::to_vec(&update).unwrap(), &user("ana")).unwrap().version, WITH_REASON);
-    assert!(matches!(Kind::read([Kind::NoAccount as u8, 0, 1, 99].as_slice()), Err(e) if e.kind() == io::ErrorKind::InvalidData));
     for header in [[Kind::Input as u8, 255, 255], [Kind::Confirm as u8, 0, 1], [Kind::NoAccount as u8, 0, 2], [0, 0, 0]] {
         assert!(matches!(Kind::read(header.as_slice()), Err(e) if e.kind() == io::ErrorKind::InvalidData));
     }

@@ -672,9 +672,12 @@ impl MainView {
             message = format!("{why} {message}");
         }
         // Who is waiting: the app by name, or apps, if more than one.
+        // (Every OTalk app runs the same program. Passwords can verify only
+        // the shipped Rex app, so that is the one it names.)
         if let Some(first) = a.waiting.first() {
-            let who = if a.waiting.iter().all(|w| w.from == first.from) {
-                let name = olo_xdg::apps::our_app(first.from.trim_start_matches("olo-")).map_or(olo_kit::words::tr("An app"), |(name, _)| name);
+            let who = if a.waiting.iter().all(|w| w.from == first.from && w.shipped_rex == first.shipped_rex) {
+                let named = || olo_xdg::apps::our_app(first.from.trim_start_matches("olo-")).map(|(name, _)| name);
+                let name = first.shipped_rex.then_some(crate::REX).or_else(named).unwrap_or_else(|| olo_kit::words::tr("An app"));
                 use olo_keychain::Request;
                 if first.from == "olo-weather" && a.waiting.iter().all(|w| matches!(w.request, Request::Secrets { .. } | Request::Reference { .. } | Request::KeepSecret { .. })) {
                     olo_kit::words::tr("Weather is waiting for its API key.").to_owned()

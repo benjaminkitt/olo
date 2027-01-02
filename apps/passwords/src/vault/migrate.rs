@@ -601,7 +601,7 @@ impl Vault {
                 checkpoint!(Finished, &file);
             }
         }
-        data.attribute_vaults();
+        data.upgrade();
         let mut vault = Self::over(Some(Store { header, lock }), key, file, std::mem::take(&mut *data));
         vault.record_send();
         Ok(vault)

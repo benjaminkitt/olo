@@ -235,7 +235,7 @@ impl RexHubInner {
         let Some((call, pending)) = self.start_call(host, ctrl, &req.call_id, req.timeout_ms, true) else { return };
         (self.notify)(HubNotice::PromptRequested { call, req });
         let inner = self.clone();
-        tokio::spawn(async move { inner.complete(pending, async {}).await });
+        self.rt_handle.spawn(async move { inner.complete(pending, async {}).await });
     }
 
     pub(super) fn end_prompt(&self, host: &str, ctrl: &ControlClient, id: &str) {
@@ -251,7 +251,7 @@ impl RexHubInner {
         // policy lookup can yield to another user's selection.
         let dispatch = crate::ui::request_action(&req, call.clone());
         let inner = self.clone();
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let dispatch = async {
                 let Some((window, message)) = dispatch else { return };
                 let reason = inner.child_refusal(&call.source.host, &req.action, req.args.as_ref(), req.session_id.as_deref(), req.block_id.as_deref(), req.requester.principal.pid).await;

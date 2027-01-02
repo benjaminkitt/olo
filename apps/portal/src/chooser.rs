@@ -48,7 +48,7 @@ fn candidates_among(ids: &[String], all: &[desktop_entry::DesktopEntry]) -> Vec<
             // Olo's own (`olo.viewer`, the entries olo-session writes), by
             // Olo's name and icon.
             e if let Some((name, icon)) = id.starts_with("olo.").then(|| olo_xdg::apps::our_app(id)).flatten() => {
-                Offer { id: id.clone(), name: name.into(), kind: e.and_then(|e| e.generic_name.clone()).unwrap_or_default(), icon: icon.into(), otalk: false }
+                Offer { id: id.clone(), name: name.into(), kind: e.and_then(|e| e.generic_name.clone()).unwrap_or_default(), icon: icon.into(), otalk: experimental::is_otalk_id(id) }
             }
             Some(e) => Offer {
                 id: id.clone(),
@@ -296,14 +296,21 @@ mod tests {
         assert_eq!(dialog.row(selected).unwrap().id, "reader");
         assert_eq!(string(&choice(dialog.row(selected).cloned(), false).1, "choice"), "reader");
         assert_eq!(dialog.row(0).unwrap().id, "copy");
-        let held = dialog.row(0).cloned();
+        // One of OTalk's own windows follows the same switch.
+        let packages = dialog.row(1).unwrap();
+        assert_eq!((packages.id.as_str(), packages.name.as_str()), ("olo.otalk.packages", "OTalk Packages"));
+        assert_eq!(string(&choice(Some(packages.clone()), true).1, "choice"), "olo.otalk.packages");
+        let held = [dialog.row(0).cloned(), dialog.row(1).cloned()];
         dialog.list.state_mut().select(0);
         dialog.update(None, false);
         assert!(dialog.list.state().single().is_none());
         assert_eq!(dialog.row(0).unwrap().id, "reader");
-        let (status, answer) = choice(held, false);
-        assert_eq!(status, 1);
-        assert!(answer.is_empty());
+        assert!(dialog.row(1).is_none());
+        for hidden in held {
+            let (status, answer) = choice(hidden, false);
+            assert_eq!(status, 1);
+            assert!(answer.is_empty());
+        }
     }
 
     #[test]

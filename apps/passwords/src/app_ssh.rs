@@ -244,7 +244,8 @@ mod tests {
             a.message(Box::new(settings));
         };
         // Auto Approve and a host's earlier approval cannot authorize an app.
-        a.grants.allow(crate::cli::Session::of_host("sam@build.example:2222"));
+        let origin = olo_keychain::SshOrigin { host: "build".into(), address: "sam@build.example:2222".into(), terminal: None, key: Some("ssh-ed25519 AAAA".into()) };
+        a.grants.allow(crate::cli::Session::of_host(&origin));
         let (incoming, client) = request();
         a.checked_request(*incoming, Some(true));
         assert!(matches!(read_reply(&client), Some(Response::Declined)));

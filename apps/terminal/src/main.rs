@@ -109,11 +109,16 @@ pub(crate) fn group_menu(g: usize, t: &TermWin, to_window: Menu) -> Menu {
 }
 
 /// Refresh the tab labels after a program or group changes its name.
-fn retitle(cx: &mut Cx, win: WindowId, t: &mut TermWin) {
+/// True if one changed.
+fn retitle(cx: &mut Cx, win: WindowId, t: &mut TermWin) -> bool {
+    let mut changed = false;
     for tab in &mut t.tabs {
-        tab.title = tab.current_title();
+        let title = tab.current_title();
+        changed |= tab.title != title;
+        tab.title = title;
     }
     t.show_title(cx, win);
+    changed
 }
 
 /// The most of a selection a question asked from a tab carries.
@@ -369,7 +374,10 @@ pub(crate) struct AutoApprove {
     pub(crate) approved: u32,
     /// Stop belongs to the tab until the agent returns to its field.
     /// Keep a nonzero key for compatibility with older saved windows.
-    theirs: Option<u64>,
+    pub(crate) theirs: Option<u64>,
+    /// What can't be seen of the question that stands. The pane says so,
+    /// unless the question is the person's already.
+    pub(crate) unseen: Option<agent::Unseen>,
 }
 
 struct QuestionChoices {
@@ -469,6 +477,9 @@ pub(crate) struct KeepGoing {
     /// When it last said so (seconds since the epoch: kept across an
     /// upgrade).
     said: Option<u64>,
+    /// Its message, where the field hasn't shown it in time. The next
+    /// change of the screen has it looked for again.
+    unsent: Option<Typed>,
     _timer: Timer,
 }
 
@@ -478,6 +489,38 @@ const KEEP_GOING_QUIET: std::time::Duration = olo_agent_screen::KEEP_GOING_QUIET
 /// At most once in this long ("limit it to sending up to one "please
 /// continue" per hour").
 const KEEP_GOING_EVERY: std::time::Duration = olo_agent_screen::KEEP_GOING_EVERY;
+/// How long between two looks for its message in the agent's field. Its
+/// Return comes at the second look that finds all of it: Codex reads one
+/// right behind the text as a line break in it.
+const KEEP_GOING_LOOK: std::time::Duration = std::time::Duration::from_millis(150);
+/// How many looks in a row may not find it (5 seconds).
+const KEEP_GOING_LOOKS: u32 = 33;
+/// How long after a Return the field is looked at once more, and how many
+/// Returns one message gets. Codex loses one while its session starts.
+const KEEP_GOING_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
+const KEEP_GOING_RETURNS: u32 = 3;
+
+/// A message Keep It Going typed in a tab, its Return still to come.
+struct Typed {
+    shell: u64,
+    agent: Agent,
+    /// The screen whose empty field took it.
+    before: String,
+    says: String,
+    /// `KeepGoing::said` for it.
+    said: u64,
+    /// The tab's program and its input when it was typed. Anything typed
+    /// since makes the field the person's.
+    foreground: Option<libc::pid_t>,
+    input: u64,
+    /// All of it was in the field at the last look.
+    seen: bool,
+    /// Looks since that didn't find it.
+    missed: u32,
+    /// Returns pressed for it.
+    pressed: u32,
+}
+
 /// What it says, as Preferences ▸ Terminal ▸ Coding Agents has it now
 /// (followed live; kept on Terminal's state, `keep_going_says`).
 struct KeepGoingSays(String);
@@ -620,14 +663,17 @@ impl Tab {
             // when the person types into a partly drawn chooser.
             let Some(term) = self.session.term.try_lock_unfair() else {
                 a.theirs = Some(1);
+                cx.redraw(win);
                 return;
             };
             let (text, state) = agent::activity(agent, &term);
+            drop(term);
             // An empty redraw can hide the whole menu while a key reaches it.
             if state == State::Blocked
                 || !olo_agent_screen::at_prompt(agent, &text) && (a.choices.is_some() || state == State::Idle && olo_agent_screen::unread_box_question_for(agent, &text).is_some())
             {
                 a.theirs = Some(agent::approvable_for(agent, &text).map_or(1, |ask| ask.key.max(1)));
+                cx.redraw(win);
             }
         }
     }
@@ -2346,7 +2392,7 @@ impl Terminal {
         let tab = &mut t.tabs[i];
         tab.keep_going = on.map(|said| {
             let timer = cx.repeating(keep_going_quiet(), move |t, cx| t.keep_going_turn(cx, shell));
-            KeepGoing { since: Instant::now(), said, _timer: timer }
+            KeepGoing { since: Instant::now(), said, unsent: None, _timer: timer }
         });
         tracing::info!(shell, on = tab.keep_going.is_some(), "keep it going");
         cx.redraw(win);
@@ -2481,13 +2527,15 @@ impl Terminal {
         self.remember_soon(cx);
     }
 
-    /// Something happened in `shell`'s tab: its quiet starts again.
-    fn keep_going_activity(&mut self, shell: u64) {
+    /// Something happened in `shell`'s tab: its quiet starts again, and a
+    /// message that was late can show now.
+    pub(crate) fn keep_going_activity(&mut self, cx: &mut Cx, shell: u64) {
         let Some((win, i)) = self.find_shell(shell) else { return };
-        if let Some(Win::Term(t)) = self.windows.get_mut(&win)
-            && let Some(k) = t.tabs[i].keep_going.as_mut()
-        {
-            k.since = Instant::now();
+        let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
+        let Some(k) = t.tabs[i].keep_going.as_mut() else { return };
+        k.since = Instant::now();
+        if let Some(typed) = k.unsent.take() {
+            self.keep_going_return(cx, KEEP_GOING_LOOK, Typed { missed: 0, ..typed });
         }
     }
 
@@ -2528,27 +2576,59 @@ impl Terminal {
         let k = tab.keep_going.as_mut()?;
         k.said = Some(now);
         k.since = Instant::now();
-        let foreground = tab.session.shared.foreground();
-        let input = tab.session.input_serial();
+        k.unsent = None;
+        let (foreground, input) = (tab.session.shared.foreground(), tab.session.input_serial());
         tab.session.write(says.as_bytes().to_vec());
         tracing::info!(shell, "keep it going: sent a message");
         // Its Return a moment after, as a person types it (all at once, a
         // TUI may take it as pasted text, the Return a new line in it).
-        cx.later(std::time::Duration::from_millis(150), move |t, _| {
-            if let Some((win, i)) = t.find_shell(shell)
-                && let Some(Win::Term(w)) = t.windows.get(&win)
-                && w.tabs[i].keep_going.as_ref().is_some_and(|k| k.said == Some(now))
-                && w.tabs[i].session.shared.foreground() == foreground
-                && w.tabs[i].session.input_serial() == input
-                && w.tabs[i].agent == Some((agent, State::Idle))
-                && let Some(term) = w.tabs[i].session.term.try_lock_unfair()
-                && olo_agent_screen::can_submit_continuation(agent, &before, &agent::visible_text(&term), &says)
-            {
-                w.tabs[i].session.write(b"\r".to_vec());
-            }
-        });
+        self.keep_going_return(cx, KEEP_GOING_LOOK, Typed { shell, agent, before, says, said: now, foreground, input, seen: false, missed: 0, pressed: 0 });
         self.remember_soon(cx);
         Some(enough)
+    }
+
+    /// Presses Return for the message Keep It Going typed, once it stands
+    /// whole and alone in its agent's field. A busy program can take a
+    /// second to draw it. Looked for only once, 150 ms on, it was left
+    /// in the field (Ben, 2027-01-01). The field is looked at again after
+    /// the Return, which an agent can lose or read as a line break.
+    fn keep_going_return(&mut self, cx: &mut Cx, wait: std::time::Duration, mut typed: Typed) {
+        cx.later(wait, move |t, cx| {
+            let Some((win, i)) = t.find_shell(typed.shell) else { return };
+            let Some(Win::Term(w)) = t.windows.get_mut(&win) else { return };
+            let tab = &mut w.tabs[i];
+            // (An agent at work has the message, or something newer.)
+            let waits = tab.agent.is_some_and(|(agent, state)| agent == typed.agent && state != State::Working);
+            let same = waits && tab.session.shared.foreground() == typed.foreground && tab.session.input_serial() == typed.input;
+            let Some(k) = tab.keep_going.as_mut().filter(|k| same && k.said == Some(typed.said)) else { return };
+            // (Another thread can have the screen at this moment.)
+            let shown = tab.session.term.try_lock_unfair().map(|term| agent::visible_text(&term));
+            let there = shown.map(|screen| tab.agent == Some((typed.agent, State::Idle)) && olo_agent_screen::field_holds(typed.agent, Some(&typed.before), &screen, &typed.says));
+            let mut wait = KEEP_GOING_LOOK;
+            match there {
+                Some(true) if typed.seen => {
+                    tab.session.write(b"\r".to_vec());
+                    typed.pressed += 1;
+                    if typed.pressed == KEEP_GOING_RETURNS {
+                        return;
+                    }
+                    wait = KEEP_GOING_AGAIN;
+                }
+                Some(true) => (typed.seen, typed.missed) = (true, 0),
+                // (The agent has it.)
+                Some(false) if typed.pressed > 0 => return,
+                _ => {
+                    typed.seen &= there.is_none();
+                    typed.missed += 1;
+                    if typed.missed == KEEP_GOING_LOOKS {
+                        tracing::info!(shell = typed.shell, "keep it going: its message doesn't show in the field; not sent yet");
+                        k.unsent = Some(typed);
+                        return;
+                    }
+                }
+            }
+            t.keep_going_return(cx, wait, typed);
+        });
     }
 
     /// Auto Approve on for `shell`'s tab, or off. On, a question already
@@ -2566,14 +2646,17 @@ impl Terminal {
         if on == tab.auto_approve.is_some() {
             return;
         }
-        tab.auto_approve = on.then_some(AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: stopped });
+        tab.auto_approve = on.then_some(AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: stopped, unseen: None });
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
-        let ask = if on { tab.agent().and_then(|a| agent::approvable_for(a, &agent::screen_text(a, &tab.session.term.lock()))) } else { None };
+        let ask = tab.agent().filter(|_| on).map(|a| {
+            let (text, state) = agent::activity(a, &tab.session.term.lock());
+            agent::Approval::read(a, &text, state)
+        });
         cx.redraw(win);
-        if let Some(ask) = ask {
-            self.auto_approve_asking(cx, agent::Asking(shell, agent::Approval::Question(ask)));
+        if let Some(ask @ (agent::Approval::Question(_) | agent::Approval::Unseen(_))) = ask {
+            self.auto_approve_asking(cx, agent::Asking(shell, ask));
         }
     }
 
@@ -2584,11 +2667,18 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
         let tab = &mut t.tabs[i];
         let Some(a) = tab.auto_approve.as_mut() else { return };
+        let unseen = match &ask {
+            agent::Approval::Unseen(what) => Some(*what),
+            _ => None,
+        };
+        if std::mem::replace(&mut a.unseen, unseen) != unseen {
+            cx.redraw(win);
+        }
         let moved = match &ask {
             agent::Approval::DrawingChoice(at) => a.drawing.replace(*at).is_some_and(|seen| seen != *at),
             agent::Approval::Question(ask) => a.moved_while_drawing(ask.request_key, ask.selected),
             agent::Approval::OtherAnswer { request_key, at, .. } => a.moved_while_drawing(*request_key, *at),
-            agent::Approval::Unknown | agent::Approval::Field(_) => false,
+            agent::Approval::Unseen(_) | agent::Approval::Unknown | agent::Approval::Field(_) => false,
         };
         if moved || a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
             if !a.stop() {
@@ -3669,7 +3759,7 @@ impl Terminal {
         };
         let message = match message.downcast::<agent::Activity>() {
             Ok(a) => {
-                self.keep_going_activity(a.0);
+                self.keep_going_activity(cx, a.0);
                 return;
             }
             Err(m) => m,
@@ -4046,8 +4136,15 @@ impl Terminal {
             session::TITLES_DUE.store(false, std::sync::atomic::Ordering::Release);
             let ids: Vec<WindowId> = t.windows.keys().copied().collect();
             for id in ids {
-                if let Some(Win::Term(w)) = t.windows.get_mut(&id) {
-                    retitle(cx, id, w);
+                // A shell's output draws the panes again and not the strip,
+                // which names every tab. It is drawn again only for a name
+                // that changed, so a tab that prints on costs it nothing.
+                // Where a title is due, `title_changed` draws it soon.
+                if let Some(Win::Term(w)) = t.windows.get_mut(&id)
+                    && retitle(cx, id, w)
+                    && !w.title_due
+                {
+                    cx.redraw(id);
                 }
             }
             t.remember_soon(cx);

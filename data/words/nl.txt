@@ -1208,6 +1208,9 @@ Deze versie bevat geen installatieprogramma voor agentschermen op {}.
 Agent Screens Aren’t Set Up on {}
 Agentschermen zijn niet ingesteld op {}
 
+Agent screens aren’t set up on {}.
+Agentschermen zijn niet ingesteld op {}.
+
 Agent Screens can use items shared with their project.
 Agentschermen kunnen items gebruiken die met hun project zijn gedeeld.
 
@@ -1526,6 +1529,9 @@ Slaapstand toestaan
 Allow Sleep (awake until {})
 Slaapstand toestaan (wakker tot {})
 
+Allow This Host
+Deze host toestaan
+
 Allow This Session
 Deze sessie toestaan
 
@@ -1535,8 +1541,14 @@ Deze terminal toestaan
 Allow it on the phone
 Sta het toe op de telefoon
 
+Allow one op command on “{}” to use your passwords?
+Mag één op-opdracht op ‘{}’ uw wachtwoorden gebruiken?
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Mogen programma’s op ‘{}’ zich aanmelden met uw SSH-sleutels? Een terminal daar vraagt hierom via {}.
+
+Allow programs on “{}” to use your passwords?
+Mogen programma’s op ‘{}’ uw wachtwoorden gebruiken?
 
 Allow rule
 Toestaansregel
@@ -1585,6 +1597,9 @@ Mag ‘{}’ uw wachtwoorden gebruiken?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+Mag ‘{}’ {}{} gebruiken? Passwords kan niet zien welke OTalk-app erom vraagt en vraagt het daarom elke keer.
 
 Allowed with {}
 Toegestaan met {}
@@ -2401,6 +2416,9 @@ Gevraagd door ‘{}’ vanuit {} in {}.
 Asked by “{}” from {}.
 Gevraagd door ‘{}’ vanuit {}.
 
+Asked by “{}” through {}.
+Gevraagd door ‘{}’ via {}.
+
 Asked by “{}”.
 Gevraagd door ‘{}’.
 
@@ -2634,6 +2652,18 @@ Automatisch goedkeuren antwoordt Ja over {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 Automatisch goedkeuren beantwoordt alleen een venster dat de eigen hook van zijn programma meldt, en Pi heeft zo’n hook niet.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+Automatisch goedkeuren ziet niet de hele vraag, dus u moet zelf antwoorden.
+
+Auto Approve can’t see this edit
+Automatisch goedkeuren ziet deze wijziging niet
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+Automatisch goedkeuren ziet deze wijziging niet, dus u moet zelf antwoorden.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+Automatisch goedkeuren ziet deze wijziging niet, dus u moet zelf antwoorden. Ctrl+A toont de wijziging.
 
 Auto Approve disabled.
 Automatisch goedkeuren uitgeschakeld.
@@ -3485,6 +3515,9 @@ Kan niet starten
 Can’t sign in
 Kan niet inloggen
 
+Can’t start a screen on {} right now.
+Er kan nu geen scherm worden gestart op {}.
+
 Cap unwritten data in memory
 Ongeschreven gegevens in het geheugen begrenzen
 
@@ -4207,6 +4240,9 @@ Clientgeheim:
 Clients
 Clients
 
+Clipboard
+Klembord
+
 Clock
 Klok
 
@@ -4317,6 +4353,12 @@ Het menu voor de gebruikslimiet van Codex is gewijzigd. Kies een optie in de ter
 
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Het menu voor de gebruikslimiet van Codex bleef open. Kies een optie in de terminal.
+
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+De vraag van Codex toont de wijziging niet. Druk in de terminal op Ctrl+A om de wijziging te zien.
+
+Codex’s question may not show everything the tool is given.
+De vraag van Codex toont mogelijk niet alles wat de tool krijgt.
 
 Coding Agents
 Programmeeragenten
@@ -4575,6 +4617,9 @@ Sluit hem opnieuw aan of gebruik een andere camera.
 
 Connect it again.
 Sluit hem opnieuw aan.
+
+Connect it in Olo Rex Client to browse its files.
+Verbind ermee in Olo Rex Client om door de bestanden te bladeren.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Sluit hem aan op een poort van de computer zelf, of koppel een andere camera op dezelfde hub los.
@@ -5131,6 +5176,15 @@ De kluis kon niet in 1Password worden gemaakt. De inhoud is daarom ook niet verz
 Couldn’t move that account
 Dat account kon niet worden verplaatst
 
+Couldn’t open folder
+Kan map niet openen
+
+Couldn’t open the folder
+Kan de map niet openen
+
+Couldn’t open folder on {}
+Kan map op {} niet openen
+
 Couldn’t open that
 Dat kon niet worden geopend
 
@@ -5157,6 +5211,9 @@ Voorbeeld van dit bestand niet mogelijk: {}.
 
 Couldn’t reach the login keyring: {}
 Aanmeldsleutelbos niet bereikbaar: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Deze host was niet bereikbaar in Olo Rex Client.
 
 Couldn’t reach {}
 {} niet bereikbaar
@@ -5232,6 +5289,9 @@ De kluis kon niet worden ingesteld. {}
 
 Couldn’t show it: {}.
 Kon het niet tonen: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+Kan {} niet tonen in Olo Rex Client: {}
 
 Couldn’t sign out ({}).
 Afmelden is mislukt ({}).
@@ -5864,6 +5924,9 @@ Bureaubladachtergrond
 Desktop Color
 Bureaubladkleur
 
+Desktop Commands
+Bureaubladopdrachten
+
 Destination
 Bestemming
 
@@ -6391,6 +6454,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 Downloads ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Downloads ▸ Rex ▸ {} is een koppeling, dus Rex slaat daar geen bestanden op. Vervang de koppeling door een map.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+Downloads ▸ Rex ▸ {} is een koppeling. Rex volgt die alleen zolang ‘Elk bestand op deze computer lezen’ voor deze host aanstaat in Voorkeuren.
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Terwijl u een venster aan zijn tab sleept, laat u het los op een plek, of drukt u op de letter ervan, om het daar te zetten. Laat het los op de plek van een ander venster om de twee te verwisselen. Escape zet alles terug.
@@ -8208,6 +8277,9 @@ Van {} en {}
 From {} to {}
 Van {} tot {}
 
+From day {}
+Van {}
+
 From:
 Van:
 
@@ -8837,6 +8909,9 @@ Host gedeprovisioneerd en netjes hersteld.
 
 Host is disconnected
 Verbinding met host verbroken
+
+Host reported more screens than Rex can publish.
+De host meldde meer schermen dan Rex kan doorgeven.
 
 Host {} Account
 {}-account van de host
@@ -9652,8 +9727,8 @@ Typhulp installeren
 Checking for Olo releases
 Zoeken naar versies van Olo
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-Werk de typhulp op het tabblad Rex bij voordat u Agentschermen installeert.
+Update the typing helper in the Rex section before installing Agent Screens.
+Werk de typhulp in het onderdeel Rex bij voordat u Agentschermen installeert.
 
 Stop the running screens ({}) before updating.
 Stop de actieve schermen ({}) voordat u de update uitvoert.
@@ -9798,8 +9873,8 @@ Om een wijziging vragen…
 Review Access…
 Toegang controleren…
 
-otalk Packages
-otalk-pakketten
+OTalk Packages
+OTalk-pakketten
 
 Open Package
 Pakket openen
@@ -9852,9 +9927,6 @@ Toegang intrekken
 Apply Mapping
 Toewijzing toepassen
 
-Couldn’t open the agent picker
-De agentkiezer kon niet worden geopend
-
 Open Private Preview
 Privévoorbeeld openen
 
@@ -9869,12 +9941,6 @@ Een sessie op {} wil deze opdracht uitvoeren.
 
 Run Command
 Opdracht uitvoeren
-
-Or look at the camera.
-Of kijk naar de camera.
-
-You can also use Touch ID or look at the camera.
-U kunt ook Touch ID gebruiken of naar de camera kijken.
 
 You can also use Touch ID to approve the command.
 U kunt de opdracht ook met Touch ID goedkeuren.
@@ -10138,6 +10204,9 @@ Het houdt de verbindingen met uw hosts. Open het om ermee te verbinden.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 Het houdt de verbindingen met uw hosts. Open het om de hierheen doorgestuurde poorten te zien en er een door te sturen.
+
+It is being moved to {}.
+Deze wordt verplaatst naar {}.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Het wordt van de host verwijderd voor iedereen die hem gebruikt; wat u op deze computer hebt opgeslagen, blijft. Om het te houden en uit de weg te hebben, archiveert u het in plaats daarvan.
@@ -11404,6 +11473,9 @@ Bericht bij Door laten gaan:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 Door laten gaan in het tabbladmenu stuurt dit bericht naar de programmeeragent als het werk stilligt. De agent krijgt het bericht na twee minuten stilte, hoogstens één keer per uur. Laat het veld leeg voor ‘Please continue’.
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+Door laten gaan: het bericht staat in het invoerveld van de agent, maar is niet verzonden
+
 Keep It Going: said once, waiting for {} to work
 Door laten gaan: één keer gezegd, wacht tot {} werkt
 
@@ -12267,6 +12339,9 @@ Alleen link-local
 Link:
 Koppeling:
 
+Links
+Koppelingen
+
 Link’s rate
 Verbindingssnelheid
 
@@ -12317,6 +12392,9 @@ Afbeelding laden…
 
 Local
 Lokaal
+
+Local Servers
+Lokale servers
 
 Local Unix socket
 Lokale Unix-socket
@@ -14660,7 +14738,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 De host heeft het bericht aan {} niet bevestigd ({}): het is misschien niet verzonden.
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-Een app heeft toestemming nodig om een onderdeel op te vragen. Kies Altijd goedkeuren om ook volgende verzoeken toe te staan. U kunt die toestemming hier intrekken.
+Een app heeft toestemming nodig om een onderdeel op te vragen. Kies Altijd toestaan om ook volgende verzoeken toe te staan. U kunt die toestemming hier intrekken.
 
 No app opens these
 Geen app opent deze bestanden
@@ -15780,8 +15858,17 @@ Olo Rex Client kon de host niet vragen om “{}” te sluiten.
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client kon niet bevestigen welke tabbladen zijn gesloten.
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client kon dit niet openen.
+
+Olo Rex Client couldn’t start.
+Olo Rex Client kon niet worden gestart.
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client heeft zo’n venster niet voor deze host.
+
+Olo Rex Client isn’t installed.
+Olo Rex Client is niet geïnstalleerd.
 
 Olo Rex Client isn’t running
 Olo Rex Client is niet actief
@@ -16101,8 +16188,8 @@ Taal van Olo:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo’s module controleert de kernel bij het laden en is buiten deze gebleven. Olo Doctor zegt waarom.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Olo’s eigen apps kunnen er dan mee aanmelden, totdat Passwords vergrendelt of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven hier.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+{} kan zich er dan mee aanmelden, totdat Passwords wordt vergrendeld of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven hier.
 
 Olo’s own copy
 Olo’s eigen kopie
@@ -16974,6 +17061,9 @@ Wachtwoorditem:
 Password lock
 Wachtwoordvergrendeling
 
+Password sharing for remote host screens isn’t available yet.
+Wachtwoorden delen met schermen op externe hosts is nog niet mogelijk.
+
 Password:
 Wachtwoord:
 
@@ -17009,6 +17099,9 @@ Passwords is niet bereikbaar ({}).
 
 Passwords can’t be reached ({}). Is it running?
 Passwords is niet bereikbaar ({}). Is de app actief?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords kan de identiteit van deze host niet bevestigen. Daarom is voor elk verzoek afzonderlijk toestemming nodig.
 
 Passwords couldn’t give its logins: {}
 Passwords kon de inloggegevens niet geven: {}
@@ -17964,6 +18057,9 @@ Vraag stellen
 Read
 Gelezen
 
+Read Any File
+Elk bestand lezen
+
 Read Quota Now
 Quota nu opvragen
 
@@ -17972,6 +18068,9 @@ Instellingen lezen
 
 Read and set the clipboard
 Klembord lezen en aanpassen
+
+Read any file on this computer
+Elk bestand op deze computer lezen
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Alle gegevens van de gekozen back-ups teruglezen en elk deel controleren, net als bij herstellen
@@ -18131,6 +18230,9 @@ Opnieuw verbinden
 
 Reconnect Local Clients
 Lokale clients opnieuw verbinden
+
+Reconnect to it in Olo Rex Client to see its screens again.
+Verbind opnieuw met de host in Olo Rex Client om de schermen weer te zien.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 Verbind opnieuw met de host in Olo Rex Client om dit scherm weer te zien.
@@ -19091,6 +19193,9 @@ Rex en Olo op deze host.
 Rex and Olo there:
 Rex en Olo daar:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex heeft geen geverifieerde SSH-sleutel voor deze host. Daarom vervalt de toegang ook zodra Rex de verbinding ermee verbreekt.
+
 Rex isn’t installed
 Rex is niet geïnstalleerd
 
@@ -19611,6 +19716,9 @@ Schermen
 Screens on this computer
 Schermen op deze computer
 
+Screens on this host will appear once it’s connected.
+De schermen van deze host verschijnen zodra die verbonden is.
+
 Screens on {}
 Schermen op {}
 
@@ -19830,6 +19938,9 @@ Verzenden
 Send Code
 Code verzenden
 
+Send Files
+Bestanden sturen
+
 Send Key
 Toets sturen
 
@@ -19848,8 +19959,8 @@ Versturen na:
 Send at the pace the network can carry
 Verzenden in het tempo dat het netwerk aankan
 
-Send files to Downloads on this computer
-Bestanden naar Downloads op deze computer sturen
+Send and sync files in Downloads on this computer
+Bestanden sturen en synchroniseren in Downloads op deze computer
 
 Send to Back
 Naar achteren
@@ -20106,6 +20217,9 @@ Datum en tijd automatisch instellen
 
 Set for the whole computer by {}{}.
 Voor de hele computer ingesteld door {}{}.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Stel ze in via Olo Rex Client. Daarna verschijnen de schermen van {} hier.
 
 Set up ({} looks).
 Ingesteld ({} metingen).
@@ -21301,6 +21415,12 @@ Stap {} van 4
 Step {} of {}
 Stap {} van {}
 
+Your turn
+Jij bent aan de beurt
+
+Waiting for you
+Wacht op je
+
 Step {} of {} · {} of {} changed files copied
 Stap {} van {} · {} van {} gewijzigde bestanden gekopieerd
 
@@ -21573,6 +21693,12 @@ Voortijdig gestopt, {}
 Stopped the screen {}.
 Scherm {} gestopt.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Gestopt zolang ‘Lokale servers bereiken’ voor deze host uitstaat in Voorkeuren.
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+Gestopt zolang ‘Bestanden sturen en synchroniseren in Downloads op deze computer’ voor deze host uitstaat in Voorkeuren.
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, agents, services, timers en crontab stoppen ook. SSH blijft actief.
 
@@ -21768,6 +21894,31 @@ Automatisch wisselen tussen deze computer en uw iPhone
 
 Switch the running daemon to the new build
 De actieve daemon overzetten op de nieuwe build
+
+Restart the daemon on {}?
+De daemon op {} opnieuw starten?
+
+Restart the daemon on this computer?
+De daemon op deze computer opnieuw starten?
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+De nieuwe build is geïnstalleerd, maar door een fout in Account Pool in de oude build kan de actieve daemon er niet zonder herstart op overstappen.
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+one: Een herstart stopt de agent of de terminal die op deze host actief is, en alle jobs.
+other: Een herstart stopt de {n} agents en terminals die op deze host actief zijn, en alle jobs.
+
+You can start the agents again afterward, and they continue their conversations.
+Daarna kunt u de agents weer starten. Ze gaan dan verder met hun gesprekken.
+
+A restart ends the jobs still running on this host.
+Een herstart beëindigt de jobs die nog actief zijn op deze host.
+
+Restart Daemon
+Daemon herstarten
+
+olo-armadad can’t switch to the new build by itself.
+olo-armadad kan niet zelf overstappen op de nieuwe build.
 
 Switch to Battery Saver:
 Overschakelen op Accubesparing:
@@ -22713,6 +22864,9 @@ Er kan niet naar de map worden geschreven.
 The folder is a place under your home there (src/name).
 De map is een locatie in uw persoonlijke map daar (src/naam).
 
+The folder on this computer was removed.
+De map op deze computer is verwijderd.
+
 The hand-written ones: not fine-tuned yet
 Handgeschreven regels, nog niet bijgetraind
 
@@ -22811,6 +22965,9 @@ De host gaf een onverwacht antwoord. Start de upload opnieuw.
 
 The host stopped telling of its screens.
 De host vertelt niet meer over zijn schermen.
+
+The host you asked for isn’t in Olo Rex Client.
+De gevraagde host staat niet in Olo Rex Client.
 
 The host’s answer wasn’t understood.
 Het antwoord van de host werd niet begrepen.
@@ -23500,8 +23657,8 @@ Er is nog geen map {} op {}. Die wordt gemaakt, met de mappen erboven, en het pr
 There’s no infrared camera.
 Geen infraroodcamera gevonden.
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-Deze apps krijgen de vermelde onderdelen wanneer ze erom vragen. Trek een toestemming in om bij het volgende verzoek weer een vraag te krijgen.
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+Deze apps krijgen de vermelde onderdelen wanneer ze erom vragen. Trek een toestemming in en Passwords vraagt het u de volgende keer opnieuw.
 
 These didn’t start on {}: {}.
 Deze zijn niet gestart op {}: {}.
@@ -23622,6 +23779,12 @@ Deze toestemming geldt ook voor andere opdrachten in dezelfde sessie.
 
 This approval also covers other commands in this terminal.
 Deze toestemming geldt ook voor andere opdrachten in deze terminal.
+
+This approval covers that host only.
+Deze toestemming geldt alleen voor die host.
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+De SSH-sleutel op dit adres is niet de sleutel die u eerder hebt toegestaan. Mogelijk is de host opnieuw geïnstalleerd of antwoordt een andere computer in zijn plaats.
 
 This backup was made by a newer Olo.
 Deze back-up is gemaakt met een nieuwere versie van Olo.
@@ -23831,6 +23994,9 @@ Olo Agent Armada op deze host is ouder: werk het bij om de bestanden te zien.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 De Olo Agent Armada van deze host is ouder: werk hem bij met {} om hier skills te installeren.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+Het Olo-hulpprogramma op deze host moet worden bijgewerkt voordat Agentschermen kan worden ingesteld.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 De kluis van deze host kan nog geen bijlagen of labels bewaren. Stel de kluis in met ‘Instellen…’ voordat je importeert om die ook mee te nemen.
@@ -24112,6 +24278,18 @@ Te doen
 To allow it, you can also {}.
 U kunt ook {} om dit toe te staan.
 
+use Touch ID
+Touch ID gebruiken
+
+touch your security key
+uw beveiligingssleutel aanraken
+
+look at the camera
+naar de camera kijken
+
+{} or {}
+{} of {}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 Stel de kluis van deze host in met ‘Instellen…’ en importeer opnieuw om de rest mee te nemen. Dat voegt nieuwe onderdelen toe, dus verwijder de onvolledige.
 
@@ -24146,6 +24324,9 @@ To watch this screen live on “{}”, choose {}.
 Kies ‘{1}’ om dit scherm op ‘{0}’ live te bekijken.
 
 To {}
+Naar {}
+
+Backup to {}
 Naar {}
 
 To {}.
@@ -24598,6 +24779,9 @@ Doorgegeven aan {}.
 Tomorrow
 Morgen
 
+Too long for Auto Approve
+Automatisch goedkeuren ziet niet alles
+
 Took
 Duur
 
@@ -25036,6 +25220,9 @@ Typen op hosts
 Typing test:
 Typtest:
 
+UI Remote Control
+Interface op afstand bedienen
+
 URL
 URL
 
@@ -25330,6 +25517,9 @@ Werk Olo op deze computer bij om Activiteit te doorzoeken.
 Update Olo on this host to export non-adjacent actions.
 Werk Olo bij op deze host om niet-aaneengesloten acties te exporteren.
 
+Update Olo on this host to take control.
+Werk Olo bij op deze host om de besturing over te nemen.
+
 Update Olo on {}
 Werk Olo bij op {}
 
@@ -25622,8 +25812,8 @@ Gebruikstegoed: {}
 Use
 Gebruiken
 
-Use Agent Screens
-Agentschermen gebruiken
+Use Agent Screens and start programs on them without asking
+Agentschermen gebruiken en daarop programma’s starten zonder te vragen
 
 Use Battery Saver automatically
 Accubesparing automatisch inschakelen
@@ -28039,6 +28229,9 @@ gespiegeld
 misses, the last 24 hours
 cachemissers in de afgelopen 24 uur
 
+more than one Rex host is named “{}”
+er zijn meerdere Rex-hosts met de naam ‘{}’
+
 more than {} files in ~/.ssh Set Up didn’t look in
 meer dan {} bestanden in ~/.ssh waarin Instellen niet heeft gekeken
 
@@ -28063,6 +28256,9 @@ nieuwe sessie
 no
 nee
 
+no Rex host is named “{}”
+er is geen Rex-host met de naam ‘{}’
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 geen socket van de SSH-agent gevonden (start Olo Passwords, 1Password SSH agent of ssh-agent)
 
@@ -28074,6 +28270,9 @@ geen agents
 
 no display ports
 geen beeldschermpoorten
+
+no folder here to keep it in
+hier is geen map om deze in te bewaren
 
 no limit
 geen limiet
@@ -28785,6 +28984,9 @@ het scherm
 the secret at {}
 het geheim in {}
 
+the “{}” of “{}” in {}
+het veld ‘{}’ van ‘{}’ in {}
+
 the server answered {}
 de server antwoordde {}
 
@@ -28836,6 +29038,9 @@ other: de {n} geselecteerde back-ups
 
 this computer
 deze computer
+
+this computer has no screen named “{}”
+deze computer heeft geen scherm met de naam ‘{}’
 
 this connection still uses it
 deze verbinding gebruikt hem nog
@@ -29193,6 +29398,10 @@ other: {n} agents hebben u nodig: een goedkeuring, een vraag of een aanmelding
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 one: De sockets van {n} agent staan in de runtimemap van een aanmelding, en dit account heeft geen lingering: ze gaan verloren als de laatste aanmelding eindigt, en die agent is dan afgesneden. Op de host, als dit account: {} (of start hem opnieuw: de sockets van een nieuwe run staan in de eigen map van de daemon).
 other: De sockets van {n} agents staan in de runtimemap van een aanmelding, en dit account heeft geen lingering: ze gaan verloren als de laatste aanmelding eindigt, en die agents zijn dan afgesneden. Op de host, als dit account: {} (of start ze opnieuw: de sockets van een nieuwe run staan in de eigen map van de daemon).
+
+{n} archived
+one: {n} in archief
+other: {n} in archief
 
 {n} archived items aren’t
 one: {n} gearchiveerd onderdeel is overgeslagen
@@ -29604,6 +29813,10 @@ other: {n} schermen staan in andere projecten.
 one: {n} scherm in een ander project
 other: {n} schermen in andere projecten
 
+{n} screens last seen
+one: laatst {n} scherm gezien
+other: laatst {n} schermen gezien
+
 {n} screens reloaded.
 one: {n} scherm opnieuw geladen.
 other: {n} schermen opnieuw geladen.
@@ -29643,6 +29856,10 @@ other: {n} deelsessies, ook met bediening. Klik om te stoppen.
 {n} slots
 one: {n} plaats
 other: {n} plaatsen
+
+{n} stopped
+one: {n} gestopt
+other: {n} gestopt
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: {n} gestopt scherm is verborgen. Kies Gestopte tonen om het te zien.
@@ -30233,6 +30450,9 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 
 {} has no releases.
 {} heeft geen versies.
+
+{} has no screen named “{}”
+{} heeft geen scherm met de naam ‘{}’
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} heeft dit in zijn postvak: het wordt het bij zijn prompt gegeven.
@@ -31687,11 +31907,17 @@ other: ‘{}’ en nog {n} programma’s zijn daarin actief en worden gestopt.
 one: ‘{}’ en nog {n} programma zijn actief in dit venster. Toch sluiten?
 other: ‘{}’ en nog {n} programma’s zijn actief in dit venster. Toch sluiten?
 
+“{}” can change your passwords.
+‘{}’ mag uw wachtwoorden wijzigen.
+
 “{}” can sign in with your SSH keys.
 ‘{}’ mag inloggen met je SSH-sleutels.
 
 “{}” can use the requested item.
 ‘{}’ mag het gevraagde item gebruiken.
+
+“{}” can use your passwords.
+‘{}’ mag uw wachtwoorden gebruiken.
 
 “{}” can’t be found.
 ‘{}’ is niet gevonden.
@@ -31863,6 +32089,9 @@ StyledEdit kan de afbeelding ‘{}’ niet lezen.
 
 “{}” isn’t known
 ‘{}’ is onbekend
+
+“{}” isn’t reachable.
+‘{}’ is niet bereikbaar.
 
 “{}” isn’t there any more
 ‘{}’ staat niet meer op deze plek
@@ -34444,6 +34673,81 @@ Passwords kon de kluis na de update niet opnieuw openen.
 This version cannot run Account Pool. Install the matching Olo version.
 Deze versie ondersteunt Account Pool niet. Installeer de bijbehorende versie van Olo.
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+Account Pool heeft geen actief {}-account op deze host. Voeg er een toe bij Aanbieders en probeer het opnieuw.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool voert op een host maar één {}-agent tegelijk uit. Stop ‘{}’ voordat u deze start.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool voert op een host maar één {}-agent tegelijk uit. Stop ‘{}’ in project ‘{}’ voordat u deze start.
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool voert op een host maar één {}-agent tegelijk uit. Stop de agent die al actief is voordat u deze start.
+
+The last run with this account is still ending. Try again in a moment.
+De laatste uitvoering met dit account wordt nog afgesloten. Probeer het zo meteen opnieuw.
+
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+‘{}’ (proces {}) gebruikt de aanmeldmap van dit account nog. Beëindig het proces en probeer het opnieuw.
+
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux laat Armada niet controleren of ‘{}’ (proces {}) de aanmeldmap van dit account nog gebruikt. Beëindig het proces en probeer het opnieuw.
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} wijzigt de aanmeldmethode of het gebruikte account. Bekijk de voortgang bij Aanbieders en probeer het opnieuw.
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+Een accountwissel elders in dit project is nog niet klaar. Bekijk de voortgang bij Aanbieders en probeer het opnieuw.
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+Een accountwissel is niet voltooid. Kijk bij Aanbieders wat er nodig is en start de agent dan opnieuw.
+
+See the daemon’s log on the host, then choose Retry.
+Bekijk het logboek van de daemon op de host en kies dan Opnieuw proberen.
+
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+‘{}’ is twee keer gestopt voordat de nieuwe sessie begon. Bekijk de terminal en kies dan Opnieuw proberen.
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+Iemand meldt zich op deze host aan bij een {}-account. Voltooi of annuleer die aanmelding en probeer het opnieuw.
+
+Armada is updating itself on this host. Try again in a moment.
+Armada werkt zichzelf bij op deze host. Probeer het zo meteen opnieuw.
+
+“{}” is starting. Try again when it has started.
+‘{}’ wordt gestart. Probeer het opnieuw als de agent is gestart.
+
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+‘{}’ heeft nog geen eerste prompt gekregen en de nieuwe build kan zo’n uitvoering niet overnemen. Stuur een prompt of stop de agent en werk dan opnieuw bij.
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+Token Manager op de host heeft niet geantwoord. Probeer het zo meteen opnieuw. Start Token Manager opnieuw als het dan nog niet antwoordt.
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager gebruikt dit account voor een aanmelding of een quotacontrole. Probeer het opnieuw als die klaar is.
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada kon de accountgegevens op deze host niet lezen of opslaan. Bekijk daar het logboek van de daemon en probeer het opnieuw.
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada kon niet controleren of een programma dit account nog gebruikt. Bekijk het logboek van de daemon op de host en probeer het opnieuw.
+
+This agent or its account changed while it was starting. Start it again.
+Deze agent of het account ervan is tijdens het starten gewijzigd. Start de agent opnieuw.
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+Een optie van deze agent of een instelling in de map van het account zou de aanmelding van Account Pool vervangen. Verwijder die en probeer het opnieuw.
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+De aanmelding van het actieve account op deze host is onvolledig of is niet de laatste die Token Manager heeft opgeslagen. Er is niets overschreven. Meld u bij Aanbieders opnieuw aan bij dat account.
+
+The start was canceled.
+Het starten is geannuleerd.
+
+Remove the HOME override before starting this managed program.
+Verwijder de aangepaste waarde van HOME voordat u dit door Account Pool beheerde programma start.
+
 Host Port
 Hostpoort
 
@@ -34759,6 +35063,9 @@ Geen account toegevoegd
 Account added
 Account toegevoegd
 
+Saved sign-in replaced
+Opgeslagen aanmelding vervangen
+
 This account is already active.
 Dit account is al actief.
 
@@ -34767,6 +35074,9 @@ Een actief programma gebruikt dit account.
 
 Replace the sign-in for this standby account?
 De aanmelding voor dit reserveaccount vervangen?
+
+Replace the sign-in for the active account?
+De aanmelding voor het actieve account vervangen?
 
 The sign-in terminal disconnected.
 De verbinding met de aanmeldterminal is verbroken.
@@ -34792,8 +35102,14 @@ Als u annuleert, vervalt de niet-opgeslagen aanmelding.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool verwijdert de oude aanmelding. Het account blijft in reserve.
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool verwijdert de oude aanmelding. Het account blijft actief.
+
 Account Pool kept the existing sign-in.
 Account Pool heeft de bestaande aanmelding behouden.
+
+Account Pool discarded the old sign-in.
+Account Pool heeft de oude aanmelding verwijderd.
 
 The program keeps its account and continues working.
 Het programma werkt verder met hetzelfde account.
@@ -34803,6 +35119,78 @@ Actieve programma’s behouden hun huidige accounts.
 
 Try Again opens a new sign-in terminal.
 “Opnieuw proberen” opent een nieuwe aanmeldterminal.
+
+The sign-in terminal couldn’t open.
+De aanmeldterminal kon niet worden geopend.
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+Controleer of de host verbonden is en er geen andere {}-aanmelding openstaat, en probeer het opnieuw.
+
+Check that {} is installed on the host, then try again.
+Controleer of {} op de host is geïnstalleerd en probeer het opnieuw.
+
+Account Pool isn’t ready on the host.
+Account Pool is niet gereed op de host.
+
+Check that Token Manager is running there and the disk has free space, then try again.
+Controleer of Token Manager daar actief is en of er vrije ruimte op de schijf is, en probeer het opnieuw.
+
+Another change to {} accounts is in progress.
+Er wordt al een andere wijziging in {}-accounts uitgevoerd.
+
+{} didn’t finish signing in.
+{} heeft het aanmelden niet voltooid.
+
+Account Pool found no {} sign-in to save.
+Account Pool heeft geen {}-aanmelding gevonden om op te slaan.
+
+Try again. If {} says it signed in, update Olo on the host.
+Probeer het opnieuw. Werk Olo op de host bij als {} meldt dat het aanmelden is gelukt.
+
+Account Pool can’t read this {} sign-in.
+Account Pool kan deze {}-aanmelding niet lezen.
+
+Update Olo and {} on the host, then try again.
+Werk Olo en {} op de host bij en probeer het opnieuw.
+
+{} didn’t say which account signed in.
+{} heeft niet aangegeven welk account is aangemeld.
+
+This sign-in names two different accounts or organizations.
+Deze aanmelding noemt twee verschillende accounts of organisaties.
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool accepteert dit soort {}-account niet.
+
+Try again with a personal Google account.
+Probeer het opnieuw met een persoonlijk Google-account.
+
+Try again with a subscription account, not an API key.
+Probeer het opnieuw met een account met een abonnement, niet met een API-sleutel.
+
+Token Manager already has this sign-in.
+Token Manager heeft deze aanmelding al.
+
+Remove it from Token Manager, then try again.
+Verwijder deze uit Token Manager en probeer het opnieuw.
+
+The host’s {} accounts changed during sign-in.
+De {}-accounts van de host zijn tijdens het aanmelden gewijzigd.
+
+Check them in Providers, then try again.
+Controleer ze bij Aanbieders en probeer het opnieuw.
+
+Account Pool stopped answering.
+Account Pool antwoordt niet meer.
+
+It may have saved the account. Check Providers before you try again.
+Mogelijk is het account opgeslagen. Kijk bij Aanbieders voordat u het opnieuw probeert.
+
+The host didn’t say why. Update Olo on the host, then try again.
+De host heeft geen reden opgegeven. Werk Olo op de host bij en probeer het opnieuw.
+
+Update Olo on this computer to see the host’s reason, then try again.
+Werk Olo op deze computer bij om de reden van de host te zien en probeer het opnieuw.
 
 Incorrect password
 Onjuist wachtwoord
@@ -39305,7 +39693,7 @@ Replace Shortcut
 Sneltoets vervangen
 
 Account Pool
-Accountgroep
+Account Pool
 
 Stopping
 Stoppen
@@ -39376,11 +39764,29 @@ Token Manager is niet gereed op deze host.
 Another change was in progress.
 Er liep al een andere wijziging.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Bekijk Activiteit en het logboek van de daemon op de host en kies dan Opnieuw proberen.
+
 Preview the change again.
 Bekijk het voorbeeld van de wijziging opnieuw.
 
 Mode unchanged
 Modus ongewijzigd
+
+Mode change stopped
+Moduswissel gestopt
+
+Account change stopped
+Accountwissel gestopt
+
+Claude Code accounts
+Claude Code-accounts
+
+Codex accounts
+Codex-accounts
+
+Antigravity accounts
+Antigravity-accounts
 
 Active
 Actief
@@ -39420,6 +39826,9 @@ Voeg een account toe om je op deze host aan te melden.
 
 Close other clients to let the change finish.
 Sluit andere clients om de wijziging af te ronden.
+
+Sign in to the active account again to let the change finish.
+Meld u opnieuw aan bij het actieve account om de wijziging af te ronden.
 
 Armada will resume work when quota returns.
 Armada hervat het werk zodra er weer quotum is.
@@ -39496,6 +39905,12 @@ Aanmeldmethode van {} wijzigen?
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} gebruikt {} voor alle projecten op deze host. Actieve agenten pauzeren en starten nieuwe sessies.
 
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} gebruikt {} voor alle projecten op deze host. Actieve agenten schrijven een overdracht en stoppen. Zodra een account klaar is, start een van hen een nieuwe sessie. Account Pool voert maar één {}-agent tegelijk uit.
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+Token Manager heeft geen {}-account op deze host. Zolang u er geen toevoegt, gebruiken agenten de eigen aanmelding van {}.
+
 {} with {} ({}-bit key).
 {} met {} ({}-bits sleutel).
 
@@ -39532,8 +39947,8 @@ Bij het starten stond Token Manager voor deze agent uit. Claude Code kan de prox
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels
 
-Verify the current session
-Controleer de huidige sessie
+Send it a message or stop it first
+Stuur eerst een bericht of stop de agent
 
 Job for {}
 Taak van {}
@@ -39546,6 +39961,9 @@ Losmaken
 
 Resolve the listed conflicts before changing the sign-in mode.
 Los de vermelde conflicten op voordat je de aanmeldmethode wijzigt.
+
+Resolve the listed conflicts before changing the account.
+Los eerst de vermelde conflicten op en wijzig daarna het account.
 
 Share these agents’ transcripts across accounts
 Deel de transcripten van deze agenten tussen accounts
@@ -39571,6 +39989,9 @@ Armada kon de aanmeldmethode niet wijzigen. Controleer Aanbieders.
 Account added.
 Account toegevoegd.
 
+Saved sign-in replaced.
+Opgeslagen aanmelding vervangen.
+
 No account added.
 Geen account toegevoegd.
 
@@ -39592,8 +40013,8 @@ Armada heeft de aanmelding en het transcript van {} opgeslagen.
 {} stopped without a handoff. The next session will use the saved transcript.
 {} is gestopt zonder overdracht. De volgende sessie gebruikt het opgeslagen transcript.
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-Herstel het transcript van {} in de oorspronkelijke werkruimte en probeer opnieuw van account te wisselen.
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada kon het transcript van {0} niet opslaan. Kies een ander gesprek voor {0} voordat u de agent weer start.
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada kon niet bevestigen dat de gegevens van {} zijn opgeslagen. De oorspronkelijke bestanden staan nog op deze host.
@@ -39622,12 +40043,15 @@ Armada heeft het actieve account gewijzigd.
 {} couldn’t resume. Check Providers.
 {} kon het werk niet hervatten. Controleer Aanbieders.
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} blijft gestopt. Account Pool voert op een host maar één {}-agent tegelijk uit.
+
 Armada finished the account handoff.
 Armada heeft de overdracht tussen accounts afgerond.
 
 {n} Account Pool faults
-one: {n} fout in de accountgroep
-other: {n} fouten in de accountgroep
+one: {n} fout in Account Pool
+other: {n} fouten in Account Pool
 
 {} of {} paused
 {} van {} gepauzeerd
@@ -41538,8 +41962,8 @@ Toont het scherm live in Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
 Sluit alle programma’s op het scherm. Het gestopte scherm blijft in de lijst staan.
 
-Install puts the typing helper there first (the Rex tab’s).
-Eerst wordt de typhulp van het tabblad Rex geïnstalleerd.
+Install adds the typing helper first (in the Rex section).
+Eerst wordt de typhulp geïnstalleerd (in het onderdeel Rex).
 
 needs the typing helper first
 vereist eerst de typhulp
@@ -42653,6 +43077,9 @@ signalen
 
 Allow {} to sign this release?
 Mag {} deze versie ondertekenen?
+
+Approve Always
+Altijd toestaan
 
 Approve Once
 Eenmaal toestaan
@@ -47070,8 +47497,29 @@ De opgeslagen verbindingsinstellingen voor ‘{}’ ({}) op adres {} openen?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 De programma’s of verbindingen komen niet overeen met het verzoek om de sessie te sluiten. Controleer eerst de panelen en poortdoorsturingen van de sessie.
 
+This Rex link is incomplete or invalid.
+Deze Rex-koppeling is onvolledig of ongeldig.
+
+Couldn’t open the Rex link
+Kan de Rex-koppeling niet openen
+
+This Rex session link is incomplete or invalid.
+Deze koppeling naar de Rex-sessie is onvolledig of ongeldig.
+
 This saved host link is incomplete or invalid.
 Deze koppeling naar de opgeslagen host is onvolledig of ongeldig.
+
+The linked Rex session, tab or pane is no longer available.
+De gekoppelde Rex-sessie, het tabblad of het paneel is niet meer beschikbaar.
+
+Rex has too many pending requests. Try again after the current ones finish.
+Er staan te veel verzoeken open bij Rex. Probeer het opnieuw als de huidige zijn afgehandeld.
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex kon het gevraagde venster of de gevraagde verbinding niet op tijd vinden.
+
+The workspace closed before it appeared.
+Het Rex-venster is gesloten voordat het verscheen.
 
 Blocks
 Programmablokken
@@ -47148,17 +47596,11 @@ Laat agents nieuwe sessies een naam geven
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 De invoer in Droid is mogelijk niet leeg. Kopieer de prompt en plak deze daar.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-Controleer de sessie “otalk” in Olo Rex Client voordat u het opnieuw probeert. Het tabblad is mogelijk al open.
-
 Checking the selected tab…
 Gekozen tabblad controleren…
 
 Checking the tab before placing your prompt…
 Tabblad controleren voor het invoegen van de prompt…
-
-Choose Agent…
-Agent kiezen…
 
 Choose Settings
 Instellingen kiezen
@@ -47190,9 +47632,6 @@ Kies een TOML-bestand voor {}. Rex leest vaste waarden en slaat opdrachten over.
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 Kies een configuratiebestand voor {}. Rex leest vaste waarden en slaat opdrachten over.
 
-Choose an Agent
-Agent kiezen
-
 Choose an SSH agent socket before connecting.
 Kies een socket voor de SSH-agent voordat u verbinding maakt.
 
@@ -47223,9 +47662,6 @@ Later
 Enable OTalk in Preferences ▸ Experimental first.
 Schakel eerst OTalk in via Voorkeuren ▸ Experimenteel.
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Rond de openstaande aanvraag in Olo Rex Client af en kies opnieuw een agent.
-
 Import Terminal Settings
 Terminalinstellingen importeren
 
@@ -47234,9 +47670,6 @@ Skill installeren
 
 Install {} before starting it in Olo Rex Client.
 Installeer {} voordat u het programma in Olo Rex Client start.
-
-Install {} to start it here.
-Installeer {} om het programma hier te starten.
 
 Installing the skill…
 Skill installeren…
@@ -47247,11 +47680,8 @@ Mappen van programmeeragenten zoeken…
 Looking for local agents…
 Lokale agents zoeken…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-Er zijn meerdere Rex-sessies met de naam “otalk”. Hernoem er een voordat u een agent start.
-
-No local agents are running.
-Er zijn geen lokale agents actief.
+More than one Rex session is named “otalk”. Rename one, then ask again.
+Er zijn meerdere Rex-sessies met de naam ‘otalk’. Hernoem er een en vraag het dan opnieuw.
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client kon niet bepalen of het invoerveld van de agent leeg is. U kunt de aanvraag kopiëren.
@@ -47261,12 +47691,6 @@ Olo Rex Client ontving geen bevestiging. Controleer of de prompt al in het tabbl
 
 Open setup in the OTalk Rex client.
 Open de configuratie in de OTalk-client voor Rex.
-
-Opening {} in a new tab…
-{} openen in een nieuw tabblad…
-
-Place in Tab
-In tabblad plakken
 
 Place the prompt, then press Return in the terminal to send it.
 Voeg de prompt in en druk in de terminal op Enter om deze te versturen.
@@ -47298,8 +47722,11 @@ Rex kon de skill niet onder een nieuwe naam toevoegen.
 Timed out waiting for Rex.
 Rex antwoordde niet op tijd.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex is niet actief. Open Rex om door bestanden op externe hosts te bladeren.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client is niet actief. Open de app om door bestanden op externe hosts te bladeren.
+
+Open it to browse files on remote hosts.
+Open de app om door bestanden op externe hosts te bladeren.
 
 Rex couldn’t find your home folder.
 Rex kon uw persoonlijke map niet vinden.
@@ -47316,14 +47743,8 @@ Rex heeft de skill verwijderd.
 Rex restored your earlier preferences.
 Rex heeft uw eerdere voorkeuren hersteld.
 
-Running here
-Hier actief
-
 Saving preferences…
 Voorkeuren opslaan…
-
-Session and folder
-Sessie en map
 
 Set Up Coding Agents
 Programmeeragenten instellen
@@ -47331,20 +47752,14 @@ Programmeeragenten instellen
 Set the custom socket path before choosing the custom SSH agent.
 Stel het socketpad in voordat u de aangepaste SSH-agent kiest.
 
-Show exact text
-Exacte tekst tonen
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Toon het gekozen paneel en schakel “In alle panelen typen” uit of kopieer de aanvraag.
 
-Start in a new “otalk” tab
-Starten in een nieuw tabblad van “otalk”
-
-Switch Agent…
-Andere agent…
-
 That SSH agent is not available on this desktop.
 Deze SSH-agent is niet beschikbaar op dit bureaublad.
+
+The clipboard didn’t accept the prompt.
+Het klembord heeft de prompt niet geaccepteerd.
 
 The configuration exceeds 2 MiB.
 De configuratie is groter dan 2 MiB.
@@ -47357,9 +47772,6 @@ De aangepaste socket van de SSH-agent is niet beschikbaar. Controleer het pad in
 
 The iTerm2 file has no preferences.
 Het iTerm2-bestand bevat geen voorkeuren.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-De prompt bevat het pad naar de otalk-skill en uw aanvraag. U kunt de tekst voor het invoegen bewerken.
 
 The selected pane changed. Check the tab before placing the prompt.
 Het gekozen paneel is gewijzigd. Controleer het tabblad voordat u de prompt invoegt.
@@ -47388,9 +47800,6 @@ Deze map is al in gebruik of is een koppeling. Rex laat de map ongemoeid.
 This tab already has text. Clear it first or choose another agent.
 Dit tabblad bevat al tekst. Wis die eerst of kies een andere agent.
 
-This tab changed. Choose another agent.
-Dit tabblad is gewijzigd. Kies een andere agent.
-
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Schakel “Door laten gaan” en “Automatisch goedkeuren” voor dit paneel uit of kopieer de aanvraag.
 
@@ -47399,9 +47808,6 @@ Import ongedaan maken
 
 Undo Setup
 Setup ongedaan maken
-
-Use Tab
-Tabblad kiezen
 
 Use a nonempty prompt of up to 24 KiB without control characters.
 Geef een niet-lege prompt van maximaal 24 KiB zonder stuurtekens op.
@@ -47430,17 +47836,8 @@ Een ander venster slaat een concept op. Probeer het opnieuw.
 App created.
 App gemaakt.
 
-Check for Preview
-Voorbeeld zoeken
-
-Checked. Choose Create App to add it.
-Gecontroleerd. Kies “App maken” om de app toe te voegen.
-
 Checked. Review the preview before creating the app.
 Gecontroleerd. Bekijk het voorbeeld voordat u de app maakt.
-
-Checking the agent’s prompt…
-Prompt van de agent controleren…
 
 Choose Preview to try the app.
 Kies “Voorbeeld” om de app uit te proberen.
@@ -47451,41 +47848,17 @@ Kies “Herstarten” om op wijzigingen te controleren.
 Choose an absolute folder path without control characters or “..” components.
 Kies een absoluut mappad zonder stuurtekens of “..” als padonderdeel.
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-Kies een andere agent. Druk op Ctrl+Shift+F6 om de focus uit de terminal te verplaatsen.
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-Het tabblad kon niet voor “Hervatten” worden opgeslagen. Maak opnieuw verbinding via de lijst met actieve agents.
-
 Create App
 App maken
 
 Creating app…
 App maken…
 
-Detach
-Loskoppelen
-
-Edit the prompt before you insert it.
-Bewerk de prompt voordat u deze invoegt.
-
 Enter a month and year in “{}”, such as 08/2029.
 Vul bij ‘{}’ een maand en jaar in, bijvoorbeeld 08/2029.
 
 Enter a name and describe what the app should do.
 Geef de app een naam en beschrijf wat de app moet doen.
-
-Hide Prompt
-Prompt verbergen
-
-Insert Prompt
-Prompt invoegen
-
-Install an agent or choose a running tab.
-Installeer een agent of kies een actief tabblad.
-
-Looking for agents…
-Agents zoeken…
 
 New App
 Nieuwe app
@@ -47499,9 +47872,6 @@ App openen
 Open in Rex
 Openen in Rex
 
-Opening Rex…
-Rex openen…
-
 Opening app…
 App openen…
 
@@ -47514,20 +47884,8 @@ Voorbeeld openen…
 Opening request…
 Aanvraag openen…
 
-Opening the tab in Rex…
-Tabblad openen in Rex…
-
 Preparing the request…
 Aanvraag voorbereiden…
-
-Prompt inserted. Press Return in the terminal to send it.
-Prompt ingevoegd. Druk op Enter in de terminal om deze te versturen.
-
-Prompt…
-Prompt…
-
-Reopen this request’s {} terminal.
-Open de terminal van {} voor deze aanvraag opnieuw.
 
 Resume Draft
 Concept hervatten
@@ -47541,17 +47899,11 @@ Controle mislukt
 Saving canceled.
 Opslaan geannuleerd.
 
-Switch…
-Wisselen…
-
 Terminal width
 Terminalbreedte
 
-The local Rex server did not answer.
-De lokale Rex-server heeft niet geantwoord.
-
-The original request is saved. Choose an agent for this draft.
-De oorspronkelijke aanvraag is opgeslagen. Kies een agent voor dit concept.
+The original request is saved. Ask Claude Code to work on this draft.
+Het oorspronkelijke verzoek is opgeslagen. Vraag Claude Code om aan dit concept te werken.
 
 The preview belongs to a different request.
 Het voorbeeld hoort bij een andere aanvraag.
@@ -47568,17 +47920,17 @@ Gebruik een titel van 1 tot 100 bytes op één regel.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 Gebruik voor de otalk-aanvraag maximaal 24 KiB platte tekst met regeleinden.
 
-Waiting for the agent to submit this app.
-Wachten tot de agent de app indient…
+Waiting for Claude Code to submit this app.
+Wachten tot Claude Code de app indient.
 
-Waiting for the agent’s prompt…
-Wachten tot de agent om invoer vraagt…
+Wait for Claude Code to submit a checked app.
+Wacht tot Claude Code een gecontroleerde app indient.
+
+This request changed. Reopen the current draft.
+Dit verzoek is gewijzigd. Open het huidige concept opnieuw.
 
 What should it do?
 Wat moet de app doen?
-
-You last used {}. Start it in a new tab.
-U gebruikte het laatst {}. Start deze agent in een nieuw tabblad.
 
 Choose a tab.
 Kies een tabblad.
@@ -52617,6 +52969,18 @@ Spoor hernoemen
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 Open Olo Rex Client (otalk) opnieuw met hetzelfde profiel om dit venster opnieuw te verbinden.
 
+Only one Olo Rex Client can be open at a time
+Er kan maar één Olo Rex Client tegelijk geopend zijn
+
+The one from Applications is open. Quit it first, then open this one.
+Die uit ‘Apps’ is geopend. Sluit die eerst af en open dan deze.
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+Die uit ‘OTalk-apps’ is geopend. Sluit die eerst af en open dan deze.
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+De app is al geopend. Als de app niet weer reageert, kies dan ‘Geforceerd stoppen’ in Activiteitenweergave en open de app opnieuw. Uw sessies blijven actief.
+
 Repeat columns
 Kolommen herhalen
 
@@ -53961,9 +54325,6 @@ Samengevoegde broncode
 Comparison closed.
 Vergelijking gesloten.
 
-Current version
-Huidige versie
-
 Discard Combined Source?
 Samengevoegde broncode verwerpen?
 
@@ -54006,8 +54367,8 @@ Beide versies voorbereiden…
 Previous version
 Vorige versie
 
-Proposed version
-Voorgestelde versie
+With the Update
+Met de update
 
 Removed in this version.
 Verwijderd in deze versie.
@@ -54144,38 +54505,59 @@ Voer een letterdikte van 1 tot 1000 in.
 Paste as Image
 Plakken als afbeelding
 
-Agent’s proposal
-Voorstel van de agent
+Start Move
+Verplaatsen starten
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-Beantwoord de vragen van de agent in de terminal. Klik met rechts op de venstertitel van de app en kies ‘{}’ om deze beoordeling te hervatten.
+Drop Here
+Hier neerzetten
+
+Cancel Move
+Verplaatsen annuleren
+
+Choose a drop target.
+Kies een bestemming.
+
+Claude Code’s draft
+Concept van Claude Code
 
 Ask an Agent…
 Een agent raadplegen…
 
-Ask for a Revision…
-Om aanpassing vragen…
+Ask for Changes…
+Om aanpassingen vragen…
 
 Cancel Request
 Verzoek annuleren
 
-Cancel the update request?
-Updateverzoek annuleren?
+Stop this request?
+Dit verzoek stoppen?
+
+Claude Code stops working on it. Your words are kept.
+Claude Code werkt er niet verder aan. Je tekst blijft bewaard.
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code werkt er niet verder aan. {} blijft ongewijzigd.
+
+Stop Request
+Verzoek stoppen
 
 Changes to this app
 Wijzigingen in deze app
 
-Check for Reply
-Op antwoord controleren
+What should be different?
+Wat moet er anders?
 
-Describe what you’d like the agent to change.
-Beschrijf wat je door de agent wilt laten veranderen.
+For example: Use smaller letters.
+Bijvoorbeeld: Gebruik kleinere letters.
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code past het concept aan en stuurt je een nieuw concept. {} blijft ongewijzigd.
 
 Hide Code
 Code verbergen
 
-Keep Waiting
-Blijven wachten
+Keep Working
+Laten doorgaan
 
 Olo can keep your changes with this update.
 Olo kan je wijzigingen bij deze update behouden.
@@ -54186,38 +54568,29 @@ Alleen jij kunt de update goedkeuren.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 Vergelijk mijn wijzigingen met de nieuwe versie. Vraag bij conflicten mijn mening voordat je beslist wat je wilt behouden, aanpassen of weglaten. Leg het resultaat in gewone taal uit.
 
-Preparing the update for an agent…
-De update wordt voorbereid voor een agent…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-Bekijk het voorstel en vergelijk de twee versies. Er is nog niets veranderd.
-
-Review with an agent
-Samen met een agent bekijken
+Review the draft and compare the two versions. Nothing has changed yet.
+Bekijk het concept en vergelijk de twee versies. Er is nog niets veranderd.
 
 Show Code
 Code tonen
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-Voor sommige wijzigingen moet je een keuze maken. Een agent kan je helpen ze te behouden, aan te passen of bij deze update weg te laten.
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+Voor sommige wijzigingen moet je een keuze maken. Claude Code kan je helpen ze te behouden, aan te passen of bij deze update weg te laten.
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-De agent kan niet meer op dit verzoek reageren. Je app blijft zoals die is.
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+Claude Code raadpleegt je bij conflicten en stuurt je een concept. Jij bepaalt of je het gebruikt.
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-De agent raadpleegt je bij conflicten en stelt een update voor. Jij bepaalt of je die toepast.
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-Het voorstel van de agent is niet door de controles gekomen. Vraag om een aanpassing of houd je huidige versie.
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+Het concept is niet door de controles gekomen. Vraag om aanpassingen of houd je huidige versie.
 
 The update needs your input.
 Voor de update is je keuze nodig.
 
-This proposal is out of date. Refresh the review before continuing.
-Dit voorstel is verouderd. Vernieuw de vergelijking voordat je doorgaat.
+The draft changed. Refresh the review before continuing.
+Het concept is gewijzigd. Vernieuw de vergelijking voordat je doorgaat.
 
-Waiting for your agent
-Wachten op je agent
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Het is gewijzigd of verwijderd nadat Claude Code het had gestuurd. Vraag om een nieuw concept.
 
 Your changes
 Jouw wijzigingen
@@ -54677,6 +55050,36 @@ Laag verwijderen…
 Copy Safe Start Command
 Opdracht voor veilig opstarten kopiëren
 
+Undo Code Change
+Codewijziging ongedaan maken
+
+Redo Code Change
+Codewijziging opnieuw uitvoeren
+
+Show Rule for Selection
+Regel voor selectie tonen
+
+Show Specification
+Specificatie tonen
+
+Show Check
+Controle tonen
+
+Show Problem
+Probleem tonen
+
+Confirm Expected Failures
+Verwachte fouten bevestigen
+
+otalk Guide
+otalk-gids
+
+Discard Draft
+Concept verwerpen
+
+Discard your edits since the last revision?
+Je bewerkingen sinds de laatste revisie verwerpen?
+
 Check first.
 Kies eerst ‘Controleren’.
 
@@ -54701,8 +55104,8 @@ OTalk heeft dezelfde stappen in beide versies met voorbeeldgegevens uitgevoerd.
 OTalk tried extra steps in the proposed version using sample data.
 OTalk heeft in de voorgestelde versie extra stappen met voorbeeldgegevens uitgeprobeerd.
 
-Base app
-Basisapp
+With the Change
+Met de wijziging
 
 Current app
 Huidige app
@@ -54719,56 +55122,305 @@ Verzoek voor {}
 Requested change
 Gevraagde wijziging
 
-Describe what should change and how to check it.
-Beschrijf wat er moet veranderen en hoe u dat kunt controleren.
+For example: Show each button’s keyboard shortcut.
+Bijvoorbeeld: Toon de sneltoets van elke knop.
 
-Ask with Rex
-Via Rex vragen
+Ask Claude Code
+Claude Code vragen
 
-Save here for later
-Hier bewaren voor later
+Ask Claude Code…
+Claude Code vragen…
 
-Your records and notes stay out of the prompt.
-Uw records en notities komen niet in de prompt.
+Ask Claude Code Again
+Opnieuw vragen
 
-No reply yet. Your request is saved here.
-Nog geen antwoord. Uw verzoek is hier opgeslagen.
+Save Without Asking
+Opslaan zonder te vragen
 
-Edit canceled.
-Bewerking geannuleerd.
+Your records and notes stay out of the request.
+Je records en notities komen niet in het verzoek.
 
-Request cleared.
-Verzoek gewist.
+Describe the change
+Beschrijf de wijziging
 
-Request saved.
-Verzoek opgeslagen.
+Claude Code writes a draft
+Claude Code schrijft een concept
 
-Request saved here.
-Verzoek hier opgeslagen.
+Review the draft
+Bekijk het concept
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code schrijft een concept dat je kunt uitproberen. {} blijft ongewijzigd totdat je het concept accepteert.
+
+Edit Request…
+Verzoek bewerken…
+
+Show Request…
+Verzoek tonen…
+
+Hide Request
+Verzoek verbergen
+
+Install Claude Code…
+Claude Code installeren…
+
+Hide Terminal
+Terminal verbergen
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+Druk op Ctrl+Shift+F6 om de focus uit de terminal te verplaatsen.
 
 Write a request of up to 16 KiB.
 Schrijf een verzoek van maximaal 16 KiB.
 
-Checking for a reply…
-Zoeken naar antwoord…
+Your draft has arrived
+Je concept is binnen
 
-Saving the request…
-Verzoek opslaan…
+OTalk is checking it before you try it.
+OTalk controleert het voordat je het uitprobeert.
 
-The app changed since you asked. Review your request before asking again.
-De app is gewijzigd sinds uw verzoek. Controleer het voordat u het opnieuw verstuurt.
+Checking the draft
+Concept wordt gecontroleerd
 
-Opening the agent picker…
-Agentkiezer openen…
+Checked the draft
+Concept gecontroleerd
 
-Choose an agent in Rex.
-Kies een agent in Rex.
+Reading the app
+App wordt gelezen
 
-Choose an agent in Rex. Your request is saved here.
-Kies een agent in Rex. Uw verzoek is hier opgeslagen.
+Wrote a draft
+Concept geschreven
 
-Rex couldn’t open. Your request is saved here.
-Rex kon niet worden geopend. Uw verzoek is hier opgeslagen.
+Correcting the draft
+Concept wordt gecorrigeerd
+
+Corrected the draft
+Concept gecorrigeerd
+
+Looking at a preview
+Voorbeeld wordt bekeken
+
+Looked at a preview
+Voorbeeld bekeken
+
+Working on the draft
+Concept wordt bewerkt
+
+Sending the draft
+Concept wordt verstuurd
+
+{} changed after this draft was written
+{} is na dit concept gewijzigd
+
+Ask again for a draft that fits {} as it is now.
+Vraag om een nieuw concept dat bij de huidige versie van {} past.
+
+Claude Code couldn’t start
+Claude Code kon niet worden gestart
+
+This request couldn’t be stopped
+Dit verzoek kon niet worden gestopt
+
+A draft is being saved. Try again.
+Er wordt een concept opgeslagen. Probeer het opnieuw.
+
+The app is being updated. Try again.
+De app wordt bijgewerkt. Probeer het opnieuw.
+
+This request changed. Ask again.
+Dit verzoek is gewijzigd. Vraag het opnieuw.
+
+This request was stopped. Ask again.
+Dit verzoek is gestopt. Vraag het opnieuw.
+
+The app changed. Ask again.
+De app is gewijzigd. Vraag het opnieuw.
+
+Claude Code needs a UTF-8 path.
+Claude Code heeft een pad in UTF-8 nodig.
+
+It ended with status {}.
+Het is afgesloten met status {}.
+
+Couldn’t connect to the Rex server on this computer.
+Kan geen verbinding maken met de Rex-server op deze computer.
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+Het tabblad is mogelijk geopend. Kijk in de sessie ‘otalk’ in Rex voordat je het opnieuw probeert.
+
+Use a Rex server running under your account.
+Gebruik een Rex-server die onder je eigen account draait.
+
+Check the permissions of OTalk’s own folder.
+Controleer de rechten van de eigen map van OTalk.
+
+Another app is opening the “otalk” session. Try again.
+Een andere app opent de sessie ‘otalk’. Probeer het opnieuw.
+
+The terminal disconnected.
+De verbinding met de terminal is verbroken.
+
+The terminal is catching up. Wait a moment before you type again.
+De terminal loopt nog achter. Wacht even voordat je verder typt.
+
+The terminal takes up to 64 KiB of text at once.
+De terminal accepteert maximaal 64 KiB tekst tegelijk.
+
+The text has a control character. The terminal doesn’t take it.
+De tekst bevat een stuurteken. De terminal accepteert die niet.
+
+The terminal can’t take this text as it is.
+De terminal kan deze tekst zo niet accepteren.
+
+The terminal takes one line of text here.
+De terminal accepteert hier maar één regel tekst.
+
+The terminal didn’t open in time.
+De terminal is niet op tijd geopend.
+
+Couldn’t draw the terminal.
+De terminal kon niet worden weergegeven.
+
+The clipboard didn’t answer. Paste the text again.
+Het klembord heeft niet geantwoord. Plak de tekst opnieuw.
+
+Claude Code needs your answer.
+Claude Code wacht op je antwoord.
+
+Claude Code stopped without a draft.
+Claude Code is gestopt zonder concept.
+
+Claude Code stopped without a draft
+Claude Code is gestopt zonder concept
+
+Read its last message below. You can answer it there or ask again.
+Lees hieronder het laatste bericht. Je kunt daar antwoorden of het opnieuw vragen.
+
+Claude Code closed before it sent a draft
+Claude Code is gesloten voordat het een concept stuurde
+
+Ask again and it goes on from where it was.
+Vraag het opnieuw, dan gaat Claude Code verder waar het was gebleven.
+
+Claude Code can’t send its draft
+Claude Code kan het concept niet versturen
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+De sandbox-instelling verhindert dat. Typ hieronder /sandbox, kies ‘No sandbox’ en vraag het dan opnieuw.
+
+Claude Code’s terminal isn’t connected
+De terminal van Claude Code is niet verbonden
+
+It may still be working. Show the terminal to connect again.
+Mogelijk is het nog bezig. Toon de terminal om opnieuw verbinding te maken.
+
+{} changed after you asked
+{} is na je verzoek gewijzigd
+
+Your request is saved
+Je verzoek is opgeslagen
+
+Ask Claude Code to work on this draft.
+Vraag Claude Code om aan dit concept te werken.
+
+Ask Claude Code when you’re ready.
+Vraag het Claude Code wanneer je zover bent.
+
+Claude Code is working on your change
+Claude Code werkt aan je wijziging
+
+Claude Code is working on the update
+Claude Code werkt aan de update
+
+Claude Code is working on your app
+Claude Code werkt aan je app
+
+You can close this window. Resume Latest in New App brings it back.
+Je kunt dit venster sluiten. Met ‘Laatste hervatten’ in ‘Nieuwe app’ haal je het concept terug.
+
+You can close this window. The draft will be here when you come back.
+Je kunt dit venster sluiten. Het concept staat hier als je terugkomt.
+
+Claude Code is working in another window
+Claude Code werkt in een ander venster
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Je kunt meekijken en antwoorden in Olo Rex Client. Het concept staat hier zodra het klaar is.
+
+Claude Code needs your answer
+Claude Code wacht op je antwoord
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Antwoord in Olo Rex Client of kies ‘Terminal tonen’.
+
+Choose an answer below with the arrow keys, then press Return.
+Kies hieronder een antwoord met de pijltoetsen en druk dan op Enter.
+
+Type your answer below, then press Return.
+Typ hieronder je antwoord en druk dan op Enter.
+
+Sign in to Claude Code
+Meld je aan bij Claude Code
+
+Finish in your browser. Claude Code then starts on your request.
+Rond het af in je browser. Claude Code begint daarna aan je verzoek.
+
+Tell Claude Code if something should be different.
+Zeg het Claude Code als er iets anders moet.
+
+Claude Code reached its usage limit
+Claude Code heeft de gebruikslimiet bereikt
+
+Claude Code isn’t installed
+Claude Code is niet geïnstalleerd
+
+Install it on this computer, then ask again. Your request is kept.
+Installeer het op deze computer en vraag het dan opnieuw. Je verzoek blijft bewaard.
+
+Claude Code isn’t signed in
+Claude Code is niet aangemeld
+
+Sign in once. Claude Code then starts on your request.
+Meld je één keer aan. Claude Code begint daarna aan je verzoek.
+
+Choose below what Claude Code does until the limit resets.
+Kies hieronder wat Claude Code doet totdat de limiet wordt gereset.
+
+The limit resets at {}. Ask again then.
+De limiet wordt om {} gereset. Vraag het dan opnieuw.
+
+The limit resets on {} at {}. Ask again then.
+De limiet wordt op {} om {} gereset. Vraag het dan opnieuw.
+
+Ask again when the limit resets.
+Vraag het opnieuw zodra de limiet is gereset.
+
+The limit resets at {}. Claude Code then goes on by itself.
+De limiet wordt om {} gereset. Claude Code gaat dan vanzelf verder.
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+De limiet wordt op {} om {} gereset. Claude Code gaat dan vanzelf verder.
+
+Claude Code goes on by itself when the limit resets.
+Claude Code gaat vanzelf verder zodra de limiet is gereset.
+
+Claude Code can’t use Opus 5.6
+Claude Code kan Opus 5.6 niet gebruiken
+
+Ask again to use the model you chose in Claude Code.
+Vraag het opnieuw om het model te gebruiken dat je in Claude Code hebt gekozen.
+
+Claude Code can’t connect
+Claude Code kan geen verbinding maken
+
+Check the network, then ask again.
+Controleer het netwerk en vraag het dan opnieuw.
+
+Claude Code’s service is busy
+De dienst van Claude Code is overbelast
+
+Wait a moment, then ask again.
+Wacht even en vraag het dan opnieuw.
 
 Request not saved. {}
 Verzoek niet opgeslagen. {}
@@ -54776,26 +55428,122 @@ Verzoek niet opgeslagen. {}
 Check canceled.
 Controle geannuleerd.
 
-The review is still open.
-Het beoordelingsvenster is nog open.
+Your draft is ready
+Je concept is klaar
 
-Review the reply before accepting it.
-Controleer het antwoord voordat u het accepteert.
+Your draft is ready.
+Je concept is klaar.
 
-The reply failed its checks. The app is unchanged.
-Het antwoord is niet door de controles gekomen. De app is ongewijzigd.
+Try it below with example data. {} stays as it is until you accept the draft.
+Probeer het hieronder uit met voorbeeldgegevens. {} blijft ongewijzigd totdat je het concept accepteert.
 
-The reply changed. Refresh the review.
-Het antwoord is gewijzigd. Vernieuw de beoordeling.
+{} stays as it is until you accept the draft.
+{} blijft ongewijzigd totdat je het concept accepteert.
 
-Refresh Review
-Beoordeling vernieuwen
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code heeft een nieuwer concept gestuurd. {} blijft ongewijzigd totdat je het accepteert.
 
-Applying the reply…
-Antwoord toepassen…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{} kan hier niet met voorbeeldgegevens werken. De app blijft ongewijzigd totdat je het concept accepteert.
 
-The reply is no longer available.
-Het antwoord is niet meer beschikbaar.
+Make this window taller to try the draft. {} stays as it is until you accept it.
+Maak dit venster hoger om het concept uit te proberen. {} blijft ongewijzigd totdat je het accepteert.
+
+The draft changes how {} saves its data.
+Het concept verandert hoe {} gegevens opslaat.
+
+Checks
+Controles
+
+Copy Details
+Details kopiëren
+
+Compare Windows
+Vensters vergelijken
+
+Review Draft…
+Concept bekijken…
+
+Decline…
+Weigeren…
+
+Decline this draft?
+Dit concept weigeren?
+
+The draft is deleted. {} stays as it is.
+Het concept wordt verwijderd. {} blijft ongewijzigd.
+
+Decline Draft
+Concept weigeren
+
+Keep Draft
+Concept behouden
+
+The draft didn’t pass its checks
+Het concept is niet door de controles gekomen
+
+Ask again for a draft that passes. {} stays as it is.
+Vraag om een nieuw concept dat er wel door komt. {} blijft ongewijzigd.
+
+Your draft couldn’t be opened
+Je concept kon niet worden geopend
+
+The draft changed. Look at it again before you accept it.
+Het concept is gewijzigd. Bekijk het opnieuw voordat je het accepteert.
+
+Turning on your change…
+Je wijziging wordt ingeschakeld…
+
+Your change couldn’t be turned on
+Je wijziging kon niet worden ingeschakeld
+
+The draft couldn’t be turned on. {}
+Het concept kon niet worden ingeschakeld. {}
+
+{} couldn’t run the draft. It stays as it is.
+{} kon het concept niet uitvoeren. De app blijft ongewijzigd.
+
+Your change is on
+Je wijziging is ingeschakeld
+
+{} asks for access to its records again, because its code changed.
+{} vraagt opnieuw om toegang tot de records, omdat de code is gewijzigd.
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+Klik met rechts op de venstertitel van de app en kies ‘{}’ om de wijziging later uit te schakelen.
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+Klik met rechts op de venstertitel van de app en kies ‘{}’ om later terug te gaan. Kies daarna ‘{}’ in het menu {}.
+
+Undo Change
+Wijziging ongedaan maken
+
+Turning off your change…
+Je wijziging wordt uitgeschakeld…
+
+Your change is off
+Je wijziging is uitgeschakeld
+
+{} is as it was before.
+{} is weer zoals voorheen.
+
+Your change couldn’t be turned off
+Je wijziging kon niet worden uitgeschakeld
+
+The draft is no longer available.
+Het concept is niet meer beschikbaar.
+
+The draft was edited after Claude Code sent it. Ask again.
+Het concept is bewerkt nadat Claude Code het had gestuurd. Vraag het opnieuw.
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Het concept is bewerkt nadat Claude Code het had gestuurd. Vraag om aanpassingen.
+
+Reopen the original request.
+Open het oorspronkelijke verzoek opnieuw.
+
+The app’s window cannot show this draft. {}
+Het venster van de app kan dit concept niet tonen. {}
 
 Apply canceled.
 Toepassen geannuleerd.
@@ -54875,20 +55623,17 @@ Zijbalk van Rex
 Olo’s bridge
 Olo’s bridge
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-‘{}’ is gemaakt voor versie {}. Vraag de agent om de laag te testen met versie {}.
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+‘{}’ is gemaakt voor versie {}. Vraag Claude Code om de laag te testen met versie {}.
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-‘{}’ is gemaakt voor versie {} tot en met {}. Vraag de agent om de laag te testen met versie {}.
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+‘{}’ is gemaakt voor versie {} tot en met {}. Vraag Claude Code om de laag te testen met versie {}.
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-De agent kan je wijzigingen aanpassen, de gewenste onderdelen behouden of ze weglaten. Jij beslist of je het resultaat goedkeurt.
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code kan je wijzigingen aanpassen, de gewenste onderdelen behouden of ze weglaten. Jij beslist of je het resultaat goedkeurt.
 
 The app changed. Copy your edits before discarding this draft.
 De app is gewijzigd. Kopieer je wijzigingen voordat je dit concept weggooit.
-
-Resume Request…
-Verzoek hervatten…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 Help me om ‘{}’ weer in te schakelen in versie {}. Pas de laag zo nodig aan en controleer of mijn andere wijzigingen nog werken.
@@ -55520,6 +56265,15 @@ Rex verifieert het SSH-account…
 Turn on “{}” in Host Permissions.
 Schakel ‘{}’ in bij ‘Hostrechten’.
 
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+‘{}’ staat aan bij ‘Hostrechten’. Passwords vraagt om toestemming voordat programma’s op deze host uw sleutels kunnen gebruiken.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+‘{}’ staat aan bij ‘Hostrechten’. U hebt voor dit account ‘Altijd toestaan’ gekozen, dus Passwords vraagt niets. U kunt de toestemming intrekken via ‘Toegang controleren’.
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Doorsturen is gestopt totdat Rex weer verbinding maakt met deze host. Als het uit moet blijven, schakelt u ‘{}’ uit bij ‘Hostrechten’.
+
 SSH agent forwarding is unavailable in this window.
 U kunt de SSH-agent in dit venster niet doorsturen.
 
@@ -55714,9 +56468,6 @@ Olo kan deze wijziging niet opslaan zonder het label van een IPv4-adres te verli
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo kan het IP-adres of de router niet wijzigen zonder andere opgeslagen adressen te verliezen.
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-Met ‘{}’ behoud je de huidige versie en blijft je verzoek open. Kies ‘{}’ en daarna ‘{}’ als je geen antwoorden meer wilt ontvangen.
 
 To request a change to this layer, choose “{}”, then “{}”.
 Wil je deze laag laten aanpassen, kies dan ‘{}’ en daarna ‘{}’.

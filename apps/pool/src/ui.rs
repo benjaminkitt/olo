@@ -3940,13 +3940,14 @@ pub enum WinMsg {
 
 /// The account just signed in, being brought into view: asked for, then
 /// placed by a layout (its row's index and the list's length then, and
-/// when). Kept by its id until a layout that still has it where it was
-/// shows it: one that moved it (a quota read, an account more, the window
-/// put in a tile as it opened) is waited out, not given up on (Astra's
-/// review, 2026-11-28), for `REVEAL_FOR` from its first placing.
+/// when it was first shown, once it is). Kept by its id until a layout that
+/// still has it where it was shows it: one that moved it (a quota read, an
+/// account more, the window put in a tile as it opened) is waited out, not
+/// given up on (Astra's review, 2026-11-28). It is let go `REVEAL_FOR`
+/// after it was first shown.
 enum Reveal {
     Asked(String),
-    Placed(String, (usize, usize), Instant),
+    Placed(String, (usize, usize), Option<Instant>),
 }
 
 /// How long the account just signed in is kept in view while the window
@@ -3959,24 +3960,26 @@ const REVEAL_FOR: Duration = Duration::from_millis(1500);
 /// frame is wanted for it: chosen otherwise meanwhile, let go (or looked
 /// for again, not in the list yet); asked, placed by this layout and drawn
 /// again; placed and still where it was, shown (`show`, which scrolls to
-/// it, true if it had to), and kept until `REVEAL_FOR` from its placing has
-/// passed whether or not it had to move, so a layout after (the window
-/// tiled smaller on its next configure) brings it back into view (Astra's
-/// review, 2026-11-28, #24: kept only while it moved, the next tile hid
-/// it). Past that time it's let go before anything is shown: a layout after
-/// never scrolls back from where the person has scrolled since (#34 of the
-/// second). Another frame only for a move or a placing, never to wait out
-/// the time: an unchanged window draws nothing more for it.
+/// it, true if it had to), and kept until `REVEAL_FOR` from its first
+/// showing has passed whether or not it had to move, so a layout after (the
+/// window tiled smaller on its next configure) brings it back into view
+/// (Astra's review, 2026-11-28, #24: kept only while it moved, the next
+/// tile hid it). Past that time it's let go before anything is shown: a
+/// layout after never scrolls back from where the person has scrolled since
+/// (#34 of the second). Another frame only for a move or a placing, never
+/// to wait out the time: an unchanged window draws nothing more for it. The
+/// time starts when it is first shown, since a window out of sight may not
+/// be laid out again until the person is back from the browser.
 fn next_reveal(reveal: Option<Reveal>, chosen: Option<&str>, gone: impl Fn(&str) -> bool, at: Option<(usize, usize)>, now: Instant, show: impl FnOnce(usize) -> bool) -> (Option<Reveal>, bool) {
-    let settling = |t: Instant| now.saturating_duration_since(t) < REVEAL_FOR;
+    let settling = |shown: Option<Instant>| shown.is_none_or(|t| now.saturating_duration_since(t) < REVEAL_FOR);
     match reveal {
         Some(Reveal::Asked(id) | Reveal::Placed(id, ..)) if chosen != Some(id.as_str()) => (gone(&id).then_some(Reveal::Asked(id)), false),
         Some(Reveal::Placed(_, _, t)) if !settling(t) => (None, false),
         Some(Reveal::Placed(id, was, t)) if at == Some(was) => {
             let moved = show(was.0);
-            (Some(Reveal::Placed(id, was, t)), moved)
+            (Some(Reveal::Placed(id, was, t.or(Some(now)))), moved)
         }
-        Some(Reveal::Asked(id)) => (at.map(|a| Reveal::Placed(id, a, now)), true),
+        Some(Reveal::Asked(id)) => (at.map(|a| Reveal::Placed(id, a, None)), true),
         Some(Reveal::Placed(id, _, t)) if settling(t) => (at.map(|a| Reveal::Placed(id, a, t)), true),
         _ => (None, false),
     }
@@ -7546,7 +7549,8 @@ mod tests {
     /// so the next (the window tiled smaller as it opened) brings it back
     /// (Astra's review, 2026-11-28, #24: kept only while it had to move);
     /// no frame is asked for only to wait; and after `REVEAL_FOR` it's let
-    /// go, as it is when another is chosen.
+    /// go, as it is when another is chosen. A window out of sight shows it
+    /// however late its second layout comes.
     #[test]
     fn a_revealed_account_is_kept_in_view_while_the_window_settles() {
         let t0 = Instant::now();
@@ -7556,7 +7560,8 @@ mod tests {
         let (r, again) = next_reveal(Some(Reveal::Asked("a".into())), Some("a"), gone, at, t0, |_| panic!("shown before it was placed"));
         assert!(matches!(r, Some(Reveal::Placed(ref id, (3, 8), _)) if id == "a") && again);
         // A layout that finds it in view: kept, nothing more drawn for it.
-        let (r, again) = next_reveal(r, Some("a"), gone, at, t0 + Duration::from_millis(100), |_| false);
+        let first_shown = t0 + Duration::from_millis(100);
+        let (r, again) = next_reveal(r, Some("a"), gone, at, first_shown, |_| false);
         assert!(matches!(r, Some(Reveal::Placed(..))), "let go as soon as it was in view");
         assert!(!again, "a frame asked for only to wait");
         // The window tiled smaller, within the time: scrolled back to it.
@@ -7569,11 +7574,20 @@ mod tests {
         assert!(matches!(r, Some(Reveal::Placed(..))) && again);
         // Past the time: let go, before anything's shown (the person may
         // have scrolled away since: Astra's review, #34).
-        let (r, again) = next_reveal(r, Some("a"), gone, at, t0 + REVEAL_FOR + Duration::from_millis(1), |_| panic!("scrolled back after the window settled"));
+        let (r, again) = next_reveal(r, Some("a"), gone, at, first_shown + REVEAL_FOR, |_| panic!("scrolled back after the window settled"));
         assert!(r.is_none() && !again);
         // Another chosen meanwhile: let go at once.
-        let (r, again) = next_reveal(Some(Reveal::Placed("a".into(), (3, 8), t0)), Some("b"), gone, at, t0, |_| panic!("shown though another was chosen"));
+        let (r, again) = next_reveal(Some(Reveal::Placed("a".into(), (3, 8), Some(t0))), Some("b"), gone, at, t0, |_| panic!("shown though another was chosen"));
         assert!(r.is_none() && !again);
+        // The window was out of sight as it was placed, and is back a
+        // minute later.
+        let (r, _) = next_reveal(Some(Reveal::Asked("a".into())), Some("a"), gone, at, t0, |_| panic!("shown before it was placed"));
+        let mut shown = None;
+        let _ = next_reveal(r, Some("a"), gone, at, t0 + Duration::from_secs(60), |ix| {
+            shown = Some(ix);
+            true
+        });
+        assert_eq!(shown, Some(3), "let go before the window was back to show it");
     }
 
     /// This computer's sign-ins read one at a time: the same one asked for

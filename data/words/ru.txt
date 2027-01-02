@@ -1222,6 +1222,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 Экраны агентов не настроены на {}
 
+Agent screens aren’t set up on {}.
+Экраны агентов не настроены на {}.
+
 Agent Screens can use items shared with their project.
 На экранах агентов доступны элементы, общие для их проекта.
 
@@ -1540,6 +1543,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 Разрешить сон (не засыпать до {})
 
+Allow This Host
+Разрешить этот узел
+
 Allow This Session
 Разрешить этот сеанс
 
@@ -1549,8 +1555,14 @@ Allow This Terminal
 Allow it on the phone
 Разрешите доступ на телефоне
 
+Allow one op command on “{}” to use your passwords?
+Разрешить одной команде op на «{}» использовать ваши пароли?
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Разрешить программам на «{}» входить с вашими ключами SSH? Запрос поступил из терминала там через {}.
+
+Allow programs on “{}” to use your passwords?
+Разрешить программам на «{}» использовать ваши пароли?
 
 Allow rule
 Правило разрешения
@@ -1598,7 +1610,10 @@ Allow “{}” to use your passwords?
 Разрешить команде «{}» использовать ваши пароли?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
-Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
+Разрешить приложению «{0}» использовать {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+Разрешить приложению «{0}» использовать {1}{2}? Passwords не может определить, какое приложение OTalk отправило запрос, поэтому спрашивает каждый раз.
 
 Allowed with {}
 Разрешено с помощью {}
@@ -2419,6 +2434,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 Запрошено «{}» из {}.
 
+Asked by “{}” through {}.
+Запрошено «{}» через {}.
+
 Asked by “{}”.
 Запрошено «{}».
 
@@ -2652,6 +2670,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 Автоодобрение отвечает только на окно, о котором сообщает собственный хук его программы, а у Pi такого хука нет.
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+Автоодобрение видит вопрос не полностью, ответьте сами.
+
+Auto Approve can’t see this edit
+Автоодобрение не видит эту правку
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+Автоодобрение не видит эту правку, ответьте сами.
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+Автоодобрение не видит эту правку, ответьте сами. Ctrl+A покажет её.
 
 Auto Approve disabled.
 Автоодобрение выключено.
@@ -3523,6 +3553,9 @@ Can’t run
 Can’t sign in
 Не удаётся войти
 
+Can’t start a screen on {} right now.
+Сейчас нельзя запустить экран на {}.
+
 Cap unwritten data in memory
 Ограничить объём незаписанных данных в памяти
 
@@ -4279,6 +4312,9 @@ Client secret:
 Clients
 Клиенты
 
+Clipboard
+Буфер обмена
+
 Clock
 Часы
 
@@ -4389,6 +4425,12 @@ Codex’s rate-limit menu has changed. Choose an option in the terminal.
 
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Меню лимита использования Codex осталось открытым. Выберите вариант в терминале.
+
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Вопрос Codex не показывает правку. Чтобы увидеть её, нажмите Ctrl+A в терминале.
+
+Codex’s question may not show everything the tool is given.
+Вопрос Codex может показывать не всё, что получает инструмент.
 
 Coding Agents
 Агенты для разработки
@@ -4647,6 +4689,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 Подключите её снова.
+
+Connect it in Olo Rex Client to browse its files.
+Подключите его в Olo Rex Client, чтобы просматривать его файлы.
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 Подключите её к порту самого компьютера или отключите другую камеру от того же концентратора.
@@ -5215,6 +5260,15 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 Не удалось перенести эту учётную запись
 
+Couldn’t open folder
+Не удалось открыть папку
+
+Couldn’t open the folder
+Не удалось открыть папку
+
+Couldn’t open folder on {}
+Не удалось открыть папку на {}
+
 Couldn’t open that
 Не удалось открыть
 
@@ -5241,6 +5295,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 Связка ключей для входа недоступна: {}
+
+Couldn’t reach this host in Olo Rex Client.
+Не удалось связаться с этим хостом в Olo Rex Client.
 
 Couldn’t reach {}
 Не удалось связаться с {}
@@ -5316,6 +5373,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 Не удалось показать: {}.
+
+Couldn’t show {} in Olo Rex Client: {}
+Не удалось показать {} в Olo Rex Client: {}
 
 Couldn’t sign out ({}).
 Не удалось выйти ({}).
@@ -5968,6 +6028,9 @@ Desktop Background
 Desktop Color
 Цвет рабочего стола
 
+Desktop Commands
+Команды рабочего стола
+
 Destination
 Назначение
 
@@ -6026,7 +6089,7 @@ The host couldn’t finish saving the new sign-in. If it loses power, you may ne
 Хост не смог полностью сохранить данные нового входа. Если отключится питание, возможно, придётся войти снова.
 
 Check the new account in Providers.
-Проверьте новую учётную запись в разделе «Провайдери».
+Проверьте новую учётную запись в разделе «Провайдеры».
 
 No agents are scheduled to restart.
 Перезапуск агентов не запланирован.
@@ -6507,6 +6570,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 Загрузки ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+Загрузки ▸ Rex ▸ {} является ссылкой, поэтому Rex не сохраняет туда файлы. Замените её папкой.
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+Загрузки ▸ Rex ▸ {} является ссылкой. Rex переходит по ней, только пока в настройках для этого узла включено «Читать любые файлы на этом компьютере».
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 Перетаскивая окно за заголовок, отпустите его в нужном месте или нажмите букву этого места, и окно встанет туда. Отпустите его на месте другого окна, чтобы поменять их местами. Escape возвращает всё как было.
@@ -8336,13 +8405,16 @@ From your next login, Passwords can be ssh’s agent here too.
 После следующего входа Passwords сможет и здесь служить агентом SSH.
 
 From {}
-С {}
+От {}
 
 From {} and {}
 От {} и {}
 
 From {} to {}
 С {} до {}
+
+From day {}
+С {}
 
 From:
 От:
@@ -8973,6 +9045,9 @@ Host deprovisioned and restored cleanly.
 
 Host is disconnected
 Нет связи с хостом
+
+Host reported more screens than Rex can publish.
+Хост сообщил о большем числе экранов, чем Rex может показать.
 
 Host {} Account
 Учётная запись {} на хосте
@@ -9802,8 +9877,8 @@ Installing the typing helper
 Checking for Olo releases
 Поиск выпусков Olo
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-Перед установкой экранов агентов обновите помощник ввода на вкладке Rex.
+Update the typing helper in the Rex section before installing Agent Screens.
+Перед установкой экранов агентов обновите помощник ввода в разделе Rex.
 
 Stop the running screens ({}) before updating.
 Перед обновлением остановите работающие экраны ({}).
@@ -9958,8 +10033,8 @@ Ask for a Change…
 Review Access…
 Проверить доступ…
 
-otalk Packages
-Пакеты otalk
+OTalk Packages
+Пакеты OTalk
 
 Open Package
 Открыть пакет
@@ -10012,9 +10087,6 @@ Revoke Access
 Apply Mapping
 Применить сопоставление
 
-Couldn’t open the agent picker
-Не удалось открыть окно выбора агента
-
 Open Private Preview
 Открыть приватный предпросмотр
 
@@ -10029,12 +10101,6 @@ A session on {} wants to run this command.
 
 Run Command
 Выполнить команду
-
-Or look at the camera.
-Или посмотрите в камеру.
-
-You can also use Touch ID or look at the camera.
-Можно также использовать Touch ID или посмотреть в камеру.
 
 You can also use Touch ID to approve the command.
 Команду также можно подтвердить с помощью Touch ID.
@@ -10302,6 +10368,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 Он держит подключения к вашим узлам. Откройте его, чтобы увидеть перенаправленные сюда порты и перенаправить ещё один.
+
+It is being moved to {}.
+Выполняется перенос на {}.
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Он удаляется с хоста для всех, кто им пользуется; то, что вы сохранили на этом компьютере, останется. Чтобы сохранить его и убрать с глаз, лучше архивируйте его.
@@ -11608,6 +11677,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 Команда «Продолжать работу» в меню вкладки отправляет агенту этот текст после двух минут бездействия, не чаще раза в час. Если оставить поле пустым, будет отправлено «Please continue».
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+Продолжать работу: сообщение в поле ввода агента, но не отправлено
+
 Keep It Going: said once, waiting for {} to work
 Продолжать работу: сказано один раз, ждём, когда {} начнёт работать
 
@@ -12481,6 +12553,9 @@ Link-Local Only
 Link:
 Соединение:
 
+Links
+Ссылки
+
 Link’s rate
 Скорость соединения
 
@@ -12531,6 +12606,9 @@ Loading picture…
 
 Local
 Локальный
+
+Local Servers
+Локальные серверы
 
 Local Unix socket
 Локальный сокет Unix
@@ -16030,8 +16108,17 @@ Olo Rex Client не удалось попросить хост закрыть «
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client не удалось подтвердить, какие вкладки закрыты.
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client не удалось это открыть.
+
+Olo Rex Client couldn’t start.
+Не удалось запустить Olo Rex Client.
+
 Olo Rex Client has no such window for this host.
 В Olo Rex Client нет такого окна для этого узла.
+
+Olo Rex Client isn’t installed.
+Olo Rex Client не установлен.
 
 Olo Rex Client isn’t running
 Olo Rex Client не запущен
@@ -16351,8 +16438,8 @@ Olo’s language:
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Модуль Olo проверяет ядро при загрузке и в это ядро не вошёл. Olo Doctor объясняет почему.
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-Собственные приложения Olo смогут входить с их помощью, пока Passwords не заблокируется или в течение 10 минут после последнего использования. Сами ключи остаются здесь.
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+{} сможет входить с их помощью, пока Passwords не заблокируется или в течение 10 минут после последнего использования. Сами ключи остаются здесь.
 
 Olo’s own copy
 Собственная копия Olo
@@ -17230,6 +17317,9 @@ Password Item:
 Password lock
 Блокировка паролем
 
+Password sharing for remote host screens isn’t available yet.
+Делиться паролями с экранами удалённых хостов пока нельзя.
+
 Password:
 Пароль:
 
@@ -17265,6 +17355,9 @@ Passwords can’t be reached ({}).
 
 Passwords can’t be reached ({}). Is it running?
 Не удалось связаться с Passwords ({}). Приложение запущено?
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords не может подтвердить подлинность этого узла, поэтому для каждого запроса нужно отдельное разрешение.
 
 Passwords couldn’t give its logins: {}
 Не удалось получить данные входа из Passwords: {}
@@ -18226,6 +18319,9 @@ Question reaction
 Read
 Чтение
 
+Read Any File
+Чтение любых файлов
+
 Read Quota Now
 Проверить квоту
 
@@ -18234,6 +18330,9 @@ Read Settings
 
 Read and set the clipboard
 Читать и изменять буфер обмена
+
+Read any file on this computer
+Читать любые файлы на этом компьютере
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 Прочитать из хранилища каждый байт, необходимый для выбранных копий, и проверить каждый блок, как при восстановлении
@@ -18393,6 +18492,9 @@ Reconnect
 
 Reconnect Local Clients
 Переподключить локальные клиенты
+
+Reconnect to it in Olo Rex Client to see its screens again.
+Подключитесь к хосту в Olo Rex Client, чтобы снова увидеть его экраны.
 
 Reconnect to it in Olo Rex Client to see this screen again.
 Подключитесь к хосту в Olo Rex Client, чтобы снова увидеть этот экран.
@@ -19357,6 +19459,9 @@ Rex и Olo на этом узле.
 Rex and Olo there:
 Rex и Olo на узле:
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+У Rex нет проверенного ключа SSH этого узла, поэтому доступ прекращается и тогда, когда Rex отключается от него.
+
 Rex isn’t installed
 Rex не установлен
 
@@ -19885,6 +19990,9 @@ Screens
 Screens on this computer
 Экраны на этом компьютере
 
+Screens on this host will appear once it’s connected.
+Экраны этого хоста появятся, когда он подключится.
+
 Screens on {}
 Экраны на {}
 
@@ -20104,6 +20212,9 @@ Send
 Send Code
 Отправить код
 
+Send Files
+Отправка файлов
+
 Send Key
 Отправить клавишу
 
@@ -20122,8 +20233,8 @@ Send after:
 Send at the pace the network can carry
 Отправлять со скоростью, которую выдерживает сеть
 
-Send files to Downloads on this computer
-Отправлять файлы в «Загрузки» на этом компьютере
+Send and sync files in Downloads on this computer
+Отправлять и синхронизировать файлы в папке загрузок на этом компьютере
 
 Send to Back
 На задний план
@@ -20382,6 +20493,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 Настройка для всего компьютера задана через {}{}.
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+Настройте их в Olo Rex Client, и экраны {} появятся здесь.
 
 Set up ({} looks).
 Настроено (образцов лица: {}).
@@ -21583,6 +21697,12 @@ Step {} of 4
 Step {} of {}
 Шаг {} из {}
 
+Your turn
+Ваш ход
+
+Waiting for you
+Ждёт вас
+
 Step {} of {} · {} of {} changed files copied
 Шаг {} из {} · скопировано изменённых файлов: {} из {}
 
@@ -21865,6 +21985,12 @@ Stopped part way, {}
 Stopped the screen {}.
 Экран {} остановлен.
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+Остановлено, пока в настройках для этого узла отключено «Подключаться к его локальным серверам».
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+Остановлено, пока в настройках для этого узла отключено «Отправлять и синхронизировать файлы в папке загрузок на этом компьютере».
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex, агенты, службы, таймеры и crontab тоже остановятся. SSH продолжит работать.
 
@@ -22062,6 +22188,33 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 Переключить работающий демон на новую сборку
+
+Restart the daemon on {}?
+Перезапустить демон на хосте {}?
+
+Restart the daemon on this computer?
+Перезапустить демон на этом компьютере?
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+Новая сборка установлена, но из-за ошибки Account Pool в старой сборке работающий демон не может перейти на неё без перезапуска.
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+one: Перезапуск остановит {n} агента или терминал, работающий на этом хосте, и все задания.
+few: Перезапуск остановит агентов и терминалы, работающие на этом хосте (всего {n}), и все задания.
+many: Перезапуск остановит агентов и терминалы, работающие на этом хосте (всего {n}), и все задания.
+other: Перезапуск остановит агентов и терминалы, работающие на этом хосте (всего {n}), и все задания.
+
+You can start the agents again afterward, and they continue their conversations.
+После этого агентов можно запустить снова, и они продолжат свои диалоги.
+
+A restart ends the jobs still running on this host.
+Перезапуск завершит задания, которые ещё выполняются на этом хосте.
+
+Restart Daemon
+Перезапустить демон
+
+olo-armadad can’t switch to the new build by itself.
+olo-armadad не может сам перейти на новую сборку.
 
 Switch to Battery Saver:
 Переходить на экономию заряда:
@@ -23017,6 +23170,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 Папка внутри вашей домашней папки на узле (src/name).
 
+The folder on this computer was removed.
+Папка на этом компьютере удалена.
+
 The hand-written ones: not fine-tuned yet
 Ручные правила, без дообучения
 
@@ -23115,6 +23271,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 Хост перестал сообщать о своих экранах.
+
+The host you asked for isn’t in Olo Rex Client.
+Запрошенного узла нет в Olo Rex Client.
 
 The host’s answer wasn’t understood.
 Ответ хоста не удалось понять.
@@ -23806,8 +23965,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 Нет инфракрасной камеры.
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-Эти приложения могут получать указанные записи при каждом запросе. Если отозвать разрешение, при следующем запросе снова потребуется подтверждение.
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+Эти приложения могут получать указанные записи при каждом запросе. Если отозвать разрешение, в следующий раз Passwords снова спросит вас.
 
 These didn’t start on {}: {}.
 Не запустились на {}: {}.
@@ -23928,6 +24087,12 @@ This approval also covers other commands in the same session.
 
 This approval also covers other commands in this terminal.
 Это разрешение распространяется и на другие команды в этом терминале.
+
+This approval covers that host only.
+Это разрешение распространяется только на этот узел.
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+SSH-ключ по этому адресу не совпадает с тем, который вы разрешили раньше. Возможно, систему на узле переустановили или вместо него отвечает другой компьютер.
 
 This backup was made by a newer Olo.
 Копия создана в более новой версии Olo.
@@ -24159,6 +24324,9 @@ Olo Agent Armada на этом хосте устарел: обновите ег�
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 Olo Agent Armada на этом хосте старее: обновите его через {}, чтобы устанавливать навыки отсюда.
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+Прежде чем настроить экраны агентов, обновите помощник Olo на этом хосте.
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 Сейф на этом хосте пока не может хранить вложения и метки. Чтобы перенести и их, до импорта настройте его кнопкой «Настроить…».
@@ -24442,6 +24610,18 @@ To Do
 To allow it, you can also {}.
 Также можно разрешить доступ так: {}.
 
+use Touch ID
+использовать Touch ID
+
+touch your security key
+коснуться ключа безопасности
+
+look at the camera
+посмотреть в камеру
+
+{} or {}
+{} или {}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 Чтобы перенести остальное, настройте сейф на этом хосте кнопкой «Настроить…» и импортируйте снова. При этом добавятся новые элементы, поэтому неполные удалите.
 
@@ -24476,6 +24656,9 @@ To watch this screen live on “{}”, choose {}.
 Чтобы наблюдать за этим экраном на «{}» в реальном времени, выберите «{}».
 
 To {}
+На {}
+
+Backup to {}
 В {}
 
 To {}.
@@ -24928,6 +25111,9 @@ Told {}.
 Tomorrow
 Завтра
 
+Too long for Auto Approve
+Автоодобрение видит не всё
+
 Took
 Затрачено
 
@@ -25366,6 +25552,9 @@ Typing on Hosts
 Typing test:
 Проверка набора:
 
+UI Remote Control
+Удалённое управление интерфейсом
+
 URL
 URL
 
@@ -25659,6 +25848,9 @@ Update Olo on this computer to search Activity.
 
 Update Olo on this host to export non-adjacent actions.
 Обновите Olo на этом хосте, чтобы экспортировать несмежные действия.
+
+Update Olo on this host to take control.
+Обновите Olo на этом хосте, чтобы взять управление.
 
 Update Olo on {}
 Обновите Olo на {}
@@ -25954,8 +26146,8 @@ Usage credits: {}
 Use
 Использовать
 
-Use Agent Screens
-Использовать экраны агентов
+Use Agent Screens and start programs on them without asking
+Использовать экраны агентов и запускать на них программы без запроса
 
 Use Battery Saver automatically
 Автоматически включать экономию заряда
@@ -28393,6 +28585,9 @@ mirrored
 misses, the last 24 hours
 промахи за последние 24 часа
 
+more than one Rex host is named “{}”
+есть несколько хостов Rex с именем «{}»
+
 more than {} files in ~/.ssh Set Up didn’t look in
 более {} файлов в ~/.ssh, в которые настройка не заглядывала
 
@@ -28417,6 +28612,9 @@ new session
 no
 нет
 
+no Rex host is named “{}”
+нет хоста Rex с именем «{}»
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 сокет SSH-агента не найден (запустите Olo Passwords, 1Password SSH agent или ssh-agent)
 
@@ -28428,6 +28626,9 @@ no agents
 
 no display ports
 нет видеовыходов
+
+no folder here to keep it in
+здесь нет папки для её хранения
 
 no limit
 без ограничения
@@ -29161,6 +29362,9 @@ the screen
 the secret at {}
 секрет по адресу {}
 
+the “{}” of “{}” in {}
+поле «{}» записи «{}» в {}
+
 the server answered {}
 ответ сервера: {}
 
@@ -29214,6 +29418,9 @@ other: для {n} выбранных копий нужно
 
 this computer
 этом компьютере
+
+this computer has no screen named “{}”
+на этом компьютере нет экрана с именем «{}»
 
 this connection still uses it
 это подключение ещё использует его
@@ -29619,6 +29826,12 @@ one: Сокеты {n} агента находятся в папке времен
 few: Сокеты {n} агентов находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
 many: Сокеты {n} агентов находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
 other: Сокеты {n} агента находятся в папке времени выполнения сеанса входа, а для этой учётной записи lingering выключен: они пропадут, когда закончится её последний вход, и эти агенты будут отрезаны. На хосте, от имени этой учётной записи: {} (или перезапустите их: сокеты нового запуска лежат в собственной папке демона).
+
+{n} archived
+one: {n} в архиве
+few: {n} в архиве
+many: {n} в архиве
+other: {n} в архиве
 
 {n} archived items aren’t
 one: Не удалось скопировать {n} запись из архива
@@ -30232,6 +30445,12 @@ few: {n} экрана в других проектах
 many: {n} экранов в других проектах
 other: {n} экрана в других проектах
 
+{n} screens last seen
+one: в последний раз {n} экран
+few: в последний раз {n} экрана
+many: в последний раз {n} экранов
+other: в последний раз {n} экрана
+
 {n} screens reloaded.
 one: Перезагружен {n} экран.
 few: Перезагружено {n} экрана.
@@ -30291,6 +30510,12 @@ one: {n} слот
 few: {n} слота
 many: {n} слотов
 other: {n} слота
+
+{n} stopped
+one: {n} остановлен
+few: {n} остановлены
+many: {n} остановлено
+other: {n} остановлено
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 one: Скрыт {n} остановленный экран. Выберите «Показать остановленные», чтобы показать его.
@@ -30915,6 +31140,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} has no releases.
 В {} нет выпусков.
+
+{} has no screen named “{}”
+на {} нет экрана с именем «{}»
 
 {} has this in its inbox: it’s given to it at its prompt.
 Это во входящих у {}: будет передано ему у подсказки ввода.
@@ -32389,11 +32617,17 @@ few: В этом окне работают «{}» и ещё {n} программ
 many: В этом окне работают «{}» и ещё {n} программ. Всё равно закрыть окно?
 other: В этом окне работают «{}» и ещё {n} программы. Всё равно закрыть окно?
 
+“{}” can change your passwords.
+«{}» может менять ваши пароли.
+
 “{}” can sign in with your SSH keys.
 «{}» может войти с помощью ваших ключей SSH.
 
 “{}” can use the requested item.
 «{}» может использовать запрошенную запись.
+
+“{}” can use your passwords.
+«{}» может использовать ваши пароли.
 
 “{}” can’t be found.
 Не удалось найти «{}».
@@ -32565,6 +32799,9 @@ StyledEdit не может прочитать изображение «{}».
 
 “{}” isn’t known
 Неизвестное имя «{}»
+
+“{}” isn’t reachable.
+«{}» недоступен.
 
 “{}” isn’t there any more
 «{}» больше нет
@@ -35218,6 +35455,81 @@ Passwords не удалось снова открыть хранилище по�
 This version cannot run Account Pool. Install the matching Olo version.
 Эта версия не поддерживает Account Pool. Установите подходящую версию Olo.
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+В Account Pool на этом хосте нет активного аккаунта {}. Добавьте его в разделе «Провайдеры» и повторите попытку.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool запускает на хосте не более одного агента {} одновременно. Остановите «{}», прежде чем запускать этого агента.
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool запускает на хосте не более одного агента {} одновременно. Остановите «{}» в проекте «{}», прежде чем запускать этого агента.
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool запускает на хосте не более одного агента {} одновременно. Остановите работающего агента, прежде чем запускать этого.
+
+The last run with this account is still ending. Try again in a moment.
+Последний запуск с этим аккаунтом ещё завершается. Повторите попытку чуть позже.
+
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+«{}» (процесс {}) ещё использует папку с данными входа этого аккаунта. Завершите его и повторите попытку.
+
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux не даёт Armada проверить, использует ли ещё «{}» (процесс {}) папку с данными входа этого аккаунта. Завершите его и повторите попытку.
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} меняет способ входа или используемый аккаунт. Посмотрите ход в разделе «Провайдеры» и повторите попытку.
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+Смена аккаунта в другом месте этого проекта ещё не завершена. Посмотрите её ход в разделе «Провайдеры» и повторите попытку.
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+Смена аккаунта не завершилась. Посмотрите в разделе «Провайдеры», что для неё нужно, и запустите агента снова.
+
+See the daemon’s log on the host, then choose Retry.
+Посмотрите журнал демона на хосте, затем нажмите «Повторить».
+
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+«{}» дважды завершил работу до начала нового сеанса. Посмотрите его терминал, затем нажмите «Повторить».
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+Кто-то входит в аккаунт {} на этом хосте. Завершите или отмените этот вход и повторите попытку.
+
+Armada is updating itself on this host. Try again in a moment.
+Armada обновляется на этом хосте. Повторите попытку чуть позже.
+
+“{}” is starting. Try again when it has started.
+«{}» запускается. Повторите попытку, когда он запустится.
+
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+«{}» ещё не получил первый запрос, а новая сборка не может принять такой запуск. Отправьте ему запрос или остановите его, а затем повторите обновление.
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+Token Manager на хосте не ответил. Повторите попытку чуть позже. Если он по-прежнему не отвечает, перезапустите его.
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager использует этот аккаунт для входа или проверки квоты. Повторите попытку, когда он закончит.
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada не удалось прочитать или сохранить данные об аккаунтах на этом хосте. Посмотрите там журнал демона и повторите попытку.
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada не удалось проверить, использует ли ещё какая-нибудь программа этот аккаунт. Посмотрите журнал демона на хосте и повторите попытку.
+
+This agent or its account changed while it was starting. Start it again.
+Этот агент или его аккаунт изменился во время запуска. Запустите его снова.
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+Параметр этого агента или настройка в папке аккаунта заменит данные входа из Account Pool. Удалите этот параметр или настройку и повторите попытку.
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+Данные входа активного аккаунта на этом хосте неполны или отличаются от тех, что Token Manager сохранил последними. Ничего не перезаписано. Войдите в этот аккаунт ещё раз в разделе «Провайдеры».
+
+The start was canceled.
+Запуск отменён.
+
+Remove the HOME override before starting this managed program.
+Уберите переопределение HOME, прежде чем запускать эту программу, которой управляет Account Pool.
+
 Host Port
 Порт хоста
 
@@ -35533,6 +35845,9 @@ No account added
 Account added
 Аккаунт добавлен
 
+Saved sign-in replaced
+Сохранённые данные входа заменены
+
 This account is already active.
 Этот аккаунт уже активен.
 
@@ -35541,6 +35856,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 Заменить данные входа для этого резервного аккаунта?
+
+Replace the sign-in for the active account?
+Заменить данные входа для активного аккаунта?
 
 The sign-in terminal disconnected.
 Связь с терминалом входа прервана.
@@ -35566,8 +35884,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool удалит прежние данные входа. Учётная запись останется в резерве.
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool удалит прежние данные входа. Аккаунт останется активным.
+
 Account Pool kept the existing sign-in.
 Account Pool сохранил прежние данные входа.
+
+Account Pool discarded the old sign-in.
+Account Pool удалил прежние данные входа.
 
 The program keeps its account and continues working.
 Программа продолжит работу с той же учётной записью.
@@ -35577,6 +35901,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 «Попробовать снова» открывает новый терминал для входа.
+
+The sign-in terminal couldn’t open.
+Не удалось открыть терминал для входа.
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+Убедитесь, что хост подключён и на нём не открыт другой вход в {}, и повторите попытку.
+
+Check that {} is installed on the host, then try again.
+Убедитесь, что {} установлен на хосте, и повторите попытку.
+
+Account Pool isn’t ready on the host.
+Account Pool на хосте не готов к работе.
+
+Check that Token Manager is running there and the disk has free space, then try again.
+Убедитесь, что Token Manager там работает и на диске есть свободное место, и повторите попытку.
+
+Another change to {} accounts is in progress.
+Уже выполняется другое изменение аккаунтов {}.
+
+{} didn’t finish signing in.
+{} не завершил вход.
+
+Account Pool found no {} sign-in to save.
+Account Pool не нашёл данных входа {} для сохранения.
+
+Try again. If {} says it signed in, update Olo on the host.
+Повторите попытку. Если {} сообщает, что вход выполнен, обновите Olo на хосте.
+
+Account Pool can’t read this {} sign-in.
+Account Pool не может прочитать эти данные входа {}.
+
+Update Olo and {} on the host, then try again.
+Обновите Olo и {} на хосте и повторите попытку.
+
+{} didn’t say which account signed in.
+{} не сообщил, в какой аккаунт выполнен вход.
+
+This sign-in names two different accounts or organizations.
+В этих данных входа указаны два разных аккаунта или две разные организации.
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool не принимает аккаунты {} этого типа.
+
+Try again with a personal Google account.
+Повторите попытку с личным аккаунтом Google.
+
+Try again with a subscription account, not an API key.
+Повторите попытку с аккаунтом с подпиской, а не с ключом API.
+
+Token Manager already has this sign-in.
+В Token Manager уже есть эти данные входа.
+
+Remove it from Token Manager, then try again.
+Удалите их из Token Manager и повторите попытку.
+
+The host’s {} accounts changed during sign-in.
+Аккаунты {} на хосте изменились во время входа.
+
+Check them in Providers, then try again.
+Проверьте их в разделе «Провайдеры» и повторите попытку.
+
+Account Pool stopped answering.
+Account Pool перестал отвечать.
+
+It may have saved the account. Check Providers before you try again.
+Возможно, аккаунт сохранён. Загляните в раздел «Провайдеры», прежде чем повторить попытку.
+
+The host didn’t say why. Update Olo on the host, then try again.
+Хост не сообщил причину. Обновите Olo на хосте и повторите попытку.
+
+Update Olo on this computer to see the host’s reason, then try again.
+Обновите Olo на этом компьютере, чтобы увидеть причину, указанную хостом, и повторите попытку.
 
 Incorrect password
 Неверный пароль
@@ -35915,7 +36311,7 @@ Another Olo installation is running.
 Установка Olo уже идёт.
 
 Wait for it to finish, then try again.
-Дождитесь её завершения и повторите попытку.
+Дождитесь завершения и повторите попытку.
 
 Make some room in your home folder, then try again.
 Освободите место в домашней папке и повторите попытку.
@@ -40133,7 +40529,7 @@ Replace Shortcut
 Заменить сочетание
 
 Account Pool
-Пул аккаунтов
+Account Pool
 
 Stopping
 Остановка
@@ -40204,11 +40600,29 @@ Token Manager не готов на этом компьютере.
 Another change was in progress.
 Уже шло другое изменение.
 
+See Activity and the daemon’s log on the host, then choose Retry.
+Посмотрите вкладку «Активность» и журнал демона на хосте, затем нажмите «Повторить».
+
 Preview the change again.
 Откройте предпросмотр изменения ещё раз.
 
 Mode unchanged
 Режим прежний
+
+Mode change stopped
+Смена режима остановлена
+
+Account change stopped
+Смена аккаунта остановлена
+
+Claude Code accounts
+Учётные записи Claude Code
+
+Codex accounts
+Учётные записи Codex
+
+Antigravity accounts
+Учётные записи Antigravity
 
 Active
 Активен
@@ -40248,6 +40662,9 @@ Add an account to sign in on this host.
 
 Close other clients to let the change finish.
 Закройте другие клиенты, чтобы завершить изменение.
+
+Sign in to the active account again to let the change finish.
+Войдите в активный аккаунт ещё раз, чтобы завершить изменение.
 
 Armada will resume work when quota returns.
 Armada возобновит работу, когда квота восстановится.
@@ -40324,6 +40741,12 @@ Change how {} signs in?
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} будет использовать {} во всех проектах на этом хосте. Работающие агенты сделают паузу и начнут новые сеансы.
 
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} будет использовать {} во всех проектах на этом хосте. Работающие агенты составят записки о передаче дел и остановятся. Когда аккаунт будет готов, один из них начнёт новый сеанс. Account Pool запускает не более одного агента {} одновременно.
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+В Token Manager на этом хосте нет аккаунта {}. Пока вы его не добавите, агенты используют собственный вход {}.
+
 {} with {} ({}-bit key).
 {} с {} (ключ {} бит).
 
@@ -40360,8 +40783,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 Проверьте настройки программы и ключи API
 
-Verify the current session
-Проверьте текущий сеанс
+Send it a message or stop it first
+Сначала напишите ему или остановите его
 
 Job for {}
 Задание для {}
@@ -40374,6 +40797,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 Перед сменой способа входа устраните перечисленные конфликты.
+
+Resolve the listed conflicts before changing the account.
+Перед сменой аккаунта устраните перечисленные конфликты.
 
 Share these agents’ transcripts across accounts
 Разрешить доступ к истории диалогов этих агентов из других аккаунтов
@@ -40399,6 +40825,9 @@ Armada не смогла завершить смену способа входа
 Account added.
 Аккаунт добавлен.
 
+Saved sign-in replaced.
+Сохранённые данные входа заменены.
+
 No account added.
 Аккаунт не добавлен.
 
@@ -40420,8 +40849,8 @@ Armada сохранила данные входа и историю диалог
 {} stopped without a handoff. The next session will use the saved transcript.
 {} остановился без записки о передаче дел. Следующий сеанс начнётся с сохранённой историей диалога.
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-Восстановите историю диалога {} в исходной рабочей области и повторите смену аккаунта.
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada не удалось сохранить историю диалога {0}. Выберите для {0} другой диалог, прежде чем запускать агента снова.
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada не смогла подтвердить сохранение данных для {}. Исходные файлы остались на этом хосте.
@@ -40450,14 +40879,17 @@ Armada сменила активный аккаунт.
 {} couldn’t resume. Check Providers.
 {} не смог продолжить работу. Проверьте вкладку «Провайдеры».
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} остаётся остановленным. Account Pool запускает на хосте не более одного агента {} одновременно.
+
 Armada finished the account handoff.
 Armada завершила передачу дел между аккаунтами.
 
 {n} Account Pool faults
-one: {n} ошибка пула аккаунтов
-few: {n} ошибки пула аккаунтов
-many: {n} ошибок пула аккаунтов
-other: {n} ошибки пула аккаунтов
+one: {n} ошибка Account Pool
+few: {n} ошибки Account Pool
+many: {n} ошибок Account Pool
+other: {n} ошибки Account Pool
 
 {} of {} paused
 На паузе {} из {}
@@ -42382,8 +42814,8 @@ Opens the screen live in Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
 Завершает все программы на экране. Остановленный экран остаётся в списке.
 
-Install puts the typing helper there first (the Rex tab’s).
-Сначала установится помощник ввода со вкладки Rex.
+Install adds the typing helper first (in the Rex section).
+Сначала установится помощник ввода (в разделе Rex).
 
 needs the typing helper first
 сначала нужен помощник ввода
@@ -43503,6 +43935,9 @@ signals
 
 Allow {} to sign this release?
 Разрешить агенту {} подписать этот выпуск?
+
+Approve Always
+Разрешать всегда
 
 Approve Once
 Разрешить один раз
@@ -48010,8 +48445,29 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 Программы или подключения не совпадают с указанными в запросе на закрытие. Прежде чем закрыть сеанс, проверьте его панели и перенаправления портов.
 
+This Rex link is incomplete or invalid.
+Эта ссылка Rex неполная или недействительна.
+
+Couldn’t open the Rex link
+Не удалось открыть ссылку Rex
+
+This Rex session link is incomplete or invalid.
+Ссылка на сеанс Rex неполная или недействительна.
+
 This saved host link is incomplete or invalid.
 Ссылка на сохранённый узел неполная или недействительна.
+
+The linked Rex session, tab or pane is no longer available.
+Сеанс, вкладка или панель Rex, на которые ведёт ссылка, больше недоступны.
+
+Rex has too many pending requests. Try again after the current ones finish.
+У Rex слишком много ожидающих запросов. Повторите попытку, когда текущие будут выполнены.
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex не удалось вовремя найти запрошенное окно или подключение.
+
+The workspace closed before it appeared.
+Окно Rex закрылось, не успев появиться.
 
 Blocks
 Программные блоки
@@ -48088,17 +48544,11 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 Не удалось проверить, пусто ли поле ввода Droid. Скопируйте запрос и вставьте его в Droid.
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-Перед повторной попыткой проверьте сеанс «otalk» в Olo Rex Client. Возможно, вкладка уже открыта.
-
 Checking the selected tab…
 Проверка выбранной вкладки…
 
 Checking the tab before placing your prompt…
 Проверка вкладки перед вставкой запроса…
-
-Choose Agent…
-Выбрать агента…
 
 Choose Settings
 Выбрать настройки
@@ -48130,9 +48580,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 Выберите файл конфигурации для {}. Rex читает заданные значения и пропускает команды.
 
-Choose an Agent
-Выбор агента
-
 Choose an SSH agent socket before connecting.
 Перед подключением выберите сокет SSH-агента.
 
@@ -48163,9 +48610,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 Сначала включите OTalk в разделе «Настройки ▸ Эксперименты».
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-Завершите открытый запрос в Olo Rex Client и выберите агента ещё раз.
-
 Import Terminal Settings
 Импорт настроек терминала
 
@@ -48174,9 +48618,6 @@ Install Skill
 
 Install {} before starting it in Olo Rex Client.
 Установите {}, прежде чем запускать в Olo Rex Client.
-
-Install {} to start it here.
-Установите {}, чтобы запустить здесь.
 
 Installing the skill…
 Установка навыка…
@@ -48187,11 +48628,8 @@ Looking for coding agent folders…
 Looking for local agents…
 Поиск локальных агентов…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-Несколько сеансов Rex называются «otalk». Переименуйте один из них перед запуском агента.
-
-No local agents are running.
-Нет запущенных локальных агентов.
+More than one Rex session is named “otalk”. Rename one, then ask again.
+Несколько сеансов Rex называются «otalk». Переименуйте один из них и попросите снова.
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client не смог убедиться, что поле ввода агента пусто. Вы можете скопировать запрос.
@@ -48201,12 +48639,6 @@ Olo Rex Client не получил подтверждения. Перед пов
 
 Open setup in the OTalk Rex client.
 Откройте настройки в клиенте Rex для OTalk.
-
-Opening {} in a new tab…
-Открытие {} в новой вкладке…
-
-Place in Tab
-Вставить во вкладку
 
 Place the prompt, then press Return in the terminal to send it.
 Вставьте запрос и нажмите Enter в терминале для отправки.
@@ -48238,8 +48670,11 @@ Rex не смог добавить навык под новым именем.
 Timed out waiting for Rex.
 Rex не ответил вовремя.
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex не запущен. Откройте Rex для просмотра файлов на удалённых узлах.
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client не запущен. Откройте его, чтобы просматривать файлы на удалённых узлах.
+
+Open it to browse files on remote hosts.
+Откройте его, чтобы просматривать файлы на удалённых узлах.
 
 Rex couldn’t find your home folder.
 Rex не нашёл вашу домашнюю папку.
@@ -48256,14 +48691,8 @@ Rex удалил навык.
 Rex restored your earlier preferences.
 Rex восстановил прежние настройки.
 
-Running here
-Запущены здесь
-
 Saving preferences…
 Сохранение настроек…
-
-Session and folder
-Сеанс и папка
 
 Set Up Coding Agents
 Настройка агентов для программирования
@@ -48271,20 +48700,14 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 Перед выбором своего SSH-агента укажите путь к сокету.
 
-Show exact text
-Точный текст
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 Покажите выбранную панель и отключите «Вводить во все панели» или скопируйте запрос.
 
-Start in a new “otalk” tab
-Запустить в новой вкладке «otalk»
-
-Switch Agent…
-Сменить агента…
-
 That SSH agent is not available on this desktop.
 Этот SSH-агент недоступен на данном рабочем столе.
+
+The clipboard didn’t accept the prompt.
+Не удалось скопировать запрос в буфер обмена.
 
 The configuration exceeds 2 MiB.
 Размер конфигурации превышает 2 MiB.
@@ -48297,9 +48720,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 В файле iTerm2 нет настроек.
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-Запрос содержит путь к навыку otalk и ваш текст. Перед вставкой его можно изменить.
 
 The selected pane changed. Check the tab before placing the prompt.
 Выбранная панель изменилась. Проверьте вкладку перед вставкой запроса.
@@ -48328,9 +48748,6 @@ This folder is already in use or linked. Rex will leave it alone.
 This tab already has text. Clear it first or choose another agent.
 Во вкладке уже есть текст. Удалите его или выберите другого агента.
 
-This tab changed. Choose another agent.
-Вкладка изменилась. Выберите другого агента.
-
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 Отключите «Продолжать работу» и «Автоодобрение» для этой панели или скопируйте запрос.
 
@@ -48339,9 +48756,6 @@ Undo Import
 
 Undo Setup
 Отменить настройку
-
-Use Tab
-Выбрать вкладку
 
 Use a nonempty prompt of up to 24 KiB without control characters.
 Введите непустой запрос размером до 24 KiB без управляющих символов.
@@ -48370,17 +48784,8 @@ Another window is saving a draft. Try again.
 App created.
 Приложение создано.
 
-Check for Preview
-Найти предпросмотр
-
-Checked. Choose Create App to add it.
-Проверка завершена. Выберите «Создать приложение», чтобы добавить его.
-
 Checked. Review the preview before creating the app.
 Проверка завершена. Перед созданием приложения проверьте его в предпросмотре.
-
-Checking the agent’s prompt…
-Проверка поля ввода агента…
 
 Choose Preview to try the app.
 Выберите «Предпросмотр», чтобы попробовать приложение.
@@ -48391,41 +48796,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 Выберите абсолютный путь к папке без управляющих символов и компонентов «..».
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-Выберите другого агента. Чтобы переместить фокус из терминала, нажмите Ctrl+Shift+F6.
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-Вкладку не удалось сохранить для возобновления. Подключитесь через список запущенных агентов.
-
 Create App
 Создать приложение
 
 Creating app…
 Создание приложения…
 
-Detach
-Отделить
-
-Edit the prompt before you insert it.
-Измените запрос перед вставкой.
-
 Enter a month and year in “{}”, such as 08/2029.
 Введите в поле «{}» месяц и год, например 08/2029.
 
 Enter a name and describe what the app should do.
 Укажите имя и опишите, что должно делать приложение.
-
-Hide Prompt
-Скрыть запрос
-
-Insert Prompt
-Вставить запрос
-
-Install an agent or choose a running tab.
-Установите агента или выберите активную вкладку.
-
-Looking for agents…
-Поиск агентов…
 
 New App
 Новое приложение
@@ -48439,9 +48820,6 @@ Open App
 Open in Rex
 Открыть в Rex
 
-Opening Rex…
-Открытие Rex…
-
 Opening app…
 Открытие приложения…
 
@@ -48454,20 +48832,8 @@ Opening preview…
 Opening request…
 Открытие запроса…
 
-Opening the tab in Rex…
-Открытие вкладки в Rex…
-
 Preparing the request…
 Подготовка запроса…
-
-Prompt inserted. Press Return in the terminal to send it.
-Запрос вставлен. Для отправки нажмите Enter в терминале.
-
-Prompt…
-Запрос…
-
-Reopen this request’s {} terminal.
-Снова открыть терминал {} для этого запроса.
 
 Resume Draft
 Открыть черновик
@@ -48481,17 +48847,11 @@ Review failed
 Saving canceled.
 Сохранение отменено.
 
-Switch…
-Сменить…
-
 Terminal width
 Ширина терминала
 
-The local Rex server did not answer.
-Локальный сервер Rex не ответил.
-
-The original request is saved. Choose an agent for this draft.
-Исходный запрос сохранён. Выберите агента для этого черновика.
+The original request is saved. Ask Claude Code to work on this draft.
+Исходный запрос сохранён. Попросите Claude Code поработать над этим черновиком.
 
 The preview belongs to a different request.
 Предпросмотр относится к другому запросу.
@@ -48508,17 +48868,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 Запрос otalk может содержать до 24 KiB простого текста с переносами строк.
 
-Waiting for the agent to submit this app.
-Ожидание приложения от агента…
+Waiting for Claude Code to submit this app.
+Ожидание приложения от Claude Code.
 
-Waiting for the agent’s prompt…
-Ожидание поля ввода агента…
+Wait for Claude Code to submit a checked app.
+Дождитесь, когда Claude Code пришлёт проверенное приложение.
+
+This request changed. Reopen the current draft.
+Этот запрос изменился. Откройте текущий черновик заново.
 
 What should it do?
 Что должно делать приложение?
-
-You last used {}. Start it in a new tab.
-В прошлый раз вы выбрали {}. Запустите этого агента в новой вкладке.
 
 Choose a tab.
 Выберите вкладку.
@@ -53557,6 +53917,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 Чтобы снова подключить окно, откройте Olo Rex Client (otalk) с тем же профилем.
 
+Only one Olo Rex Client can be open at a time
+Одновременно может быть открыт только один Olo Rex Client
+
+The one from Applications is open. Quit it first, then open this one.
+Открыт клиент из меню «Приложения». Сначала завершите его, затем откройте этот.
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+Открыт клиент из меню «Приложения OTalk». Сначала завершите его, затем откройте этот.
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+Он уже открыт. Если он не начнёт отвечать, выберите «Завершить принудительно» в Мониторе активности и откройте его снова. Ваши сеансы продолжат работу.
+
 Repeat columns
 Повторять столбцы
 
@@ -54907,9 +55279,6 @@ Combined source
 Comparison closed.
 Сравнение закрыто.
 
-Current version
-Текущая версия
-
 Discard Combined Source?
 Отбросить объединённый код?
 
@@ -54952,8 +55321,8 @@ Preparing both versions…
 Previous version
 Предыдущая версия
 
-Proposed version
-Предлагаемая версия
+With the Update
+С обновлением
 
 Removed in this version.
 Удалено в этой версии.
@@ -55090,38 +55459,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 Вставить как изображение
 
-Agent’s proposal
-Предложение агента
+Start Move
+Начать перемещение
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-Ответьте на вопросы агента в терминале. Чтобы вернуться к проверке, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+Drop Here
+Поместить сюда
+
+Cancel Move
+Отменить перемещение
+
+Choose a drop target.
+Выберите, куда поместить.
+
+Claude Code’s draft
+Черновик от Claude Code
 
 Ask an Agent…
 Спросить агента…
 
-Ask for a Revision…
+Ask for Changes…
 Попросить внести правки…
 
 Cancel Request
 Отменить запрос
 
-Cancel the update request?
-Отменить запрос на обновление?
+Stop this request?
+Остановить этот запрос?
+
+Claude Code stops working on it. Your words are kept.
+Claude Code прекратит работу над ним. Ваш текст сохранится.
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code прекратит работу над ним. {} останется без изменений.
+
+Stop Request
+Остановить запрос
 
 Changes to this app
 Изменения в приложении
 
-Check for Reply
-Проверить, есть ли ответ
+What should be different?
+Что должно быть по-другому?
 
-Describe what you’d like the agent to change.
-Опишите, что агенту нужно изменить.
+For example: Use smaller letters.
+Например: сделать буквы меньше.
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code изменит черновик и пришлёт новый. {} останется без изменений.
 
 Hide Code
 Скрыть код
 
-Keep Waiting
-Подождать ещё
+Keep Working
+Продолжить работу
 
 Olo can keep your changes with this update.
 При этом обновлении Olo может сохранить ваши изменения.
@@ -55132,38 +55522,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 Сравни мои изменения с новой версией. Если возникнут конфликты, спроси меня, прежде чем решать, что сохранить, доработать или убрать. Объясни результат простыми словами.
 
-Preparing the update for an agent…
-Подготовка обновления для агента…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-Изучите предложение и сравните две версии. Изменения ещё не внесены.
-
-Review with an agent
-Проверить вместе с агентом
+Review the draft and compare the two versions. Nothing has changed yet.
+Просмотрите черновик и сравните две версии. Изменения ещё не внесены.
 
 Show Code
 Показать код
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-Для некоторых изменений нужно принять решение. Агент поможет сохранить их, адаптировать или не включать в это обновление.
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+Для некоторых изменений нужно принять решение. Claude Code поможет сохранить их, адаптировать или не включать в это обновление.
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-Агент больше не может ответить на этот запрос. Приложение останется без изменений.
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+Claude Code спросит вас о конфликтах и пришлёт черновик. Вы решите, использовать ли его.
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-Агент спросит вас о конфликтах и предложит обновление. Вы решите, применять ли его.
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-Предложение агента не прошло проверку. Попросите внести правки или оставьте текущую версию.
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+Черновик не прошёл проверку. Попросите внести правки или оставьте текущую версию.
 
 The update needs your input.
 Для обновления нужно ваше решение.
 
-This proposal is out of date. Refresh the review before continuing.
-Это предложение устарело. Обновите данные для проверки, прежде чем продолжить.
+The draft changed. Refresh the review before continuing.
+Черновик изменился. Обновите данные для проверки, прежде чем продолжить.
 
-Waiting for your agent
-Ожидание ответа агента
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Он был изменён или удалён после того, как Claude Code его прислал. Попросите новый.
 
 Your changes
 Ваши изменения
@@ -55627,6 +56008,36 @@ Remove Layer…
 Copy Safe Start Command
 Скопировать команду безопасного запуска
 
+Undo Code Change
+Отменить изменение кода
+
+Redo Code Change
+Повторить изменение кода
+
+Show Rule for Selection
+Показать правило для выделения
+
+Show Specification
+Показать спецификацию
+
+Show Check
+Показать проверку
+
+Show Problem
+Показать проблему
+
+Confirm Expected Failures
+Подтвердить ожидаемые ошибки
+
+otalk Guide
+Руководство otalk
+
+Discard Draft
+Отбросить черновик
+
+Discard your edits since the last revision?
+Отбросить правки, внесённые после последней версии?
+
 Check first.
 Сначала «Проверить».
 
@@ -55651,8 +56062,8 @@ OTalk выполнил одинаковые действия в обеих ве�
 OTalk tried extra steps in the proposed version using sample data.
 OTalk проверил дополнительные действия в предложенной версии на тестовых данных.
 
-Base app
-Базовое приложение
+With the Change
+С изменением
 
 Current app
 Текущее приложение
@@ -55669,56 +56080,305 @@ Request for {}
 Requested change
 Запрошенное изменение
 
-Describe what should change and how to check it.
-Опишите, что нужно изменить и как проверить результат.
+For example: Show each button’s keyboard shortcut.
+Например: показывать сочетание клавиш для каждой кнопки.
 
-Ask with Rex
-Спросить через Rex
+Ask Claude Code
+Попросить Claude Code
 
-Save here for later
-Сохранить здесь на потом
+Ask Claude Code…
+Попросить Claude Code…
 
-Your records and notes stay out of the prompt.
-Записи и заметки не включаются в запрос к агенту.
+Ask Claude Code Again
+Попросить снова
 
-No reply yet. Your request is saved here.
-Ответа пока нет. Ваш запрос сохранён здесь.
+Save Without Asking
+Сохранить без отправки
 
-Edit canceled.
-Редактирование отменено.
+Your records and notes stay out of the request.
+Записи и заметки не включаются в запрос.
 
-Request cleared.
-Текст запроса очищен.
+Describe the change
+Опишите изменение
 
-Request saved.
-Запрос сохранён.
+Claude Code writes a draft
+Claude Code пишет черновик
 
-Request saved here.
-Запрос сохранён здесь.
+Review the draft
+Просмотрите черновик
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code напишет черновик, который можно опробовать. {} останется без изменений, пока вы не примете черновик.
+
+Edit Request…
+Изменить запрос…
+
+Show Request…
+Показать запрос…
+
+Hide Request
+Скрыть запрос
+
+Install Claude Code…
+Установить Claude Code…
+
+Hide Terminal
+Скрыть терминал
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+Чтобы переместить фокус из терминала, нажмите Ctrl+Shift+F6.
 
 Write a request of up to 16 KiB.
 Введите запрос размером до 16 КиБ.
 
-Checking for a reply…
-Проверка ответа…
+Your draft has arrived
+Черновик получен
 
-Saving the request…
-Сохранение запроса…
+OTalk is checking it before you try it.
+OTalk проверяет его, прежде чем вы его опробуете.
 
-The app changed since you asked. Review your request before asking again.
-После вашего запроса приложение изменилось. Проверьте запрос перед повторной отправкой.
+Checking the draft
+Проверка черновика
 
-Opening the agent picker…
-Открытие окна выбора агента…
+Checked the draft
+Черновик проверен
 
-Choose an agent in Rex.
-Выберите агента в Rex.
+Reading the app
+Изучение приложения
 
-Choose an agent in Rex. Your request is saved here.
-Выберите агента в Rex. Ваш запрос сохранён здесь.
+Wrote a draft
+Черновик написан
 
-Rex couldn’t open. Your request is saved here.
-Не удалось открыть Rex. Ваш запрос сохранён здесь.
+Correcting the draft
+Исправление черновика
+
+Corrected the draft
+Черновик исправлен
+
+Looking at a preview
+Изучение предпросмотра
+
+Looked at a preview
+Предпросмотр изучен
+
+Working on the draft
+Работа над черновиком
+
+Sending the draft
+Отправка черновика
+
+{} changed after this draft was written
+Приложение {} изменилось после создания этого черновика
+
+Ask again for a draft that fits {} as it is now.
+Попросите новый черновик, который подходит к текущей версии {}.
+
+Claude Code couldn’t start
+Не удалось запустить Claude Code
+
+This request couldn’t be stopped
+Не удалось остановить этот запрос
+
+A draft is being saved. Try again.
+Черновик сохраняется. Повторите попытку.
+
+The app is being updated. Try again.
+Приложение обновляется. Повторите попытку.
+
+This request changed. Ask again.
+Этот запрос изменился. Попросите снова.
+
+This request was stopped. Ask again.
+Этот запрос остановлен. Попросите снова.
+
+The app changed. Ask again.
+Приложение изменилось. Попросите снова.
+
+Claude Code needs a UTF-8 path.
+Claude Code нужен путь в кодировке UTF-8.
+
+It ended with status {}.
+Он завершился с кодом {}.
+
+Couldn’t connect to the Rex server on this computer.
+Не удалось подключиться к серверу Rex на этом компьютере.
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+Возможно, вкладка открылась. Проверьте сеанс «otalk» в Rex, прежде чем повторить попытку.
+
+Use a Rex server running under your account.
+Используйте сервер Rex, запущенный от вашей учётной записи.
+
+Check the permissions of OTalk’s own folder.
+Проверьте права доступа к папке OTalk.
+
+Another app is opening the “otalk” session. Try again.
+Другое приложение открывает сеанс «otalk». Повторите попытку.
+
+The terminal disconnected.
+Терминал отключился.
+
+The terminal is catching up. Wait a moment before you type again.
+Терминал не успевает за вводом. Немного подождите, прежде чем печатать дальше.
+
+The terminal takes up to 64 KiB of text at once.
+Терминал принимает не более 64 КиБ текста за раз.
+
+The text has a control character. The terminal doesn’t take it.
+В тексте есть управляющий символ. Терминал такой текст не принимает.
+
+The terminal can’t take this text as it is.
+Терминал не может принять этот текст в таком виде.
+
+The terminal takes one line of text here.
+Здесь терминал принимает только одну строку текста.
+
+The terminal didn’t open in time.
+Терминал не открылся вовремя.
+
+Couldn’t draw the terminal.
+Не удалось отобразить терминал.
+
+The clipboard didn’t answer. Paste the text again.
+Буфер обмена не ответил. Вставьте текст ещё раз.
+
+Claude Code needs your answer.
+Claude Code ждёт вашего ответа.
+
+Claude Code stopped without a draft.
+Claude Code остановился, не прислав черновик.
+
+Claude Code stopped without a draft
+Claude Code остановился, не прислав черновик
+
+Read its last message below. You can answer it there or ask again.
+Прочитайте ниже его последнее сообщение. Можно ответить там же или попросить снова.
+
+Claude Code closed before it sent a draft
+Claude Code закрылся, не прислав черновик
+
+Ask again and it goes on from where it was.
+Попросите снова, и он продолжит с того же места.
+
+Claude Code can’t send its draft
+Claude Code не может отправить черновик
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+Этому мешает настройка песочницы. Введите ниже /sandbox, выберите «No sandbox» и попросите снова.
+
+Claude Code’s terminal isn’t connected
+Терминал Claude Code не подключён
+
+It may still be working. Show the terminal to connect again.
+Возможно, он ещё работает. Покажите терминал, чтобы подключиться снова.
+
+{} changed after you asked
+Приложение {} изменилось после вашего запроса
+
+Your request is saved
+Ваш запрос сохранён
+
+Ask Claude Code to work on this draft.
+Попросите Claude Code поработать над этим черновиком.
+
+Ask Claude Code when you’re ready.
+Попросите Claude Code, когда будете готовы.
+
+Claude Code is working on your change
+Claude Code работает над вашим изменением
+
+Claude Code is working on the update
+Claude Code работает над обновлением
+
+Claude Code is working on your app
+Claude Code работает над вашим приложением
+
+You can close this window. Resume Latest in New App brings it back.
+Это окно можно закрыть. Чтобы вернуться к черновику, выберите «Открыть последний» в окне «Новое приложение».
+
+You can close this window. The draft will be here when you come back.
+Это окно можно закрыть. Когда вы вернётесь, черновик будет здесь.
+
+Claude Code is working in another window
+Claude Code работает в другом окне
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+Следить за работой и отвечать можно в Olo Rex Client. Готовый черновик появится здесь.
+
+Claude Code needs your answer
+Claude Code ждёт вашего ответа
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+Ответьте в Olo Rex Client или выберите «Показать терминал».
+
+Choose an answer below with the arrow keys, then press Return.
+Выберите ответ ниже с помощью стрелок и нажмите Enter.
+
+Type your answer below, then press Return.
+Введите ответ ниже и нажмите Enter.
+
+Sign in to Claude Code
+Войдите в Claude Code
+
+Finish in your browser. Claude Code then starts on your request.
+Завершите вход в браузере. Затем Claude Code займётся вашим запросом.
+
+Tell Claude Code if something should be different.
+Если что-то должно быть иначе, скажите Claude Code.
+
+Claude Code reached its usage limit
+Лимит использования Claude Code исчерпан
+
+Claude Code isn’t installed
+Claude Code не установлен
+
+Install it on this computer, then ask again. Your request is kept.
+Установите его на этом компьютере и попросите снова. Ваш запрос сохранится.
+
+Claude Code isn’t signed in
+Вход в Claude Code не выполнен
+
+Sign in once. Claude Code then starts on your request.
+Войдите один раз. Затем Claude Code займётся вашим запросом.
+
+Choose below what Claude Code does until the limit resets.
+Выберите ниже, что Claude Code будет делать до сброса лимита.
+
+The limit resets at {}. Ask again then.
+Лимит сбросится в {}. После этого попросите снова.
+
+The limit resets on {} at {}. Ask again then.
+Лимит сбросится {} в {}. После этого попросите снова.
+
+Ask again when the limit resets.
+Попросите снова, когда лимит сбросится.
+
+The limit resets at {}. Claude Code then goes on by itself.
+Лимит сбросится в {}. Затем Claude Code продолжит сам.
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+Лимит сбросится {} в {}. Затем Claude Code продолжит сам.
+
+Claude Code goes on by itself when the limit resets.
+Claude Code продолжит сам, когда лимит сбросится.
+
+Claude Code can’t use Opus 5.6
+Claude Code не может использовать Opus 5.6
+
+Ask again to use the model you chose in Claude Code.
+Попросите снова, чтобы использовать модель, выбранную в Claude Code.
+
+Claude Code can’t connect
+Claude Code не может подключиться
+
+Check the network, then ask again.
+Проверьте сеть и попросите снова.
+
+Claude Code’s service is busy
+Сервис Claude Code перегружен
+
+Wait a moment, then ask again.
+Немного подождите и попросите снова.
 
 Request not saved. {}
 Запрос не сохранён. {}
@@ -55726,26 +56386,122 @@ Request not saved. {}
 Check canceled.
 Проверка отменена.
 
-The review is still open.
-Окно проверки по-прежнему открыто.
+Your draft is ready
+Черновик готов
 
-Review the reply before accepting it.
-Проверьте ответ, прежде чем принять его.
+Your draft is ready.
+Черновик готов.
 
-The reply failed its checks. The app is unchanged.
-Ответ не прошёл проверку. Приложение не изменилось.
+Try it below with example data. {} stays as it is until you accept the draft.
+Опробуйте его ниже на тестовых данных. {} останется без изменений, пока вы не примете черновик.
 
-The reply changed. Refresh the review.
-Ответ изменился. Обновите окно проверки.
+{} stays as it is until you accept the draft.
+{} останется без изменений, пока вы не примете черновик.
 
-Refresh Review
-Обновить проверку
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code прислал более новый черновик. {} останется без изменений, пока вы его не примете.
 
-Applying the reply…
-Применение ответа…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{} нельзя запустить здесь с тестовыми данными. Приложение останется без изменений, пока вы не примете черновик.
 
-The reply is no longer available.
-Ответ больше недоступен.
+Make this window taller to try the draft. {} stays as it is until you accept it.
+Чтобы опробовать черновик, увеличьте высоту этого окна. {} останется без изменений, пока вы не примете черновик.
+
+The draft changes how {} saves its data.
+Черновик меняет способ, которым {} сохраняет данные.
+
+Checks
+Проверки
+
+Copy Details
+Копировать подробности
+
+Compare Windows
+Сравнить окна
+
+Review Draft…
+Просмотреть черновик…
+
+Decline…
+Отклонить…
+
+Decline this draft?
+Отклонить этот черновик?
+
+The draft is deleted. {} stays as it is.
+Черновик будет удалён. {} останется без изменений.
+
+Decline Draft
+Отклонить черновик
+
+Keep Draft
+Оставить черновик
+
+The draft didn’t pass its checks
+Черновик не прошёл проверку
+
+Ask again for a draft that passes. {} stays as it is.
+Попросите новый черновик, который её пройдёт. {} останется без изменений.
+
+Your draft couldn’t be opened
+Не удалось открыть черновик
+
+The draft changed. Look at it again before you accept it.
+Черновик изменился. Посмотрите его ещё раз, прежде чем принять.
+
+Turning on your change…
+Изменение включается…
+
+Your change couldn’t be turned on
+Не удалось включить изменение
+
+The draft couldn’t be turned on. {}
+Не удалось включить черновик. {}
+
+{} couldn’t run the draft. It stays as it is.
+Приложению {} не удалось запустить черновик. Оно останется без изменений.
+
+Your change is on
+Изменение включено
+
+{} asks for access to its records again, because its code changed.
+{} снова запросит доступ к записям, потому что код изменился.
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+Чтобы отключить его позже, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}».
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+Чтобы позже вернуться к прежней версии, нажмите правой кнопкой мыши на заголовок окна приложения и выберите «{}». Затем выберите «{}» в меню «{}».
+
+Undo Change
+Отменить изменение
+
+Turning off your change…
+Изменение отключается…
+
+Your change is off
+Изменение отключено
+
+{} is as it was before.
+{} снова работает как прежде.
+
+Your change couldn’t be turned off
+Не удалось отключить изменение
+
+The draft is no longer available.
+Черновик больше недоступен.
+
+The draft was edited after Claude Code sent it. Ask again.
+Черновик был изменён после того, как Claude Code его прислал. Попросите снова.
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Черновик был изменён после того, как Claude Code его прислал. Попросите внести правки.
+
+Reopen the original request.
+Откройте исходный запрос заново.
+
+The app’s window cannot show this draft. {}
+Окно приложения не может показать этот черновик. {}
 
 Apply canceled.
 Применение отменено.
@@ -55825,20 +56581,17 @@ Rex Sidebar
 Olo’s bridge
 Мост Olo
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-Слой «{}» создан для версии {}. Попросите агента проверить его с версией {}.
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+Слой «{}» создан для версии {}. Попросите Claude Code проверить его с версией {}.
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-Слой «{}» создан для версий с {} по {}. Попросите агента проверить его с версией {}.
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+Слой «{}» создан для версий с {} по {}. Попросите Claude Code проверить его с версией {}.
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-Агент может адаптировать ваши изменения, сохранить нужные части или исключить их. Вы решаете, одобрить ли результат.
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code может адаптировать ваши изменения, сохранить нужные части или исключить их. Вы решаете, одобрить ли результат.
 
 The app changed. Copy your edits before discarding this draft.
 Приложение изменилось. Скопируйте свои правки, прежде чем удалить этот черновик.
-
-Resume Request…
-Возобновить запрос…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 Помоги мне снова включить «{}» в версии {}. При необходимости адаптируй этот слой и проверь, что остальные мои изменения по-прежнему работают.
@@ -56482,6 +57235,15 @@ Rex проверяет учётную запись SSH…
 Turn on “{}” in Host Permissions.
 В разделе «Разрешения узла» включите «{}».
 
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+«{}» включено в разделе «Разрешения узла». Passwords запрашивает подтверждение, прежде чем программы на этом узле смогут использовать ваши ключи.
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+«{}» включено в разделе «Разрешения узла». Для этой учётной записи вы выбрали «Всегда разрешать», поэтому Passwords не спрашивает. Отозвать разрешение можно в разделе «Проверить доступ».
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+Перенаправление остановлено до следующего подключения Rex к этому узлу. Чтобы оно оставалось выключенным, отключите «{}» в разделе «Разрешения узла».
+
 SSH agent forwarding is unavailable in this window.
 В этом окне нельзя перенаправить SSH-агент.
 
@@ -56682,9 +57444,6 @@ Olo не может сохранить это изменение без поте
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo не может изменить IP-адрес или маршрутизатор без потери других сохранённых адресов.
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-Если выбрать «{}», ваша версия сохранится, а запрос останется открытым. Чтобы больше не получать ответы, выберите «{}», затем «{}».
 
 To request a change to this layer, choose “{}”, then “{}”.
 Чтобы запросить изменение этого слоя, выберите «{}», затем «{}».

@@ -1537,8 +1537,7 @@ const HALVES: [[u8; 4]; 12] = [
 ];
 
 /// Box character `c` drawn in the cell at (`rx`, `ry`), `rw` × `rh`, on the device's pixel
-/// grid, so a run of them joins as one line: whether it was (what isn't, the double lines
-/// that meet single ones and the diagonals, is the font's to draw).
+/// grid, so a run of them joins as one line. False for a diagonal, which the font draws.
 fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) -> bool {
     let one = 1.0 / scale;
     let snap = |v: f32| (v * scale).round() / scale;
@@ -1628,44 +1627,61 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
             pts.push((if hx > 0.0 { x1 } else { rx }, c_.1));
             out.push(Shape::Line(pts, n, color));
         }
-        0x2550 | 0x2551 | 0x2554 | 0x2557 | 0x255a | 0x255d | 0x2560 | 0x2563 | 0x2566 | 0x2569 | 0x256c => {
-            let (al, ar, au, ad) = match code {
-                0x2550 => (true, true, false, false),
-                0x2551 => (false, false, true, true),
-                0x2554 => (false, true, false, true),
-                0x2557 => (true, false, false, true),
-                0x255a => (false, true, true, false),
-                0x255d => (true, false, true, false),
-                0x2560 => (false, true, true, true),
-                0x2563 => (true, false, true, true),
-                0x2566 => (true, true, false, true),
-                0x2569 => (true, true, true, false),
-                _ => (true, true, true, true),
+        // Double lines, and single ones that meet them. Where arms meet, a line stops short
+        // (inner) or runs on to the corner (outer) depending on whether another arm is on
+        // its side.
+        0x2550..=0x256c => {
+            // ═ and ║, then ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ in threes: double across, double down and
+            // double both ways.
+            let (shape, way) = match code {
+                0x2550 => ('─', 2),
+                0x2551 => ('│', 2),
+                _ => (['┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'][(code - 0x2552) as usize / 3], (code - 0x2552) % 3),
             };
+            let [al, ar, au, ad] = LINES[shape as usize - 0x2500].map(|arm| arm > 0);
+            let (across, down) = (way != 1, way != 0);
+            // (A double line is two, one on each side of the middle.)
+            let sides = |double: bool| -> &'static [i8] { if double { &[-1, 1] } else { &[0] } };
             // Reserve a pixel between the two strokes. At the smallest
             // text size a four-pixel cell has only one pixel to spare.
             let (width, height) = ((rw * scale).round(), (rh * scale).round());
             let room = width.min(height);
             let stroke = (light * scale).round().min((room / 3.).floor()).max(1.);
             let gap = (stroke * 1.5).round().min(((room - stroke) / 2.).floor()) / scale;
-            let n = stroke / scale;
-            let c_ = (rx + ((width - stroke) / 2.).round() / scale, ry + ((height - stroke) / 2.).round() / scale);
-            for side in [-1.0f32, 1.0] {
-                let y = c_.1 + side * gap;
-                let inner = if if side < 0.0 { au } else { ad } { gap } else { -gap };
+            let (ga, gd) = (if across { gap } else { 0. }, if down { gap } else { 0. });
+            let middle = |from: f32, len: f32| from + ((len - stroke) / 2.).round() / scale;
+            // Where the lines down and across are, and how thick. A single one is ─ or │.
+            let (x, tx) = if down { (middle(rx, width), stroke / scale) } else { (snap(cx - n / 2.0), n) };
+            let (y, ty) = if across { (middle(ry, height), stroke / scale) } else { (snap(cy - n / 2.0), n) };
+            for &side in sides(across) {
+                let y = y + f32::from(side) * gap;
+                let stops = match side {
+                    -1 => au,
+                    1 => ad,
+                    // (A single line stops at a double one that runs past it.)
+                    _ => au && ad && !(al && ar),
+                };
+                let inner = if stops { gd } else { -gd };
                 if ar {
-                    fill(c_.0 + inner, y, x1, y + n);
+                    fill(x + inner, y, x1, y + ty);
                 }
                 if al {
-                    fill(rx, y, c_.0 - inner + n, y + n);
+                    fill(rx, y, x - inner + tx, y + ty);
                 }
-                let x = c_.0 + side * gap;
-                let inner = if if side < 0.0 { al } else { ar } { gap } else { -gap };
+            }
+            for &side in sides(down) {
+                let x = x + f32::from(side) * gap;
+                let stops = match side {
+                    -1 => al,
+                    1 => ar,
+                    _ => al && ar && !(au && ad),
+                };
+                let inner = if stops { ga } else { -ga };
                 if ad {
-                    fill(x, c_.1 + inner, x + n, y1);
+                    fill(x, y + inner, x + tx, y1);
                 }
                 if au {
-                    fill(x, ry, x + n, c_.1 - inner + n);
+                    fill(x, ry, x + tx, y - inner + ty);
                 }
             }
         }
@@ -1836,7 +1852,7 @@ mod box_tests {
             for (w, h) in [(4., 10.), (7., 16.), (29., 8.)] {
                 let (dw, dh) = ((w * scale).ceil(), (h * scale).ceil());
                 let cell = (dw / scale, dh / scale);
-                for c in "║═╔╗╚╝╠╣╦╩╬".chars() {
+                for c in '═'..='╬' {
                     let rects = drawn(c, cell, scale).unwrap();
                     for [x, y, end, bottom] in &rects {
                         assert!(*x >= 0. && *y >= 0. && *end <= dw && *bottom <= dh, "{c} crossed a {dw} × {dh} cell at {scale}×: {rects:?}");
@@ -1847,6 +1863,34 @@ mod box_tests {
                         strokes.dedup();
                         assert_eq!(strokes.len(), 2);
                         assert!(strokes[1].0 - strokes[0].1 >= 1., "the two strokes of {c} merged at {scale}×");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Python's tabulate draws tables with `╒═╤═╕`. The font drew the characters where a
+    /// double line meets a single one, short of their cells, and the lines broke there.
+    #[test]
+    fn the_lines_of_a_table_join_from_cell_to_cell() {
+        let tables = [["╒═╤═╕", "│ │ │", "╞═╪═╡", "╘═╧═╛"], ["╓─╥─╖", "║ ║ ║", "╟─╫─╢", "╙─╨─╜"], ["╔═╦═╗", "║ ║ ║", "╠═╬═╣", "╚═╩═╝"]];
+        for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+            for (w, h) in [(7., 16.), (8., 17.)] {
+                let size = [(w * scale).ceil(), (h * scale).ceil()];
+                let cell = (size[0] / scale, size[1] / scale);
+                // The strokes of `c` at an edge of its cell: left, top, right or bottom.
+                let at = |c: char, edge: usize| {
+                    let rects = if c == ' ' { Vec::new() } else { drawn(c, cell, scale).unwrap_or_else(|| panic!("the font draws {c}")) };
+                    let (along, end) = (1 - edge % 2, if edge < 2 { 0. } else { size[edge % 2] });
+                    rects.iter().filter(|r| r[edge] == end).map(|r| [r[along], r[along + 2]]).collect::<Vec<_>>()
+                };
+                for table in tables {
+                    let rows = table.map(|row| row.chars().collect::<Vec<_>>());
+                    for pair in rows.iter().flat_map(|row| row.windows(2)) {
+                        assert_eq!(at(pair[0], 2), at(pair[1], 0), "{pair:?} don't join in a cell of {size:?} at {scale}×");
+                    }
+                    for (above, below) in rows.windows(2).flat_map(|pair| pair[0].iter().zip(&pair[1])) {
+                        assert_eq!(at(*above, 3), at(*below, 1), "{below} doesn't join {above} in a cell of {size:?} at {scale}×");
                     }
                 }
             }
@@ -1881,16 +1925,12 @@ mod box_tests {
                     2 => rects.iter().any(|r| r[1] <= 0.0 && down(r)),
                     _ => rects.iter().any(|r| r[3] >= dh && down(r)),
                 };
-                let cross = ('\u{253c}'..='\u{254b}').contains(&c) || c == '\u{256c}';
+                let cross = ('┼'..='╋').contains(&c) || ('╪'..='╬').contains(&c);
                 if ('\u{2500}'..='\u{257f}').contains(&c) {
                     assert_eq!((0..4).all(reaches), cross, "{c} (U+{:04X}) {} a cross at {scale}×", c as u32, if cross { "isn't drawn as" } else { "is drawn as" });
                 }
             }
-            assert_eq!(
-                by_font.iter().collect::<String>(),
-                "╒╓╕╖╘╙╛╜╞╟╡╢╤╥╧╨╪╫╱╲╳",
-                "at {scale}×: the font is left to draw other box characters than the double lines meeting single ones and the diagonals"
-            );
+            assert_eq!(by_font.iter().collect::<String>(), "╱╲╳", "at {scale}×: the font is left to draw other box characters than the diagonals");
 
             // Dashed: across, light and heavy, where ─ and ━ are; down, where │ and ┃ are.
             for (dashes, count) in [("╌╍╎╏", 2), ("┄┅┆┇", 3), ("┈┉┊┋", 4)] {

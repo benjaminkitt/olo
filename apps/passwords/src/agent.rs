@@ -82,7 +82,9 @@ fn client(stream: UnixStream, deliver: &(impl Fn(Incoming) + ?Sized)) {
             return;
         }
         let ask = |request: Request| -> Option<Response> {
-            let (incoming, stream) = Incoming::local(request, from.clone(), pid).ok()?;
+            let (mut incoming, stream) = Incoming::local(request, from.clone(), pid).ok()?;
+            // (The shipped OTalk Rex app signs in to its hosts through here.)
+            incoming.shipped_rex = std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| olo_keychain::carrier::shipped(Some(&exe), pid));
             deliver(incoming.forwarded(caller.clone()));
             olo_keychain::read_reply(&stream)
         };

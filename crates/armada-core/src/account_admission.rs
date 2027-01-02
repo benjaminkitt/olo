@@ -164,6 +164,8 @@ struct Frozen {
 enum Receipt {
     Launch(Outcome),
     Exit(Run),
+    // The program ended, or never began, before its conversation was known.
+    Gone(Start),
 }
 
 #[derive(Default)]
@@ -466,6 +468,7 @@ mod manager {
             return Err(super::WaitFailure::Uncertain);
         }
         let mut session = None;
+        let over = super::Arc::new(super::AtomicBool::new(false));
         let result = producer.submit(|recorder| {
             let pty = manager.spawn_recorded(start.tree.clone(), handle.to_owned(), cfg, place, Some(tx), |id| {
                 let registration = Registration {
@@ -475,9 +478,14 @@ mod manager {
                     cwd: id.cwd().to_str().unwrap_or_default().into(),
                 };
                 let observer = recorder.record(Attestation(&registration));
+                let over = over.clone();
                 move |end| {
+                    // (Set before the binding is lost. The launch asks for it after that.)
+                    if matches!(end, TerminalEnd::Exited { code: 0.., .. }) {
+                        over.store(true, super::SeqCst);
+                    }
                     observer.event(match end {
-                        TerminalEnd::Exited => super::Event::Exited(&registration),
+                        TerminalEnd::Exited { .. } => super::Event::Exited(&registration),
                         TerminalEnd::Replaced => super::Event::Replaced,
                         TerminalEnd::ReaderLost => super::Event::ReaderLost(&registration),
                     });
@@ -493,8 +501,14 @@ mod manager {
             session = Some(pty);
             Ok(receipt)
         });
-        result.ok_or(super::WaitFailure::Uncertain)??;
-        session.ok_or(super::WaitFailure::Uncertain)
+        match (result.ok_or(super::WaitFailure::Uncertain)?, session) {
+            (Ok(_), Some(pty)) => Ok(pty),
+            // The program ended before its launch was told of. Nothing about it is in doubt,
+            // and its terminal has its last words.
+            (Err(super::WaitFailure::Uncertain), Some(pty)) if over.load(super::SeqCst) => Ok(pty),
+            (Err(why), _) => Err(why),
+            (Ok(_), None) => Err(super::WaitFailure::Uncertain),
+        }
     }
 
     #[cfg(test)]
@@ -553,6 +567,12 @@ mod issuance {
 
         pub(super) fn called(&self) -> bool {
             self.identification.get().is_some()
+        }
+
+        // A start whose terminal another daemon launched.
+        pub(super) fn inherited(ticket: Ticket, terminal: Registration) -> Arc<Self> {
+            let registration = OnceLock::from(ticket.attempt());
+            Arc::new(Self { ticket, identification: OnceLock::from(Identification::Terminal(terminal)), registration, result: OnceLock::new() })
         }
     }
 
@@ -758,8 +778,52 @@ impl<'a> Launches<'a> {
     }
 
     fn finished(&mut self, spawn: u64) {
-        self.worker.lock().unwrap().pending.remove(&spawn);
+        {
+            let mut gate = self.worker.lock().unwrap();
+            gate.pending.remove(&spawn);
+            gate.bindings.remove(&spawn);
+        }
         self.deferred.issued.remove(&spawn);
+    }
+
+    // No program of this roster can still be launched. (A pause keeps the
+    // runs that it ended, so what runs is for the caller to know.)
+    fn idle(&self) -> bool {
+        self.deferred.issued.values().all(|slot| matches!(slot.result.get(), Some(Outcome::Reply(_, Reply::Cancelled | Reply::Rejected))))
+    }
+
+    // The program of this start ended, or never began, before its
+    // conversation was known. The saved change hears it in its turn.
+    fn gone(&mut self, start: &Start) -> bool {
+        match self.queued(start).map(|launch| launch.run().cloned()) {
+            Some(Some(run)) => return self.manual(&run),
+            Some(None) => return false,
+            None => {}
+        }
+        if !self.admission.contains(start) || self.deferred.ready.iter().any(|r| matches!(r, Receipt::Gone(gone) if gone == start)) {
+            return false;
+        }
+        self.deferred.ready.push_back(Receipt::Gone(start.clone()));
+        true
+    }
+
+    // A run that an update carried here before its conversation was
+    // known. It confirms as it would have in the daemon before.
+    fn inherit(&mut self, run: &Run, pty_id: &str) -> bool {
+        let start = Start { tree: run.tree.clone(), agent: run.agent.clone(), spawn: run.spawn };
+        let terminal = Registration { endpoint: start.clone(), pty: run.spawn, pty_id: pty_id.into(), cwd: run.cwd.clone() };
+        if !run.session.is_empty() || !terminal.matches(&start) {
+            return false;
+        }
+        self.admission.inherit(start.clone());
+        {
+            let mut gate = self.worker.lock().unwrap();
+            gate.pending.insert(run.spawn, (start.clone(), Dispatch::Won));
+            gate.bindings.insert(run.spawn, Binding { stage: Stage::Live, dirty: true, ..Binding::default() });
+        }
+        let ticket = Ticket { worker: self.worker.clone(), used: AtomicBool::new(true), start };
+        self.deferred.issued.insert(run.spawn, Issued::inherited(ticket, terminal));
+        true
     }
 
     fn queued(&self, start: &Start) -> Option<&Outcome> {
@@ -904,6 +968,15 @@ impl<'a> Paused<'a> {
         true
     }
 
+    fn never_began(&mut self, start: &Start) -> bool {
+        if self.frozen || !self.launches.gone(start) {
+            return false;
+        }
+        self.epoch = Arc::new(());
+        let _ = self.retry();
+        true
+    }
+
     fn on_retry(&mut self, retry: Retry) -> Result<(), DbError> {
         match &self.sent {
             Wake::Sent(id) if Arc::ptr_eq(id, &retry.0) => return self.retry(),
@@ -958,6 +1031,11 @@ impl<'a> Paused<'a> {
                 Receipt::Exit(run) => {
                     launches.admission.manual(&mut self.change, run)?;
                     launches.live.remove(&run.agent);
+                }
+                Receipt::Gone(start) => {
+                    launches.admission.never_began(&mut self.change, start)?;
+                    let spawn = start.spawn;
+                    launches.finished(spawn);
                 }
             }
             launches.deferred.ready.pop_front();

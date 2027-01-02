@@ -32,7 +32,8 @@ const MASK: u32 = libc::IN_CREATE
     | libc::IN_ATTRIB
     | libc::IN_DELETE_SELF
     | libc::IN_MOVE_SELF
-    | libc::IN_ONLYDIR;
+    | libc::IN_ONLYDIR
+    | libc::IN_DONT_FOLLOW;
 
 /// Event delivered by [`watch_dir`] and [`spawn_watch`].
 #[derive(Debug, Clone, PartialEq, Eq)]

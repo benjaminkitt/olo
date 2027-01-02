@@ -5,12 +5,15 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    time::SystemTime,
+    sync::mpsc,
+    time::{Duration, SystemTime},
 };
 
 use olo_kit::SharedString;
 use olo_kit_base::files::display_basename;
 use olo_xdg::{mime, open as opener};
+
+use crate::remote::HostState;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -1182,18 +1185,124 @@ pub fn open_in_terminal(dir: &Path) {
     }
 }
 
-/// A new Rex workspace session in `dir` (or focuses the host in Rex for a remote folder).
-pub fn open_in_rex(dir: &Path) {
-    let rex = olo_xdg::find_program("olo-rex").map_or_else(|| "olo-rex".into(), PathBuf::into_os_string);
-    if let Some(rp) = rex_path(dir) {
-        if let Err(e) = opener::spawn(&[rex, "--focus-host".into(), rp.host.into()]) {
-            tracing::warn!("rex host {}: {e}", dir.display());
-        }
+/// What Tracker answers for a folder on a host while no Rex client runs.
+/// A folder window that has it as its error offers to open one.
+pub fn rex_stopped() -> &'static str {
+    olo_kit::tr!("Olo Rex Client isn’t running. Open it to browse files on remote hosts.")
+}
+
+/// How long a host can be connecting before the folder windows look again.
+/// It can wait there for a password.
+const CONNECTING_FOR: Duration = Duration::from_secs(600);
+
+/// How the client stands to the host of `dir`, or to the list of hosts.
+fn client_state(dir: &Path) -> HostState {
+    match rex_path(dir) {
+        Some(at) => crate::remote::host_state(&at),
+        None if crate::remote::hosts().is_ok() => HostState::Connected,
+        None => HostState::RexNotRunning,
+    }
+}
+
+/// What the worker that follows the client is told.
+enum News {
+    /// A window can't show this folder, because its host stands so.
+    Waits((PathBuf, HostState)),
+    /// A client starts, answers now, or has ended.
+    Client,
+    /// One of its hosts can stand otherwise.
+    Hosts,
+}
+
+/// Has the folder windows read again once the host of `dir` stands
+/// otherwise than it `was`. Each one that still can't show its folder then
+/// comes here again. One worker follows every host, over one connection,
+/// because the client answers only a few programs at once. A host can stay
+/// disconnected for days, so the worker sleeps until it is told something.
+pub(crate) fn follow_client(dir: PathBuf, was: HostState) {
+    static WORKER: std::sync::OnceLock<mpsc::Sender<News>> = std::sync::OnceLock::new();
+    if !crate::remote::has_rex() {
         return;
     }
-    if let Err(e) = opener::spawn(&[rex, "--dir".into(), dir.as_os_str().to_owned()]) {
-        tracing::warn!("rex in {}: {e}", dir.display());
+    let worker = WORKER.get_or_init(|| {
+        let (tell, told) = mpsc::channel();
+        let own = tell.clone();
+        std::thread::spawn(move || hear_client(&own, &told));
+        tell
+    });
+    let _ = worker.send(News::Waits((dir, was)));
+}
+
+fn hear_client(tell: &mpsc::Sender<News>, told: &mpsc::Receiver<News>) {
+    use olo_rex_manage::{Ask, Client, Page, Tell, serving, socket_path};
+    let role = serving::role_file().unwrap_or_else(|_| socket_path());
+    let came = tell.clone();
+    let watch = olo_kit::watch::watch([role.clone()], move |_| drop(came.send(News::Client)));
+    let (mut waiting, mut client) = (Vec::<(PathBuf, HostState)>::new(), None);
+    // The windows read again once at most for each thing the client says.
+    let mut said = true;
+    loop {
+        let connecting = waiting.iter().any(|(_, was)| was.is_connecting());
+        let news = if connecting { told.recv_timeout(CONNECTING_FOR) } else { told.recv().map_err(Into::into) };
+        let late = news.is_err();
+        match news {
+            Ok(News::Waits(waits)) if waiting.contains(&waits) => continue,
+            Ok(News::Waits(waits)) => waiting.push(waits),
+            Ok(News::Client) => (client, said) = (None, true),
+            Ok(News::Hosts) => said = true,
+            Err(_) => {}
+        }
+        // (While the socket isn't there, every change in its folder wakes the
+        // watch. So it is waited for only once a client has started.)
+        if let Some(watch) = &watch {
+            watch.set(std::iter::once(role.clone()).chain(serving::current().map(|_| socket_path())));
+        }
+        if late || said && waiting.iter().any(|(dir, was)| client_state(dir) != *was) {
+            waiting.clear();
+            said = false;
+            crate::ask(crate::FolderAsk::ReloadAll);
+        } else if waiting.is_empty() {
+            client = None;
+        } else if client.is_none() {
+            let tell = tell.clone();
+            let heard = move |said: Tell| {
+                if let Tell::Hosts(_) = said {
+                    let _ = tell.send(News::Hosts);
+                }
+            };
+            client = Client::connect_at(&socket_path(), heard, || {});
+            if let Some(client) = &client {
+                client.say(&Ask::Show(vec![Page::Hosts]));
+            }
+        }
     }
+}
+
+/// Each of `dirs` in a new session of Olo Rex Client, whichever client
+/// the person uses. For a folder on a host, the client shows that host.
+pub fn open_in_rex(dirs: impl IntoIterator<Item = PathBuf>) {
+    use olo_rex_manage::open::{Request, open as open_in_client};
+    let mut requests: Vec<_> = dirs
+        .into_iter()
+        .map(|dir| match rex_path(&dir) {
+            Some(at) => Request::Host { host: at.host },
+            // (The list of hosts.)
+            None if is_remote(&dir) => Request::Client,
+            None => Request::Folder(dir),
+        })
+        .collect();
+    requests.dedup();
+    // One after another, on a worker: the first may have to start the client.
+    std::thread::spawn(move || {
+        let mut failed = None;
+        for request in &requests {
+            failed = open_in_client(request).err().or(failed);
+        }
+        if let Some(why) = failed {
+            tracing::warn!("Olo Rex Client: {why}");
+            crate::ask(crate::FolderAsk::Said(olo_kit::words::tr(why.message()).to_owned()));
+        }
+    });
 }
 
 pub fn open_in_viewer(path: &Path) {

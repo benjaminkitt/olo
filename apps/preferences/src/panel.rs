@@ -223,15 +223,15 @@ impl Page {
         }
     }
 
-    /// Whether it has Defaults (Olo Rex Client's hosts have none to go
-    /// back to: Revert alone).
+    /// Whether it has Defaults. Olo Rex Client's hosts have only Revert,
+    /// as there is no default host to go back to.
     pub fn has_defaults(self) -> bool {
         self != Page::Rex(rex::Page::Hosts)
     }
 
-    /// Whether the page places its Revert itself (Olo Rex Client's
-    /// hosts, under their list: the chosen host's page beside it reaches
-    /// the window's foot, where the others have a row for the two).
+    /// Whether the page places its Revert itself. Olo Rex Client's hosts
+    /// have it with the other buttons under their table. A host's own page
+    /// takes the table's place, and has its actions at the window's foot.
     pub fn places_revert(self) -> bool {
         self == Page::Rex(rex::Page::Hosts)
     }

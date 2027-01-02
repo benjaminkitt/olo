@@ -512,17 +512,19 @@ fn head_title_and_status(shown: &Shown) -> (String, Option<Light>, bool, String)
 
 // Progress and errors belong in the header. Keep the choices beside
 // Apply while the host writes them, then show what actually changed.
-fn foot_summary(shown: &Shown) -> Option<String> {
+// (Where a language has no room for all of it, `style::status_parts`
+// leaves out what is skipped first, then what is remembered.)
+fn foot_summary(shown: &Shown) -> Vec<(SharedString, Option<u8>)> {
     use olo_kit::words::count;
     if shown.checking || shown.error.is_some() {
-        return None;
+        return Vec::new();
     }
     if let Some(note) = &shown.applied_note {
-        return Some(note.clone());
+        return vec![(note.clone().into(), None)];
     }
     let pending = shown.ordered_pending();
     if pending.is_empty() {
-        return None;
+        return Vec::new();
     }
     let (mut copy_n, mut merge_n, mut skip_n) = (0usize, 0usize, 0usize);
     for it in &pending {
@@ -532,21 +534,21 @@ fn foot_summary(shown: &Shown) -> Option<String> {
             Choice::KeepHost => skip_n += 1,
         }
     }
-    let mut parts = Vec::new();
+    let mut parts: Vec<(SharedString, Option<u8>)> = Vec::new();
     if copy_n > 0 {
-        parts.push(olo_kit::tr!("Copy {}", copy_n).to_string());
+        parts.push((olo_kit::tr!("Copy {}", copy_n).into(), None));
     }
     if merge_n > 0 {
-        parts.push(olo_kit::tr!("Merge {}", merge_n).to_string());
+        parts.push((olo_kit::tr!("Merge {}", merge_n).into(), None));
     }
     if skip_n > 0 {
-        parts.push(olo_kit::tr!("Skip {}", skip_n).to_string());
+        parts.push((olo_kit::tr!("Skip {}", skip_n).into(), Some(0)));
     }
     let rem_saves = shown.remember_edits().iter().filter(|(_, v)| v.is_some()).count();
     if rem_saves > 0 {
-        parts.push(count(rem_saves as u64, "Remember 1 choice", "Remember {n} choices"));
+        parts.push((count(rem_saves as u64, "Remember 1 choice", "Remember {n} choices").into(), Some(1)));
     }
-    Some(parts.join("  ·  "))
+    parts
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -648,11 +650,18 @@ pub fn render_carry_panel<V: Holds>(
         let focused_idx = changes_list.state().cursor().filter(|&i| i < changes_rows.len()).or_else(|| sel_indices.first().copied()).or_else(|| (!changes_rows.is_empty()).then_some(0));
         let focused_item = focused_idx.and_then(|i| changes_rows.get(i)).and_then(|r| shown.plan.as_ref().and_then(|p| p.items.iter().find(|it| it.id == r.id)));
 
+        // (Action and Remember are as wide as their words in the
+        // person's language: “Zusammenführen” was cut. Item gives up the
+        // room.)
+        let choices = [Choice::TakeDesktop, Choice::KeepHost, Choice::Merge].map(choice_label);
+        let action = parts::column_width(choices, false).max(COL_ACTION_W);
+        let remember = Column::new("Remember", COL_REM_W).center().no_sort().fits_title();
+        let item = LIST_COLUMNS_W - COL_STATUS_W - action - remember.width;
         let changes_view = ColumnListView::new(
             cx,
             "rex-carry-changes",
             changes_list,
-            vec![Column::new("Item", COL_ITEM_W), Column::new("Status", COL_STATUS_W), Column::new("Action", COL_ACTION_W), Column::new("Remember", COL_REM_W).center()],
+            vec![Column::new("Item", item), Column::new("Status", COL_STATUS_W), Column::new("Action", action), remember],
             changes_rows.len(),
             |v: &V, cell, g| {
                 let Some(r) = v.carry_changes_rows().get(cell.row) else { return };
@@ -984,7 +993,14 @@ pub fn render_carry_panel<V: Holds>(
     let on_apply = on_do.clone();
     let check_btn = Button::new(olo_kit::words::tr("Check Again").to_string()).id("carry-check").min_width(std_btn_w).enabled(!busy).on_click(move |_, cx| on_check(&CarryDo::Check, cx));
 
-    let summary = foot_summary(shown).map(|text| StringView::new(text).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).dim(true).cut(true).height(m::CONTROL_HEIGHT));
+    let apply_label = if shown.files_to_write() == 0 && !shown.remember_edits().is_empty() { olo_kit::words::tr("Save Choices").to_owned() } else { olo_kit::words::tr("Apply").to_owned() };
+    let action_w = button_width(&apply_label, false).max(std_btn_w);
+    let buttons_w = if resolved { std_btn_w } else { 2.0 * action_w + BTN_GAP };
+    let foot_room = px(CARRY_WIDTH - 2.0 * m::WINDOW_INSET - 3.0 - std_btn_w - 2.0 * 12.0 - buttons_w);
+    let dot = "  ·  ";
+    let gap = style::text_width(dot, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL));
+    let summary = style::status_parts(&foot_summary(shown), gap, foot_room).map(|part| part.as_str()).collect::<Vec<_>>().join(dot);
+    let summary = (!summary.is_empty()).then(|| StringView::new(summary).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).dim(true).cut(true).height(m::CONTROL_HEIGHT));
     let foot_status = div().flex_1().min_w_0().flex().flex_row().items_center().justify_end().children(summary);
 
     let mut foot = div().w_full().flex().flex_row().items_center().pr(px(3.0)).child(check_btn).child(div().w(px(12.0))).child(foot_status).child(div().w(px(12.0)));
@@ -992,8 +1008,6 @@ pub fn render_carry_panel<V: Holds>(
     if resolved {
         foot = foot.child(Button::new(olo_kit::words::tr("Close").to_string()).id("carry-close").min_width(std_btn_w).default(true).on_click(move |_, cx| on_close(&CarryDo::Close, cx)));
     } else {
-        let apply_label = if shown.files_to_write() == 0 && !shown.remember_edits().is_empty() { olo_kit::words::tr("Save Choices").to_owned() } else { olo_kit::words::tr("Apply").to_owned() };
-        let action_w = button_width(&apply_label, false).max(std_btn_w);
         foot = foot
             .child(Button::new(olo_kit::words::tr("Cancel").to_string()).id("carry-close").min_width(action_w).enabled(!shown.applying).on_click(move |_, cx| on_close(&CarryDo::Close, cx)))
             .child(div().w(px(BTN_GAP)))

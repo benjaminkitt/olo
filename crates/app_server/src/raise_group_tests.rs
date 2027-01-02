@@ -238,6 +238,7 @@ struct Program {
     heard: Heard,
     /// Each surface given a toplevel, by its number, kept until closed.
     windows: HashMap<usize, (xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel, ZxdgToplevelDecorationV1)>,
+    dialogs: HashMap<usize, XdgDialogV1>,
     /// The order of the last group it made.
     order: u32,
 }
@@ -261,7 +262,7 @@ impl Program {
         let connection = Connection::from_socket(peer).unwrap();
         let queue = connection.new_event_queue();
         let _registry = connection.display().get_registry(&queue.handle(), ());
-        let mut program = Program { app_id, client, connection, queue, heard: Heard { raises: offered, ..Heard::default() }, windows: HashMap::new(), order: 0 };
+        let mut program = Program { app_id, client, connection, queue, heard: Heard { raises: offered, ..Heard::default() }, windows: HashMap::new(), dialogs: HashMap::new(), order: 0 };
         program.sync(rig);
         program.sync(rig);
         assert_eq!(program.heard.offered, offered, "{app_id} was offered the raise-group global, or not, as it should be");
@@ -331,6 +332,7 @@ impl Program {
             } else {
                 self.heard.tags.as_ref().unwrap().set_toplevel_tag(&toplevel, "floating".into());
             }
+            self.dialogs.insert(n, dialog);
         }
         let decoration = self.heard.decorations.as_ref().unwrap().get_toplevel_decoration(&toplevel, &qh, ());
         surface.commit();
@@ -341,9 +343,12 @@ impl Program {
     }
 
     /// Window `n` closed by its program: its toplevel and surface
-    /// destroyed.
+    /// destroyed, after what made it a dialog, in the kit's order.
     fn close(&mut self, rig: &mut Rig, n: usize) {
         let (xdg, toplevel, decoration) = self.windows.remove(&n).expect("an open window");
+        if let Some(dialog) = self.dialogs.remove(&n) {
+            dialog.destroy();
+        }
         decoration.destroy();
         toplevel.destroy();
         xdg.destroy();
@@ -4908,6 +4913,31 @@ fn activate_before_restart(rig: &mut Rig, id: u64) {
         rig.request_ok(Request::Activate { id });
     }
     assert_eq!(focused(rig), Some(id), "the old session had the keyboard on this window");
+}
+
+/// Two programs of one name can't run at once: the second says so in an
+/// alert, and ends. The person quits the first and opens the second. Its
+/// window has the alert's title, and opens as a new one, not where the
+/// alert was.
+#[test]
+fn an_apps_window_does_not_open_where_its_alert_was() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_apps_window_does_not_open_where_its_alert_was", || {
+        let mut rig = Rig::start();
+        let mut refused = Program::connect(&mut rig, "olo.test.app", false);
+        let alert = refused.surface();
+        refused.begin_alert(&mut rig, alert, None);
+        let alert_id = refused.drawn(&mut rig, alert);
+        rig.state.space.map_element(window(&rig, alert_id), KEPT, false);
+        refused.close(&mut rig, alert);
+        refused.quit(&mut rig);
+
+        let mut app = Program::connect(&mut rig, "olo.test.app", false);
+        let first = app.surface();
+        let id = app.make(&mut rig, first);
+        let w = window(&rig, id);
+        assert_ne!(rig.state.space.element_location(&w).map(|at| (at.x, at.y)), Some(KEPT), "the window opened where the alert was");
+        assert!(!w.meta().put_back.get());
+    });
 }
 
 /// An alert gone with its program: the program's window (surface 0),

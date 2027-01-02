@@ -1,23 +1,44 @@
 //! One click in Deskbar opens the installed app. Only a first launch can
 //! create an installation. Switching the preference never writes a profile.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
+use otalk_package::Registry;
 
 use crate::{activation, broker, desktop, profile, profile::Profile};
 
-pub(super) fn open(id: &str) -> Result<()> {
+/// Rex can open at a `place`: a link or a folder that `open rex` takes.
+pub(super) fn open(id: &str, place: Option<&str>) -> Result<()> {
     let shared = matches!(id, "hours" | "billing" | "notebook");
     ensure!(shared || otalk_examples::DEMOS.contains(&id), "Unknown bundled app.");
+    // After a reload the saved windows come back. The place they were
+    // opened at may be gone.
+    let place = place.filter(|_| !crate::restarting());
+    if let Some(place) = place {
+        // `desktop` checks it again. A wrong one must not install the app.
+        let link = otalk_kit::accepts_terminal_link(place).map_err(anyhow::Error::msg)?;
+        let folder = || olo_kit::instance::argument_path(place).is_some_and(|path| path.is_dir());
+        ensure!(link || folder(), "Choose a Rex link or an existing folder by its absolute path.");
+    }
+    // The first click installs the app, but not while the other Olo Rex
+    // Client runs. (`desktop` asks again, for every way to open it.)
+    let desktops_own = || data().and_then(|data| earlier_demo(&data, &Registry::new(data.join("otalk")), id)).is_ok_and(|demo| demo.is_none());
+    if id == "rex"
+        && !crate::restarting()
+        && desktops_own()
+        && let Err(other) = otalk_kit::one_client::look(place)
+    {
+        return Ok(other.finish()?);
+    }
     let result = prepare(id, shared).and_then(|profile| {
         // A deliberate click should open a workspace even when Rex normally
-        // starts in the background for Quick Terminal.
-        let flags: &[&str] = if id == "rex" && !crate::restarting() { &["--new-window"] } else { &[] };
+        // starts in the background for Quick Terminal. A place opens one too.
+        let flag = (id == "rex" && !crate::restarting()).then(|| place.unwrap_or("--new-window"));
         // The same menu item may resolve to another installation later.
         // A reload must keep every saved window with its original records.
         olo_kit::restart_with_args(vec!["--profile".into(), profile.root.as_os_str().into(), "open".into(), id.into()]);
-        desktop::open_bundled(profile, id, flags)
+        desktop::open_bundled(profile, id, flag.as_slice())
     });
     if let Err(error) = &result
         && !crate::restarting()
@@ -33,8 +54,12 @@ pub(super) fn open(id: &str) -> Result<()> {
     result
 }
 
+fn data() -> Result<PathBuf> {
+    Ok(olo_xdg::user_data_home().context("Choose an absolute data directory.")?.join("olo"))
+}
+
 fn prepare(id: &str, shared: bool) -> Result<Profile> {
-    let data = olo_xdg::user_data_home().context("Choose an absolute data directory.")?.join("olo");
+    let data = data()?;
     let desktop = Profile::new(Some(&data.join("otalk")))?;
     let gate = desktop.lock("bundled-install")?;
     gate.lock()?;
@@ -65,18 +90,20 @@ fn shared_profile(data: &Path, restoring: bool) -> Result<Profile> {
 }
 
 fn standalone_profile(data: &Path, desktop: &Profile, id: &str) -> Result<Profile> {
-    // Respect the profiles created by the earlier command-line instructions.
-    // An existing desktop installation always wins, including a removal.
+    let Some(demo) = earlier_demo(data, &desktop.registry(), id)? else { return Ok(desktop.clone()) };
+    let profile = Profile::new(Some(&demo))?;
+    ensure!(profile::read(&profile.root.join(".fixture"), 16)? == id.as_bytes(), "The folder {} holds another app.", demo.display());
+    Ok(profile)
+}
+
+/// The profile that the earlier command-line instructions made for this
+/// app. An existing desktop installation always wins, including a removal.
+fn earlier_demo(data: &Path, desktop: &Registry, id: &str) -> Result<Option<PathBuf>> {
     let mut demo = data.join(format!("otalk-demo-{id}"));
     if id == "sam" && !demo.try_exists()? {
         demo = data.join("otalk-sam-11");
     }
-    if !desktop.registry().active_path(id)?.try_exists()? && demo.try_exists()? {
-        let profile = Profile::new(Some(&demo))?;
-        ensure!(profile::read(&profile.root.join(".fixture"), 16)? == id.as_bytes(), "The folder {} holds another app.", demo.display());
-        return Ok(profile);
-    }
-    Ok(desktop.clone())
+    Ok((!desktop.active_path(id)?.try_exists()? && demo.try_exists()?).then_some(demo))
 }
 
 fn ensure_installed(profile: &Profile, id: &str, first_launch: bool) -> Result<bool> {

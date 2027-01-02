@@ -2,7 +2,8 @@ use super::*;
 use olo_kit::{MouseButton, WindowOptions, commands::UiNode};
 
 fn node<V: View>(window: &WindowHandle<V>, role: &str, name: &str) -> UiNode {
-    let nodes = lint::nodes(window);
+    // (`lint::nodes` can still read the frame from before the last key.)
+    let nodes = lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes);
     nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen).unwrap_or_else(|| panic!("Missing {role} {name} in {nodes:?}")).clone()
 }
 

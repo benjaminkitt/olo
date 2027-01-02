@@ -393,7 +393,7 @@ fn run_case(case: &str) {
             let mut editor = Editor::new_item(ItemCategory::Login, String::new(), None);
             editor.tags = "maps".into();
             a.editor = Some(editor);
-            a.grants.allow(cli::Session::of_olo());
+            a.grants.allow(cli::Session::Olo("Olo Rex Client"));
             let (ask, socket) = signin();
             a.keychain(ask);
             answer(&mut a);
@@ -402,7 +402,7 @@ fn run_case(case: &str) {
         });
         a.message(Box::new(ScreenLocked(true)));
         if let Some(socket) = pending {
-            assert!(!a.grants.check(cli::Session::of_olo()), "an unsaved edit kept a grant alive");
+            assert!(!a.grants.check(cli::Session::Olo("Olo Rex Client")), "an unsaved edit kept a grant alive");
             assert!(a.allow_shown.is_empty() && read_reply(&socket).is_none());
             assert!(a.lock.locked && a.editor.is_none(), "an edit kept the vault open during a screen lock");
         } else {
@@ -440,7 +440,7 @@ fn run_case(case: &str) {
         a.keychain(background);
         assert!(a.reference_waiting.is_empty(), "a widget asked for permission");
         assert!(matches!(read_reply(&reply), Some(Response::Declined)));
-        let (ask, socket) = request(Request::Reference { reference: "op://Personal/sample/password".into(), purpose: "sample".into() });
+        let (ask, socket) = request(Request::Reference { reference: "op://Personal/sample/password".into(), purpose: "sample".into(), app: None });
         a.keychain(ask);
         let key = a.reference_waiting[0].0.clone();
         drop(socket);

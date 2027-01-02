@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› hello
+
+
+• I have finished the first part of the work.
+
+  Worked for <1s • 17:43
+
+
+› go on
+
+
+• Added linked/list.txt (+1 -0)
+    1 +A line written by the mock.
+    + Show details
+
+
+
+
+
+
+
+
+
+
+  Would you like to make the following edits?
+
+  Description: command failed; retry without sandbox?
+  Destination: /home/kg/work/linked/list.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for these files (a)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

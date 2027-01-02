@@ -832,7 +832,7 @@ pub(super) fn account_copies(engine: &ArmadaEngine, agent: &str, cli: olo_armada
     let readable = format!("account-{change}.txt");
     publish_text(&folder, &readable, |file| {
         let mut out = std::io::BufWriter::new(file);
-        super::handover_copy::account_copy(cli, &native, &mut out)?;
+        super::handover_copy::write(cli, &native, None, &mut out)?;
         out.flush()
     })?;
     std::fs::File::from(folder.0).sync_all()?;

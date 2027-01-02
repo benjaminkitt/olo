@@ -12,7 +12,8 @@
 //!
 //! **The socket** ([`socket_path`]): a Unix socket of the account's own
 //! in its runtime folder, `olo-rex-manage.sock`, there while Olo Rex
-//! Client runs. A line of JSON each way.
+//! Client runs. A line of JSON each way. The standalone client answers it,
+//! or OTalk's, whichever runs ([`serving`]).
 //!
 //! **What a client says** ([`Ask`]):
 //!
@@ -131,14 +132,6 @@
 //! to two outstanding Restore alerts. A current client always includes
 //! the target. A Rex version that predates these targets rejects the
 //! request until that app has also been upgraded.
-//!
-//! Since protocol 5, [`Do::Otalk`] opens a local agent chooser. The
-//! person reviews the text and chooses whether to start an agent.
-//! `done` acknowledges the chooser request only.
-//!
-//! ```json
-//! {"do":{"id":1,"what":{"otalk":{"title":"Hours","prompt":"Add weekly totals.","folder":"/home/rae/Hours"}}}}
-//! ```
 
 use std::{
     io::{BufRead as _, BufReader, Write as _},
@@ -148,10 +141,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+pub mod open;
 mod otalk;
-pub use otalk::{Otalk, choose_otalk_agent, choose_otalk_agent_at};
+pub use otalk::Otalk;
 mod profile;
 pub use profile::{Profile, host_tab};
+pub mod serving;
 
 /// The protocol's number, said in `hello`. Counted up when a client
 /// built for the one before could no longer make sense of a page, or
@@ -161,18 +156,24 @@ pub use profile::{Profile, host_tab};
 /// first four pages only); 3 has `account`, `carry`, `repos`, `setup`
 /// and `move`, the app's other windows of a host (an app of 2 is asked
 /// for none of them); 4 adds `backup_restore` for restoring files from a
-/// host's cloud backups directly on the host. Version 5 adds the local
-/// otalk agent chooser.
+/// host's cloud backups directly on the host. Version 5 added `otalk`, a
+/// local agent chooser. The chooser is gone, and the app answers a
+/// request for it as it answers any word it doesn't know.
 pub const PROTOCOL: u32 = 5;
 
 /// Where the socket is: `OLO_REX_MANAGE_SOCK` where that is set (a test
-/// desktop's own), else `olo-rex-manage.sock` in the runtime folder.
+/// desktop's own), else `olo-rex-manage.sock` in the runtime folder. The
+/// Rex and the Preferences on an Agent Screen have a name of their own
+/// there: they never show or take over what the person's are doing.
 pub fn socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os("OLO_REX_MANAGE_SOCK").filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|p| !p.is_empty()).map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
-    runtime.join("olo-rex-manage.sock")
+    runtime.join(match olo_xdg::screen() {
+        Some(_) => format!("olo-rex-manage-{}.sock", serving::display()),
+        None => "olo-rex-manage.sock".to_owned(),
+    })
 }
 
 /// A page of what the app says.
@@ -575,8 +576,6 @@ pub enum Do {
     },
     /// Restore sends a `PageAction<RestoreTarget, BackupRestoreDo>` from `olo-rex-panels`.
     BackupRestore(serde_json::Value),
-    /// Open the local chooser with a draft for the person to review.
-    Otalk(Box<Otalk>),
 }
 
 /// A connection to the app, as a client has it: what it says is read by

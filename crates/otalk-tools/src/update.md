@@ -115,7 +115,7 @@ layers and checks. Use only the conflict keys the client returned.
   Keep disabled layers off. Omit tests and edits for any layer that
   will be off. Turning an older layer off preserves its old version
   range. If the person wants it back later, **Enable** in **Manage
-  Layers…** offers to ask an agent to adapt it.
+  Layers…** offers to ask Claude Code to adapt it.
 * The client processes choices before `edits`. Use `write`, `replace`
   or `check` only on an existing script, specification, catalog or
   enabled layer. Keep layer headers intact. Preserve checks for

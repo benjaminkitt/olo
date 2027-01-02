@@ -2,7 +2,10 @@
 //! pane. Opening it never carries the request text or writes to a terminal.
 use super::*;
 use olo_rex_client::{LayerKind, LayerState, TerminalProcessSnapshot};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 #[cfg(test)]
 mod tests;
@@ -228,7 +231,7 @@ impl MigrationAnchor {
         if !source.current(&st, host) {
             return Err(CHECK.into());
         }
-        Ok(LocalTab { key, window_id: source.site.tab.clone(), control: control.clone(), harness, first: Arc::default(), split: Some(split) })
+        Ok(LocalTab { key, window_id: source.site.tab.clone(), control: control.clone(), harness, first: Arc::default(), split })
     }
 }
 
@@ -294,7 +297,7 @@ impl LocalTab {
     // A review can survive focus moving between these panes. Placing
     // a prompt still requires focus on the agent itself.
     pub(crate) fn review_pair(&self, owner: crate::ui::WinId, origin: &BlockKey, state: &HubState, view: &SessionView) -> Option<bool> {
-        let split = self.split.as_ref()?;
+        let split = &self.split;
         let source = &split.source;
         if owner != source.origin
             || origin != &source.key

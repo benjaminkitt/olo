@@ -140,6 +140,9 @@ class VaultUi:
         redacted(after)
         assert isinstance(after.get("trees"), list), "The app did not finish processing the pointer move"
         assert not any(t["surface"] == window["surface"] and t.get("nodes") for t in after["trees"]), "A protected window exposed controls"
+        # (The kit's HOLD: a question that another program asked takes no
+        # click until it has been in front for a second.)
+        time.sleep(1.1)
         self.s.wait_for_picture(window["surface"], time.monotonic() + 5, title)
         # The translated title can arrive a frame before the resized
         # dialog. Measure only after the compositor has the new picture.

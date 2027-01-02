@@ -129,7 +129,7 @@ fn no_page(other: bool, page: Page, needs: &'static str) -> Element {
     let p = theme::palette();
     let why = if other || rex_live::from_before(page) {
         OTHER_RELEASE
-    } else if !rex_live::there() && rex_live::otalk() {
+    } else if !rex_live::there() && !rex_live::opens() {
         rex_live::REOPEN
     } else if !rex_live::there() {
         needs

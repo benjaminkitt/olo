@@ -107,8 +107,7 @@ pub enum Operation {
     Reply {
         request: String,
         draft: String,
-        /// A short explanation for the person, displayed beneath the
-        /// host's checks and permission notice.
+        /// A short explanation for the person, displayed with the draft.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
         /// Show how the app changes after an interaction. Include a
@@ -184,9 +183,13 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         draft_steps: Vec<Step>,
     },
+    /// Run the checks of these rules, or all of them, and return each step.
     Check {
         #[serde(default)]
         rules: Vec<String>,
+        /// Use this draft in place of the active app.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<String>,
     },
     Report {
         rule: String,
@@ -225,6 +228,19 @@ impl Operation {
                 | Self::Undo
                 | Self::Redo
         )
+    }
+
+    /// The change request that this reads or answers.
+    pub(crate) fn question(&self) -> Option<&str> {
+        match self {
+            Self::Reply { request, .. } | Self::UpdateInfo { request, .. } | Self::UpdatePlan { request, .. } => Some(request),
+            _ => None,
+        }
+    }
+
+    /// The name that a request gives in `op`.
+    pub(crate) fn name(&self) -> String {
+        serde_json::to_value(self).ok().and_then(|op| op["op"].as_str().map(str::to_owned)).unwrap_or_default()
     }
 }
 

@@ -1,0 +1,16 @@
+
+  Would you like to make the following edits?
+
+  Description: Apply proposed file edits
+  Destination:
+  /home/kg/work/crate-1/the-pears-of-the-northern-orchard/
+  counted-by-hand/in-the-first-week-of-the-year/and-writte
+  n-down-by-crate/list-of-pears.txt
+  Destination:
+  /home/kg/work/crate-2/the-pears-of-the-northern-orchard/
+  counted-by-hand/in-the-first-week-of-the-year/and-writte
+  [… 27 lines] ^a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for these files (a)
+  3. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel

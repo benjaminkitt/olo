@@ -19,6 +19,17 @@ fn activate_selected_pane(desk: &Desk, pane: &Arc<Mutex<crate::hub::BlockRuntime
     key
 }
 
+// The right Control, as app_server sends the command key to an app.
+fn command(desk: &Desk, chord: &'static str) {
+    drawn(&desk.window, move |cx| cx.headless_command_key(chord)).recv_timeout(WAIT).unwrap();
+    drawn(&desk.window, |_| ());
+}
+
+// A key that Rex encodes for the program.
+fn press(key: &str, mods: &str, codepoint: u32) -> Value {
+    json!({"key":key, "mods":mods, "action":"press", "text":"", "consumed_mods":"", "composing":false, "unshifted_codepoint":codepoint})
+}
+
 #[test]
 fn input_after_new_tab_waits_for_that_tabs_terminal() {
     let Some(desk) = Desk::open("key_input::input_after_new_tab_waits_for_that_tabs_terminal") else { return };
@@ -187,8 +198,7 @@ fn a_kitty_program_in_the_selected_rex_pane_gets_the_unbound_terminal_chord() {
             if windows || name == "home" {
                 desk.key(chord);
             } else {
-                drawn(&desk.window, move |cx| cx.headless_command_key(chord)).recv_timeout(WAIT).unwrap();
-                drawn(&desk.window, |_| ());
+                command(&desk, chord);
             }
             let got = writes();
             let press = got.first().unwrap_or_else(|| panic!("missing {platform:?} {chord}"));
@@ -277,19 +287,17 @@ fn the_focused_pane_receives_word_keys_or_structured_keys_as_requested() {
     let key = drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key().unwrap()).unwrap());
     assert!(Arc::ptr_eq(&block, &desk.hub.state.lock().unwrap().blocks[&key]));
     let mut writes = desk.hub.test_terminal_writes(&key.host_key);
-    let event = |name, mods| {
-        json!({
-            "key":name, "mods":mods, "action":"press", "text":"", "consumed_mods":"", "composing":false, "unshifted_codepoint":0
-        })
-    };
     for (sequence, flags) in [(b"".as_slice(), 0), (b"\x1b[>1u".as_slice(), 1), (b"\x1b[<u".as_slice(), 0)] {
         block.lock().unwrap().terminal.vt_write(sequence);
-        for (chord, name, plain) in [
-            ("ctrl-backspace", "backspace", None),
-            ("ctrl-left", "arrow_left", None),
-            ("ctrl-right", "arrow_right", None),
-            ("alt-left", "arrow_left", Some("\x1bb")),
-            ("alt-right", "arrow_right", Some("\x1bf")),
+        let word = |text: &str, name: &str, mods: &str| if flags == 0 { json!(text) } else { press(name, mods, 0) };
+        // The command key goes by the line. Control and Alt go by words.
+        for (commanded, chord, expected) in [
+            (true, "ctrl-left", json!("\x1b[H")),
+            (true, "ctrl-right", json!("\x1b[F")),
+            (true, "ctrl-backspace", press("key_u", "ctrl", 117)),
+            (false, "ctrl-left", word("\x1b[1;5D", "arrow_left", "ctrl")),
+            (false, "alt-left", word("\x1bb", "arrow_left", "alt")),
+            (false, "alt-right", word("\x1bf", "arrow_right", "alt")),
         ] {
             let (focused, current, connection) = drawn(&desk.window, |cx| {
                 cx.update_main_view(|v: &mut RexWindow, cx| {
@@ -310,17 +318,95 @@ fn the_focused_pane_receives_word_keys_or_structured_keys_as_requested() {
             }
             assert!(app().keymap.active_mode_name().is_none());
             assert!(!app().keymap.pending());
-            let expected = if let Some(text) = plain {
-                desk.key(chord);
-                if flags == 0 { json!(text) } else { event(name, "alt") }
+            if commanded {
+                command(&desk, chord);
             } else {
-                drawn(&desk.window, move |cx| cx.headless_command_key(chord)).recv_timeout(WAIT).unwrap();
-                drawn(&desk.window, |_| ());
-                event(name, "ctrl")
-            };
+                desk.key(chord);
+            }
             assert_eq!(writes(), [json!([key.session_id, key.block_id, expected])], "{chord} with flags {flags}");
         }
     }
+
+    // The command key can be up before Backspace is. A repeat then must not
+    // go on as Ctrl+Backspace.
+    command(&desk, "ctrl-backspace");
+    writes();
+    let repeat = KeyDownEvent { keystroke: olo_kit::Keystroke::parse("ctrl-backspace").unwrap(), is_held: true };
+    drawn(&desk.window, move |cx| cx.headless_key_event(repeat)).recv_timeout(WAIT).unwrap();
+    drawn(&desk.window, |_| ());
+    assert_eq!(writes(), [json!([key.session_id, key.block_id, "\x15"])]);
+}
+
+#[test]
+fn clearing_a_line_reaches_every_shell_and_a_browser_keeps_its_command_keys() {
+    let Some(desk) = Desk::open_otalk("key_input::clearing_a_line_reaches_every_shell_and_a_browser_keeps_its_command_keys") else { return };
+    olo_kit_base::keys::set(&olo_protocol::KeyboardProfile::builtin(olo_protocol::Platform::Mac));
+    let (control, mut requests) = desk.hub.rt.block_on(desk.hub.test_requests_at(Some(75)));
+    select_copy_test_pane(&desk);
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        for (id, creator, kind) in [("files", "com.superlogical.fs", "browser"), ("other", "com.superlogical.terminal", "shell")] {
+            let mut pane = crate::hub::BlockRuntime::new(40, 12, &state.active_theme());
+            pane.creator_name = creator.into();
+            pane.data_connected = true;
+            pane.input_ready = true;
+            state.blocks.insert(BlockKey { host_key: "work".into(), session_id: "S".into(), block_id: id.into() }, Arc::new(Mutex::new(pane)));
+            let view = state.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+            view.windows[0].layers[0].blocks.push(olo_rex_client::BlockInfo {
+                block_id: id.into(),
+                creator_name: creator.into(),
+                flavor: format!("{creator}.{kind}"),
+                ui: vec!["terminal".into()],
+                ..Default::default()
+            });
+        }
+        let view = state.hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap();
+        view.active_window_id = Some("W".into());
+        view.windows[0].focused_block_id = Some("B".into());
+        view.windows[0].layers[0].layout = serde_json::from_value(json!({"split": {
+            "split_id": "row", "direction": "horizontal", "ratio": 0.3, "before": {"block_id": "B"}, "after": {"split": {
+                "split_id": "rest", "direction": "horizontal", "ratio": 0.5, "before": {"block_id": "files"}, "after": {"block_id": "other"}
+            }}
+        }}))
+        .unwrap();
+    }
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    olo_kit::lint::until_drawn(&desk.window, "a focused terminal", |v: &mut RexWindow, cx| v.focus.is_focused(cx) && v.terminal_focus.is_some());
+
+    // A shell left out keeps its text, and runs it at the next Return.
+    app().broadcast_windows.insert(("work".into(), "S".into(), "W".into()));
+    let mut writes = desk.hub.test_terminal_writes("work");
+    command(&desk, "ctrl-backspace");
+    let clear = press("key_u", "ctrl", 117);
+    assert_eq!(writes(), [json!(["S", "B", clear]), json!(["S", "other", clear])]);
+
+    desk.hub.test_action_queue_on("work", &control);
+    desk.hub.state.lock().unwrap().hosts.get_mut("work").unwrap().sessions.get_mut("S").unwrap().windows[0].focused_block_id = Some("files".into());
+    drawn(&desk.window, |cx| {
+        cx.update_main_view(|v: &mut RexWindow, cx| {
+            assert_eq!(v.focused_block_key().unwrap().block_id, "files");
+            v.focus.focus(cx);
+            v.redraw_panes(cx);
+        })
+        .unwrap();
+    });
+    command(&desk, "ctrl-left");
+    command(&desk, "ctrl-right");
+    let keys = desk.hub.rt.block_on(async {
+        let mut keys = Vec::new();
+        while keys.len() < 4 {
+            let (request, reply) = tokio::time::timeout(WAIT, requests.recv()).await.expect("keys for the browser").unwrap();
+            let event = &request["payload"]["event"];
+            if event["type"] == "key" {
+                let key = &event["payload"];
+                keys.push(json!([request["payload"]["block_id"], key["key"], key["mods"], key["action"]]));
+            }
+            let _ = reply.send(json!({}));
+        }
+        keys
+    });
+    let own = |key: &str, action: &str| json!(["files", key, "super", action]);
+    assert_eq!(keys, [own("arrow_left", "press"), own("arrow_left", "release"), own("arrow_right", "press"), own("arrow_right", "release")]);
 }
 
 #[test]

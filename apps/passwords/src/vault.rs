@@ -39,7 +39,7 @@ use std::{
     },
 };
 
-use olo_keychain::{ScreenShares, shared};
+use olo_keychain::{ScreenShares, app_login::Owner, shared};
 
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
@@ -220,12 +220,35 @@ pub struct Data {
 /// the weather app to use the passwords item it should keep that approval
 /// forever, not until the next restart"): the program (its file, which an
 /// upgrade replaces in place) and the item's secret reference
-/// (`op://vault/item/field`), and since when.
+/// (`op://vault/item/field`), and since when. A program that is still
+/// waiting for its answer is described the same way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Allowed {
     pub program: String,
+    /// The OTalk app that asked. They all run one program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<Owner>,
     pub reference: String,
     pub since: DateTime<Utc>,
+}
+
+impl Allowed {
+    /// Whether one answer covers both. An app keeps its answer when it is
+    /// edited or renamed. Another installation of it has none.
+    pub fn same(&self, other: &Self) -> bool {
+        let app = match (&self.app, &other.app) {
+            (Some(app), Some(other)) => app.same_installation(other),
+            (None, None) => !self.unknown_app(),
+            _ => false,
+        };
+        app && (&self.program, &self.reference) == (&other.program, &other.reference)
+    }
+
+    /// OTalk's program, with nothing to say which app it ran.
+    pub fn unknown_app(&self) -> bool {
+        let file = self.program.rsplit('/').next().unwrap_or_default();
+        self.app.is_none() && matches!(file.trim_end_matches(" (deleted)"), "olo-otalk" | "otalk")
+    }
 }
 
 /// What's shared with agent screens: items every screen has, and what
@@ -543,13 +566,18 @@ fn local_vault() -> VaultOverview {
 }
 
 impl Data {
-    fn attribute_vaults(&mut self) {
+    /// What an earlier release wrote, as this one keeps it.
+    fn upgrade(&mut self) {
         // A single-account store recorded the owner once for all synced vaults.
         if let Some(account) = self.account.take() {
             for v in self.vaults.iter().filter(|v| !v.id.starts_with(LOCAL)) {
                 self.vault_account.entry(v.id.clone()).or_insert_with(|| account.clone());
             }
         }
+        // Approve Always was kept for OTalk's program and so for every app
+        // that runs it. Nothing says which one the person answered, so the
+        // next one to ask is asked about.
+        self.allowed.retain(|allowed| !allowed.unknown_app());
     }
 }
 
@@ -666,7 +694,7 @@ impl Vault {
             None => Data { vaults: vec![local_vault()], ..Default::default() },
         };
         let mut data = data;
-        data.attribute_vaults();
+        data.upgrade();
         let v = Vault::over(None, key, file, data);
         if !v.file.exists() {
             v.save()?;
@@ -708,7 +736,7 @@ impl Vault {
                 Zeroizing::new(serde_json::from_slice(&plain).map_err(|e| fail(olo_kit::tr!("The passwords file is damaged: {}", e)))?)
             }
         };
-        data.attribute_vaults();
+        data.upgrade();
         self.data.zeroize();
         self.data = std::mem::take(&mut *data);
         self.invalidate_logins();
@@ -1761,23 +1789,29 @@ mod tests {
 
     /// A program allowed an item for good is kept in the store, so it's
     /// still allowed after Passwords (or the computer) starts again, until
-    /// taken back; a store from before there were any opens with none.
+    /// taken back; a store from before there were any opens with none. An
+    /// earlier release's approval for OTalk's program covered every app
+    /// that runs it, and is not kept.
     #[test]
     fn apps_allowed_for_good_are_kept() {
         let (mut v, dir) = fresh("allowed");
         assert!(v.data.allowed.is_empty());
-        let weather = Allowed { program: "/home/me/.local/bin/olo-weather".into(), reference: "op://Personal/Tomorrow/credential".into(), since: Utc::now() };
-        v.data.allowed.push(weather.clone());
+        let weather = Allowed { program: "/home/me/.local/bin/olo-weather".into(), app: None, reference: "op://Personal/Tomorrow/credential".into(), since: Utc::now() };
+        let any_app = Allowed { program: "/home/me/.local/bin/olo-otalk".into(), ..weather.clone() };
+        let rex = Allowed { app: Some(Owner { installation: [1; 16], epoch: 0, app_id: "rex".into(), app: "Rex".into() }), ..any_app.clone() };
+        v.data.allowed = vec![weather.clone(), any_app, rex.clone()];
         v.save().unwrap();
         drop(v);
         let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
-        assert_eq!(v.data.allowed, vec![weather]);
+        assert_eq!(v.data.allowed, vec![weather, rex]);
         v.data.allowed.clear();
         v.save().unwrap();
         let v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
         assert!(v.data.allowed.is_empty(), "taken back");
         let old: Data = serde_json::from_str(r#"{"vaults":[],"entries":[]}"#).unwrap();
         assert!(old.allowed.is_empty());
+        let old: Data = serde_json::from_str(r#"{"allowed":[{"program":"/bin/olo-weather","reference":"op://a/b/c","since":"2026-11-15T09:00:00Z"}]}"#).unwrap();
+        assert!(matches!(&old.allowed[..], [weather] if weather.app.is_none() && weather.reference == "op://a/b/c"));
     }
 
     /// A fresh store in a directory of its own, its key in a file there; the directory

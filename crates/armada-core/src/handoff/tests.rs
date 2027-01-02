@@ -682,6 +682,50 @@ fn a_codex_answer_cannot_pause_a_different_program() {
     }
 }
 
+/// Claude Code and Antigravity say that a turn is over. That ends the pause only for the run
+/// that has acknowledged it, and only until somebody gives it something else to do.
+#[test]
+fn a_pause_ends_with_the_turn_in_which_that_run_acknowledged_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state");
+    let db = Db::open(&path).unwrap();
+    let owner = Account { program: CliKind::Claude, ..SAM };
+    let mut kim = run("kim", 7);
+    let manifest = olo_armada_proto::AgentManifest::minimal(&kim.tree, "kim", CliKind::Claude, &kim.cwd);
+    kim.agent = db.upsert_agent(&manifest).unwrap().agent_id;
+    let mut change = Change::begin(&db, owner, vec![kim.clone()], vec![], NOW, Action::Pause).unwrap();
+    let notice = change.enqueue(&db, &kim, "kim", None, None).unwrap().unwrap();
+    db.take_kept(&kim.tree, "kim", olo_armada_proto::DeliveryRoad::IdleWake, |_| true).unwrap();
+    db.confirm_given(std::slice::from_ref(&notice.id)).unwrap();
+    assert!(!change.rests(&db, &caller(&kim), true).unwrap(), "the end of an earlier turn");
+    assert!(change.receipt(&db, &caller(&kim)).unwrap());
+    let mut last = kim.clone();
+    last.spawn -= 1;
+    assert!(!change.rests(&db, &caller(&last), true).unwrap());
+    assert_eq!(change.decision(&db, NOW).unwrap(), Decision::Wait);
+
+    assert!(change.rests(&db, &caller(&kim), true).unwrap());
+    assert!(change.rests(&db, &caller(&kim), false).unwrap());
+    assert_eq!(change.decision(&db, NOW).unwrap(), Decision::Wait, "a new prompt came before the stop");
+    assert!(change.rests(&db, &caller(&kim), true).unwrap());
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    let mut taken = Change::adopt(&db, owner, std::slice::from_ref(&kim), &[]).unwrap();
+    assert!(taken.claim_stop(&db, &kim, NOW).unwrap());
+    assert!(!taken.rests(&db, &caller(&kim), false).unwrap(), "the stop is under way");
+
+    // A saved change can wait for days, and a person can go back to v2027.01.01 meanwhile. Its
+    // daemon ends at a record with a field it doesn't know.
+    taken.exited(&db, &kim).unwrap();
+    assert!(!taken.synced(&db, &kim, Some("kim.txt".into())).unwrap(), "its handoff was there");
+    let record: Value = serde_json::from_str(&db.conn.lock().unwrap().query_row("SELECT record FROM account_handoff_v1", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    let known = ["run", "manual", "notice", "attempts", "proof", "acknowledged", "asked", "stop"];
+    assert!(record["members"][0].as_object().unwrap().keys().all(|k| known.contains(&k.as_str())), "{record}");
+    let mut counts = Default::default();
+    taken.counts(&mut counts);
+    assert_eq!((counts.paused, counts.missing), (1, 0));
+}
+
 #[test]
 fn confirmation_and_the_last_retry_follow_the_exact_change_across_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -753,17 +797,17 @@ fn the_confirmed_notice_and_the_turn_must_belong_to_the_same_run() {
     let take = || db.take_kept(&kim.tree, "kim", DeliveryRoad::Typed, |_| true).unwrap();
     let first = take();
     assert_eq!(first[0].id, notice.id);
-    assert!(!pause.receipt(&db, &caller(&kim)).unwrap(), "the first delivery can still be returned");
     db.put_back(std::slice::from_ref(&notice.id)).unwrap();
+    assert!(!pause.receipt(&db, &caller(&kim)).unwrap(), "nothing has reached it");
     assert!(queue(&mut pause).is_none());
     let second = take();
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].id, notice.id);
-    db.confirm_given(std::slice::from_ref(&notice.id)).unwrap();
     let mut old = kim.clone();
     old.spawn -= 1;
     assert!(!pause.receipt(&db, &caller(&old)).unwrap());
-    assert!(pause.receipt(&db, &caller(&kim)).unwrap());
+    assert!(pause.receipt(&db, &caller(&kim)).unwrap(), "it answered before the daemon had noted the delivery");
+    db.confirm_given(std::slice::from_ref(&notice.id)).unwrap();
     assert_eq!(pause.decision(&db, NOW).unwrap(), Decision::Wait);
     accepted(&path, &crate::engine::deliver::entry_text(&second[0]));
     end(&path, ANSWER);

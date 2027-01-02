@@ -68,6 +68,11 @@ pub(super) enum Refused {
     Mode(CliKind, ModeCause),
 }
 
+/// Whether the line that a tall page has for a failed mode change says why the program waits.
+fn mode_told(p: &Program) -> bool {
+    p.mode_failure.is_some() && matches!(p.reason, Some(Reason::ModeChange))
+}
+
 /// A mode change that changed nothing, and why.
 pub(super) fn mode_unchanged(cli: CliKind, cause: &ModeCause) -> String {
     format!("{} {}", tr("The sign-in mode didn’t change."), mode_cause(cli, cause))
@@ -83,6 +88,7 @@ fn mode_cause(cli: CliKind, cause: &ModeCause) -> String {
         ModeCause::Missing => olo_kit::tr!("Armada couldn’t find {0} on this host.", name),
         ModeCause::TokenManager => tr("Token Manager isn’t ready on this host.").into(),
         ModeCause::Busy => tr("Another change was in progress.").into(),
+        ModeCause::Unfinished => tr("See Activity and the daemon’s log on the host, then choose Retry.").into(),
         ModeCause::Other => tr("Preview the change again.").into(),
     }
 }
@@ -103,7 +109,23 @@ pub(super) fn label(a: &Account) -> &str {
     a.label.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(&a.id)
 }
 
+/// The heading over a program's accounts. (Every catalog has “{} accounts” as a number of
+/// them, which reads wrong with a name in it.)
+pub(super) fn accounts_of(cli: CliKind) -> &'static str {
+    tr(match cli {
+        CliKind::Claude => "Claude Code accounts",
+        CliKind::Codex => "Codex accounts",
+        CliKind::Antigravity => "Antigravity accounts",
+        CliKind::Pi | CliKind::Command => "Accounts",
+    })
+}
+
 pub(super) fn phase(p: &Program) -> String {
+    // (A change at fault goes on only when somebody asks. The step it stopped at would read as
+    // if it were still under way.)
+    if p.fault && matches!(p.phase, Phase::Pausing | Phase::Stopping | Phase::Syncing | Phase::Switching | Phase::Starting) {
+        return tr(if matches!(p.reason, Some(Reason::ModeChange)) { "Mode change stopped" } else { "Account change stopped" }).into();
+    }
     match p.phase {
         Phase::Ready => tr("Ready").into(),
         Phase::SigningIn => tr("Signing in").into(),
@@ -123,12 +145,20 @@ pub(super) fn phase(p: &Program) -> String {
     }
 }
 
-/// A mode change that didn't start, as a paragraph that wraps: `said`, which ends with
-/// its time `at`, the sentence in `ink` and the time in the secondary ink.
+/// A change of the account that stopped, with why and what to do about it.
+fn stuck_line(p: &Program) -> Option<String> {
+    Some(format!("{} · {}", phase(p), olo_kit::words::of_said(p.stuck.as_deref()?)))
+}
+
+/// A change that stopped or didn't start, as a paragraph that wraps: `said` in `ink`, and the
+/// time `at` that it ends with in the secondary ink. (Empty where it has none.)
 pub(super) fn mode_line(said: &str, at: &str, ink: Hsla, p: &olo_theme::Palette) -> olo_kit::Element {
     let font = style::ui_font(FontWeight::NORMAL);
     let run = |len, color| olo_kit::TextRun { len, font: font.clone(), color, background_color: None, underline: None, strikethrough: None, size: None };
-    let runs = vec![run(said.len() - at.len(), ink), run(at.len(), style::secondary_text(p))];
+    let mut runs = vec![run(said.len() - at.len(), ink)];
+    if !at.is_empty() {
+        runs.push(run(at.len(), style::secondary_text(p)));
+    }
     div().w_full().line_height(olo_kit::relative(style::LINE_HEIGHT)).text_size(px(style::SMALL_SIZE)).child(olo_kit::styled_text(said.to_owned(), runs))
 }
 
@@ -209,6 +239,13 @@ impl ArmadaApp {
         let failure = self.mode_failure(cli)?;
         let at = time(failure.at);
         Some((format!("{} {at}", mode_unchanged(cli, &failure.cause)), at))
+    }
+
+    /// What `cli`'s tall page says in paragraphs under its heading, each with the time it ends
+    /// with: an account change that stopped, and a mode change that didn't start.
+    fn paragraphs(&self, cli: CliKind) -> Vec<(String, String)> {
+        let stuck = self.account_program(cli).and_then(stuck_line).map(|said| (said, String::new()));
+        stuck.into_iter().chain(self.mode_said(cli)).collect()
     }
 
     /// `cli`'s mode change that didn't start, as its fault's sentence
@@ -368,7 +405,8 @@ impl ArmadaApp {
                 match result {
                     Ok(Some(preview)) => {
                         let label = self.account_program(preview.cli).and_then(|p| p.accounts.iter().find(|a| Some(&a.id) == preview.next_account.as_ref())).map(|a| label(a).to_owned());
-                        crate::account_dialog::review(preview, label, visit, cx.messenger());
+                        let lacks = crate::badges::pool_provider(preview.cli).filter(|_| self.pool.running && self.pool_accounts_for(preview.cli) == 0).map(|(_, kind)| kind);
+                        crate::account_dialog::review(preview, label, lacks, visit, cx.messenger());
                     }
                     Ok(None) => self.list_accounts(cx),
                     Err(why) => {
@@ -431,6 +469,9 @@ pub(super) fn reading(a: &Account) -> &'static str {
 }
 
 pub(super) fn why(p: &Program) -> Option<String> {
+    if let Some(said) = &p.stuck {
+        return Some(olo_kit::words::of_said(said).to_string());
+    }
     if !p.fault && !p.waiting.is_empty() {
         if p.waiting.len() > 2 {
             return Some(olo_kit::words::count(p.waiting.len() as u64, "1 handoff is missing", "{n} handoffs are missing"));
@@ -446,8 +487,13 @@ pub(super) fn why(p: &Program) -> Option<String> {
     }
     Some(match p.reason? {
         Reason::NoAccount => tr("Add an account to sign in on this host.").into(),
-        Reason::ModeChange => tr("Close other clients to let the change finish.").into(),
+        Reason::ModeChange => match &p.mode_failure {
+            Some(failure) => mode_cause(p.cli, &failure.cause),
+            None => tr("Close other clients to let the change finish.").into(),
+        },
         Reason::WaitingForQuota => tr("Armada will resume work when quota returns.").into(),
+        // (Nobody can save what the last run left. A new sign-in takes its place.)
+        Reason::SaveFailed if p.accounts.iter().any(|a| a.active && matches!(a.eligibility, Eligibility::Rejected)) => tr("Sign in to the active account again to let the change finish.").into(),
         Reason::SaveFailed => tr("The original files are still on this host. Retry the save.").into(),
         Reason::Unverified => tr("Refresh Providers to check the active account.").into(),
         Reason::Repair => tr("Check Activity for the transcript to restore.").into(),
@@ -579,7 +625,7 @@ impl ArmadaApp {
     pub(super) fn account_page_tall_from(&self, cli: CliKind, width: f32, section: f32) -> f32 {
         let row = self.account_program(cli);
         let under = |part: f32| m::SPACING + part;
-        let reason = row.and_then(why).is_some();
+        let reason = row.filter(|p| p.stuck.is_none() && !mode_told(p)).and_then(why).is_some();
         // (The heading's row is as tall as what is beside its words: the count is a plain
         // `StringView`, a control's height, and a reason is set to a label's.)
         let counted = !reason && row.is_some_and(|p| !p.accounts.is_empty());
@@ -588,7 +634,7 @@ impl ArmadaApp {
         if reason && width < 430. {
             sum += under(m::CONTROL_HEIGHT);
         }
-        if let Some((said, _)) = self.mode_said(cli) {
+        for (said, _) in self.paragraphs(cli) {
             sum += under(crate::providers::said_height(&said, width) - m::TIGHT);
         }
         // (The summary of the account chosen is counted with none chosen too, so choosing
@@ -600,11 +646,11 @@ impl ArmadaApp {
     /// says of `height`.
     pub(super) fn account_page(&self, cli: CliKind, programs: Element, width: f32, height: f32, tall: bool, cx: &mut Cx<Self>) -> Element {
         let row = self.account_program(cli);
-        // (A mode change that didn't start is said on a line of its own under the heading,
-        // wrapped and whole. The page lays the rest out in the height that leaves.)
-        let failure = self.mode_said(cli);
+        // (A change that stopped or didn't start is said in a paragraph of its own under the
+        // heading, whole. The page lays the rest out in the height that leaves.)
+        let mut paragraphs = self.paragraphs(cli);
         let page_h = height;
-        let height = height - failure.as_ref().map_or(0., |(said, _)| crate::providers::said_height(said, width) - m::TIGHT + m::SPACING);
+        let height = height - paragraphs.iter().map(|(said, _)| crate::providers::said_height(said, width) - m::TIGHT + m::SPACING).sum::<f32>();
         let mut top = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).flex_shrink_0();
         let field = self.account_mode_field(cli, width, cx);
         let add = row.is_some_and(|p| p.actions.iter().any(|a| matches!(a, Action::Add)));
@@ -620,9 +666,10 @@ impl ArmadaApp {
             top = top.child(add_button());
         }
         let short = !tall;
-        // (A short page has no room for that line, so it draws none and its list keeps
-        // the page's whole height.)
-        let failure = failure.filter(|_| !short);
+        // (A short page says it in its heading's row, or right under it.)
+        if short {
+            paragraphs.clear();
+        }
         let mut page = div().size_full().flex().flex_col().gap(px(if short { m::TIGHT } else { m::SPACING })).child(programs).child(top);
         let Some(row) = row else {
             let line = if self.accounts.failed { "Couldn’t load accounts." } else { "Checking accounts…" };
@@ -640,18 +687,32 @@ impl ArmadaApp {
         } else if unchanged.is_some() {
             tr("Mode unchanged").into()
         } else if !short && (matches!(row.phase, Phase::Ready) || row.fault || empty) {
-            olo_kit::tr!("{} accounts", cli.display_name())
+            accounts_of(cli).into()
         } else {
             phase(row)
         };
-        let mut progress = StringView::new(status).bold(true).height(m::LABEL_ROW);
-        if short && (row.fault || unchanged.is_some()) {
+        let mut progress = StringView::new(status.clone()).bold(true).height(m::LABEL_ROW);
+        let fault = row.fault || unchanged.is_some();
+        if short && fault {
             let p = theme::palette();
             progress = progress.color(warning_ink_on(p.panel_background, &p));
         }
         let mut heading = div().w_full().flex_shrink_0().flex().flex_row().gap(px(m::SPACING)).items_center().child(progress);
-        let info = if empty { None } else { unchanged.or_else(|| why(row)) };
-        if let Some(text) = info.as_ref().filter(|_| width >= 430. || short) {
+        let told = !paragraphs.is_empty() && (row.stuck.is_some() || mode_told(row));
+        let info = if empty || told { None } else { unchanged.or_else(|| why(row)) };
+        // (A short page has a fault's reason after the heading's words where it fits there
+        // whole. Elsewhere it is a paragraph under them, or what to do next would be cut off.
+        // The list keeps a row. The least window has no room for both, so the reason is cut
+        // there, and its tip and Details have it whole.)
+        let controls = 3. * m::CONTROL_HEIGHT + m::LABEL_ROW + 4. * m::TIGHT;
+        let one = olo_kit::widgets::list_height(1, m::LIST_ROW, false);
+        let under = info.as_ref().filter(|_| short && fault).and_then(|said| {
+            let wide = |words: &str, size, weight| f32::from(style::text_width(words.to_owned(), size, style::ui_font(weight))).ceil();
+            let after = width - wide(&status, style::PLAIN_SIZE, FontWeight::BOLD) - m::SPACING;
+            let high = crate::providers::said_height(said, width);
+            (wide(said, style::SMALL_SIZE, FontWeight::NORMAL) > after && page_h - controls - one >= high).then_some(high)
+        });
+        if let Some(text) = info.as_ref().filter(|_| under.is_none() && (width >= 430. || short)) {
             heading = heading.child(div().flex_1().min_w_0().child(StringView::new(text.clone()).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW).dim(true).cut_words(true)));
         } else if info.is_none() && !row.accounts.is_empty() {
             // The short page budgets one label row for the heading and count.
@@ -659,8 +720,11 @@ impl ArmadaApp {
             heading = heading.child(div().flex_1()).child(if short { count.height(m::LABEL_ROW) } else { count });
         }
         page = page.child(heading);
+        if under.is_some() && let Some(text) = &info {
+            page = page.child(div().w_full().flex_shrink_0().child(StringView::new(text.clone()).small(true).dim(true).wrap(true)));
+        }
         if width < 430. && !short && let Some(text) = info { page = page.child(StringView::new(text).small(true).dim(true).cut_words(true)); }
-        if let Some((said, at)) = &failure {
+        for (said, at) in &paragraphs {
             let p = theme::palette();
             page = page.child(div().w_full().flex_shrink_0().child(mode_line(said, at, warning_ink_on(p.panel_background, &p), &p)));
         }
@@ -705,10 +769,8 @@ impl ArmadaApp {
             let list = if short { list.no_header() } else { list };
             let well = div().w_full().flex_1().min_h_0();
             // Leave the extra space outside the list when only one full row fits. (Only a
-            // short page is that low, and it draws no line for a failed change.)
-            let controls = 3. * m::CONTROL_HEIGHT + m::LABEL_ROW + 4. * m::TIGHT;
-            page = if page_h < controls + olo_kit::widgets::list_height(2, m::LIST_ROW, false) {
-                let one = olo_kit::widgets::list_height(1, m::LIST_ROW, false);
+            // short page is that low.)
+            page = if page_h - under.unwrap_or(0.) < controls + olo_kit::widgets::list_height(2, m::LIST_ROW, false) {
                 page.child(well.flex().flex_col().justify_center().child(div().w_full().h(px(one)).child(list)))
             } else {
                 page.child(well.child(list))
@@ -791,6 +853,7 @@ mod tests {
             reason: None,
             fault: false,
             mode_failure: None,
+            stuck: None,
             actions: Vec::new(),
             accounts: Vec::new(),
         }

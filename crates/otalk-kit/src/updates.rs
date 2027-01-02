@@ -6,10 +6,14 @@ mod comparison;
 mod plan;
 #[cfg(test)]
 mod tests;
-use crate::{Desktop, TrustedHost};
+use crate::{
+    Desktop, HubEvent, TrustedHost,
+    agent::{Job, Pressed, pressed},
+};
+pub(crate) use assistance::saved_request;
 use olo_kit::{
-    Child, Cx, Element, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, agent, div, metrics as m, px, tr,
-    widgets::{Alert, Button, MenuField, ScrollView, Segment, SegmentedControl, StringView, TextField, TextView, alert::open_protected_alert_over, text_field, text_view},
+    Child, Cx, Element, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, agent, div, en, metrics as m, px, tr,
+    widgets::{Alert, Button, MenuField, ScrollView, Segment, SegmentedControl, StringView, TextField, TextFieldEvent, TextView, alert::open_protected_alert_over, text_field, text_view},
 };
 use otalk_package::{Choice, Package, Registry};
 pub(crate) use plan::Releases;
@@ -55,6 +59,7 @@ pub(crate) struct Resume {
     choices: Choices,
     editing: Option<(String, String)>,
     directions: Option<(String, String)>,
+    unsent: Option<(String, String)>,
 }
 
 pub(crate) struct Updater {
@@ -87,7 +92,9 @@ pub(crate) struct Updater {
     epoch: u64,
     cancel: Arc<AtomicBool>,
     confirmation: Option<WindowHandle<Alert>>,
-    comparison: Option<comparison::Comparison>,
+    /// The press on Update, which also closes Claude Code's tab.
+    accepting: Option<Pressed>,
+    comparison: Option<comparison::Pair>,
 }
 
 pub(crate) enum Msg {
@@ -123,7 +130,7 @@ pub(crate) fn open(
     parent: Option<olo_kit::WindowId>,
 ) -> WindowHandle<Updater> {
     let app_title = title.to_owned();
-    let spec = WindowOptions::new(format!("{app_title} · {}", tr!("App Update")), 784., 500.).dialog().min_size(420., 320.).restore_key("otalk-update");
+    let spec = WindowOptions::new(format!("{app_title} · {}", tr!("App Update")), 784., 500.).dialog().min_size(420., 420.).restore_key("otalk-update");
     let build = move |cx: &mut Cx<Updater>| {
         let scroll = olo_kit::ScrollHandle::new();
         let instructions_scroll = olo_kit::ScrollHandle::new();
@@ -160,8 +167,15 @@ pub(crate) fn open(
             epoch: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             confirmation: None,
+            accepting: None,
             comparison: None,
         };
+        // “Ask Claude Code” is ready once the field has words.
+        cx.subscribe(&view.instructions, |_: &mut Updater, event: &TextFieldEvent, cx| {
+            if matches!(event, TextFieldEvent::Changed) {
+                cx.invalidate();
+            }
+        });
         view.check(false, cx);
         view
     };
@@ -173,7 +187,6 @@ pub(crate) fn open(
 
 impl Updater {
     fn check(&mut self, retain: bool, cx: &mut Cx<Self>) {
-        self.help.watch = None;
         self.completed = false;
         self.epoch += 1;
         let epoch = self.epoch;
@@ -223,8 +236,9 @@ impl Updater {
         self.error = review.problem.is_some();
         self.status = if self.error {
             tr!("The app stayed on its current version. Check the details in Overview.").to_owned()
-        } else if review.pending() {
-            tr!("Waiting for your agent").to_owned()
+        } else if review.waits() {
+            // The page says how the request stands, once that is known.
+            std::mem::take(&mut self.status)
         } else if !review.conflicts.is_empty() {
             tr!("Both you and Olo changed this item. Choose which version to keep.").to_owned()
         } else if unresolved.is_some() {
@@ -246,6 +260,7 @@ impl Updater {
         if let Some(resume) = resume
             && let Some(r) = &self.review
         {
+            self.help.unsent = resume.unsent;
             if let Some((key, text)) = resume.editing
                 && r.question.is_none()
                 && let Some(i) = r.conflicts.iter().position(|c| c.key == key)
@@ -258,8 +273,7 @@ impl Updater {
                 && r.proposal.is_some()
                 && r.question.as_ref().is_some_and(|q| q.id == id)
             {
-                self.help.revising = true;
-                self.instructions.update(cx, |f, cx| f.set_text(text, cx));
+                self.revise(&text, cx);
             }
         }
         self.present(cx);
@@ -329,16 +343,10 @@ impl Updater {
                     let layer = &review.layers[i];
                     let text = if layer.disabled {
                         tr!("You already turned this layer off. It will stay off.").to_owned()
-                    } else if review.pending() {
-                        if let Some(problem) = &review.problem {
-                            problem.clone()
-                        } else {
-                            tr!("“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.", tr!("Later"), tr!("Hide Code"), tr!("Cancel Request"))
-                        }
                     } else if review.proposal.is_some() {
                         let state = if layer.paused { tr!("Off") } else { tr!("On") };
-                        let change = tr!("To request a change to this layer, choose “{}”, then “{}”.", tr!("Hide Code"), tr!("Ask for a Revision…"));
-                        format!("{} · {state}\n{change}", tr!("Agent’s proposal"))
+                        let change = tr!("To request a change to this layer, choose “{}”, then “{}”.", tr!("Hide Code"), tr!("Ask for Changes…"));
+                        format!("{} · {state}\n{change}", tr!("Claude Code’s draft"))
                     } else if layer.paused {
                         tr!("This layer will be off. Its source and settings stay in your profile.").to_owned()
                     } else if layer.range[1] < review.to && !self.choices.contains_key(&format!("test/{}", layer.id)) {
@@ -395,9 +403,11 @@ impl Updater {
 
     fn confirm(&mut self, cx: &mut Cx<Self>) {
         let Some(review) = self.review.as_ref().filter(|r| r.draft.is_some()) else { return };
-        if agent::invoking() || !cx.is_window_active() || self.comparison.is_some() {
+        if self.comparison.is_some() {
             return;
         }
+        let Some(press) = pressed(cx) else { return };
+        self.accepting = Some(press);
         let epoch = self.epoch;
         let sender = cx.messenger();
         let (title, button) = if review.undo { ("Restore Previous Version?", "Restore") } else { ("Update App?", "Update") };
@@ -456,11 +466,15 @@ impl View for Updater {
             Msg::Published(result) => {
                 self.publishing = false;
                 self.working = false;
+                let press = self.accepting.take();
                 match result {
                     Ok(version) => {
                         self.choices.clear();
                         self.completed = true;
                         self.code = false;
+                        if let Some(press) = press {
+                            self.help.work.stop(press, cx);
+                        }
                         self.help = Default::default();
                         self.source_side = 0;
                         self.selected = 0;
@@ -473,7 +487,7 @@ impl View for Updater {
                             };
                         }
                         self.status = tr!("Your documents stayed open.").to_owned();
-                        self.hub.send(crate::HubEvent::UpdateNotice);
+                        self.hub.send(HubEvent::UpdateNotice);
                     }
                     Err(error) => {
                         self.status = error;
@@ -490,7 +504,7 @@ impl View for Updater {
                     self.status = e;
                     self.error = true;
                 } else {
-                    self.hub.send(crate::HubEvent::UpdateNotice);
+                    self.hub.send(HubEvent::UpdateNotice);
                     cx.request_close();
                 }
             }
@@ -505,7 +519,7 @@ impl View for Updater {
                 self.working = false;
                 match result {
                     Ok(desktops) => {
-                        self.comparison = Some(comparison::Comparison::new(*desktops, self.epoch, cx));
+                        self.comparison = Some(comparison::Pair::new(*desktops, self.epoch, cx));
                         self.status.clear();
                         self.error = false;
                     }
@@ -531,6 +545,9 @@ impl View for Updater {
             }
             Msg::Answer(epoch, yes) if epoch == self.epoch && self.confirmation.is_some() => {
                 self.confirmation = None;
+                if !yes {
+                    self.accepting = None;
+                }
                 if yes
                     && let Some(r) = self.review.as_mut()
                     && let Some(draft) = r.draft.take()
@@ -627,7 +644,13 @@ impl View for Updater {
             ));
             return false;
         }
-        true
+        !self.close_later(cx)
+    }
+
+    fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
+        if active {
+            self.help_activated(cx);
+        }
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
@@ -636,7 +659,7 @@ impl View for Updater {
             Page::Conflict(i) if self.editing => Some((review?.conflicts[i].key.clone(), self.merged.read(cx).text().to_owned())),
             _ => None,
         };
-        let directions = if self.help.revising { Some((review?.question.as_ref()?.id.clone(), self.instructions.read(cx).text().to_owned())) } else { None };
+        let directions = self.directions(cx);
         let saved = Resume {
             app: self.releases.newest.manifest.id.clone(),
             target: self.releases.newest.manifest.version,
@@ -644,6 +667,7 @@ impl View for Updater {
             choices: if self.completed || self.publishing { Choices::new() } else { self.choices.clone() },
             editing,
             directions,
+            unsent: self.help.unsent.clone(),
         };
         serde_json::to_string(&crate::drafts::Panel::Update(self.owner, saved)).ok()
     }
@@ -654,6 +678,8 @@ impl View for Updater {
             alert.close();
         }
         self.comparison = None;
+        // The app follows the request now.
+        self.hub.send(HubEvent::RequestShown(Job::Update, false));
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -673,7 +699,8 @@ impl View for Updater {
         let bar = || row().justify_end();
         let check = Button::new("Refresh").enabled(can_edit && !self.editing).on_click(cx.msg_with(|_| Msg::Check));
         let close = Button::new(if !self.completed && self.releases.available() { "Later" } else { "Done" }).enabled(can_edit && !self.editing).on_click(cx.msg_with(|_| Msg::Defer));
-        let Some(review) = &self.review else {
+        // It takes a moment to find out how a request stands.
+        let Some(review) = self.review.as_ref().filter(|review| !review.waits() || self.help.work.ready(cx)) else {
             root = root.child(StringView::new("App Update").bold(true)).child(StringView::new(self.status.clone()).wrap(true));
             return root.child(div().flex_1()).child(row().child(check).child(div().flex_1()).child(close));
         };
@@ -720,14 +747,14 @@ impl View for Updater {
         } else if matches!(self.page(), Page::Layer(_)) {
             "Personal layer"
         } else {
-            "Current version"
+            en!("Now")
         };
         let right = if summary {
             "What changed"
         } else if conflict {
             "Included with Olo"
         } else {
-            "Proposed version"
+            en!("With the Update")
         };
         let both = !self.right.read(cx).text().is_empty();
         let switch = narrow && both;

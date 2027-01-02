@@ -15,7 +15,7 @@ use olo_rex_link::agents::{
 };
 use serde_json::{Value, json};
 
-use super::service::{HOST, ListReply, Service, same_start, tail_of};
+use super::service::{HOST, ListReply, Service, persons_trust, same_start, tail_of};
 
 /// Whether an agent that now stands as `now` says still stands as the
 /// event `last` said of it: the same box instance or question (by its key),
@@ -5022,6 +5022,10 @@ impl Service {
         if self.redrawing_feedback(&entry.id, &before.screen).is_some() {
             return err(format!("Claude Code is redrawing the feedback draft in `{}`. Nothing was sent.", entry.id), 1);
         }
+        // (`--force` or not, and from its parent too.)
+        if before.cls.folder_trust.as_ref().is_some_and(persons_trust) {
+            return err(format!("`{}` asks to trust more than its own folder. A person answers that in its tab. Nothing was sent.", entry.id), 69);
+        }
         let mut minder_send_gen: Option<u64> = None;
         if let Some(me) = as_minder {
             if !Self::minder_owns(&self.lock(), me, &entry.id) {
@@ -5149,6 +5153,9 @@ impl Service {
             if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
+            if recheck.cls.folder_trust.as_ref().is_some_and(persons_trust) {
+                return Err(format!("refusing to send to `{}`: a question that a person has to answer in its tab appeared {phase}; nothing more was sent", entry.id));
+            }
             if as_minder.is_some() {
                 let changed_question = recheck.cls.state == SubagentLiveState::WaitingQuestion
                     && (!recheck.cls.recognized_question || before.cls.state != SubagentLiveState::WaitingQuestion || super::service::subkey(&recheck.cls) != super::service::subkey(&before.cls));
@@ -5174,6 +5181,9 @@ impl Service {
             }
             if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
+            }
+            if recheck.cls.folder_trust.as_ref().is_some_and(persons_trust) {
+                return Err(format!("refusing to send to `{}`: a question that a person has to answer in its tab appeared {phase}; nothing more was sent", entry.id));
             }
             Ok(())
         };

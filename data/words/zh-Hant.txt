@@ -1201,6 +1201,9 @@ This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 {} 上未設定代理螢幕
 
+Agent screens aren’t set up on {}.
+{} 上未設定代理螢幕。
+
 Agent Screens can use items shared with their project.
 代理螢幕可使用與所屬專案共享的項目。
 
@@ -1519,6 +1522,9 @@ Allow Sleep
 Allow Sleep (awake until {})
 允許睡眠（保持喚醒至 {}）
 
+Allow This Host
+允許此主機
+
 Allow This Session
 允許此工作階段
 
@@ -1528,8 +1534,14 @@ Allow This Terminal
 Allow it on the phone
 在手機上允許
 
+Allow one op command on “{}” to use your passwords?
+要允許「{}」上的一個 op 指令使用您的密碼嗎？
+
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 要允許「{}」上的程式使用您的 SSH 金鑰登入嗎？該主機上的終端機透過 {} 提出此要求。
+
+Allow programs on “{}” to use your passwords?
+要允許「{}」上的程式使用您的密碼嗎？
 
 Allow rule
 允許規則
@@ -1578,6 +1590,9 @@ Allow “{}” to use your passwords?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允許「{0}」使用{1}{2}嗎？選擇「始終允許」後，此應用程式每次要求時都可使用。可在「檔案 ▸ 已獲准的應用程式…」中復原。
+
+Allow “{}” to use {}{}? Passwords can’t tell which OTalk app asks, so it asks every time.
+允許「{0}」使用{1}{2}嗎？Passwords 無法判斷是哪個 OTalk 應用程式提出的要求，因此每次都會詢問。
 
 Allowed with {}
 已透過{}授權
@@ -2392,6 +2407,9 @@ Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 由{1}中的「{0}」要求。
 
+Asked by “{}” through {}.
+由「{}」透過 {} 要求。
+
 Asked by “{}”.
 由「{}」要求。
 
@@ -2625,6 +2643,18 @@ Auto Approve answers Yes in {} s
 
 Auto Approve answers only a box its harness’s own hook reports, and Pi has no such hook.
 自動核准只回應其程式自己的掛鉤回報的方塊，而 Pi 沒有這樣的掛鉤。
+
+Auto Approve can’t see all of this question, so it’s yours to answer.
+自動核准看不到完整的問題，請您自行回答。
+
+Auto Approve can’t see this edit
+自動核准看不到此編輯
+
+Auto Approve can’t see this edit, so it’s yours to answer.
+自動核准看不到此編輯，請您自行回答。
+
+Auto Approve can’t see this edit, so it’s yours to answer. Ctrl+A shows it.
+自動核准看不到此編輯，請您自行回答。按 Ctrl+A 可查看。
 
 Auto Approve disabled.
 已關閉自動核准。
@@ -3466,6 +3496,9 @@ Can’t run
 Can’t sign in
 無法登入
 
+Can’t start a screen on {} right now.
+目前無法在 {} 上啟動螢幕。
+
 Cap unwritten data in memory
 限制記憶體中未寫入的資料
 
@@ -4171,6 +4204,9 @@ Client secret:
 Clients
 用戶端
 
+Clipboard
+剪貼簿
+
 Clock
 時鐘
 
@@ -4281,6 +4317,12 @@ Codex 的用量限制選單已變更。請在終端機中選擇一個選項。
 
 Codex’s rate-limit menu stayed open. Choose an option in the terminal.
 Codex 的用量限制選單仍開著。請在終端機中選擇一個選項。
+
+Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.
+Codex 的問題未顯示編輯內容。在終端機中按 Ctrl+A 可查看。
+
+Codex’s question may not show everything the tool is given.
+Codex 的問題可能未顯示傳給工具的全部內容。
 
 Coding Agents
 程式設計代理
@@ -4539,6 +4581,9 @@ Connect it again, or use another camera.
 
 Connect it again.
 請重新連接。
+
+Connect it in Olo Rex Client to browse its files.
+請在 Olo Rex Client 中連線至該主機以瀏覽其檔案。
 
 Connect it to a port on the computer itself, or disconnect another camera on the same hub.
 請把它連接到電腦本身的連接埠，或中斷同一集線器上的另一台相機。
@@ -5089,6 +5134,15 @@ Couldn’t make this vault in 1Password, so its items weren’t sent either. {}
 Couldn’t move that account
 無法移轉該帳號
 
+Couldn’t open folder
+無法開啟資料夾
+
+Couldn’t open the folder
+無法開啟資料夾
+
+Couldn’t open folder on {}
+無法開啟 {} 上的資料夾
+
 Couldn’t open that
 無法開啟
 
@@ -5115,6 +5169,9 @@ Couldn’t preview this file: {}.
 
 Couldn’t reach the login keyring: {}
 無法存取登入鑰匙圈：{}
+
+Couldn’t reach this host in Olo Rex Client.
+無法在 Olo Rex Client 中連線到此主機。
 
 Couldn’t reach {}
 無法連線到 {}
@@ -5190,6 +5247,9 @@ Couldn’t set up the Vault. {}
 
 Couldn’t show it: {}.
 無法顯示：{}。
+
+Couldn’t show {} in Olo Rex Client: {}
+無法在 Olo Rex Client 中顯示 {}：{}
 
 Couldn’t sign out ({}).
 無法登出（{}）。
@@ -5812,6 +5872,9 @@ Desktop Background
 Desktop Color
 桌面顏色
 
+Desktop Commands
+桌面指令
+
 Destination
 目標位置
 
@@ -6333,6 +6396,12 @@ Downloads ▸ Rex ▸ {}
 
 Downloads ▸ Rex ▸ {} ▸ {}
 下載 ▸ Rex ▸ {} ▸ {}
+
+Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.
+「下載 ▸ Rex ▸ {}」是連結，因此 Rex 不會在那裡儲存檔案。請將它換成資料夾。
+
+Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.
+「下載 ▸ Rex ▸ {}」是連結。只有在偏好設定中為此主機開啟「讀取這部電腦上的任何檔案」時，Rex 才會跟隨該連結。
 
 Drag a window by its tab and let go in a place, or press its letter, to put it there. Let go in another window's place to swap the two. Escape puts it all back.
 按住標籤拖移視窗時，在某個位置放開，或按下該位置的字母，視窗就會移到那裡。在另一個視窗的位置放開，兩個視窗互換位置。按 Escape 可全部恢復原狀。
@@ -8132,13 +8201,16 @@ From your next login, Passwords can be ssh’s agent here too.
 從下次登入起，Passwords 也可在這裡充當 SSH 代理。
 
 From {}
-從 {} 起
+來自 {}
 
 From {} and {}
 來自 {} 和 {}
 
 From {} to {}
 從 {} 到 {}
+
+From day {}
+從 {} 起
 
 From:
 從：
@@ -8769,6 +8841,9 @@ Host deprovisioned and restored cleanly.
 
 Host is disconnected
 主機已中斷連線
+
+Host reported more screens than Rex can publish.
+主機回報的螢幕數量超出 Rex 可發布的上限。
 
 Host {} Account
 主機的 {} 帳號
@@ -9577,8 +9652,8 @@ Installing the typing helper
 Checking for Olo releases
 正在檢查 Olo 版本
 
-Update the typing helper on the Rex tab before installing Agent Screens.
-請先在 Rex 分頁更新輸入輔助程式，再安裝代理螢幕。
+Update the typing helper in the Rex section before installing Agent Screens.
+請先在「Rex」區段更新輸入輔助程式，再安裝代理螢幕。
 
 Stop the running screens ({}) before updating.
 更新前請停止正在執行的螢幕（{}）。
@@ -9718,8 +9793,8 @@ Ask for a Change…
 Review Access…
 檢查存取權限…
 
-otalk Packages
-otalk 套件
+OTalk Packages
+OTalk 套件
 
 Open Package
 開啟套件
@@ -9772,9 +9847,6 @@ Revoke Access
 Apply Mapping
 套用映射
 
-Couldn’t open the agent picker
-無法開啟代理程式選擇器
-
 Open Private Preview
 開啟私密預覽
 
@@ -9789,12 +9861,6 @@ A session on {} wants to run this command.
 
 Run Command
 執行指令
-
-Or look at the camera.
-或看向相機。
-
-You can also use Touch ID or look at the camera.
-你也可以使用 Touch ID 或看向相機。
 
 You can also use Touch ID to approve the command.
 也可以用 Touch ID 核准此指令。
@@ -10056,6 +10122,9 @@ It holds the connections to your hosts. Open it to connect to them.
 
 It holds the connections to your hosts. Open it to see the ports forwarded here, and to forward one.
 它維持與各主機的連線。開啟它即可查看轉送到這裡的連接埠，也可轉送連接埠。
+
+It is being moved to {}.
+正在遷移到 {}。
 
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 它會從主機上刪除，對所有使用者生效；您在這台電腦上儲存的內容會保留。若想保留它又不礙眼，請改為封存。
@@ -11302,6 +11371,9 @@ Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
 在分頁選單中啟用「繼續工作」後，如果程式設計代理停下來兩分鐘，便會向它輸入以下文字，每小時最多一次。留空時傳送「Please continue」。
 
+Keep It Going: its message is in the agent’s field but wasn’t sent
+繼續工作：訊息已在代理程式的輸入欄位中，但未傳送
+
 Keep It Going: said once, waiting for {} to work
 繼續工作：已傳送一次，正在等待 {} 開始工作
 
@@ -12160,6 +12232,9 @@ Link-Local Only
 Link:
 連線：
 
+Links
+連結
+
 Link’s rate
 連線速率
 
@@ -12210,6 +12285,9 @@ Loading picture…
 
 Local
 本機
+
+Local Servers
+本機伺服器
 
 Local Unix socket
 本機 Unix 通訊端
@@ -14543,7 +14621,7 @@ The host didn’t confirm the message to {} ({}): it may not have been sent.
 主機沒有確認傳給 {} 的訊息（{}）：它可能沒有送出。
 
 No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back.
-應用程式必須先要求授權才能存取項目。要求出現時，選擇「始終核准」即可長期授權，之後可在這裡復原。
+應用程式必須先要求授權才能存取項目。要求出現時，選擇「始終允許」即可長期授權，之後可在這裡復原。
 
 No app opens these
 沒有可開啟此類檔案的應用程式
@@ -15655,8 +15733,17 @@ Olo Rex Client 無法要求主機關閉「{}」。
 Olo Rex Client couldn’t confirm which tabs closed.
 Olo Rex Client 無法確認哪些分頁已關閉。
 
+Olo Rex Client couldn’t open this.
+Olo Rex Client 無法開啟此項目。
+
+Olo Rex Client couldn’t start.
+無法啟動 Olo Rex Client。
+
 Olo Rex Client has no such window for this host.
 Olo Rex Client 沒有適用於此主機的這種視窗。
+
+Olo Rex Client isn’t installed.
+尚未安裝 Olo Rex Client。
 
 Olo Rex Client isn’t running
 Olo Rex Client 未執行
@@ -15976,8 +16063,8 @@ Olo 語言：
 Olo’s module checks the kernel as it loads, and it stayed out of this one. Olo Doctor says why.
 Olo 的模組在載入時會檢查核心，這次它沒有進入此核心。Olo Doctor 會說明原因。
 
-Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
-之後 Olo 自己的應用程式就能使用這些金鑰登入，直到 Passwords 鎖定或最後一次使用滿 10 分鐘為止。金鑰本身仍保留在此處。
+{} can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here.
+之後 {} 就能使用這些金鑰登入，直到 Passwords 鎖定或最後一次使用滿 10 分鐘為止。金鑰本身仍保留在此處。
 
 Olo’s own copy
 Olo 自己的副本
@@ -16846,6 +16933,9 @@ Password Item:
 Password lock
 密碼鎖
 
+Password sharing for remote host screens isn’t available yet.
+尚不支援與遠端主機的螢幕共用密碼。
+
 Password:
 密碼：
 
@@ -16881,6 +16971,9 @@ Passwords can’t be reached ({}).
 
 Passwords can’t be reached ({}). Is it running?
 無法連線 Passwords（{}）。它正在執行嗎？
+
+Passwords can’t confirm this host’s identity, so each request needs its own approval.
+Passwords 無法確認此主機的身分，因此每次要求都需要個別授權。
 
 Passwords couldn’t give its logins: {}
 Passwords 無法提供登入資料：{}
@@ -17833,6 +17926,9 @@ Question reaction
 Read
 讀取
 
+Read Any File
+讀取任何檔案
+
 Read Quota Now
 立即讀取額度
 
@@ -17841,6 +17937,9 @@ Read Settings
 
 Read and set the clipboard
 讀取與設定剪貼簿
+
+Read any file on this computer
+讀取這部電腦上的任何檔案
 
 Read every byte the backups chosen need back from where they’re kept, and check each piece, as a restore would
 從儲存位置讀回所選備份所需的每個位元組，並像實際還原時一樣逐塊驗證
@@ -18000,6 +18099,9 @@ Reconnect
 
 Reconnect Local Clients
 重新連接本機用戶端
+
+Reconnect to it in Olo Rex Client to see its screens again.
+請在 Olo Rex Client 中重新連線至主機，以再次查看其螢幕。
 
 Reconnect to it in Olo Rex Client to see this screen again.
 請在 Olo Rex Client 中重新連線至主機，以再次查看此螢幕。
@@ -18958,6 +19060,9 @@ Rex and Olo on this host.
 Rex and Olo there:
 那裡的 Rex 與 Olo：
 
+Rex has no verified SSH key for this host, so access also ends when Rex disconnects from it.
+Rex 沒有此主機已驗證的 SSH 金鑰，因此 Rex 與該主機中斷連線時，存取權限也會失效。
+
 Rex isn’t installed
 尚未安裝 Rex
 
@@ -19474,6 +19579,9 @@ Screens
 Screens on this computer
 這部電腦上的畫面
 
+Screens on this host will appear once it’s connected.
+此主機連線後，其螢幕會顯示在這裡。
+
 Screens on {}
 {} 上的螢幕
 
@@ -19693,6 +19801,9 @@ Send
 Send Code
 傳送驗證碼
 
+Send Files
+傳送檔案
+
 Send Key
 傳送按鍵
 
@@ -19711,8 +19822,8 @@ Send after:
 Send at the pace the network can carry
 依網路可承載的速率傳送
 
-Send files to Downloads on this computer
-傳送檔案到這部電腦的「下載」
+Send and sync files in Downloads on this computer
+傳送及同步檔案到這部電腦的下載資料夾
 
 Send to Back
 置於底層
@@ -19968,6 +20079,9 @@ Set date and time automatically
 
 Set for the whole computer by {}{}.
 由 {}{} 為整台電腦設定。
+
+Set them up in Olo Rex Client and {}’s screens will show here.
+在 Olo Rex Client 中設定後，{} 的螢幕會顯示在這裡。
 
 Set up ({} looks).
 已設定（已登錄 {} 種臉部）。
@@ -21160,6 +21274,12 @@ Step {} of 4
 Step {} of {}
 第 {} 步，共 {} 步
 
+Your turn
+輪到你了
+
+Waiting for you
+正在等你
+
 Step {} of {} · {} of {} changed files copied
 第 {} 步，共 {} 步 · 已複製 {} / {} 個變更的檔案
 
@@ -21427,6 +21547,12 @@ Stopped part way, {}
 Stopped the screen {}.
 已停止螢幕 {}。
 
+Stopped while “Reach its local servers” is off for this host in Preferences.
+已停止，直到您在偏好設定中為此主機開啟「存取其本機伺服器」。
+
+Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.
+已停止，直到您在偏好設定中為此主機開啟「傳送及同步檔案到這部電腦的下載資料夾」。
+
 Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex、代理程式、服務、計時器和 crontab 也會停止。SSH 連線會保持。
 
@@ -21621,6 +21747,30 @@ Switch automatically between this computer and your iPhone
 
 Switch the running daemon to the new build
 將執行中的常駐程式切換到新版本
+
+Restart the daemon on {}?
+要重新啟動 {} 上的常駐程式嗎？
+
+Restart the daemon on this computer?
+要重新啟動這台電腦上的常駐程式嗎？
+
+The new build is installed, but the running daemon can’t switch to it without a restart, because of a fault in the old build’s Account Pool.
+新版本已安裝，但由於舊版本的 Account Pool 有故障，執行中的常駐程式必須重新啟動才能切換到新版本。
+
+A restart stops the {n} agents and terminals running on this host, and any jobs.
+other: 重新啟動會停止此主機上執行中的代理程式和終端機（共 {n} 個）以及所有工作。
+
+You can start the agents again afterward, and they continue their conversations.
+之後您可以重新啟動代理程式，它們會繼續原本的對話。
+
+A restart ends the jobs still running on this host.
+重新啟動會結束此主機上仍在執行的工作。
+
+Restart Daemon
+重新啟動常駐程式
+
+olo-armadad can’t switch to the new build by itself.
+olo-armadad 無法自行切換到新版本。
 
 Switch to Battery Saver:
 切換到省電模式：
@@ -22561,6 +22711,9 @@ The folder can’t be written to.
 The folder is a place under your home there (src/name).
 資料夾位於該主機家目錄下（例如 src/name）。
 
+The folder on this computer was removed.
+這部電腦上的資料夾已被移除。
+
 The hand-written ones: not fine-tuned yet
 手寫規則：尚未微調
 
@@ -22659,6 +22812,9 @@ The host sent an unexpected upload answer. Start the upload again.
 
 The host stopped telling of its screens.
 主機不再告知其螢幕的情況。
+
+The host you asked for isn’t in Olo Rex Client.
+Olo Rex Client 中沒有您要開啟的主機。
 
 The host’s answer wasn’t understood.
 無法理解主機的回應。
@@ -23347,8 +23503,8 @@ There’s no folder {} on {} yet. It is made, with any folders above it, and the
 There’s no infrared camera.
 沒有紅外線攝影機。
 
-These apps may have these items whenever they ask. Take one back and the app is asked again the next time.
-這些應用程式每次要求時都可以存取列出的項目。撤銷授權後，下次要求時會重新詢問。
+These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time.
+這些應用程式每次要求時都可以存取列出的項目。撤銷授權後，Passwords 下次會重新詢問您。
 
 These didn’t start on {}: {}.
 以下項目未在 {} 上啟動：{}。
@@ -23469,6 +23625,12 @@ This approval also covers other commands in the same session.
 
 This approval also covers other commands in this terminal.
 這項授權也適用於這個終端機中的其他指令。
+
+This approval covers that host only.
+這項授權僅適用於該主機。
+
+The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.
+此位址的 SSH 金鑰與您先前允許的不同。主機可能已重新安裝，也可能是另一台電腦在代為回應。
 
 This backup was made by a newer Olo.
 此備份由更新版本的 Olo 建立。
@@ -23667,6 +23829,9 @@ This host’s Olo Agent Armada is older: update it to see its files.
 
 This host’s Olo Agent Armada is older: update it with {} to install skills from here.
 此主機上的 Olo Agent Armada 版本較舊：請用 {} 更新，即可從這裡安裝技能。
+
+This host’s Olo helper needs an update before Agent Screens can be set up.
+需要先更新此主機上的 Olo 輔助程式，才能設定代理螢幕。
 
 This host’s Vault can’t keep attachments or tags yet. To bring them too, set it up with “Set Up…” before you import.
 此主機的保險庫尚無法保留附件或標籤。若要一併匯入，請在匯入前用「設定…」設定保險庫。
@@ -23947,6 +24112,18 @@ To Do
 To allow it, you can also {}.
 也可以透過{}來授權。
 
+use Touch ID
+使用 Touch ID 驗證
+
+touch your security key
+觸碰安全金鑰
+
+look at the camera
+看向相機
+
+{} or {}
+{}或{}
+
 To bring the rest, set up this host’s Vault with “Set Up…” and import again. That adds new items, so remove the incomplete ones.
 若要匯入其餘內容，請用「設定…」設定此主機的保險庫，然後重新匯入。這會加入新項目，因此請移除不完整的項目。
 
@@ -23981,6 +24158,9 @@ To watch this screen live on “{}”, choose {}.
 若要即時查看「{}」上的這個螢幕，請選擇「{}」。
 
 To {}
+到 {}
+
+Backup to {}
 到 {}
 
 To {}.
@@ -24433,6 +24613,9 @@ Told {}.
 Tomorrow
 明天
 
+Too long for Auto Approve
+自動核准看不到全部內容
+
 Took
 用時
 
@@ -24871,6 +25054,9 @@ Typing on Hosts
 Typing test:
 打字測試：
 
+UI Remote Control
+介面遠端控制
+
 URL
 URL
 
@@ -25165,6 +25351,9 @@ Update Olo on this computer to search Activity.
 Update Olo on this host to export non-adjacent actions.
 若要匯出不連續的操作，請更新此主機上的 Olo。
 
+Update Olo on this host to take control.
+請更新此主機上的 Olo，才能接管控制。
+
 Update Olo on {}
 在 {} 上更新 Olo
 
@@ -25456,8 +25645,8 @@ Usage credits: {}
 Use
 使用
 
-Use Agent Screens
-使用代理螢幕
+Use Agent Screens and start programs on them without asking
+使用代理螢幕，並在其中直接啟動程式而不詢問
 
 Use Battery Saver automatically
 自動啟用省電模式
@@ -27862,6 +28051,9 @@ mirrored
 misses, the last 24 hours
 過去 24 小時的未命中次數
 
+more than one Rex host is named “{}”
+有多台名為「{}」的 Rex 主機
+
 more than {} files in ~/.ssh Set Up didn’t look in
 ~/.ssh 中設定未查看的超過 {} 個檔案
 
@@ -27886,6 +28078,9 @@ new session
 no
 否
 
+no Rex host is named “{}”
+沒有名為「{}」的 Rex 主機
+
 no SSH agent socket found (start Olo Passwords, 1Password SSH agent, or ssh-agent)
 找不到 SSH 代理程式通訊端（請啟動 Olo Passwords、1Password SSH agent 或 ssh-agent）
 
@@ -27897,6 +28092,9 @@ no agents
 
 no display ports
 無顯示介面
+
+no folder here to keep it in
+這裡沒有可存放它的資料夾
 
 no limit
 無限制
@@ -28597,6 +28795,9 @@ the screen
 the secret at {}
 {} 處的機密值
 
+the “{}” of “{}” in {}
+{2} 中「{1}」的「{0}」欄位
+
 the server answered {}
 伺服器回應：{}
 
@@ -28647,6 +28848,9 @@ other: 這 {n} 份備份所需的
 
 this computer
 這台電腦
+
+this computer has no screen named “{}”
+這部電腦上沒有名為「{}」的螢幕
 
 this connection still uses it
 此連線仍在使用
@@ -28981,6 +29185,9 @@ other: {n} 個代理需要您：審批、提問或登入
 {n} agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: {} (or start them again: a new run’s sockets are in the daemon’s own folder).
 other: {n} 個代理的通訊端位於某個登入的執行階段資料夾中，且此帳號未開啟 lingering：其最後一次登入結束時，這些通訊端將遺失，這些代理也會被切斷。在主機上以此帳號執行：{}（或重新啟動它們：新執行的通訊端位於常駐程式自己的資料夾中）。
 
+{n} archived
+other: {n} 個已封存
+
 {n} archived items aren’t
 other: {n} 個封存項目
 
@@ -29290,6 +29497,9 @@ other: 其他專案中有 {n} 個螢幕。
 {n} screens in other projects
 other: 其他專案中的 {n} 個螢幕
 
+{n} screens last seen
+other: 上次查看時有 {n} 個螢幕
+
 {n} screens reloaded.
 other: 已重新載入 {n} 個螢幕。
 
@@ -29319,6 +29529,9 @@ other: 有 {n} 項共享，其中包括遠程控制。點按停止。
 
 {n} slots
 other: {n} 個插槽
+
+{n} stopped
+other: {n} 個已停止
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
 other: 已隱藏 {n} 個已停止的螢幕。選擇「顯示已停止」以列出它們。
@@ -29892,6 +30105,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 
 {} has no releases.
 {} 尚未有發行版本。
+
+{} has no screen named “{}”
+{} 上沒有名為「{}」的螢幕
 
 {} has this in its inbox: it’s given to it at its prompt.
 {} 的收件箱中已有此項：將在其提示字元處交給它。
@@ -31336,11 +31552,17 @@ other: 「{}」和另外 {n} 個程式仍在執行，關閉後將停止。
 “{}” and {n} other programs are still running in this window. Close it anyway?
 other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎？
 
+“{}” can change your passwords.
+「{}」可以更改您的密碼。
+
 “{}” can sign in with your SSH keys.
 「{}」可以使用你的 SSH 金鑰登入。
 
 “{}” can use the requested item.
 「{}」可以使用要求的項目。
+
+“{}” can use your passwords.
+「{}」可以使用您的密碼。
 
 “{}” can’t be found.
 找不到「{}」。
@@ -31512,6 +31734,9 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 
 “{}” isn’t known
 無法辨識「{}」
+
+“{}” isn’t reachable.
+無法連線到「{}」。
 
 “{}” isn’t there any more
 「{}」已不在原處
@@ -34057,6 +34282,81 @@ Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 此版本不支援 Account Pool。請安裝相符的 Olo 版本。
 
+Account Pool has no active {} account on this host. Add one in Providers, then try again.
+此主機上的 Account Pool 沒有已啟用的 {} 帳號。請在「供應商」中新增一個，然後再試一次。
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” before starting this one.
+Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停止「{}」，再啟動此代理程式。
+
+Account Pool runs one {} agent at a time on a host. Stop “{}” in project “{}” before starting this one.
+Account Pool 在一台主機上一次只執行一個 {0} 代理程式。請先停止專案「{2}」中的「{1}」，再啟動此代理程式。
+
+Account Pool runs one {} agent at a time on a host. Stop the one that’s running before starting this one.
+Account Pool 在一台主機上一次只執行一個 {} 代理程式。請先停止執行中的代理程式，再啟動此代理程式。
+
+The last run with this account is still ending. Try again in a moment.
+使用此帳號的上一次執行仍在結束中。請稍後再試。
+
+“{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+「{}」（行程 {}）仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
+
+Linux doesn’t let Armada check whether “{}” (process {}) still uses this account’s sign-in folder. End it, then try again.
+Linux 不允許 Armada 檢查「{}」（行程 {}）是否仍在使用此帳號的登入資料夾。請結束該行程，然後再試一次。
+
+{} is changing how it signs in or which account it uses. See its progress in Providers, then try again.
+{} 正在變更登入方式或使用的帳號。請在「供應商」中查看進度，然後再試一次。
+
+An account change elsewhere in this project isn’t finished. See its progress in Providers, then try again.
+此專案中另一處的帳號切換尚未完成。請在「供應商」中查看進度，然後再試一次。
+
+An account change didn’t finish. See what it needs in Providers, then start the agent again.
+有一次帳號切換未完成。請在「供應商」中查看所需操作，然後重新啟動代理程式。
+
+See the daemon’s log on the host, then choose Retry.
+請查看主機上的常駐程式記錄，然後選擇「重試」。
+
+“{}” ended twice before its fresh session began. See its terminal, then choose Retry.
+「{}」在新的工作階段開始前結束了兩次。請查看它的終端機，然後選擇「重試」。
+
+Someone is signing in to a {} account on this host. Finish or cancel that sign-in, then try again.
+有人正在此主機上登入 {} 帳號。請完成或取消該次登入，然後再試一次。
+
+Armada is updating itself on this host. Try again in a moment.
+Armada 正在此主機上更新。請稍後再試。
+
+“{}” is starting. Try again when it has started.
+「{}」正在啟動。請在啟動完成後再試一次。
+
+“{}” hasn’t had its first prompt, and the new build can’t take such a run over. Send it a prompt or stop it, then update again.
+「{}」尚未收到第一則提示詞，新版本無法接手這樣的執行。請向它傳送提示詞或將其停止，然後再次更新。
+
+Token Manager on the host didn’t answer. Try again in a moment. If it still doesn’t, restart it.
+主機上的 Token Manager 沒有回應。請稍後再試。如果仍無回應，請將其重新啟動。
+
+Token Manager is using this account for a sign-in or a quota check. Try again when it finishes.
+Token Manager 正在使用此帳號進行登入或配額檢查。請在完成後再試一次。
+
+Armada couldn’t read or save its account records on this host. See the daemon’s log there, then try again.
+Armada 無法在此主機上讀取或儲存帳號資料。請查看該主機上的常駐程式記錄，然後再試一次。
+
+Armada couldn’t check whether a program still uses this account. See the daemon’s log on the host, then try again.
+Armada 無法檢查是否仍有程式在使用此帳號。請查看主機上的常駐程式記錄，然後再試一次。
+
+This agent or its account changed while it was starting. Start it again.
+此代理程式或其帳號在啟動期間有所變更。請重新啟動。
+
+One of this agent’s options, or a setting in the account’s folder, would replace the sign-in from Account Pool. Remove it, then try again.
+此代理程式的某個選項或帳號資料夾中的某項設定會取代 Account Pool 的登入資訊。請將其移除，然後再試一次。
+
+The active account’s sign-in on this host is incomplete, or it isn’t the one Token Manager saved last. Nothing was overwritten. Sign in to that account again in Providers.
+此主機上已啟用帳號的登入資訊不完整，或不是 Token Manager 最後儲存的那份。未覆寫任何內容。請在「供應商」中重新登入該帳號。
+
+The start was canceled.
+已取消啟動。
+
+Remove the HOME override before starting this managed program.
+啟動由 Account Pool 管理的此程式前，請先移除對 HOME 的覆寫設定。
+
 Host Port
 主機連接埠
 
@@ -34372,6 +34672,9 @@ No account added
 Account added
 已加入帳號
 
+Saved sign-in replaced
+已取代儲存的登入資訊
+
 This account is already active.
 此帳號已啟用。
 
@@ -34380,6 +34683,9 @@ A running program is using this account.
 
 Replace the sign-in for this standby account?
 要取代這個備用帳號的登入資訊嗎？
+
+Replace the sign-in for the active account?
+要取代已啟用帳號的登入資訊嗎？
 
 The sign-in terminal disconnected.
 登入終端機已中斷連線。
@@ -34405,8 +34711,14 @@ Cancel discards the unsaved sign-in.
 Account Pool will discard the old sign-in. The account will stay on standby.
 Account Pool 將捨棄原本的登入資訊。此帳號仍為備用帳號。
 
+Account Pool will discard the old sign-in. The account will stay active.
+Account Pool 將捨棄原本的登入資訊。此帳號仍會保持啟用。
+
 Account Pool kept the existing sign-in.
 Account Pool 保留了現有的登入資訊。
+
+Account Pool discarded the old sign-in.
+Account Pool 已捨棄原本的登入資訊。
 
 The program keeps its account and continues working.
 程式會繼續使用原本的帳號工作。
@@ -34416,6 +34728,78 @@ Running programs keep their current accounts.
 
 Try Again opens a new sign-in terminal.
 選擇「再試一次」會開啟新的登入終端機。
+
+The sign-in terminal couldn’t open.
+無法開啟登入終端機。
+
+Check that the host is connected and has no other {} sign-in open, then try again.
+請確認主機已連線且沒有開啟其他 {} 登入，然後再試一次。
+
+Check that {} is installed on the host, then try again.
+請確認主機上已安裝 {}，然後再試一次。
+
+Account Pool isn’t ready on the host.
+主機上的 Account Pool 尚未就緒。
+
+Check that Token Manager is running there and the disk has free space, then try again.
+請確認 Token Manager 正在主機上執行且磁碟有可用空間，然後再試一次。
+
+Another change to {} accounts is in progress.
+另一項 {} 帳號變更正在進行。
+
+{} didn’t finish signing in.
+{} 未完成登入。
+
+Account Pool found no {} sign-in to save.
+Account Pool 找不到可儲存的 {} 登入資訊。
+
+Try again. If {} says it signed in, update Olo on the host.
+請再試一次。如果 {} 顯示已登入，請在主機上更新 Olo。
+
+Account Pool can’t read this {} sign-in.
+Account Pool 無法讀取這份 {} 登入資訊。
+
+Update Olo and {} on the host, then try again.
+請在主機上更新 Olo 和 {}，然後再試一次。
+
+{} didn’t say which account signed in.
+{} 未說明登入的是哪個帳號。
+
+This sign-in names two different accounts or organizations.
+這份登入資訊包含兩個不同的帳號或組織。
+
+Account Pool doesn’t take this kind of {} account.
+Account Pool 不支援這種 {} 帳號。
+
+Try again with a personal Google account.
+請使用個人 Google 帳號再試一次。
+
+Try again with a subscription account, not an API key.
+請使用訂閱帳號再試一次，不要使用 API 金鑰。
+
+Token Manager already has this sign-in.
+Token Manager 已有這份登入資訊。
+
+Remove it from Token Manager, then try again.
+請將其從 Token Manager 中移除，然後再試一次。
+
+The host’s {} accounts changed during sign-in.
+登入期間，主機上的 {} 帳號有所變更。
+
+Check them in Providers, then try again.
+請在「供應商」中檢查這些帳號，然後再試一次。
+
+Account Pool stopped answering.
+Account Pool 已停止回應。
+
+It may have saved the account. Check Providers before you try again.
+帳號可能已儲存。重試前，請先查看「供應商」。
+
+The host didn’t say why. Update Olo on the host, then try again.
+主機未說明原因。請在主機上更新 Olo，然後再試一次。
+
+Update Olo on this computer to see the host’s reason, then try again.
+如要查看主機提供的原因，請在這台電腦上更新 Olo，然後再試一次。
 
 Incorrect password
 密碼錯誤
@@ -34754,7 +35138,7 @@ Another Olo installation is running.
 另一個 Olo 安裝程式正在執行。
 
 Wait for it to finish, then try again.
-請等候安裝完成後再試一次。
+請等候完成後再試一次。
 
 Make some room in your home folder, then try again.
 請釋出個人專屬檔案夾的空間後再試一次。
@@ -38891,7 +39275,7 @@ Replace Shortcut
 取代快速鍵
 
 Account Pool
-帳戶集區
+Account Pool
 
 Stopping
 正在停止
@@ -38962,11 +39346,29 @@ Token Manager isn’t ready on this host.
 Another change was in progress.
 當時正在進行其他變更。
 
+See Activity and the daemon’s log on the host, then choose Retry.
+請查看「活動」和主機上的常駐程式記錄，然後選擇「重試」。
+
 Preview the change again.
 請重新預覽此變更。
 
 Mode unchanged
 模式未變更
+
+Mode change stopped
+模式變更已停止
+
+Account change stopped
+帳戶切換已停止
+
+Claude Code accounts
+Claude Code 帳號
+
+Codex accounts
+Codex 帳號
+
+Antigravity accounts
+Antigravity 帳號
 
 Active
 使用中
@@ -39006,6 +39408,9 @@ Add an account to sign in on this host.
 
 Close other clients to let the change finish.
 請關閉其他用戶端以完成變更。
+
+Sign in to the active account again to let the change finish.
+請重新登入已啟用的帳戶以完成變更。
 
 Armada will resume work when quota returns.
 配額恢復後，Armada 會繼續工作。
@@ -39082,6 +39487,12 @@ Change how {} signs in?
 {} will use {} in every project on this host. Running agents will pause and start fresh sessions.
 {} 將在這部主機的所有專案中使用 {}。執行中的代理程式將暫停並啟動新的工作階段。
 
+{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.
+{} 將在此主機的所有專案中使用 {}。執行中的代理程式會寫好交接說明，然後停止。有帳戶就緒後，其中一個會啟動新的工作階段。Account Pool 一次只執行一個 {} 代理程式。
+
+Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.
+此主機上的 Token Manager 沒有 {} 帳戶。在您新增之前，代理程式會使用 {} 自己的登入。
+
 {} with {} ({}-bit key).
 {}，{}（{} 位元金鑰）。
 
@@ -39118,8 +39529,8 @@ Token Manager was off for this agent at launch. Claude Code may still use this a
 Check program settings and API keys
 檢查程式設定與 API 金鑰
 
-Verify the current session
-驗證目前的工作階段
+Send it a message or stop it first
+先傳送訊息給它，或將其停止
 
 Job for {}
 {} 的作業
@@ -39132,6 +39543,9 @@ Clear Pin
 
 Resolve the listed conflicts before changing the sign-in mode.
 請先解決列出的衝突，再變更登入方式。
+
+Resolve the listed conflicts before changing the account.
+請先解決列出的衝突，再切換帳戶。
 
 Share these agents’ transcripts across accounts
 在帳戶間共用這些代理程式的對話紀錄
@@ -39157,6 +39571,9 @@ Armada 無法完成登入方式的變更。請查看「供應商」。
 Account added.
 已新增帳戶。
 
+Saved sign-in replaced.
+已取代儲存的登入資訊。
+
 No account added.
 未新增帳戶。
 
@@ -39178,8 +39595,8 @@ Armada 已儲存 {} 的登入資訊和對話紀錄。
 {} stopped without a handoff. The next session will use the saved transcript.
 {} 已停止，未留下交接說明。下次工作階段將使用已儲存的對話紀錄。
 
-Restore the transcript for {} in its original workspace, then retry the account change.
-請在原工作區還原 {} 的對話紀錄，然後再試一次切換帳戶。
+Armada couldn’t save the transcript of {0}. Choose another conversation for {0} before you start it again.
+Armada 無法儲存 {0} 的對話紀錄。重新啟動前，請為 {0} 選擇另一個對話。
 
 Armada couldn’t confirm the save for {}. The original files are still on this host.
 Armada 無法確認是否已儲存 {} 的資料。原始檔案仍在此主機上。
@@ -39208,11 +39625,14 @@ Armada 已切換目前的帳戶。
 {} couldn’t resume. Check Providers.
 {} 無法繼續工作。請查看「供應商」。
 
+{} stays stopped. Account Pool runs one {} agent at a time on a host.
+{} 維持停止狀態。Account Pool 在一台主機上一次只執行一個 {} 代理程式。
+
 Armada finished the account handoff.
 Armada 已完成帳戶交接。
 
 {n} Account Pool faults
-other: 帳戶集區有 {n} 個故障
+other: Account Pool 有 {n} 個故障
 
 {} of {} paused
 已暫停 {}/{}
@@ -41116,8 +41536,8 @@ Opens the screen live in Olo Rex Client.
 Quits everything running on the screen. The screen stays in the list, stopped.
 結束螢幕上執行的所有程式。已停止的螢幕會保留在列表中。
 
-Install puts the typing helper there first (the Rex tab’s).
-安裝時會先加入「Rex」標籤頁中的輸入輔助程式。
+Install adds the typing helper first (in the Rex section).
+安裝時會先加入輸入輔助程式（位於「Rex」區段）。
 
 needs the typing helper first
 需先安裝輸入輔助程式
@@ -42228,6 +42648,9 @@ signals
 
 Allow {} to sign this release?
 允許 {} 為此版本簽署嗎？
+
+Approve Always
+始終允許
 
 Approve Once
 僅允許一次
@@ -46600,8 +47023,29 @@ Open the saved connection settings for “{}” ({}) at {}?
 The programs or connections don’t match the close request. Review the session’s panes and forwards before closing.
 程式或連線與關閉要求不符。關閉工作階段前，請檢查工作階段中的窗格和連接埠轉送。
 
+This Rex link is incomplete or invalid.
+此 Rex 連結不完整或無效。
+
+Couldn’t open the Rex link
+無法開啟 Rex 連結
+
+This Rex session link is incomplete or invalid.
+指向 Rex 工作階段的連結不完整或無效。
+
 This saved host link is incomplete or invalid.
 指向已儲存主機的連結不完整或無效。
+
+The linked Rex session, tab or pane is no longer available.
+連結指向的 Rex 工作階段、分頁或窗格已無法使用。
+
+Rex has too many pending requests. Try again after the current ones finish.
+Rex 有太多待處理的要求。請等目前的要求完成後再試一次。
+
+Rex couldn’t find the requested workspace or connection in time.
+Rex 未能及時找到所要求的視窗或連線。
+
+The workspace closed before it appeared.
+Rex 視窗在顯示之前就關閉了。
 
 Blocks
 程式區塊
@@ -46678,17 +47122,11 @@ Ask agents to name new sessions
 Can’t confirm an empty input in Droid. Copy the prompt and paste it there.
 無法確認 Droid 的輸入欄位是否空白。請複製提示詞並貼到 Droid 中。
 
-Check the “otalk” session in Olo Rex Client before trying again. The tab may have opened.
-重試前請檢查 Olo Rex Client 中的「otalk」工作階段。分頁可能已開啟。
-
 Checking the selected tab…
 正在檢查所選的分頁…
 
 Checking the tab before placing your prompt…
 正在檢查要插入提示詞的分頁…
-
-Choose Agent…
-選擇代理程式…
 
 Choose Settings
 選擇設定
@@ -46720,9 +47158,6 @@ Choose a {} TOML file. Rex reads literal settings and skips commands.
 Choose a {} configuration file. Rex reads literal settings and skips commands.
 選擇 {} 的設定檔。Rex 只讀取直接指定的值，並略過指令。
 
-Choose an Agent
-選擇代理程式
-
 Choose an SSH agent socket before connecting.
 請先選擇 SSH 代理程式通訊端，再連線。
 
@@ -46753,9 +47188,6 @@ Defer
 Enable OTalk in Preferences ▸ Experimental first.
 請先在「偏好設定 ▸ 實驗性功能」中啟用 OTalk。
 
-Finish the open request in Olo Rex Client, then choose an agent again.
-請先完成 Olo Rex Client 中已開啟的要求，再選擇代理程式。
-
 Import Terminal Settings
 匯入終端機設定
 
@@ -46764,9 +47196,6 @@ Install Skill
 
 Install {} before starting it in Olo Rex Client.
 請先安裝 {}，再從 Olo Rex Client 啟動。
-
-Install {} to start it here.
-請安裝 {} 以在此啟動。
 
 Installing the skill…
 正在安裝技能…
@@ -46777,11 +47206,8 @@ Looking for coding agent folders…
 Looking for local agents…
 正在尋找本機代理程式…
 
-More than one Rex session is named “otalk”. Rename one before starting an agent.
-有多個 Rex 工作階段都叫做「otalk」。請先將其中一個重新命名，再啟動代理程式。
-
-No local agents are running.
-沒有執行中的本機代理程式。
+More than one Rex session is named “otalk”. Rename one, then ask again.
+有多個 Rex 工作階段都叫做「otalk」。請先將其中一個重新命名，然後再次要求。
 
 Olo Rex Client couldn’t confirm an empty agent prompt. You can copy the request instead.
 Olo Rex Client 無法確認代理程式的輸入欄位是否空白。您可以複製要求。
@@ -46791,12 +47217,6 @@ Olo Rex Client 未收到確認。再次貼上前，請檢查分頁中是否已�
 
 Open setup in the OTalk Rex client.
 請在 OTalk 版 Rex 用戶端開啟設定。
-
-Opening {} in a new tab…
-正在新分頁中開啟 {}…
-
-Place in Tab
-插入分頁
 
 Place the prompt, then press Return in the terminal to send it.
 插入提示詞後，在終端機中按 Return 鍵傳送。
@@ -46828,8 +47248,11 @@ Rex 無法以新名稱加入技能。
 Timed out waiting for Rex.
 等候 Rex 回應逾時。
 
-Rex isn’t running. Open Rex to browse files on remote hosts.
-Rex 未執行。請開啟 Rex 以瀏覽遠端主機上的檔案。
+Olo Rex Client isn’t running. Open it to browse files on remote hosts.
+Olo Rex Client 未執行。請開啟程式以瀏覽遠端主機上的檔案。
+
+Open it to browse files on remote hosts.
+請開啟程式以瀏覽遠端主機上的檔案。
 
 Rex couldn’t find your home folder.
 Rex 找不到您的個人資料夾。
@@ -46846,14 +47269,8 @@ Rex 已移除技能。
 Rex restored your earlier preferences.
 Rex 已回復先前的偏好設定。
 
-Running here
-在此執行中
-
 Saving preferences…
 正在儲存偏好設定…
-
-Session and folder
-工作階段與資料夾
 
 Set Up Coding Agents
 設定程式設計代理程式
@@ -46861,20 +47278,14 @@ Set Up Coding Agents
 Set the custom socket path before choosing the custom SSH agent.
 請先設定通訊端路徑，再選擇自訂 SSH 代理程式。
 
-Show exact text
-顯示原文
-
 Show the selected pane and turn off Type in All Panes, or copy the request instead.
 請顯示所選的窗格並關閉「在所有窗格中輸入」，或複製要求。
 
-Start in a new “otalk” tab
-在新的「otalk」分頁中啟動
-
-Switch Agent…
-切換代理程式…
-
 That SSH agent is not available on this desktop.
 此桌面上無法使用該 SSH 代理程式。
+
+The clipboard didn’t accept the prompt.
+無法將提示詞複製到剪貼簿。
 
 The configuration exceeds 2 MiB.
 設定超過 2 MiB。
@@ -46887,9 +47298,6 @@ The custom SSH agent socket is unavailable. Check the path in Preferences.
 
 The iTerm2 file has no preferences.
 iTerm2 檔案不含偏好設定。
-
-The prompt includes the otalk skill path and your request. You can edit it before placing it.
-提示詞包含 otalk 技能的路徑和您的要求。您可以在插入前編輯。
 
 The selected pane changed. Check the tab before placing the prompt.
 所選的窗格已更改。插入提示詞前請檢查分頁。
@@ -46918,9 +47326,6 @@ This folder is already in use or linked. Rex will leave it alone.
 This tab already has text. Clear it first or choose another agent.
 此分頁已有文字。請先清空或選擇其他代理程式。
 
-This tab changed. Choose another agent.
-這個分頁已更改。請選擇其他代理程式。
-
 Turn off Keep It Going and Auto Approve for this pane or copy the request instead.
 請關閉這個窗格的「繼續工作」和「自動核准」，或複製要求。
 
@@ -46929,9 +47334,6 @@ Undo Import
 
 Undo Setup
 復原設定
-
-Use Tab
-使用分頁
 
 Use a nonempty prompt of up to 24 KiB without control characters.
 請輸入不超過 24 KiB 的提示詞。不可留白或包含控制字元。
@@ -46960,17 +47362,8 @@ Another window is saving a draft. Try again.
 App created.
 已建立應用程式。
 
-Check for Preview
-檢查預覽
-
-Checked. Choose Create App to add it.
-已檢查。請選擇「建立應用程式」來加入此應用程式。
-
 Checked. Review the preview before creating the app.
 已檢查。建立應用程式前請先檢視預覽。
-
-Checking the agent’s prompt…
-正在檢查代理程式的輸入欄位…
 
 Choose Preview to try the app.
 選擇「預覽」以試用應用程式。
@@ -46981,41 +47374,17 @@ Choose Restart to check for changes.
 Choose an absolute folder path without control characters or “..” components.
 請選擇資料夾的絕對路徑，不得含有控制字元或「..」路徑元件。
 
-Choose another agent. Press Ctrl+Shift+F6 to move focus out of the terminal.
-選擇其他代理程式。按 Ctrl+Shift+F6 將焦點移出終端機。
-
-Couldn’t save this tab for Resume. Use the running list to reconnect.
-無法儲存此分頁供繼續使用。請從執行中的清單重新連線。
-
 Create App
 建立應用程式
 
 Creating app…
 正在建立應用程式…
 
-Detach
-分離
-
-Edit the prompt before you insert it.
-插入前可編輯提示詞。
-
 Enter a month and year in “{}”, such as 08/2029.
 請在「{}」中輸入月份和年份，例如 08/2029。
 
 Enter a name and describe what the app should do.
 請輸入名稱並說明應用程式的功能。
-
-Hide Prompt
-隱藏提示詞
-
-Insert Prompt
-插入提示詞
-
-Install an agent or choose a running tab.
-請安裝代理程式或選擇執行中的分頁。
-
-Looking for agents…
-正在尋找代理程式…
 
 New App
 新增應用程式
@@ -47029,9 +47398,6 @@ Open App
 Open in Rex
 在 Rex 中開啟
 
-Opening Rex…
-正在開啟 Rex…
-
 Opening app…
 正在開啟應用程式…
 
@@ -47044,20 +47410,8 @@ Opening preview…
 Opening request…
 正在開啟要求…
 
-Opening the tab in Rex…
-正在 Rex 中開啟分頁…
-
 Preparing the request…
 正在準備要求…
-
-Prompt inserted. Press Return in the terminal to send it.
-已插入提示詞。請在終端機中按 Return 鍵傳送。
-
-Prompt…
-提示詞…
-
-Reopen this request’s {} terminal.
-重新開啟此要求的 {} 終端機。
 
 Resume Draft
 繼續編輯草稿
@@ -47071,17 +47425,11 @@ Review failed
 Saving canceled.
 已取消儲存。
 
-Switch…
-切換…
-
 Terminal width
 終端機寬度
 
-The local Rex server did not answer.
-本機 Rex 伺服器沒有回應。
-
-The original request is saved. Choose an agent for this draft.
-已儲存原始要求。請為此草稿選擇代理程式。
+The original request is saved. Ask Claude Code to work on this draft.
+已儲存原始要求。請讓 Claude Code 處理這份草稿。
 
 The preview belongs to a different request.
 此預覽屬於其他要求。
@@ -47098,17 +47446,17 @@ Use a one-line title of 1 to 100 bytes.
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk 要求最多可包含 24 KiB 的純文字，可換行。
 
-Waiting for the agent to submit this app.
-正在等候代理程式提交此應用程式…
+Waiting for Claude Code to submit this app.
+正在等候 Claude Code 提交此應用程式。
 
-Waiting for the agent’s prompt…
-正在等候代理程式顯示輸入欄位…
+Wait for Claude Code to submit a checked app.
+請等候 Claude Code 提交已檢查的應用程式。
+
+This request changed. Reopen the current draft.
+這項要求已變更。請重新開啟目前的草稿。
 
 What should it do?
 應用程式要做什麼？
-
-You last used {}. Start it in a new tab.
-您上次使用的是 {}。在新分頁中啟動它。
 
 Choose a tab.
 請選取一個分頁。
@@ -52147,6 +52495,18 @@ Rename track
 Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
 請以相同的設定檔重新開啟 Olo Rex Client (otalk)，以重新連接這個視窗。
 
+Only one Olo Rex Client can be open at a time
+一次只能開啟一個 Olo Rex Client
+
+The one from Applications is open. Quit it first, then open this one.
+「應用程式」選單中的用戶端已開啟。請先結束它，再開啟這一個。
+
+The one from OTalk Apps is open. Quit it first, then open this one.
+「OTalk 應用程式」選單中的用戶端已開啟。請先結束它，再開啟這一個。
+
+It’s open already. If it doesn’t come back, use Force Quit in Activity Monitor, then open it again. Your sessions keep running.
+它已經開啟。如果它仍無回應，請在活動監視器中使用「強制結束」，然後重新開啟。您的工作階段會繼續執行。
+
 Repeat columns
 重複欄
 
@@ -53488,9 +53848,6 @@ Combined source
 Comparison closed.
 已關閉比較。
 
-Current version
-目前版本
-
 Discard Combined Source?
 捨棄合併後的原始碼？
 
@@ -53533,8 +53890,8 @@ Preparing both versions…
 Previous version
 上一個版本
 
-Proposed version
-建議版本
+With the Update
+更新後
 
 Removed in this version.
 已在此版本移除。
@@ -53671,38 +54028,59 @@ Enter a font weight from 1 to 1000.
 Paste as Image
 貼上為影像
 
-Agent’s proposal
-代理程式的提案
+Start Move
+開始移動
 
-Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
-請在終端機回答代理程式的問題。若要重新開啟此視窗，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+Drop Here
+放到這裡
+
+Cancel Move
+取消移動
+
+Choose a drop target.
+請選擇放置位置。
+
+Claude Code’s draft
+Claude Code 的草稿
 
 Ask an Agent…
 詢問代理程式…
 
-Ask for a Revision…
+Ask for Changes…
 要求修改…
 
 Cancel Request
 取消要求
 
-Cancel the update request?
-取消更新要求？
+Stop this request?
+停止這項要求？
+
+Claude Code stops working on it. Your words are kept.
+Claude Code 會停止處理。你輸入的內容會保留。
+
+Claude Code stops working on it. {} stays as it is.
+Claude Code 會停止處理。{} 會維持原狀。
+
+Stop Request
+停止要求
 
 Changes to this app
 此應用程式的變更
 
-Check for Reply
-查看是否有回覆
+What should be different?
+哪些地方需要修改？
 
-Describe what you’d like the agent to change.
-請說明你希望代理程式修改哪些內容。
+For example: Use smaller letters.
+例如：使用較小的字。
+
+Claude Code changes its draft and sends you a new one. {} stays as it is.
+Claude Code 會修改草稿並傳送新的草稿。{} 會維持原狀。
 
 Hide Code
 隱藏程式碼
 
-Keep Waiting
-繼續等候
+Keep Working
+繼續處理
 
 Olo can keep your changes with this update.
 這次更新時，Olo 可以保留你的變更。
@@ -53713,38 +54091,29 @@ Only you can approve the update.
 Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
 請對照新版本檢查我的變更。如果有衝突，請先詢問我，再決定要保留、調整或捨棄哪些變更。請用淺顯的話說明結果。
 
-Preparing the update for an agent…
-正在為代理程式準備更新內容…
-
-Review the proposal and compare the two versions. Nothing has changed yet.
-檢視提案並比較兩個版本。目前尚未做任何變更。
-
-Review with an agent
-與代理程式一起檢查
+Review the draft and compare the two versions. Nothing has changed yet.
+檢視草稿並比較兩個版本。目前尚未做任何變更。
 
 Show Code
 顯示程式碼
 
-Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
-部分變更需要你決定如何處理。代理程式可以協助你在這次更新中保留、調整或略過這些變更。
+Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.
+部分變更需要你決定如何處理。Claude Code 可以協助你在這次更新中保留、調整或略過這些變更。
 
-The agent can no longer submit a reply to this request. Your app will stay as it is.
-代理程式已無法回覆這項要求。你的應用程式會維持原狀。
+Claude Code asks about conflicts and sends you a draft. You decide whether to use it.
+變更有衝突時，Claude Code 會先詢問你，再傳送一份草稿。是否採用由你決定。
 
-The agent will ask about conflicts and propose an update. You decide whether to use it.
-變更有衝突時，代理程式會先詢問你，再提出更新方案。是否採用由你決定。
-
-The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
-代理程式的提案未通過檢查。你可以要求修改，也可以保留目前的版本。
+The draft didn’t pass its checks. Ask for changes or keep your current version.
+草稿未通過檢查。你可以要求修改，也可以保留目前的版本。
 
 The update needs your input.
 你需要決定如何繼續更新。
 
-This proposal is out of date. Refresh the review before continuing.
-這份提案已過時。請重新整理檢視畫面後再繼續。
+The draft changed. Refresh the review before continuing.
+草稿已變更。請重新整理檢視畫面後再繼續。
 
-Waiting for your agent
-正在等候代理程式回覆
+It was changed or deleted after Claude Code sent it. Ask again for a new one.
+Claude Code 傳送後，草稿已被變更或刪除。請再次要求一份新草稿。
 
 Your changes
 你的變更
@@ -54202,6 +54571,36 @@ Remove Layer…
 Copy Safe Start Command
 複製安全啟動命令
 
+Undo Code Change
+復原程式碼變更
+
+Redo Code Change
+重做程式碼變更
+
+Show Rule for Selection
+顯示所選內容的規則
+
+Show Specification
+顯示規格
+
+Show Check
+顯示檢查
+
+Show Problem
+顯示問題
+
+Confirm Expected Failures
+確認預期的失敗
+
+otalk Guide
+otalk 指南
+
+Discard Draft
+捨棄草稿
+
+Discard your edits since the last revision?
+捨棄自上一個修訂版以來的編輯？
+
 Check first.
 請先選擇「檢查」。
 
@@ -54226,8 +54625,8 @@ OTalk 已使用範例資料在兩個版本中嘗試了相同的操作。
 OTalk tried extra steps in the proposed version using sample data.
 OTalk 已使用範例資料在提議的版本中嘗試了額外的操作。
 
-Base app
-基礎應用程式
+With the Change
+變更後
 
 Current app
 目前的應用程式
@@ -54244,56 +54643,305 @@ Request for {}
 Requested change
 要求的變更
 
-Describe what should change and how to check it.
-請說明要改什麼，以及如何驗證。
+For example: Show each button’s keyboard shortcut.
+例如：顯示每個按鈕的鍵盤快速鍵。
 
-Ask with Rex
-透過 Rex 提問
+Ask Claude Code
+交給 Claude Code
 
-Save here for later
-先儲存在這裡
+Ask Claude Code…
+交給 Claude Code…
 
-Your records and notes stay out of the prompt.
-提示詞不會包含你的記錄和備註。
+Ask Claude Code Again
+再次要求
 
-No reply yet. Your request is saved here.
-還沒有回覆。你的要求已儲存在這裡。
+Save Without Asking
+僅儲存
 
-Edit canceled.
-已取消編輯。
+Your records and notes stay out of the request.
+要求中不會包含你的記錄和備註。
 
-Request cleared.
-已清除要求。
+Describe the change
+描述變更
 
-Request saved.
-已儲存要求。
+Claude Code writes a draft
+Claude Code 撰寫草稿
 
-Request saved here.
-要求已儲存在這裡。
+Review the draft
+檢視草稿
+
+Claude Code writes a draft for you to try. {} stays as it is until you accept the draft.
+Claude Code 會撰寫一份草稿供你試用。接受草稿前，{} 會維持原狀。
+
+Edit Request…
+編輯要求…
+
+Show Request…
+顯示要求…
+
+Hide Request
+隱藏要求
+
+Install Claude Code…
+安裝 Claude Code…
+
+Hide Terminal
+隱藏終端機
+
+Press Ctrl+Shift+F6 to move the keyboard out of the terminal.
+按 Ctrl+Shift+F6 將焦點移出終端機。
 
 Write a request of up to 16 KiB.
 請輸入不超過 16 KiB 的要求。
 
-Checking for a reply…
-正在查看是否有回覆…
+Your draft has arrived
+已收到草稿
 
-Saving the request…
-正在儲存要求…
+OTalk is checking it before you try it.
+OTalk 正在檢查草稿，之後你就可以試用。
 
-The app changed since you asked. Review your request before asking again.
-你提出要求後，App 已有變更。請先檢查要求內容，再重新送出。
+Checking the draft
+正在檢查草稿
 
-Opening the agent picker…
-正在開啟代理程式選擇視窗…
+Checked the draft
+已檢查草稿
 
-Choose an agent in Rex.
-請在 Rex 中選擇代理程式。
+Reading the app
+正在查看應用程式
 
-Choose an agent in Rex. Your request is saved here.
-請在 Rex 中選擇代理程式。你的要求已儲存在這裡。
+Wrote a draft
+已撰寫草稿
 
-Rex couldn’t open. Your request is saved here.
-無法開啟 Rex。你的要求已儲存在這裡。
+Correcting the draft
+正在修正草稿
+
+Corrected the draft
+已修正草稿
+
+Looking at a preview
+正在檢視預覽
+
+Looked at a preview
+已檢視預覽
+
+Working on the draft
+正在處理草稿
+
+Sending the draft
+正在傳送草稿
+
+{} changed after this draft was written
+{} 在這份草稿撰寫後有所變更
+
+Ask again for a draft that fits {} as it is now.
+請再次要求一份適合目前 {} 的草稿。
+
+Claude Code couldn’t start
+無法啟動 Claude Code
+
+This request couldn’t be stopped
+無法停止這項要求
+
+A draft is being saved. Try again.
+正在儲存草稿。請再試一次。
+
+The app is being updated. Try again.
+正在更新應用程式。請再試一次。
+
+This request changed. Ask again.
+這項要求已變更。請再次要求。
+
+This request was stopped. Ask again.
+這項要求已停止。請再次要求。
+
+The app changed. Ask again.
+應用程式已變更。請再次要求。
+
+Claude Code needs a UTF-8 path.
+Claude Code 需要 UTF-8 編碼的路徑。
+
+It ended with status {}.
+它已結束，狀態為 {}。
+
+Couldn’t connect to the Rex server on this computer.
+無法連線到這台電腦上的 Rex 伺服器。
+
+The tab may have opened. Check the “otalk” session in Rex before you try again.
+分頁可能已開啟。重試前，請先在 Rex 中查看「otalk」工作階段。
+
+Use a Rex server running under your account.
+請使用以你的帳號執行的 Rex 伺服器。
+
+Check the permissions of OTalk’s own folder.
+請檢查 OTalk 專用資料夾的權限。
+
+Another app is opening the “otalk” session. Try again.
+另一個應用程式正在開啟「otalk」工作階段。請再試一次。
+
+The terminal disconnected.
+終端機已中斷連線。
+
+The terminal is catching up. Wait a moment before you type again.
+終端機還在處理先前的輸入。請稍候片刻再繼續輸入。
+
+The terminal takes up to 64 KiB of text at once.
+終端機一次最多接受 64 KiB 文字。
+
+The text has a control character. The terminal doesn’t take it.
+文字含有控制字元。終端機不接受此文字。
+
+The terminal can’t take this text as it is.
+終端機無法原樣接受此文字。
+
+The terminal takes one line of text here.
+終端機在這裡只接受一行文字。
+
+The terminal didn’t open in time.
+終端機未能及時開啟。
+
+Couldn’t draw the terminal.
+無法顯示終端機。
+
+The clipboard didn’t answer. Paste the text again.
+剪貼簿沒有回應。請重新貼上文字。
+
+Claude Code needs your answer.
+Claude Code 等待你答覆。
+
+Claude Code stopped without a draft.
+Claude Code 已停止，沒有提供草稿。
+
+Claude Code stopped without a draft
+Claude Code 已停止，沒有提供草稿
+
+Read its last message below. You can answer it there or ask again.
+請閱讀下方的最後一則訊息。你可以在那裡答覆，也可以再次要求。
+
+Claude Code closed before it sent a draft
+Claude Code 在傳送草稿前關閉了
+
+Ask again and it goes on from where it was.
+再次要求後，它會從中斷處繼續。
+
+Claude Code can’t send its draft
+Claude Code 無法傳送草稿
+
+Its sandbox setting stops it. Type /sandbox below, choose “No sandbox”, then ask again.
+沙盒設定阻止了傳送。請在下方輸入 /sandbox，選擇「No sandbox」，然後再次要求。
+
+Claude Code’s terminal isn’t connected
+Claude Code 的終端機未連線
+
+It may still be working. Show the terminal to connect again.
+它可能仍在工作。顯示終端機即可重新連線。
+
+{} changed after you asked
+你提出要求後，{} 有所變更
+
+Your request is saved
+你的要求已儲存
+
+Ask Claude Code to work on this draft.
+請讓 Claude Code 處理這份草稿。
+
+Ask Claude Code when you’re ready.
+準備好後，即可交給 Claude Code。
+
+Claude Code is working on your change
+Claude Code 正在處理你的變更
+
+Claude Code is working on the update
+Claude Code 正在處理更新
+
+Claude Code is working on your app
+Claude Code 正在製作你的應用程式
+
+You can close this window. Resume Latest in New App brings it back.
+你可以關閉此視窗。在「新增應用程式」中選擇「繼續最新草稿」即可返回。
+
+You can close this window. The draft will be here when you come back.
+你可以關閉此視窗。回來時，草稿會在這裡。
+
+Claude Code is working in another window
+Claude Code 正在另一個視窗中工作
+
+You can watch and answer it in Olo Rex Client. The draft will be here when it’s ready.
+你可以在 Olo Rex Client 中查看進度並答覆。草稿準備好後會顯示在這裡。
+
+Claude Code needs your answer
+Claude Code 等待你答覆
+
+Answer it in Olo Rex Client, or choose Show Terminal.
+請在 Olo Rex Client 中答覆，或選擇「顯示終端機」。
+
+Choose an answer below with the arrow keys, then press Return.
+請用方向鍵在下方選擇答覆，然後按 Return 鍵。
+
+Type your answer below, then press Return.
+請在下方輸入答覆，然後按 Return 鍵。
+
+Sign in to Claude Code
+登入 Claude Code
+
+Finish in your browser. Claude Code then starts on your request.
+請在瀏覽器中完成登入。之後 Claude Code 會開始處理你的要求。
+
+Tell Claude Code if something should be different.
+如果有需要修改的地方，請告訴 Claude Code。
+
+Claude Code reached its usage limit
+Claude Code 已達到用量限制
+
+Claude Code isn’t installed
+尚未安裝 Claude Code
+
+Install it on this computer, then ask again. Your request is kept.
+請在這台電腦上安裝，然後再次要求。你的要求會保留。
+
+Claude Code isn’t signed in
+尚未登入 Claude Code
+
+Sign in once. Claude Code then starts on your request.
+請登入一次。之後 Claude Code 會開始處理你的要求。
+
+Choose below what Claude Code does until the limit resets.
+請在下方選擇用量限制重設前 Claude Code 要做什麼。
+
+The limit resets at {}. Ask again then.
+用量限制將在 {} 重設。屆時請再次要求。
+
+The limit resets on {} at {}. Ask again then.
+用量限制將在 {} {} 重設。屆時請再次要求。
+
+Ask again when the limit resets.
+請在用量限制重設後再次要求。
+
+The limit resets at {}. Claude Code then goes on by itself.
+用量限制將在 {} 重設。之後 Claude Code 會自動繼續。
+
+The limit resets on {} at {}. Claude Code then goes on by itself.
+用量限制將在 {} {} 重設。之後 Claude Code 會自動繼續。
+
+Claude Code goes on by itself when the limit resets.
+用量限制重設後，Claude Code 會自動繼續。
+
+Claude Code can’t use Opus 5.6
+Claude Code 無法使用 Opus 5.6
+
+Ask again to use the model you chose in Claude Code.
+如要使用你在 Claude Code 中選擇的模型，請再次要求。
+
+Claude Code can’t connect
+Claude Code 無法連線
+
+Check the network, then ask again.
+請檢查網路，然後再次要求。
+
+Claude Code’s service is busy
+Claude Code 的服務忙碌中
+
+Wait a moment, then ask again.
+請稍候片刻，然後再次要求。
 
 Request not saved. {}
 要求未儲存。{}
@@ -54301,26 +54949,122 @@ Request not saved. {}
 Check canceled.
 已取消檢查。
 
-The review is still open.
-檢閱視窗仍開著。
+Your draft is ready
+草稿已準備好
 
-Review the reply before accepting it.
-請先檢閱回覆，再決定是否接受。
+Your draft is ready.
+草稿已準備好。
 
-The reply failed its checks. The app is unchanged.
-回覆未通過檢查。App 沒有變更。
+Try it below with example data. {} stays as it is until you accept the draft.
+請在下方使用範例資料試用。接受草稿前，{} 會維持原狀。
 
-The reply changed. Refresh the review.
-回覆已變更。請重新整理檢閱內容。
+{} stays as it is until you accept the draft.
+接受草稿前，{} 會維持原狀。
 
-Refresh Review
-重新整理檢閱
+Claude Code sent a newer draft. {} stays as it is until you accept it.
+Claude Code 傳來了一份新草稿。接受草稿前，{} 會維持原狀。
 
-Applying the reply…
-正在套用回覆…
+{} can’t run here with example data. It stays as it is until you accept the draft.
+{} 無法在這裡使用範例資料執行。接受草稿前，應用程式會維持原狀。
 
-The reply is no longer available.
-這則回覆已無法使用。
+Make this window taller to try the draft. {} stays as it is until you accept it.
+若要試用草稿，請增加此視窗的高度。接受草稿前，{} 會維持原狀。
+
+The draft changes how {} saves its data.
+這份草稿會改變 {} 儲存資料的方式。
+
+Checks
+檢查
+
+Copy Details
+複製詳細資訊
+
+Compare Windows
+比較視窗
+
+Review Draft…
+檢視草稿…
+
+Decline…
+拒絕…
+
+Decline this draft?
+拒絕這份草稿？
+
+The draft is deleted. {} stays as it is.
+草稿將被刪除。{} 會維持原狀。
+
+Decline Draft
+拒絕草稿
+
+Keep Draft
+保留草稿
+
+The draft didn’t pass its checks
+草稿未通過檢查
+
+Ask again for a draft that passes. {} stays as it is.
+請再次要求一份能通過檢查的草稿。{} 會維持原狀。
+
+Your draft couldn’t be opened
+無法開啟草稿
+
+The draft changed. Look at it again before you accept it.
+草稿已變更。接受前請再次檢視。
+
+Turning on your change…
+正在啟用你的變更…
+
+Your change couldn’t be turned on
+無法啟用你的變更
+
+The draft couldn’t be turned on. {}
+無法啟用草稿。{}
+
+{} couldn’t run the draft. It stays as it is.
+{} 無法執行草稿。應用程式會維持原狀。
+
+Your change is on
+你的變更已啟用
+
+{} asks for access to its records again, because its code changed.
+由於程式碼已變更，{} 會再次要求存取其記錄。
+
+To turn it off later, right-click the app’s title tab and choose “{}”.
+若要稍後停用，請在應用程式視窗的標題上按右鍵，選擇「{}」。
+
+To go back later, right-click the app’s title tab and choose “{}”. Then choose “{}” in the {} menu.
+若要稍後復原，請在應用程式視窗的標題上按右鍵，選擇「{0}」，然後在「{2}」選單中選擇「{1}」。
+
+Undo Change
+復原變更
+
+Turning off your change…
+正在停用你的變更…
+
+Your change is off
+你的變更已停用
+
+{} is as it was before.
+{} 已恢復原狀。
+
+Your change couldn’t be turned off
+無法停用你的變更
+
+The draft is no longer available.
+這份草稿已無法使用。
+
+The draft was edited after Claude Code sent it. Ask again.
+Claude Code 傳送後，草稿被編輯過。請再次要求。
+
+The draft was edited after Claude Code sent it. Ask for changes.
+Claude Code 傳送後，草稿被編輯過。請要求修改。
+
+Reopen the original request.
+請重新開啟原始要求。
+
+The app’s window cannot show this draft. {}
+應用程式視窗無法顯示這份草稿。{}
 
 Apply canceled.
 已取消套用變更。
@@ -54400,20 +55144,17 @@ Rex 側邊欄
 Olo’s bridge
 Olo 橋接工具
 
-“{}” was written for version {}. Ask the agent to check it with version {}.
-圖層「{}」是為版本 {} 編寫的。請讓代理程式在版本 {} 中檢查它。
+“{}” was written for version {}. Ask Claude Code to check it with version {}.
+圖層「{}」是為版本 {} 編寫的。請讓 Claude Code 在版本 {} 中檢查它。
 
-“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
-圖層「{}」是為版本 {} 至 {} 編寫的。請讓代理程式在版本 {} 中檢查它。
+“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.
+圖層「{}」是為版本 {} 至 {} 編寫的。請讓 Claude Code 在版本 {} 中檢查它。
 
-The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
-代理程式可以調整你的變更，保留你想要的部分，或將這些變更排除在更新之外。由你決定是否核准結果。
+Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.
+Claude Code 可以調整你的變更，保留你想要的部分，或將這些變更排除在更新之外。由你決定是否核准結果。
 
 The app changed. Copy your edits before discarding this draft.
 App 已變更。捨棄這份草稿前，請先複製你修改的內容。
-
-Resume Request…
-繼續處理要求…
 
 Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
 請幫我在版本 {1} 中重新啟用「{0}」。如有需要，請做適當調整，並確認我做的其他變更仍然有效。
@@ -55039,6 +55780,15 @@ Rex 正在驗證 SSH 帳號…
 Turn on “{}” in Host Permissions.
 請在「主機權限」中開啟「{}」。
 
+“{}” is on in Host Permissions. Passwords asks before programs on this host can use your keys.
+「主機權限」中的「{}」已開啟。此主機上的程式使用您的金鑰之前，Passwords 會先詢問。
+
+“{}” is on in Host Permissions. You chose Always Allow for this account, so Passwords doesn’t ask. You can revoke that in Review Access.
+「主機權限」中的「{}」已開啟。您已為此帳號選擇「永遠允許」，因此 Passwords 不會詢問。您可以在「檢查存取權限」中撤銷許可。
+
+Stopped until Rex connects to this host again. To keep it off, turn off “{}” in Host Permissions.
+轉送已停止，直到 Rex 再次連線到此主機。若要保持關閉，請在「主機權限」中關閉「{}」。
+
 SSH agent forwarding is unavailable in this window.
 此視窗無法使用 SSH 代理程式轉送。
 
@@ -55230,9 +55980,6 @@ Olo can’t save this change without losing an IPv4 address label.
 
 Olo can’t change the address or router without losing other saved addresses.
 變更 IP 位址或路由器會導致其他已儲存的位址遺失，因此 Olo 無法進行這項變更。
-
-“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
-選擇「{}」會保留目前的版本，代理程式仍可回覆這項要求。若要停止接收回覆，請先選擇「{}」，再選擇「{}」。
 
 To request a change to this layer, choose “{}”, then “{}”.
 若要請代理程式修改這個圖層，請先選擇「{}」，再選擇「{}」。

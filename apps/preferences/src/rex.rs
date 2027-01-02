@@ -180,8 +180,8 @@ fn show_host(st: &mut State, name: &str) -> Option<Page> {
     let (id, tab) = host_section(name)?;
     st.connection_only = false;
     st.selected = if id.is_empty() || id == "local" { Selection::Local } else { Selection::Host(id.to_owned()) };
-    // (Its server is looked after from the page's Rex tab: shown behind
-    // the window. Its account, its agent settings and its move are
+    // (Its server is looked after from the page's Rex section, which shows
+    // behind the window. Its account, its agent settings and its move are
     // windows over its page too.)
     let (tab, server) = match tab {
         Some("server") => (Some("rex"), Some(false)),
@@ -670,7 +670,11 @@ fn results(hosts: &[RexHost], live: olo_rex_manage::Hosts, query: &str) -> Vec<H
                 });
                 (crate::rex_hosts::lit(row.light), row.state, row.sessions, summary)
             }
-            None => (olo_kit::widgets::Light::Off, words::tr("Not connected").to_owned(), None, String::new()),
+            None => {
+                // (As the host's own page says it.)
+                let why = if crate::rex_live::there() || !crate::rex_live::opens() { "" } else { words::tr("Olo Rex Client isn’t running") };
+                (olo_kit::widgets::Light::Off, words::tr("Not connected").to_owned(), None, why.to_owned())
+            }
         };
         rows.push(HostLine { id: Selection::at(hosts, i), name: name.to_owned(), address: address.trim_start_matches("ssh://").to_owned(), light, status, sessions, summary });
     }
@@ -1002,11 +1006,16 @@ fn grants(ui: &mut Ui, selected: &Selection, name: Option<&str>, grants: RexGran
             });
         };
         check("Open links on this computer", grants.open_links, |g| &mut g.open_links);
-        // (Into Downloads ▸ Rex ▸ the host's name, and nowhere else:
-        // `olo send` there.)
-        check("Send files to Downloads on this computer", grants.send_files, |g| &mut g.send_files);
+        // (In Downloads ▸ Rex ▸ the host's name, and nowhere else:
+        // `olo send` there, and `olo sync`, which also sends back what is
+        // in a folder kept with the host.)
+        check("Send and sync files in Downloads on this computer", grants.save_files, |g| &mut g.save_files);
+        // (Any file the person's account can read, wherever it is, and
+        // what any folder holds: `olo get` and `olo ls`. A switch of its
+        // own, because leave to send a file is no leave to read one.)
+        check("Read any file on this computer", grants.read_files, |g| &mut g.read_files);
         check(if local { "Reach their local servers" } else { "Reach its local servers" }, grants.forward_ports, |g| &mut g.forward_ports);
-        check("Use Agent Screens", grants.agent_screens, |g| &mut g.agent_screens);
+        check("Use Agent Screens and start programs on them without asking", grants.agent_screens, |g| &mut g.agent_screens);
         check("Get items from Passwords", grants.passwords, |g| &mut g.passwords);
         if !local {
             check("Sign in to other hosts with your SSH keys", grants.ssh_keys, |g| &mut g.ssh_keys);

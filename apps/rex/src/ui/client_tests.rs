@@ -4,6 +4,7 @@ use olo_kit::lint::{Lint, drawn};
 use olo_rex_client::ControlClient;
 
 mod activity_signals;
+mod agent_help;
 mod diagnostics;
 mod key_input;
 mod key_workflows;
@@ -1160,11 +1161,11 @@ fn queued_host_copies_observe_clipboard_revocation_before_writing() {
         olo_kit::clipboard::paste_item(move |item| tx.send(item.and_then(|v| v.text())).unwrap());
         rx.recv_timeout(WAIT).unwrap().unwrap()
     };
-    let event = |text: &str| {
+    let event = |name: &str, text: &str| {
         json!({
             "session_id":"s", "event":{"type":"block_event","payload":{
                 "block_id":"b", "creator_name":"com.superlogical.terminal",
-                "event":"selection_copied", "payload":{"text":text}
+                "event":name, "payload":{"text":text}
             }}
         })
     };
@@ -1174,7 +1175,7 @@ fn queued_host_copies_observe_clipboard_revocation_before_writing() {
     assert_eq!(desk.reply("first")["result"]["ok"], true);
     drawn(&desk.window, |_| ());
     assert_eq!(copied(), "first");
-    desk.event("session_event", event("second"));
+    desk.event("session_event", event("selection_copied", "second"));
     drawn(&desk.window, |_| ());
     assert_eq!(copied(), "second");
 
@@ -1191,7 +1192,7 @@ fn queued_host_copies_observe_clipboard_revocation_before_writing() {
             desk.request("held", "olo.clipboard.set", json!({"text":"old bridge text"}), 0);
             assert_eq!(desk.reply("held")["result"]["ok"], true);
         } else {
-            desk.event("session_event", event("old selection"));
+            desk.event("session_event", event("selection_copied", "old selection"));
         }
         let expected = if source == "later copy" {
             olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("new local copy".into()));
@@ -1203,6 +1204,14 @@ fn queued_host_copies_observe_clipboard_revocation_before_writing() {
         resume.send(()).unwrap();
         drawn(&desk.window, |_| ());
         assert_eq!(copied(), expected, "{source}");
+    }
+
+    // Without the permission, a program in the terminal still copies (OSC 52).
+    desk.hub.state.lock().unwrap().settings.host_policies.get_mut("local").unwrap().allow_remote_control = false;
+    for (name, text) in [("clipboard_written", "by a program"), ("selection_copied", "a selection")] {
+        desk.event("session_event", event(name, text));
+        drawn(&desk.window, |_| ());
+        assert_eq!(copied(), "by a program", "{name}");
     }
 }
 

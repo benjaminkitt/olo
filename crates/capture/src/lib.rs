@@ -145,8 +145,7 @@ pub struct Cursor {
 
 /// A cursor session and its picture.
 struct Following {
-    // (Kept: dropping it would end the session.)
-    _session: cursor_v1::ExtImageCopyCaptureCursorSessionV1,
+    session: cursor_v1::ExtImageCopyCaptureCursorSessionV1,
     pictures: session_v1::ExtImageCopyCaptureSessionV1,
     /// The buffer its pictures come into (a memfd), and its size.
     buffer: Option<(wl_buffer::WlBuffer, memmap2::MmapMut, (u32, u32))>,
@@ -155,7 +154,7 @@ struct Following {
     image: Vec<u8>,
     image_size: (u32, u32),
     serial: u64,
-    _pointer: wl_pointer::WlPointer,
+    pointer: wl_pointer::WlPointer,
 }
 
 /// Buffers frames are lent out of, in turn: one drawn into, one lent
@@ -543,20 +542,36 @@ impl Capture {
         let session = self.copier.create_pointer_cursor_session(&self.source, &pointer, &qh, ());
         let pictures = session.get_capture_session(&qh, OfCursor);
         self.state.cursor = CursorState::default();
+        self.following = Some(Following { session, pictures, buffer: None, frame: None, image: Vec::new(), image_size: (0, 0), serial: 0, pointer });
         while !self.state.cursor.constraints_done && !self.state.cursor.stopped && !self.state.stopped {
             self.queue.blocking_dispatch(&mut self.state).map_err(|e| e.to_string())?;
         }
         if !self.state.cursor.constraints_done {
-            pictures.destroy();
-            session.destroy();
-            if wayland_client::Proxy::version(&pointer) >= 3 {
-                pointer.release();
-            }
-            let _ = self.queue.flush();
+            let _ = self.unfollow_cursor();
             return Err("app_server follows no pointer for this".into());
         }
-        self.following = Some(Following { _session: session, pictures, buffer: None, frame: None, image: Vec::new(), image_size: (0, 0), serial: 0, _pointer: pointer });
         self.request_cursor()
+    }
+
+    /// Stop following the pointer. app_server then draws no picture of it
+    /// and says nothing of where it is. `follow_cursor` begins anew, with
+    /// its picture at once and `Cursor::serial` from 1 again.
+    pub fn unfollow_cursor(&mut self) -> Result<(), String> {
+        let Some(f) = self.following.take() else { return Ok(()) };
+        // (A frame asked for outlives its session, so it's taken back.)
+        if let Some(frame) = f.frame {
+            frame.destroy();
+        }
+        if let Some((buffer, _, _)) = f.buffer {
+            buffer.destroy();
+        }
+        f.pictures.destroy();
+        f.session.destroy();
+        if wayland_client::Proxy::version(&f.pointer) >= 3 {
+            f.pointer.release();
+        }
+        self.state.cursor = CursorState::default();
+        self.queue.flush().map_err(|e| e.to_string())
     }
 
     /// Where the pointer is and its picture's serial, if it's followed
@@ -1366,14 +1381,14 @@ mod tests {
         let qh = cap.queue.handle();
         let registry = cap.conn.display().get_registry(&qh, ());
         cap.following = Some(Following {
-            _session: registry.bind(5, 1, &qh, ()),
+            session: registry.bind(5, 1, &qh, ()),
             pictures: registry.bind(6, 1, &qh, OfCursor),
             buffer: None,
             frame: None,
             image: Vec::new(),
             image_size: (0, 0),
             serial: 0,
-            _pointer: registry.bind(7, 1, &qh, ()),
+            pointer: registry.bind(7, 1, &qh, ()),
         });
         cap.state.cursor.formats.push(wl_shm::Format::Argb8888);
         for size in [(32768, 32768), (32768, 16384), (u32::MAX, 1), (1, u32::MAX), (0, 2), (2, 0)] {

@@ -2,6 +2,7 @@
 //! process exit may turn that home into an account.
 use super::*;
 use super::super::native::Match;
+use Failure::{Duplicate, Mixed, OtherKind, SharedRefresh};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -53,7 +54,34 @@ struct Login {
     confirmed: bool,
 }
 
-pub(super) const PENDING: &str = ".pending-login";
+const PENDING: &str = ".pending-login";
+
+/// Removes a sign-in that nobody finished, so that it can't hold up a change. The caller holds
+/// the program's lock. An open sign-in holds it too, so no window waits for this one, and the
+/// person can sign in again.
+pub(super) fn forget(program: &File) -> Result<()> {
+    let receipt = at(program).join(PENDING);
+    if !present(&receipt)? {
+        return Ok(());
+    }
+    // (The receipt goes first. Without its home it would refuse every later sign-in.)
+    fs::remove_file(receipt).and_then(|()| program.sync_all()).map_err(|_| Store)?;
+    // (A home that can't be removed now goes with the next sign-in.)
+    let _ = sweep(program, None);
+    Ok(())
+}
+
+// A pool crash can leave homes behind. The caller has shut out every other sign-in, so only the
+// home that the receipt names can still be needed.
+fn sweep(program: &File, needed: Option<&Path>) -> Result<()> {
+    for entry in fs::read_dir(at(program)).map_err(|_| Store)? {
+        let entry = entry.map_err(|_| Store)?;
+        if entry.file_name().as_encoded_bytes().starts_with(b".login-") && needed != Some(entry.path().as_path()) && entry.file_type().map_err(|_| Store)?.is_dir() {
+            fs::remove_dir_all(entry.path()).map_err(|_| Store)?;
+        }
+    }
+    Ok(())
+}
 
 impl Login {
     fn open(pool: &Shared, provider: Provider, mut operation: String) -> Result<Self> {
@@ -63,7 +91,8 @@ impl Login {
         // Exclude that change while reading the generation.
         let folder = File::open(olo_xdg::config_dir()).map_err(|_| Store)?;
         folder.try_lock_shared().map_err(|_| Busy)?;
-        let generation = Account::login_generation(provider)?;
+        // (None while the program changes its mode or its account.)
+        let generation = Account::login_generation(provider).map_err(|_| Busy)?;
         drop(folder);
         let exclusive = directory(&at(&program).join(".login"), true)?;
         exclusive.try_lock().map_err(|_| Busy)?;
@@ -76,17 +105,7 @@ impl Login {
             None
         };
         let path = at(&program).join(format!(".login-{operation}"));
-        // A pool crash can leave homes behind. Under the sign-in lock
-        // only the home named by the receipt can still be needed.
-        for entry in fs::read_dir(at(&program)).map_err(|_| Store)? {
-            let entry = entry.map_err(|_| Store)?;
-            if entry.file_name().as_encoded_bytes().starts_with(b".login-")
-                && (pending.is_none() || entry.path() != path)
-                && entry.file_type().map_err(|_| Store)?.is_dir()
-            {
-                fs::remove_dir_all(entry.path()).map_err(|_| Store)?;
-            }
-        }
+        sweep(&program, pending.is_some().then_some(path.as_path()))?;
         if pending.is_none() {
             fs::DirBuilder::new().mode(0o700).create(&path).map_err(|_| Store)?;
         }
@@ -119,7 +138,9 @@ impl Login {
     }
 
     fn capture(&mut self, pool: &Shared) -> Result<u8> {
-        let next = snapshot(&self.root(false)?, self.provider)?;
+        // (Files that change between two reads are still being written. The
+        // home stays for a retry.)
+        let next = snapshot(&self.root(false)?, self.provider).map_err(|e| if e == Stale { Temporary } else { e })?;
         let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Invalid)?);
         let digest: [u8; 32] = Sha256::digest(&*bytes).into();
         let pending = self.pending.get_or_insert_with(|| Pending { operation: self.operation.clone(), generation: self.generation, digest });
@@ -128,15 +149,14 @@ impl Login {
         let account = Account { provider: self.provider, generation: self.generation, id: &self.operation };
         match account.matches(pool, &next)? {
             Match::Saved => {}
-            Match::Active => {
-                return Ok(if present(&at(&self.program).join(".writer"))? { b'B' } else { b'=' });
-            }
-            Match::Standby(id, previous) => {
+            // (A running program keeps its account and renews that sign-in itself.)
+            Match::Known { active: true, .. } if present(&at(&self.program).join(".writer"))? => return Ok(b'B'),
+            Match::Known { id, record: previous, active } => {
                 let offered = (id.clone(), previous.revision);
                 if self.offered.as_ref().is_some_and(|old| *old != offered) { return Err(Stale) }
                 if !self.confirmed {
                     self.offered = Some(offered);
-                    return Ok(b'?');
+                    return Ok(if active { b'=' } else { b'?' });
                 }
                 Account { id: &id, ..account }.commit(pool, &self.operation, Save::Replace(&previous), next)?;
             }
@@ -176,8 +196,30 @@ impl Drop for Login {
     }
 }
 
+// Why there is no sign-in to save: the letter after `N`. The daemon logs it
+// and the window puts it in words. Nothing read from a file goes with it.
+fn refusal(why: &Failure) -> u8 {
+    match why {
+        Missing => b'm',
+        Unnamed => b'n',
+        Mixed => b'x',
+        OtherKind => b'k',
+        SharedRefresh => b't',
+        Stale | Duplicate => b'c',
+        // (Only before a sign-in starts. In a save, these mean a retry.)
+        Busy | Temporary => b'b',
+        Store => b'f',
+        Invalid | Failure::Repair(_) => b'u',
+    }
+}
+
 pub(super) fn serve(pool: &Shared, mut stream: UnixStream, provider: Provider, operation: String) -> io::Result<()> {
-    let Ok(mut login) = Login::open(pool, provider, operation) else { return stream.write_all(b"N") };
+    let mut login = match Login::open(pool, provider, operation) {
+        Ok(login) => login,
+        // (No sign-in has been read yet. A folder that isn't right is as bad
+        // as one that can't be made.)
+        Err(why) => return stream.write_all(&[b'N', refusal(if why.unusable() { &Store } else { &why })]),
+    };
     stream.set_read_timeout(None)?;
     let mut state = if login.pending.is_some() { b'R' } else { b'O' };
     stream.write_all(&[state])?;
@@ -186,25 +228,40 @@ pub(super) fn serve(pool: &Shared, mut stream: UnixStream, provider: Provider, o
         match (state, command[0]) {
             (_, b'X') => { login.discard(); break }
             (b'O', b'C') | (b'R', b'R') => {}
-            (b'?', b'Y') => login.confirmed = true,
+            (b'?' | b'=', b'Y') => login.confirmed = true,
             _ => break,
         }
-        state = match login.capture(pool) {
-            Ok(answer) => answer,
-            Err(Busy | Temporary | Store) => b'R',
-            Err(_) => b'N',
+        let answer = match login.capture(pool) {
+            // The active account. (An older daemon reads the first of these two and leaves.)
+            Ok(b'=') => vec![b'=', b'?'],
+            Ok(answer) => vec![answer],
+            Err(Busy | Temporary | Store) => vec![b'R'],
+            Err(why) => {
+                // (Nothing can save it now, so its files go even if the
+                // daemon is no longer there to hear of it.)
+                login.discard();
+                vec![b'N', refusal(&why)]
+            }
         };
-        stream.write_all(&[state])?;
+        state = answer[0];
+        if stream.write_all(&answer).is_err() {
+            break;
+        }
         // Keep the receipt until the daemon has heard the outcome.
         // A retry of a committed operation verifies it without a second write.
         if state == b'A' {
             stream.read_exact(&mut command)?;
             if command != *b"D" { break }
         }
-        if !matches!(state, b'?' | b'R') {
+        if !matches!(state, b'?' | b'=' | b'R') {
             login.discard();
             break;
         }
+    }
+    // Only a save that failed, or one that nobody acknowledged, stays for the next sign-in to
+    // go on with. A question without an answer doesn't: the next sign-in asks it again.
+    if !matches!(state, b'R' | b'A') {
+        login.discard();
     }
     Ok(())
 }

@@ -96,6 +96,7 @@ jobs = [] if options.jobs is None else ["-j", str(options.jobs)]
 # List the helpers each module needs as (package, binary) pairs.
 live_helpers = {
     "apps/armada/src/host_setup.rs": [("olo-armadad", "olo-armadad")],
+    "apps/armadad/tests/account_pool.rs": [("olo-token-pool", "olo-pool-host")],
     "apps/camera/tests/capture.rs": [("app_server", "olo-app-server"), ("olo-fakesound", "olo-fakesound")],
     "apps/deskbar/src/bluetooth_test.rs": [("olo-bus", "olo-bus")],
     "apps/deskbar/src/glances/provider_test.rs": [("olo-weather", "olo-weather"), ("olo-rex-client", "olo-rex-glance")],

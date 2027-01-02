@@ -281,10 +281,13 @@ pub mod hint {
     /// (it closed it as things moved on, or either of them started again
     /// since): Terminal's `--show-shell ID` brings up the window and the
     /// tab an agent's note was about. Open still, its `default` action is
-    /// run as ever.
+    /// run as ever. The Rex app that ships with OTalk gives the arguments
+    /// `olo-rex` takes, and is opened with them in its place.
     pub const SHOW: &str = "x-olo-show";
-    /// Only the sending app knows which tab or pane a click should reveal.
-    /// No address or relaunch arguments travel in this hint.
+    /// While it runs, only the sending app knows which tab or pane a click
+    /// should reveal, and whether that one is in front. No address or
+    /// relaunch arguments travel in this hint: for a click after the app
+    /// has quit, the notification says [`SHOW`] as well.
     pub const LIVE_TARGET: &str = "x-olo-live-target";
     /// The file a notification is about (a path, or a `file://` URI):
     /// its large picture pressed and dragged out of the notification is

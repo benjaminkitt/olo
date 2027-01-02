@@ -32,6 +32,8 @@ mod layout;
 #[cfg(test)]
 mod offscreen_tests;
 mod outline;
+#[cfg(test)]
+mod pace_tests;
 mod painter;
 mod path_builder;
 mod platform;

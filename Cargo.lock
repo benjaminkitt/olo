@@ -9169,6 +9169,7 @@ dependencies = [
  "olo-kit",
  "olo-kit-base",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sync",
  "olo-theme",
  "olo-xdg",
@@ -9690,6 +9691,7 @@ dependencies = [
  "olo-kit-base",
  "olo-preview",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sync",
  "olo-theme",
  "olo-xdg",
@@ -9861,6 +9863,7 @@ dependencies = [
  "olo-kit-base",
  "olo-preferences-index",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-todo",
  "olo-xdg",
  "serde",
@@ -10237,6 +10240,7 @@ dependencies = [
  "ironrdp-tokio",
  "rustls",
  "sha2 0.11.1",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "x509-cert",
@@ -10302,6 +10306,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "wayland-protocols 0.32.13",
+ "wayland-server",
  "zeroize",
 ]
 
@@ -10408,6 +10414,7 @@ dependencies = [
  "olo-pqc",
  "olo-protocol",
  "olo-rex-link",
+ "olo-rex-manage",
  "olo-rex-sync",
  "olo-sync",
  "olo-theme",
@@ -10485,6 +10492,8 @@ dependencies = [
 name = "olo-rex-manage"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "olo-xdg",
  "rustix 1.1.5",
  "serde",
  "serde_json",
@@ -11210,6 +11219,7 @@ dependencies = [
  "olo-paint",
  "olo-preview",
  "olo-protocol",
+ "olo-rex-manage",
  "olo-sound-recorder",
  "olo-sync",
  "olo-tables",

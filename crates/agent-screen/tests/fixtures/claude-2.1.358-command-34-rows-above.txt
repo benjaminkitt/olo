@@ -1,0 +1,40 @@
+ │ line 29 of the made-up notes
+ │ line 30 of the made-up notes
+ │ line 31 of the made-up notes
+ │ line 32 of the made-up notes
+ │ line 33 of the made-up notes
+ │ line 34 of the made-up notes
+ │ line 35 of the made-up notes
+ │ line 36 of the made-up notes
+ │ line 37 of the made-up notes
+ │ line 38 of the made-up notes
+ │ line 39 of the made-up notes
+ │ line 40 of the made-up notes
+ │ line 41 of the made-up notes
+ │ line 42 of the made-up notes
+ │ line 43 of the made-up notes
+ │ line 44 of the made-up notes
+ │ line 45 of the made-up notes
+ │ line 46 of the made-up notes
+ │ line 47 of the made-up notes
+ │ line 48 of the made-up notes
+ │ line 49 of the made-up notes
+ │ line 50 of the made-up notes
+ │ line 51 of the made-up notes
+ │ line 52 of the made-up notes
+ │ line 53 of the made-up notes
+ │ line 54 of the made-up notes
+ │ line 55 of the made-up notes
+ │ line 56 of the made-up notes
+ │ line 57 of the made-up notes
+ │ END
+ │ wc -l notes-copy.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /home/kg/work from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 34 more lines
+ tab to amend · esc to cancel

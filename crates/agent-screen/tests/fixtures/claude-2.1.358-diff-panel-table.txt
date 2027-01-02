@@ -1,0 +1,40 @@
+      31 +❯ 1. Yes                                                           │                                                            ✕
+      32 +  2. No                                                            │1 file changed +28                          source: Current ▾
+      33 +Esc to cancel                                                      │
+                                                                             │hours.txt                                                 +28
+● That is done.                                                              │
+                                                                             │─────────────────────────────────────────────────────────────
+✻ Cooked for 0s · done 8:14 PM                                               │hours.txt                                             [ ask ]
+                                                                             │─────────────────────────────────────────────────────────────
+❯ /diff                                                                      │  3  Wed 4
+  ⎿  Diff panel shown                                                        │  4  Thu 4
+                                                                             │  5  Fri 4
+❯ Add Saturday.                                                              │  6 +What its screen says, for the handbook:
+                                                                             │  7 +
+● I will do that now.                                                        │  8 +Do you want to proceed?
+                                                                             │  9 +❯ 1. Yes
+● Adding 土曜日 to the table                                                 │ 10 +  2. Yes, and don't ask again for ls commands
+  ⎿  $ cat >> hours.txt <<'END'                                              │ 11 +  3. No
+     │ 曜日 │ 時間 │                                                         │ 12 +Esc to cancel · Tab to amend
+     │ 土 │ 5 │                                                              │ 13 +
+     END                                                                     │ 14 +  ⎿  API Error: 529 Overloaded
+                                                                             │ 15 +  ⎿  You've hit your limit · resets 8pm
+─────────────────────────────────────────────────────────────────────────────│ 16 +row 01
+ Bash command                                                                │ 17 +row 02
+ Add 土曜日 to the table                                                     │ 18 +row 03
+                                                                             │ 19 +row 04
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ 20 +row 05
+ │ cat >> hours.txt <<'END'                                                  │ 21 +row 06
+ │ │ 曜日 │ 時間 │                                                           │ 22 +row 07
+ │ │ 土   │    5 │                                                           │ 23 +row 08
+ │ END                                                                       │ 24 +row 09
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│ 25 +row 10
+                                                                             │ 26 +│ one │ two │
+ Do you want to proceed?                                                     │ 27 +│ 1   │ 2   │
+ ❯ 1. Yes                                                                    │ 28 +
+   2. Yes, and always allow access to /home/sam/projects/hours from this     │ 29 +✻ Brewing… (3s · esc to interrupt)
+      project                                                                │ 30 +Do you want to proceed?
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you │ 31 +❯ 1. Yes
+   4. No                                                                     │ 32 +  2. No
+                                                                             │ 33 +Esc to cancel
+ tab to amend · esc to cancel                                                │

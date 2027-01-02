@@ -294,22 +294,33 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// On a file link from a live pane, Rex asks Tracker to use this
-/// connection for the initial lookup and listing. The ordinary host
-/// name follows it, for the window, its history and bookmarks.
-pub fn reveal_host(service: u128, instance: u64, connection: u64, key: &str) -> String {
-    format!("id:reveal:{service:032x}{instance:016x}{connection:016x}:id:{key}")
+/// On a file link from a live pane, Rex asks Tracker to use this host
+/// for the initial lookup and listing. The ordinary host name follows
+/// it, for the window, its history and bookmarks. The link says which
+/// Rex client made it and which computer that client was connected to,
+/// in numbers only Rex gives a meaning.
+pub fn reveal_host(client: u64, machine: u128, connection: u64, key: &str) -> String {
+    format!("id:reveal:{client:016x}{machine:032x}{connection:016x}:id:{key}")
 }
 
-/// The saved name of a transient reveal. Only Rex can confirm that
-/// the original connection still stands.
+/// The saved name of a transient reveal. Only Rex can confirm that it
+/// still leads to the same computer.
 pub fn reveal_name(host: &str) -> Option<&str> {
     let (stamp, name) = host.strip_prefix("id:reveal:")?.split_once(':')?;
     (stamp.len() == 64 && stamp.bytes().all(|b| b.is_ascii_hexdigit()) && name.starts_with("id:") && name.len() > 3).then_some(name)
 }
 
-/// Where Olo Rex listens for Tracker's remote filesystem requests (one per
-/// Wayland display, or overridden with `OLO_REX_FILES_SOCKET` for tests).
+/// The client, machine and connection that [`reveal_host`] was given.
+pub fn reveal_parts(host: &str) -> Option<(u64, u128, u64)> {
+    let name = reveal_name(host)?;
+    let stamp = &host["id:reveal:".len()..host.len() - name.len() - 1];
+    Some((u64::from_str_radix(&stamp[..16], 16).ok()?, u128::from_str_radix(&stamp[16..48], 16).ok()?, u64::from_str_radix(&stamp[48..], 16).ok()?))
+}
+
+/// Where Olo Rex Client listens for Tracker's remote filesystem requests
+/// (one per Wayland display, or overridden with `OLO_REX_FILES_SOCKET` for
+/// tests). The desktop's own client answers here. If a personal OTalk app
+/// made a file link, that client passes the request on to the app.
 pub fn rex_files_socket() -> PathBuf {
     if let Ok(path) = std::env::var("OLO_REX_FILES_SOCKET")
         && !path.is_empty()

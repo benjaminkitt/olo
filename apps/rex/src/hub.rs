@@ -48,7 +48,9 @@ pub(crate) mod files;
 
 mod agent_bridge;
 pub(crate) mod client;
+pub(crate) mod desktop;
 pub(crate) mod forwarding;
+mod held;
 pub(crate) mod listeners;
 mod manual_marks;
 mod move_reports;
@@ -139,6 +141,11 @@ fn at_its_time(rt: &tokio::runtime::Handle, at: Instant, then: impl std::future:
 /// How long after a pane's screen changes the guess at what an agent is
 /// doing there is made again ([`BlockRuntime::guess_later`]).
 const GUESS_AFTER: Duration = Duration::from_millis(150);
+
+/// How long Auto Approve waits for the agent in a pane that got narrower
+/// to draw again. Until then its rows end at the new edge, and an answer
+/// cut there reads as another one.
+const REDRAWN_BY: Duration = Duration::from_secs(1);
 
 /// A terminal's stream is pouring: it has brought this much, with no
 /// pause as long as [`POUR_PAUSE`], for [`POURED_FOR`] (a flood, or a
@@ -398,6 +405,9 @@ pub struct BlockRuntime {
     updating_since: Option<Instant>,
     staged: StagedFrame,
     resize_wait: Option<ResizeWait>,
+    /// When it last got narrower, whether its program has drawn since its
+    /// host has that size, and whether the look at [`REDRAWN_BY`] is set.
+    narrowed: Option<(Instant, bool, bool)>,
     pub received_bytes: u64,
     /// A file going to or from its host, said in the window's status bar
     /// (a strip on the pane took rows from its terminal, which a program
@@ -800,6 +810,7 @@ impl BlockRuntime {
             updating_since: None,
             staged: StagedFrame::None,
             resize_wait: None,
+            narrowed: None,
             received_bytes: 0,
             upload_progress: None,
             file_stop: None,
@@ -835,6 +846,7 @@ impl BlockRuntime {
         self.updating_since = None;
         self.staged = StagedFrame::None;
         self.resize_wait = None;
+        self.narrowed = None;
         self.mouse = None;
         self.mouse_held = None;
         self.size.new_screen();
@@ -1003,6 +1015,9 @@ impl BlockRuntime {
         if first.is_some() {
             self.resize_wait = None;
         }
+        if let Some((_, drawn, _)) = &mut self.narrowed {
+            *drawn |= self.size.host.is_some_and(|(cols, rows, ..)| (cols, rows) == self.terminal.size());
+        }
     }
 
     /// Capture the latest complete screen. If several updates arrived
@@ -1125,8 +1140,16 @@ impl BlockRuntime {
             return Ok(false);
         }
         let selected = self.find_query.is_some() && !self.finding && self.search.selected_index().is_some();
+        // (A pane its host has not shown yet has no rows to cut.)
+        let narrower = self.received_bytes > 0 && cols < self.terminal.size().0;
         self.terminal.resize(cols, rows, cw, ch)?;
         self.geometry = Some(geometry);
+        if narrower {
+            let now = Instant::now();
+            self.narrowed = Some((now, false, false));
+            // (Nothing is answered before its rows are read again.)
+            self.watch.touched(now + REDRAWN_BY);
+        }
         // Ghostty can drop the current hit on the first feed after reflow.
         // Refresh here once, before paint reads the viewport highlights.
         if selected && self.search.feed().is_ok() && self.search.selected_index().is_none() && self.search.total_matches() > 0 {
@@ -1478,52 +1501,48 @@ impl BlockRuntime {
     /// The bottom of its screen, as text: where an agent's prompt, its
     /// questions and its status line are (as Terminal reads its tabs').
     fn agent_screen(&self) -> (Option<crate::agent::Agent>, String) {
-        let (agent, screen, _) = self.approval_screen();
-        (agent, screen)
-    }
-
-    fn approval_screen(&self) -> (Option<crate::agent::Agent>, String, Option<String>) {
         let (name, exe, args) = self.agent_program();
         let identify = |screen: &str| which_agent(name.as_deref(), &exe, &args, screen);
         // Keep identifying the agent from the same rows as before. A
         // quoted banner above a chooser must not identify a new agent.
         let mut seen = None;
         let screen = self.terminal.active_bottom_text(AGENT_LOOK, |bottom| {
+            if !drawn_rows(bottom, AGENT_LOOK) {
+                return false;
+            }
             let agent = *seen.get_or_insert_with(|| identify(bottom));
             !agent.is_some_and(|a| olo_agent_screen::question_above(a, bottom))
         });
         let agent = seen.unwrap_or_else(|| identify(&screen));
-        // An edit can span different rows as its pane changes width. Ask
-        // the VT for its original lines, never guess from indentation or
-        // path text. Restrict this to the current Codex edit.
-        let edit = |shown: &str| {
-            shown.contains("Destination:")
-                && olo_agent_screen::parse_approval(crate::agent::Agent::Codex, shown).and_then(|a| a.subject).is_some_and(|text| text.lines().any(|line| line.starts_with("Destination:")))
-        };
-        if agent == Some(crate::agent::Agent::Codex) && edit(&screen) {
-            let rows = u16::try_from(screen.split('\n').count()).unwrap_or(u16::MAX);
-            if let Ok(lines) = self.terminal.active_bottom_lines(rows)
-                && edit(&lines)
-            {
-                // Keep a moved mark or a partially drawn choice on the
-                // same request. Both readings must agree on a target
-                // before its timer can start.
-                let codex = crate::agent::Agent::Codex;
-                if let Some(ask) = olo_agent_screen::approvable_for(codex, &lines) {
-                    let Some(physical) = olo_agent_screen::approvable_for(codex, &screen) else { return (agent, screen, None) };
-                    if (ask.selected, ask.down) != (physical.selected, physical.down) {
-                        return (agent, String::new(), None);
-                    }
+        // The top of a question taller than its pane is in the scrollback,
+        // unless its agent has the alternate screen: there it is nowhere.
+        if let Some(a) = agent
+            && olo_agent_screen::question_above(a, &screen)
+            && self.terminal.active_screen() == olo_rex_vt::ScreenKind::Primary
+            && let Ok(more) = self.terminal.plain_text_tail(QUESTION_LOOK)
+        {
+            // (Little more than the question is kept: its host is asked
+            // for as many rows before the answer.)
+            let all: Vec<&str> = more.lines().collect();
+            let mut rows = screen.lines().count();
+            loop {
+                rows = (rows * 2).clamp(1, all.len().max(1));
+                let text = all[all.len().saturating_sub(rows)..].join("\n");
+                if rows >= all.len() || !olo_agent_screen::question_above(a, &text) {
+                    return (agent, text);
                 }
-                return (agent, lines, Some(screen));
             }
         }
-        (agent, screen, None)
+        (agent, screen)
     }
 
     /// Read the active screen even when the person is looking through history.
     fn screen_bottom(&self, n: u16) -> String {
-        self.terminal.active_bottom_text(n, |_| true)
+        // (Claude Code's diff panel is known by its first row. Its words could
+        // be taken for what the agent is doing.)
+        let mut text = self.terminal.active_bottom_text(n, |read| drawn_rows(read, n) && !olo_agent_screen::panel_above(read));
+        text.truncate(text.trim_end().len());
+        text
     }
 
     /// Whether a coding agent runs in it: its foreground program is one,
@@ -2960,6 +2979,12 @@ fn made_to_maker(m: crate::forwards::Made) -> olo_protocol::RexForwardMaker {
     }
 }
 
+/// Why a forward made for a host doesn't stand
+/// (`HubState::forward_may_stand`).
+pub(crate) fn forwarding_off() -> &'static str {
+    olo_kit::words::en("Stopped while “Reach its local servers” is off for this host in Preferences.")
+}
+
 /// What of a kept folder says how it is kept in step.
 fn kept_spec(kept: &Kept) -> KeptSpec {
     KeptSpec { there: kept.there.clone(), mirror: kept.mirror, direction: kept.direction, shallow: kept.shallow, exclude: kept.exclude.clone() }
@@ -2988,6 +3013,17 @@ struct SyncOutcome {
     all_conflicts: Vec<String>,
 }
 
+/// Ends a transfer when the work waiting for it is dropped. The thread
+/// moving the files would otherwise go on to the last one.
+#[derive(Default)]
+struct StopOnDrop(olo_rex_client::sync::Stop);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
 /// Where what a host sends or keeps in step lands here: Downloads ▸ Rex ▸
 /// the host's name (this computer's to say, never the host's).
 pub fn host_here(label: &str) -> Option<std::path::PathBuf> {
@@ -3003,8 +3039,20 @@ pub fn host_here(label: &str) -> Option<std::path::PathBuf> {
 /// Where a host's folder is kept here: [`host_here`] ▸ the folder's own
 /// name.
 pub fn kept_here(label: &str, there: &str) -> Option<std::path::PathBuf> {
-    let leaf = there.trim_end_matches('/').rsplit('/').next().filter(|l| !l.is_empty() && *l != "." && *l != "..")?;
-    Some(host_here(label)?.join(leaf))
+    Some(host_here(label)?.join(kept_name(there)?))
+}
+
+/// A folder's own name, the last in its path.
+fn kept_name(there: &str) -> Option<&str> {
+    there.trim_end_matches('/').rsplit('/').next().filter(|l| !l.is_empty() && *l != "." && *l != "..")
+}
+
+/// How the watching of a kept folder came to an end.
+enum KeptEnd {
+    /// There is a reason the row says, or the host isn't there.
+    Ended,
+    /// What watched it stopped by itself.
+    Lost,
 }
 
 /// Local stat cache and 3-way baseline paths for a kept folder.
@@ -3758,6 +3806,9 @@ pub struct HubState {
     /// kept`), each as it stands (`RexHubInner::keep`).
     pub kept: Vec<Kept>,
     pub settings: Settings,
+    /// Wakes what runs under a host's permission as the desktop's
+    /// permissions change (`RexHubInner::while_it_may`).
+    permissions: tokio::sync::watch::Sender<()>,
     active_theme: tokio::sync::watch::Sender<Arc<TerminalTheme>>,
     /// How each far host's direct-to-cloud backup service stands (`backup::probe`).
     pub backups: HashMap<String, Result<olo_rex_panels::records::BackupStands, String>>,
@@ -4102,6 +4153,18 @@ impl HubState {
         Some((host.endpoint.clone()?, host.host_instance_id))
     }
 
+    /// What a host's programs may ask of this computer now.
+    fn policy(&self, host_key: &str) -> crate::settings::HostBridgePolicy {
+        self.settings.policy_for_host(host_key, self.hosts.get(host_key).is_some_and(|h| h.is_local))
+    }
+
+    /// Whether a forward to a host may stand. The person's own always may.
+    /// One its programs asked for, or a link of theirs opened, needs the
+    /// host's leave to reach its servers from here.
+    pub(crate) fn forward_may_stand(&self, host_key: &str, made: crate::forwards::Made) -> bool {
+        !made.hosts() || self.policy(host_key).allow_localhost_autoforward
+    }
+
     pub(crate) fn desktop_manages_screens(&self, host: &HostRuntime) -> bool {
         if let Some(tools) = &host.screens {
             return tools.desktop_managed;
@@ -4369,6 +4432,7 @@ impl HubState {
             kept_forward_errors: HashMap::new(),
             kept_forwards_starting: HashSet::new(),
             settings: Settings::default(),
+            permissions: tokio::sync::watch::channel(()).0,
             active_theme: tokio::sync::watch::channel(Arc::new(TerminalTheme::default())).0,
             backups: HashMap::new(),
             repos: Vec::new(),
@@ -4713,23 +4777,27 @@ impl HubState {
     }
 }
 
-/// A clipboard owner may outlive its windows. In that case the app
-/// looper owns the runtime so it can stop all connections and listeners
-/// before another instance attaches to those sessions.
+/// An app that quits can run on without windows, for what it copied. Its
+/// runtime ends with its looper all the same, and so do its connections,
+/// its sockets and its role (`alternate::quits`). The client that starts
+/// next has them then. A test without an app owns the runtime itself.
 pub(crate) enum HubRuntime {
+    #[cfg(test)]
     Owned(tokio::runtime::Runtime),
     Hosted(tokio::runtime::Handle),
 }
 
 impl HubRuntime {
     fn new(runtime: tokio::runtime::Runtime, state: Arc<Mutex<HubState>>) -> Self {
-        if crate::alternate::profile().is_none() {
-            return Self::Owned(runtime);
-        }
         let handle = runtime.handle().clone();
         olo_kit::on_looper_exit(move || {
+            // Threads outside the runtime wait on it for Agent Screens, and
+            // would panic if it ended under them. Stopping that service
+            // ends their waits.
+            crate::ui::shutdown_app();
             Self::release_readers(&runtime, state, olo_kit::compositor_lost());
             runtime.shutdown_background();
+            crate::alternate::quits();
         });
         Self::Hosted(handle)
     }
@@ -4773,6 +4841,7 @@ impl HubRuntime {
 
     fn handle(&self) -> &tokio::runtime::Handle {
         match self {
+            #[cfg(test)]
             Self::Owned(runtime) => runtime.handle(),
             Self::Hosted(handle) => handle,
         }
@@ -5563,6 +5632,22 @@ pub fn set_let_go(hosts: Vec<String>) {
     *LET_GO.lock().unwrap_or_else(|e| e.into_inner()) = hosts;
 }
 
+/// The hosts that were connected, or on their way, before an upgrade in
+/// place. Rex connects to them again, also to one that the person connected
+/// by hand and that isn't to be "as Rex starts".
+static WERE_CONNECTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// (As [`set_let_go`].)
+pub fn set_were_connected(hosts: Vec<String>) {
+    *WERE_CONNECTED.lock().unwrap_or_else(|e| e.into_inner()) = hosts;
+}
+
+/// The saved hosts that Rex connects to as it starts.
+fn connected_at_start(settings: &Settings) -> Vec<String> {
+    let (were_connected, let_go) = (WERE_CONNECTED.lock().unwrap_or_else(|e| e.into_inner()), let_go());
+    settings.saved_hosts.iter().filter(|h| (h.auto_connect || were_connected.contains(&h.id)) && !let_go.contains(&h.id)).map(|h| h.id.clone()).collect()
+}
+
 /// A transfer shown in the status bar. Stop applies only to this job.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transfer {
@@ -5577,8 +5662,20 @@ pub use olo_rex_term::mouse::{Wheel, arrows, wheel_goes};
 
 /// How many rows to read before checking for a longer question.
 const AGENT_LOOK: u16 = 30;
+/// The most rows to read for one that is taller than its pane, those in
+/// the scrollback among them. Auto Approve leaves a longer one to the
+/// person.
+const QUESTION_LOOK: usize = 400;
 /// How many of them what its agent is doing is read from.
 const ACTIVITY_LOOK: u16 = 16;
+
+/// Whether `read`, the last rows of a pane, has `least` rows down to the
+/// last with anything on it. An agent at the start of its session can
+/// leave the rest of a tall pane blank under its field. Those rows were
+/// counted as rows read, and nothing of the agent was seen.
+fn drawn_rows(read: &str, least: u16) -> bool {
+    read.trim_end().lines().count() >= usize::from(least)
+}
 
 /// What the person turned on for each pane (Keep It Going, Auto Approve),
 /// by its key: the same for a pane reattached, and kept over an upgrade
@@ -6217,6 +6314,7 @@ impl RexHub {
             kept_forward_errors: HashMap::new(),
             kept_forwards_starting: std::collections::HashSet::new(),
             settings,
+            permissions: tokio::sync::watch::channel(()).0,
             active_theme: tokio::sync::watch::channel(Arc::new(active_theme)).0,
             backups: HashMap::new(),
             repos: Vec::new(),
@@ -6381,15 +6479,14 @@ impl RexHub {
         screens_service.start_publisher(rt.handle());
         {
             let st = state.lock().unwrap_or_else(|e| e.into_inner());
-            let let_go_list = let_go();
-            let auto_set: HashSet<&str> = st.settings.saved_hosts.iter().filter(|h| h.auto_connect && !let_go_list.contains(&h.id)).map(|h| h.id.as_str()).collect();
+            let at_start = connected_at_start(&st.settings);
             let initial_hosts: Vec<(String, u64, String, olo_screen_pane::rex_sock::RexHostConn)> = st
                 .host_order
                 .iter()
                 .filter_map(|k| st.hosts.get(k))
                 .filter(|h| !h.is_local && crate::screens_sock::is_ssh_endpoint(&h.endpoint_raw))
                 .map(|h| {
-                    let init_conn = if auto_set.contains(h.key.as_str()) { olo_screen_pane::rex_sock::RexHostConn::Connecting } else { olo_screen_pane::rex_sock::RexHostConn::Disconnected };
+                    let init_conn = if at_start.contains(&h.key) { olo_screen_pane::rex_sock::RexHostConn::Connecting } else { olo_screen_pane::rex_sock::RexHostConn::Disconnected };
                     (h.key.clone(), h.host_instance_id, h.label.clone(), init_conn)
                 })
                 .collect();
@@ -6490,6 +6587,12 @@ impl RexHub {
             return hub;
         }
 
+        // (Before a host is connected to: it is told then which of this
+        // desktop's clients to ask.)
+        if crate::one_client::role().is_some() {
+            hub.serve_desktop(true);
+        }
+
         // Expose connected hosts over Rex's local Unix socket so Olo Tracker
         // can browse, read and write `rex://HOST/PATH` through Rex's SSH pool.
         crate::files_sock::spawn(hub.rt.handle(), hub.state.clone());
@@ -6505,8 +6608,10 @@ impl RexHub {
                     // (Those that were being connected to, once there is a
                     // way out: one the person let go of, or never
                     // connected, isn't connected because the network came
-                    // back.)
-                    let back: Vec<String> = if online { st.hosts.values().filter(|hr| !hr.is_local && wanted_back(&hr.conn_state)).map(|hr| hr.key.clone()).collect() } else { Vec::new() };
+                    // back. Nor is one that waits for a move to be over.)
+                    let let_go = let_go();
+                    let back: Vec<String> =
+                        if online { st.hosts.values().filter(|hr| !hr.is_local && wanted_back(&hr.conn_state) && !let_go.contains(&hr.key)).map(|hr| hr.key.clone()).collect() } else { Vec::new() };
                     let probes: Vec<(olo_rex_client::SshTarget, Arc<olo_rex_client::SshSessionPool>)> = st
                         .hosts
                         .values()
@@ -6550,12 +6655,8 @@ impl RexHub {
         if !crate::alternate::personal() {
             hub.connect_host("local");
         }
-        let auto_hosts: Vec<String> = {
-            let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-            let let_go = let_go();
-            st.settings.saved_hosts.iter().filter(|h| h.auto_connect && !let_go.contains(&h.id)).map(|h| h.id.clone()).collect()
-        };
-        for hid in auto_hosts {
+        let at_start = connected_at_start(&hub.state.lock().unwrap_or_else(|e| e.into_inner()).settings);
+        for hid in at_start {
             hub.connect_host(&hid);
         }
 
@@ -7196,7 +7297,7 @@ impl RexHub {
     /// stopping any removed kept forwards and opening newly added ones on
     /// connected hosts.
     fn follow_kept_forwards(&self, kept: &[olo_protocol::RexKeptForward]) {
-        let to_open: Vec<(String, ControlClient, RexEndpoint)> = {
+        {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.kept_forwards == kept {
                 return;
@@ -7222,6 +7323,16 @@ impl RexHub {
                 }
                 true
             });
+        }
+        self.open_kept_forwards();
+        (self.notify)(HubNotice::StateChanged);
+    }
+
+    /// Opens the kept forwards of the connected hosts that aren't open yet
+    /// (`RexHubInner::ensure_kept_forwards`).
+    fn open_kept_forwards(&self) {
+        let to_open: Vec<(String, ControlClient, RexEndpoint)> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let hosts: std::collections::HashSet<String> = st.kept_forwards.iter().map(|kf| kf.host.clone()).collect();
             hosts
                 .into_iter()
@@ -7235,7 +7346,6 @@ impl RexHub {
         for (hk, ctrl, ep) in to_open {
             self.inner.ensure_kept_forwards(&hk, &ctrl, &ep);
         }
-        (self.notify)(HubNotice::StateChanged);
     }
 
     pub fn follow_shared(&self, rex: &olo_protocol::RexSettings) {
@@ -7342,6 +7452,15 @@ impl RexHub {
                 }
                 host.client_calls.follow_policy(policy);
             }
+            // (A forward made for a host closes with its leave. One that is
+            // kept opens again below, once it may.)
+            let mut forwards = std::mem::take(&mut st.forwards);
+            forwards.retain(|f| st.forward_may_stand(&f.host_key, f.made));
+            st.forwards = forwards;
+            SAVED_FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| st.forward_may_stand(&r.saved.host_key, r.saved.made));
+            if changes.any {
+                st.permissions.send_replace(());
+            }
             if changes.any || pending {
                 st.settings.save();
             }
@@ -7409,6 +7528,7 @@ impl RexHub {
         for host in changes.added.iter().chain(&changes.moved) {
             self.add_host_as(host.id.clone(), host.label.clone(), host.endpoint.clone(), false, false, host.auto_connect);
         }
+        self.open_kept_forwards();
         (self.notify)(HubNotice::StateChanged);
     }
 
@@ -7582,6 +7702,30 @@ impl RexHub {
         if !self.inner.demo_mode {
             *self.inner.desktop_screens_watch.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(crate::screens_sock::watch_desktop_screen_owners(self.rt.handle().clone(), self.state.clone(), self.notify.clone()));
+        }
+        crate::alternate::serve(self);
+    }
+
+    /// Answers the desktop's other programs, as its one client: at the
+    /// ordinary names of the three sockets and in the palette's index.
+    /// This waits for an older client that still has those names, so it is
+    /// for a thread of its own.
+    pub(crate) fn serve_shared_names(self: &Arc<Self>) {
+        self.serve_desktop(true);
+        // (The screens socket first. An older client has it for as long as it
+        // runs, and then the other names are free too.)
+        if let Err(why) = self.inner.screens_service.serve_desktop(self.rt.handle()) {
+            tracing::warn!("Agent Screens can’t find this Rex client: {why}");
+        }
+        crate::alternate::began_serving();
+        self.inner.write_palette_index();
+        crate::files_sock::serve_desktop(self.rt.handle(), self.state.clone());
+        // (One name for the whole account. A client on another display can
+        // have it for hours.)
+        let answers = crate::manage::serve_desktop(self, false);
+        crate::moving::show_interrupted();
+        if !answers {
+            crate::manage::serve_desktop(self, true);
         }
     }
 
@@ -8725,6 +8869,7 @@ impl RexHub {
             return false;
         }
         g.input_epoch = g.input_epoch.wrapping_add(1);
+        g.watch.leave_message();
         true
     }
 
@@ -9380,6 +9525,14 @@ impl RexHub {
         }
     }
 
+    /// The hosts that are connected, or on their way, as kept over an
+    /// upgrade in place. (One that failed isn't asked again: the person can
+    /// have canceled its login.)
+    pub fn saved_connected(&self) -> Vec<String> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.hosts.values().filter(|h| h.key != "local" && h.retry.is_some()).map(|h| h.key.clone()).collect()
+    }
+
     /// The forwards as kept over an upgrade in place: each one here (its
     /// block is left open as the process is replaced, `exec` running no
     /// destructor), and those of before that no connection has taken up
@@ -9890,7 +10043,7 @@ impl RexHub {
                     match (ran, error, held) {
                         (Err(e), ..) => Err(e.to_string()),
                         (Ok(ran), ..) if ran.status == Some(5) => Err(desktop()),
-                        (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper on the Rex tab before installing Agent Screens.").to_string()),
+                        (Ok(ran), ..) if ran.status == Some(69) => Err(olo_kit::words::tr("Update the typing helper in the Rex section before installing Agent Screens.").to_string()),
                         (Ok(_), _, Some(names)) => Err(olo_kit::tr!("Stop the running screens ({}) before updating.", names.join(", ")).to_string()),
                         (Ok(_), Some(said), None) => Err(crate::host_screens::why_not_installed(&said)),
                         // (3: Olo is there, and the host lacks something
@@ -10168,6 +10321,7 @@ impl RexHub {
             };
             if wake_kind == Some(true) {
                 crate::vault::hosts_changed();
+                inner.keep_folders_of(&host_key);
             }
             match wake_kind {
                 Some(true) => inner.screens_service.wake_host_follower(&inner.rt_handle, &host_key, inst_id),
@@ -10736,7 +10890,7 @@ impl RexHubInner {
     /// Keep the answer, its host label and the saved helper setting on
     /// the same host. A removed record can return under the same key.
     fn helper_stands(
-        &self,
+        self: &Arc<Self>,
         host_key: &str,
         expected_inst_id: u64,
         stands: Result<olo_rex_client::helper::Stands, olo_rex_client::provision::Failed>,
@@ -10762,7 +10916,7 @@ impl RexHubInner {
                 (HostHelper::Without(why.clone()), Some(false), Some(why), None)
             }
         };
-        let label = {
+        let (label, came) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if !st.has_host_instance(host_key, expected_inst_id) || automatic.is_some_and(|a| !a.allows_helper(&st, host_key)) {
                 return;
@@ -10771,6 +10925,7 @@ impl RexHubInner {
                 Self::helper_known(&mut st, host_key, known);
             }
             let Some(host) = st.hosts.get_mut(host_key) else { return };
+            let had = matches!(host.helper, HostHelper::Used | HostHelper::Ready);
             if host.helper == HostHelper::Used {
                 host.helper_current = current;
                 host.helper_sync_err = sync_err;
@@ -10779,9 +10934,16 @@ impl RexHubInner {
                 host.helper_current = current.filter(|ok| *ok);
                 host.helper_sync_err = None;
             }
-            installed.then(|| host.label.clone())
+            // (After an upgrade the connection uses the older helper, and the
+            // folders need this one's file.)
+            (installed.then(|| host.label.clone()), installed || (!had && host.helper == HostHelper::Ready))
         };
         crate::vault::hosts_changed();
+        if came {
+            self.keep_folders_anew(host_key);
+        } else if already {
+            self.keep_folders_of(host_key);
+        }
         if let Some(label) = label {
             let said = if in_use {
                 olo_kit::tr!("Olo’s typing helper was added to your account on “{}”.", label)
@@ -10995,11 +11157,10 @@ impl RexHubInner {
                     // held a watcher or no surviving watcher already exists for
                     // this target; removing an inactive/ungranted alias must
                     // never bump the active owner's grant generation.
-                    if (old.is_some() && crate::alternate::profile().is_none()) || !surviving_has_watcher { Some(other) } else { None }
+                    if (old.is_some() && forwarding::follows_host()) || !surviving_has_watcher { Some(other) } else { None }
                 } else {
-                    if crate::alternate::profile().is_none() {
-                        pool.set_agent(&target, None);
-                    }
+                    // (A personal app's own offer stays: its watcher ends it.)
+                    pool.set_agent(&target, None);
                     None
                 }
             } else {
@@ -11107,9 +11268,10 @@ impl RexHubInner {
             let verified_ssh = host.verified_ssh.clone();
             // (What it is offered is said anew for each connection.)
             host.agent_keys = None;
-            let app = host.app_permit().cloned();
+            let follows_host = forwarding::follows_host();
+            let app = host.app_permit().filter(|_| !follows_host).cloned();
             let app_token = host.forward_token();
-            let allowed = !is_local && st.settings.policy_for_host(host_key, false).allow_ssh_agent && (crate::alternate::profile().is_none() || app.is_some());
+            let allowed = !is_local && st.may_forward(host_key);
             if !allowed || given_for.is_none() {
                 let old = self.agent_watchers.lock().unwrap_or_else(|e| e.into_inner()).remove(host_key);
                 if let Some(old) = &old {
@@ -11117,16 +11279,14 @@ impl RexHubInner {
                 }
                 let changed = self.agent_socks.lock().unwrap_or_else(|e| e.into_inner()).remove(host_key).is_some();
                 let handoff = if let Some(other) = Self::other_allowed_host_for_target(&st, host_key, Some(host_inst_id), &target) {
-                    (crate::alternate::profile().is_none() || !self.agent_watchers.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&other.0)).then_some(other)
+                    (follows_host || !self.agent_watchers.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&other.0)).then_some(other)
                 } else {
-                    if crate::alternate::profile().is_none() {
-                        pool.set_agent(&target, None);
-                    }
+                    pool.set_agent(&target, None);
                     None
                 };
                 Err((changed, handoff))
             } else {
-                if crate::alternate::profile().is_none() {
+                if follows_host {
                     // (Whose request it is, as Passwords says it to the person:
                     // the host's name here and how it is reached.)
                     let address = format!(
@@ -11135,43 +11295,18 @@ impl RexHubInner {
                         target.host,
                         target.port.filter(|port| *port != 22).map(|port| format!(":{port}")).unwrap_or_default()
                     );
-                    let origin = olo_keychain::SshOrigin { host: label, address, terminal: None };
-                    // (What Passwords answers the host's asking for the keys is
-                    // kept on the host and said: how many it was offered, or why
-                    // none — gated on the same host instance and control connection.)
-                    let (state, notify, key, given_ctrl) = (Arc::downgrade(&self.state), self.notify.clone(), host_key.to_owned(), given_for.clone());
-                    let offered = move |answer: Result<Vec<String>, String>| {
-                        let Some(state) = state.upgrade() else { return };
-                        let changed = {
-                            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
-                            let Some(host) = st
-                                .hosts
-                                .get_mut(&key)
-                                .filter(|h| h.host_instance_id == host_inst_id && h.control.as_ref().is_some_and(|now| given_ctrl.as_ref().is_some_and(|given| given.same_connection(now))))
-                            else {
-                                return;
-                            };
-                            let changed = host.agent_keys.as_ref() != Some(&answer);
-                            host.agent_keys = Some(answer.clone());
-                            changed
-                        };
-                        if changed {
-                            match &answer {
-                                Ok(names) => tracing::info!("Rex: {key} was offered {} SSH keys", names.len()),
-                                Err(why) => tracing::warn!("Rex: {key} was offered no SSH keys: {why}"),
-                            }
-                            notify(HubNotice::StateChanged);
-                        }
-                    };
                     let expected = verified_ssh.or_else(|| pool.verified(&target));
+                    let origin = olo_keychain::SshOrigin { host: label, address, terminal: None, key: expected.as_ref().map(|peer| peer.key.clone()) };
+                    let (hub, key, peer, asked_by) = (Arc::downgrade(self), host_key.to_owned(), expected.clone(), given_for.clone());
                     pool.set_agent_pinned(
                         &target,
                         Some(Arc::new(move |message: &[u8]| {
                             olo_keychain::agent::answer(message, Some(&origin), &|request| {
-                                let listing = matches!(request, olo_keychain::Request::SshKeysFor { .. });
-                                let answer = olo_keychain::call(&request);
-                                if listing {
-                                    offered(keys_offered(&answer));
+                                let answer = crate::app_ssh::ask(&key, peer.as_ref(), &request);
+                                if matches!(request, olo_keychain::Request::SshKeysFor { .. })
+                                    && let Some(hub) = hub.upgrade()
+                                {
+                                    hub.keys_answered(&key, host_inst_id, asked_by.as_ref(), keys_offered(&answer));
                                 }
                                 answer.ok()
                             })
@@ -11205,7 +11340,7 @@ impl RexHubInner {
         };
         let (hub, host_key) = (self.clone(), host_key.to_owned());
         let mut net_rx = hub.agent_net_gen.subscribe();
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             use olo_rex_client::AgentForwardEnd;
             struct Cleanup {
                 hub: Arc<RexHubInner>,
@@ -11399,7 +11534,7 @@ impl RexHubInner {
         let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return };
         let (target, pool, askpass) = (target.clone(), pool.clone(), askpass.clone());
         let (hub, host_key) = (self.clone(), host_key.to_owned());
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             hub.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass.clone(), true).await;
             // (And how its Token Manager and backup service stand: the status
             // bar's marks, said without Preferences opened.)
@@ -11633,6 +11768,20 @@ impl RexHubInner {
             // Read the saved Stop under the same lock as typing. Pin
             // the connection only when this look could change a Stop.
             let mut help = help_of(bk);
+            g.narrowed = g.narrowed.filter(|(since, drawn, _)| !drawn || (since.elapsed() < REDRAWN_BY && g.last_output.elapsed() < GUESS_AFTER));
+            g.watch.cut = g.narrowed.is_some();
+            if let Some((since, drawn, set)) = g.narrowed
+                && help.auto_approve
+                && since.elapsed() < REDRAWN_BY
+            {
+                // (This look comes later, also if the agent draws nothing.)
+                if !set {
+                    g.narrowed = Some((since, drawn, true));
+                    let (hub, bk) = (self.clone(), bk.clone());
+                    at_its_time(&self.rt_handle, since + REDRAWN_BY, async move { hub.agent_look(&bk) });
+                }
+                return;
+            }
             let current = (help.theirs.is_some() || g.watch.watching_question()).then_some(state);
             let (agent, screen) = g.agent_screen();
             if agent != g.watch.agent {
@@ -11686,7 +11835,7 @@ impl RexHubInner {
         }
         let local = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).is_some_and(|h| h.is_local);
         let (hub, host_key, endpoint) = (self.clone(), host_key.to_owned(), endpoint.clone());
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let text = match &endpoint {
                 _ if local => tokio::task::spawn_blocking(|| std::fs::read_to_string(olo_xdg::state_dir().join(kept_panes::FILE)).unwrap_or_default()).await.unwrap_or_default(),
                 RexEndpoint::Ssh { target, pool, askpass } => match pool.exec(target, askpass.clone(), &format!("sh -c {}", shell_quote(kept_panes::READ)), &mut |_| {}).await {
@@ -11960,15 +12109,17 @@ impl RexHubInner {
                 return;
             }
             g.watch.pending.as_ref().filter(|p| g.input_epoch == epoch && !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| {
-                let join_wraps = g.watch.agent == Some(crate::agent::Agent::Codex) && g.approval_screen().2.is_some();
-                (p.clone(), g.watch.agent, g.terminal.size(), join_wraps)
+                let size = g.terminal.size();
+                // (More rows than the pane has: its top is in the scrollback.)
+                let rows = u16::try_from(g.agent_screen().1.lines().count()).unwrap_or(u16::MAX).max(size.1);
+                (p.clone(), g.watch.agent, size, rows)
             })
         };
-        let check = if let Some((pending, agent, size, join_wraps)) = due {
-            let read = ctrl.terminal_approval_screen(&bk.session_id, &bk.block_id, size.1, join_wraps && ctrl.supports_active_capture());
+        let check = if let Some((pending, agent, size, rows)) = due {
+            let read = ctrl.terminal_screen_tail(&bk.session_id, &bk.block_id, rows);
             let screen = tokio::time::timeout(Duration::from_secs(2), read).await.ok().and_then(Result::ok);
-            let ask = screen.and_then(|s| Some((olo_agent_screen::approvable_for(agent?, &s.payload)?, s.payload)));
-            Some((pending, agent, size, join_wraps, ask))
+            let ask = screen.and_then(|s| olo_agent_screen::approvable_for(agent?, &s.payload));
+            Some((pending, agent, size, ask))
         } else {
             None
         };
@@ -11995,41 +12146,28 @@ impl RexHubInner {
             // A timer which was only for Keep It Going cannot answer a
             // question that came due while it waited for the lock.
             help.auto_approve &= check.is_some();
-            let (due, screen) = if let Some((pending, started, size, join_wraps, remote)) = check {
+            let due = if let Some((pending, started, size, remote)) = check {
                 if !help.auto_approve || started != Some(agent) || g.watch.pending.as_ref() != Some(&pending) {
                     return;
                 }
-                let (here, screen, rows) = g.approval_screen();
-                let local = if here == Some(agent) && g.terminal.size() == size && join_wraps == rows.is_some() { olo_agent_screen::approvable_for(agent, &screen) } else { None };
-                let legacy = rows.as_deref().filter(|_| !ctrl.supports_active_capture());
-                let physical = legacy.and_then(|text| olo_agent_screen::approvable_for(agent, text));
-                let readings = remote.as_ref().map(|(ask, _)| ask).zip(local.as_ref());
-                let confirmed = remote.as_ref().zip(local.as_ref()).is_some_and(|((ask, text), local)| {
-                    if let Some(rows) = legacy {
-                        // The parser trims spaces on continuation rows.
-                        // A leading space can be part of a filename.
-                        // Require whole physical rows, allowing extra
-                        // rows above and empty rows at the end.
-                        let tail = text.trim_end_matches('\n').strip_suffix(rows.trim_end_matches('\n'));
-                        return pending.matches(local) && physical.as_ref() == Some(ask) && tail.is_some_and(|above| above.is_empty() || above.ends_with('\n'));
-                    }
-                    pending.matches(ask) && local.key == ask.key && local.down == ask.down && (!join_wraps || local.selected == ask.selected)
-                });
-                if confirmed {
-                    (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
+                let (here, screen) = g.agent_screen();
+                let local = if here == Some(agent) && g.terminal.size() == size { olo_agent_screen::approvable_for(agent, &screen) } else { None };
+                let readings = remote.as_ref().zip(local.as_ref());
+                if readings.is_some_and(|(ask, local)| pending.matches(ask) && local.key == ask.key && local.down == ask.down) {
+                    g.watch.due(&help, &screen, &going(), Instant::now())
                 } else {
-                    if let Some(key) = g.watch.stop_after_check(readings, physical.as_ref()) {
+                    if let Some(key) = g.watch.stop_after_check(readings) {
                         leave_question(bk, key);
                     }
-                    (None, screen)
+                    None
                 }
             } else if help.keep_going && agent == crate::agent::Agent::Claude {
                 // The feedback draft keys can be above the last 30 rows.
                 let (screen, unfaint) = g.terminal.active_bottom_text_unfaint(u16::MAX);
-                (g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now()), screen)
+                g.watch.due_drawn(&help, &screen, &unfaint, &going(), Instant::now())
             } else {
                 let screen = if help.keep_going { g.screen_bottom(u16::MAX) } else { g.agent_screen().1 };
-                (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
+                g.watch.due(&help, &screen, &going(), Instant::now())
             };
             due.map(|todo| {
                 let now = Instant::now();
@@ -12042,14 +12180,16 @@ impl RexHubInner {
                     Do::Down(_) => Some(ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\x1b[B")),
                     Do::Say(_) => None,
                 };
-                (todo, question, g.input_epoch, agent, screen, sent)
+                (todo, question, g.input_epoch, sent)
             })
         };
-        if let Some((todo, question, epoch, agent, before, sent)) = todo {
+        if let Some((todo, question, epoch, sent)) = todo {
             match todo {
                 Do::Return => {
-                    if let Some(Ok(answer)) = sent {
-                        let _ = answer.await;
+                    if let Some(Ok(answer)) = sent
+                        && answer.await.is_ok()
+                    {
+                        br.lock().unwrap_or_else(|e| e.into_inner()).watch.return_passed_on(Instant::now());
                     }
                 }
                 Do::Down(answers) => {
@@ -12082,34 +12222,13 @@ impl RexHubInner {
                         }
                     }
                 }
+                // (Its Return is another turn in this queue, once the pane
+                // shows the message: `Watch::next`.)
                 Do::Say(message) => {
                     if ctrl.terminal_write(&bk.session_id, &bk.block_id, &message).await.is_ok() {
                         self.keep_panes(&bk.host_key);
-                        // Keep the delay out of the host's input queue. A
-                        // Return sent alongside text can become a newline.
-                        let (inner, bk, br, ctrl) = (Arc::downgrade(self), bk.clone(), br.clone(), ctrl.clone());
-                        tokio::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(150)).await;
-                            let Some(inner) = inner.upgrade() else { return };
-                            if !inner.same_input_target(&bk, &br, &ctrl) || !help_of(&bk).keep_going {
-                                return;
-                            }
-                            let answer = {
-                                let g = br.lock().unwrap_or_else(|e| e.into_inner());
-                                if g.input_epoch != epoch || !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() || g.watch.agent != Some(agent) {
-                                    return;
-                                }
-                                if !olo_agent_screen::can_submit_continuation(agent, &before, &g.screen_bottom(u16::MAX), &message) {
-                                    return;
-                                }
-                                // Enqueue while the check still holds. A click that
-                                // reaches the pane first cancels this Return.
-                                ctrl.send_terminal_write(&bk.session_id, &bk.block_id, "\r")
-                            };
-                            if let Ok(answer) = answer {
-                                let _ = answer.await;
-                            }
-                        });
+                    } else {
+                        br.lock().unwrap_or_else(|e| e.into_inner()).watch.leave_message();
                     }
                 }
             }
@@ -12581,10 +12700,14 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 let mut found: Vec<(String, String, String)> = Vec::new();
                 for k in targets {
-                    let Some(here) = kept_here(&label, &k.there) else { continue };
-                    let filter = kept_spec(&k).folder().options().filter;
-                    let here_scan = here.clone();
-                    let list = tokio::task::spawn_blocking(move || olo_rex_sync::twoway::list_conflicts(&here_scan, &filter)).await.ok().and_then(Result::ok).unwrap_or_default();
+                    let spec = kept_spec(&k);
+                    let here = match self.kept_folder(host_key, &spec) {
+                        Ok(here) => here,
+                        Err(why) if path.is_some() => return bridge::BridgeResponse::refused(format!("olo sync: {}: {why}", k.there)),
+                        Err(_) => continue,
+                    };
+                    let filter = spec.folder().options().filter;
+                    let list = tokio::task::spawn_blocking(move || olo_rex_sync::twoway::list_conflicts(&here, &filter)).await.ok().and_then(Result::ok).unwrap_or_default();
                     let shown_here = shown(&k.there);
                     // Keep cached conflict list on Kept in sync with disk.
                     self.set_kept_conflicts(host_key, &k.there, list.clone());
@@ -12712,6 +12835,9 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         match self.sync_kept(host_key, spec, create_remote, true, &lock).await {
             Ok(out) => {
                 self.set_kept_done(host_key, &spec.there, out.files, out.bytes, out.all_conflicts.clone(), true);
+                // (Its runner may be held by a link that was here: `keep`.)
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.send_replace(());
+                self.keep_folders_of(host_key);
                 if json {
                     let body = json!({
                         "there": spec.there,
@@ -12737,7 +12863,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             }
             Err(why) => {
                 self.set_kept(host_key, &spec.there, KeptState::Failed(why.clone()), None);
-                bridge::BridgeResponse::err(format!("olo sync: {}: {why}", spec.there))
+                let said = format!("olo sync: {}: {why}", spec.there);
+                if self.kept_folder(host_key, spec).is_ok() { bridge::BridgeResponse::err(said) } else { bridge::BridgeResponse::refused(said) }
             }
         }
     }
@@ -12750,7 +12877,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     /// no longer has taken away from it here, within that folder alone).
     /// A host never names a path here: where it goes is this side's.
     async fn bridge_send(self: &Arc<Self>, host_key: &str, args: Vec<String>) -> bridge::BridgeResponse {
-        use olo_rex_client::sync::{HostFolder, Stop, receive_from};
+        use olo_rex_client::sync::{HostFolder, receive_from};
+        let stop = StopOnDrop::default();
         let mirror = args.iter().any(|a| a == "--mirror");
         if let Some(other) = args.iter().find(|a| a.starts_with('-') && *a != "--mirror") {
             return bridge::BridgeResponse::err(format!("olo send: {other} isn't one of its options (--mirror)\nusage: olo send PATH… [--mirror]"));
@@ -12758,6 +12886,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         let paths: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
         if paths.is_empty() {
             return bridge::BridgeResponse::err("usage: olo send PATH… [--mirror]  (files and folders of this host, saved on the Olo desktop in Downloads ▸ Rex ▸ HOST)");
+        }
+        // (A folder is saved here by its last name. “..” would be the
+        // folder over this host's own, which holds every other host's.)
+        if let Some(up) = paths.iter().find(|p| p.trim_end_matches('/').rsplit('/').next() == Some("..")) {
+            return bridge::BridgeResponse::err(format!("olo send: {up}: name the folder itself"));
         }
         let (endpoint, label, helper) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -12771,9 +12904,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             return bridge::BridgeResponse::err("olo send: Olo's helper isn't on this host, built to send files (Rex's Typing helper on the desktop puts it here)");
         }
         let name: String = label.chars().map(|c| if c == '/' || c == '\0' { '-' } else { c }).collect();
-        let Some(base) = host_here(&label) else {
-            return bridge::BridgeResponse::err("olo send: the Olo desktop has no home to save files in");
-        };
         // (What each path is there: a file, a folder, or nothing.)
         let ask: String = paths.iter().map(|p| format!("if [ -d {q} ]; then echo d; elif [ -f {q} ]; then echo f; else echo -; fi; ", q = olo_rex_client::provision::shell_word(p))).collect();
         let kinds = match pool.exec(&target, askpass.clone(), &format!("sh -c {}", shell_quote(&ask)), &mut |_| {}).await {
@@ -12783,19 +12913,23 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         let (mut said, mut failed) = (String::new(), String::new());
         for (path, kind) in paths.iter().zip(kinds.iter().map(String::as_str).chain(std::iter::repeat("-"))) {
             let leaf = path.trim_end_matches('/').rsplit('/').next().unwrap_or(path).to_owned();
-            let (folder, here, shown) = match kind {
-                "f" => (HostFolder { path: (*path).clone(), scoped: true, ..Default::default() }, base.clone(), format!("Downloads/Rex/{name}/{leaf}")),
-                "d" => (HostFolder { path: (*path).clone(), delete: mirror, ..Default::default() }, base.join(&leaf), format!("Downloads/Rex/{name}/{leaf}")),
+            let shown = format!("Downloads/Rex/{name}/{leaf}");
+            let (folder, within) = match kind {
+                "f" => (HostFolder { path: (*path).clone(), scoped: true, ..Default::default() }, None),
+                "d" => (HostFolder { path: (*path).clone(), delete: mirror, ..Default::default() }, Some(leaf.as_str())),
                 _ => {
                     failed.push_str(&format!("olo send: {path}: no such file or folder here\n"));
                     continue;
                 }
             };
-            if let Err(e) = std::fs::create_dir_all(&here) {
-                failed.push_str(&format!("olo send: {shown}: {e}\n"));
-                continue;
-            }
-            match receive_from(&pool, &target, askpass.clone(), crate::link::ID, &folder, here, None, Stop::default()).await {
+            let here = match self.folder_for(host_key, within, true).and_then(|here| std::fs::create_dir_all(&here).map(|()| here).map_err(|e| e.to_string())) {
+                Ok(here) => here,
+                Err(why) => {
+                    failed.push_str(&format!("olo send: {shown}: {why}\n"));
+                    continue;
+                }
+            };
+            match receive_from(&pool, &target, askpass.clone(), crate::link::ID, &folder, here, None, stop.0.clone()).await {
                 Ok(report) => {
                     for e in &report.errors {
                         failed.push_str(&format!("olo send: {leaf}/{}: {}\n", e.path, e.reason));
@@ -12879,6 +13013,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             let mut out = Vec::new();
             for kf in st.kept_forwards.clone().into_iter().filter(|kf| kf.host == host_key) {
                 let key = kept_forward_key(&kf);
+                // (Its row in Ports says why: `panels::port_rows`.)
+                if !st.forward_may_stand(host_key, maker_to_made(kf.made)) {
+                    continue;
+                }
                 let has_active = st.forwards.iter().any(|af| kept_matches_active(&kf, af));
                 let is_saved = saved.iter().any(|r| r.saved.matches(&kf));
                 if has_active || is_saved || st.kept_forwards_starting.contains(&key) {
@@ -12891,7 +13029,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         };
         for (kf, sid) in pending {
             let (inner, ctrl, ep) = (self.clone(), ctrl.clone(), ep.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let key = kept_forward_key(&kf);
                 let made = maker_to_made(kf.made);
                 let result = start_local_forward(ctrl.clone(), ep, sid, kf.remote_host.clone(), kf.remote_port, kf.local_port).await;
@@ -12901,7 +13039,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 {
                     let mut st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
                     let current = st.hosts.get(&kf.host).and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(&ctrl) && !c.is_closed());
-                    if current && st.kept_forwards.contains(&kf) {
+                    if current && st.kept_forwards.contains(&kf) && st.forward_may_stand(&kf.host, made) {
                         st.kept_forwards_starting.remove(&key);
                         match result {
                             Ok(handle) => {
@@ -12966,6 +13104,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             if !st.hosts.get(host_key).and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(ctrl)) {
                 return Err("The host disconnected while opening the forward.".into());
             }
+            // (The person can take the leave back while it opens.)
+            if !st.forward_may_stand(host_key, made) {
+                return Err(forwarding_off().into());
+            }
             st.forwards.push(ActiveForward::new(host_key, handle, made, kept));
         }
         (self.notify)(HubNotice::StateChanged);
@@ -12984,8 +13126,22 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 continue;
             }
             let (inner, hk, lock) = (self.clone(), host_key.to_owned(), entry.1.clone());
-            entry.0 = Some(tokio::spawn(async move { inner.keep(hk, spec, lock).await }).abort_handle());
+            entry.0 = Some(self.rt_handle.spawn(async move { inner.keep(hk, spec, lock).await }).abort_handle());
         }
+    }
+
+    /// The kept folders of a host that has connected, or whose helper has
+    /// come, each kept in step from the start. A runner of before doesn't
+    /// know what it missed meanwhile, or is ending for want of the host.
+    fn keep_folders_anew(self: &Arc<Self>, host_key: &str) {
+        for ((host, _), (runner, _)) in self.keeping.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+            if host == host_key
+                && let Some(runner) = runner.take()
+            {
+                runner.abort();
+            }
+        }
+        self.keep_folders_of(host_key);
     }
 
     /// A kept folder let go of: its runner stopped (what it brought here
@@ -13044,27 +13200,90 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         (self.notify)(HubNotice::StateChanged);
     }
 
-    /// One sync of a kept folder, under its lock: direction-aware (`FromHost`,
-    /// `ToHost`, or `Both`), using cached indexes so idle/echo checks do zero
-    /// file reads and zero unnecessary UI churn.
+    /// The folder here for what a host sends or keeps in step: its own in
+    /// Downloads, or `name` in it. Or why it is left alone for now.
+    ///
+    /// The host may have put a link in the place of either itself. So
+    /// nothing is ever saved through one (`saves`), and it is read through
+    /// only while the host may read any file here.
+    fn folder_for(&self, host_key: &str, name: Option<&str>, saves: bool) -> Result<PathBuf, String> {
+        let (label, policy) = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            (st.hosts.get(host_key).map(|h| h.label.clone()).unwrap_or_default(), st.policy(host_key))
+        };
+        if !policy.allow_send_files {
+            return Err(olo_kit::words::en("Stopped while “Send and sync files in Downloads on this computer” is off for this host in Preferences.").to_owned());
+        }
+        let own = host_here(&label).ok_or("no folder here to keep it in")?;
+        let here = name.map_or_else(|| own.clone(), |name| own.join(name));
+        let link = if own.is_symlink() {
+            &own
+        } else if here.is_symlink() {
+            &here
+        } else {
+            return Ok(here);
+        };
+        let shown = link.strip_prefix(own.parent().unwrap_or(&own)).unwrap_or(link).to_string_lossy().replace('/', " ▸ ");
+        if saves {
+            return Err(olo_kit::en!("Downloads ▸ Rex ▸ {} is a link, so Rex doesn’t save files there. Replace it with a folder.", shown));
+        }
+        if !policy.allow_read_files {
+            return Err(olo_kit::en!("Downloads ▸ Rex ▸ {} is a link. Rex follows it only while “Read any file on this computer” is on for this host in Preferences.", shown));
+        }
+        std::fs::canonicalize(&here).map_err(|e| e.to_string())
+    }
+
+    /// [`Self::folder_for`] a kept folder.
+    fn kept_folder(&self, host_key: &str, spec: &KeptSpec) -> Result<PathBuf, String> {
+        let name = kept_name(&spec.there).ok_or("no folder here to keep it in")?;
+        self.folder_for(host_key, Some(name), spec.direction != olo_protocol::RexSyncDirection::ToHost)
+    }
+
+    /// `work` done while `folder` says where its files are. It is dropped as
+    /// the person takes the leave for it back, and the reason returned.
+    async fn while_it_may<T>(&self, folder: impl Fn() -> Result<PathBuf, String>, work: impl Future<Output = T>) -> Result<T, String> {
+        let mut changed = self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.subscribe();
+        // A sync holds a whole SSH connection. Inline, one of these in
+        // another took more than a worker thread's 2 MiB of stack in a
+        // debug build.
+        let mut work = Box::pin(work);
+        loop {
+            folder()?;
+            tokio::select! {
+                done = &mut work => return Ok(done),
+                _ = changed.changed() => {}
+            }
+        }
+    }
+
+    /// One sync of a kept folder, under its lock, while its host may have
+    /// it.
     async fn sync_kept(self: &Arc<Self>, host_key: &str, spec: &KeptSpec, create_remote: bool, show_syncing: bool, lock: &tokio::sync::Mutex<()>) -> Result<SyncOutcome, String> {
-        use olo_protocol::RexSyncDirection as Dir;
-        use olo_rex_client::sync::{Stop, receive_from, send_to, sync_both};
         let _held = lock.lock().await;
+        self.while_it_may(|| self.kept_folder(host_key, spec), self.sync_folder(host_key, spec, create_remote, show_syncing)).await?
+    }
+
+    /// What one sync does: direction-aware (`FromHost`, `ToHost`, or
+    /// `Both`), using cached indexes so idle/echo checks do zero file reads
+    /// and zero unnecessary UI churn.
+    async fn sync_folder(self: &Arc<Self>, host_key: &str, spec: &KeptSpec, create_remote: bool, show_syncing: bool) -> Result<SyncOutcome, String> {
+        use olo_protocol::RexSyncDirection as Dir;
+        use olo_rex_client::sync::{receive_from, send_to, sync_both};
+        let stop = StopOnDrop::default();
         let (endpoint, label) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let h = st.hosts.get(host_key).ok_or("the host isn't Rex's")?;
             (h.endpoint.clone(), h.label.clone())
         };
         let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else { return Err("the host isn't reached over SSH".into()) };
-        let here = kept_here(&label, &spec.there).ok_or("no folder here to keep it in")?;
+        let (cache, baseline) = kept_cache_paths(&kept_here(&label, &spec.there).ok_or("no folder here to keep it in")?, &spec.there);
+        let here = self.kept_folder(host_key, spec)?;
         std::fs::create_dir_all(&here).map_err(|e| e.to_string())?;
-        let (cache, baseline) = kept_cache_paths(&here, &spec.there);
         let folder = spec.folder();
         match spec.direction {
             Dir::FromHost => {
                 self.set_kept(host_key, &spec.there, KeptState::Syncing, None);
-                let report = receive_from(&pool, &target, askpass, crate::link::ID, &folder, here, Some(cache), Stop::default()).await.map_err(|e| e.to_string())?;
+                let report = Box::pin(receive_from(&pool, &target, askpass, crate::link::ID, &folder, here, Some(cache), stop.0.clone())).await.map_err(|e| e.to_string())?;
                 if let Some(e) = report.errors.first() {
                     return Err(format!("{}: {}", e.path, e.reason));
                 }
@@ -13075,7 +13294,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             Dir::ToHost => {
                 self.set_kept(host_key, &spec.there, KeptState::Syncing, None);
                 let source = Box::new(olo_rex_sync::wire::FolderSource { root: here, filter: folder.options().filter, cache_path: Some(cache) });
-                let report = send_to(&pool, &target, askpass, crate::link::ID, source, &folder, Stop::default()).await.map_err(|e| e.to_string())?;
+                let report = Box::pin(send_to(&pool, &target, askpass, crate::link::ID, source, &folder, stop.0.clone())).await.map_err(|e| e.to_string())?;
                 if let Some(e) = report.errors.first() {
                     return Err(format!("{}: {}", e.path, e.reason));
                 }
@@ -13091,7 +13310,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 let hk_cb = host_key.to_owned();
                 let there_cb = spec.there.clone();
                 let on_work: Option<Box<dyn FnOnce() + Send>> = if show_syncing { None } else { Some(Box::new(move || inner_cb.set_kept(&hk_cb, &there_cb, KeptState::Syncing, None))) };
-                let report = sync_both(&pool, &target, askpass, crate::link::ID, &label, &folder, here, cache, baseline, create_remote, Stop::default(), on_work).await.map_err(|e| e.to_string())?;
+                let report =
+                    Box::pin(sync_both(&pool, &target, askpass, crate::link::ID, &label, &folder, here, cache, baseline, create_remote, stop.0.clone(), on_work)).await.map_err(|e| e.to_string())?;
                 if let Some(e) = report.errors.first() {
                     return Err(format!("{}: {}", e.path, e.reason));
                 }
@@ -13128,31 +13348,68 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             keeping.entry((host_key.to_owned(), there.to_owned())).or_insert_with(|| (None, Arc::new(tokio::sync::Mutex::new(())))).1.clone()
         };
         match self.sync_kept(host_key, &spec, spec.direction != olo_protocol::RexSyncDirection::FromHost, true, &lock).await {
-            Ok(out) => self.set_kept_done(host_key, there, out.files, out.bytes, out.all_conflicts, true),
+            Ok(out) => {
+                self.set_kept_done(host_key, there, out.files, out.bytes, out.all_conflicts, true);
+                // (Its runner waits if what watched the folder stopped. It
+                // ended if the folder was gone or had failed.)
+                self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.send_replace(());
+                self.keep_folders_of(host_key);
+            }
             Err(why) => self.set_kept(host_key, there, KeptState::Failed(why), None),
         }
     }
 
-    /// A kept folder kept in step while its host is connected: watches the
-    /// host (`FromHost`), this computer (`ToHost`), or both (`Both`) using
-    /// zero-polling Linux inotify, syncing whenever either watched side changes.
+    /// A kept folder kept in step while its host is connected and may have
+    /// it. Without that leave it says so and waits, touching neither side,
+    /// until the person gives it again.
     async fn keep(self: Arc<Self>, host_key: String, spec: KeptSpec, lock: Arc<tokio::sync::Mutex<()>>) {
+        let mut changed = self.state.lock().unwrap_or_else(|e| e.into_inner()).permissions.subscribe();
+        let mut lost = 0;
+        loop {
+            let began = std::time::Instant::now();
+            match self.while_it_may(|| self.kept_folder(&host_key, &spec), self.clone().keep_in_step(host_key.clone(), spec.clone(), lock.clone())).await {
+                Ok(KeptEnd::Ended) => return,
+                // (The host can end the watcher alone, as it does when it
+                // runs out of memory. The connection stays, so nothing else
+                // would start it again.)
+                Ok(KeptEnd::Lost) => {
+                    lost = if began.elapsed() > Duration::from_secs(60) { 1 } else { lost + 1 };
+                    if lost > 5 {
+                        self.set_kept(&host_key, &spec.there, KeptState::Failed("Rex can't watch this folder for changes. What watches it keeps stopping.".into()), None);
+                        return;
+                    }
+                    // (Or at once, when the person syncs it.)
+                    let _ = tokio::time::timeout(Duration::from_secs(1 << (lost - 1)), changed.changed()).await;
+                }
+                Err(why) => {
+                    self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
+                    let _ = changed.changed().await;
+                }
+            }
+        }
+    }
+
+    /// Watches the host (`FromHost`), this computer (`ToHost`), or both
+    /// (`Both`) using zero-polling Linux inotify, syncing whenever either
+    /// watched side changes. Connecting starts it again, so it opens no
+    /// connection of its own to a host that isn't connected.
+    async fn keep_in_step(self: Arc<Self>, host_key: String, spec: KeptSpec, lock: Arc<tokio::sync::Mutex<()>>) -> KeptEnd {
         use olo_protocol::RexSyncDirection as Dir;
         use olo_rex_sync::watch::{DEFAULT_SETTLE_MS, WatchEvent, spawn_watch};
         use tokio::io::AsyncBufReadExt as _;
 
-        let (endpoint, label, helper) = {
+        let (endpoint, helper) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let h = st.hosts.get(&host_key);
-            (h.and_then(|h| h.endpoint.clone()), h.map(|h| h.label.clone()).unwrap_or_default(), h.is_some_and(|h| matches!(h.helper, HostHelper::Used | HostHelper::Ready)))
+            let h = st.hosts.get(&host_key).filter(|h| h.conn_state == HostConnState::Connected);
+            (h.and_then(|h| h.endpoint.clone()), h.is_some_and(|h| matches!(h.helper, HostHelper::Used | HostHelper::Ready)))
         };
         let Some(RexEndpoint::Ssh { target, pool, askpass }) = endpoint else {
             self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-            return;
+            return KeptEnd::Ended;
         };
         if !(helper && crate::link::syncs()) {
             self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-            return;
+            return KeptEnd::Ended;
         }
         let folder = spec.folder();
         let watch_remote = matches!(spec.direction, Dir::FromHost | Dir::Both);
@@ -13161,20 +13418,19 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         // Local watcher (for ToHost and Both): held for the life of this task
         // so aborting the task closes the stop pipe and ends the watcher thread.
         let (_local_guard, mut local_rx) = if watch_local {
-            let Some(here) = kept_here(&label, &spec.there) else {
-                self.set_kept(&host_key, &spec.there, KeptState::Failed("no folder here to keep it in".into()), None);
-                return;
+            let here = match self.kept_folder(&host_key, &spec).and_then(|here| std::fs::create_dir_all(&here).map(|()| here).map_err(|e| e.to_string())) {
+                Ok(here) => here,
+                Err(why) => {
+                    self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
+                    return KeptEnd::Ended;
+                }
             };
-            if let Err(e) = std::fs::create_dir_all(&here) {
-                self.set_kept(&host_key, &spec.there, KeptState::Failed(e.to_string()), None);
-                return;
-            }
             let (tx, rx) = tokio::sync::mpsc::channel::<WatchEvent>(8);
             match spawn_watch(here, folder.options().filter, DEFAULT_SETTLE_MS, move |ev| tx.blocking_send(ev).is_ok()) {
                 Ok(handle) => (Some(handle), Some(rx)),
                 Err(e) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(format!("watch: {e}")), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
             }
         } else {
@@ -13186,7 +13442,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             let watch_cmd = folder.watch_command(crate::link::ID);
             let Ok(stream) = pool.exec_io(&target, askpass.clone(), &watch_cmd).await else {
                 self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                return;
+                return KeptEnd::Lost;
             };
             Some(tokio::io::BufReader::new(stream).lines())
         } else {
@@ -13200,15 +13456,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Ok(Some(said)) if said == "watching" => {}
                 Ok(Some(said)) if said == "gone" => {
                     self.set_kept(&host_key, &spec.there, KeptState::Gone, None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 Ok(Some(said)) if said.starts_with("error: ") => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(said.trim_start_matches("error: ").to_owned()), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 _ => {
                     self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                    return;
+                    return KeptEnd::Lost;
                 }
             }
         }
@@ -13217,13 +13473,13 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 Some(WatchEvent::Watching) => {}
                 Some(WatchEvent::Gone) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed("The folder on this computer was removed.".into()), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
                 Some(WatchEvent::Error(why)) => {
                     self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-                    return;
+                    return KeptEnd::Ended;
                 }
-                _ => return,
+                _ => return KeptEnd::Lost,
             }
         }
 
@@ -13252,30 +13508,33 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     Ok(Some(said)) if said == "changed" => true,
                     Ok(Some(said)) if said == "gone" => {
                         self.set_kept(&host_key, &spec.there, KeptState::Gone, None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Ok(Some(said)) if said.starts_with("error: ") => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed(said.trim_start_matches("error: ").to_owned()), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Ok(Some(_)) => false,
                     _ => {
                         self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
-                        return;
+                        return KeptEnd::Lost;
                     }
                 },
                 ev = next_local => match ev {
                     Some(WatchEvent::Changed) => true,
                     Some(WatchEvent::Gone) => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed("The folder on this computer was removed.".into()), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Some(WatchEvent::Error(why)) => {
                         self.set_kept(&host_key, &spec.there, KeptState::Failed(why), None);
-                        return;
+                        return KeptEnd::Ended;
                     }
                     Some(WatchEvent::Watching) => false,
-                    None => return,
+                    None => {
+                        self.set_kept(&host_key, &spec.there, KeptState::Waiting, None);
+                        return KeptEnd::Lost;
+                    }
                 },
             };
             if !trigger {
@@ -13315,16 +13574,22 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     }
 
     fn resume_saved_forwards(self: &Arc<Self>, host_key: &str, ctrl: &ControlClient, ep: &RexEndpoint) {
+        // (An earlier Rex left a host's forwards open when it lost the
+        // leave. They aren't taken up: `close_lost_forwards` closes them.)
+        {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            SAVED_FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.saved.host_key != host_key || st.forward_may_stand(host_key, r.saved.made));
+        }
         // Keep the reservation visible to ensure_kept_forwards until the
         // original port is back. A kept port of zero would bind a second
         // listener if the list went empty during verification.
         let mine: Vec<_> = SAVED_FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|r| r.saved.host_key == host_key).cloned().collect();
         let resuming: Vec<String> = mine.iter().map(|r| r.saved.block_id.clone()).collect();
         let (inner, lost_ctrl, host) = (self.clone(), ctrl.clone(), host_key.to_owned());
-        tokio::spawn(async move { inner.close_lost_forwards(&host, &lost_ctrl, &resuming).await });
+        self.rt_handle.spawn(async move { inner.close_lost_forwards(&host, &lost_ctrl, &resuming).await });
         for pending in mine {
             let (inner, ctrl, ep) = (self.clone(), ctrl.clone(), ep.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let _attempt = pending.attempt.lock().await;
                 let f = &pending.saved;
                 let current = |st: &HubState| !ctrl.is_closed() && st.hosts.get(&f.host_key).and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(&ctrl));
@@ -13423,7 +13688,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             let reconnect = f.handle.reconnect(ctrl.clone(), ep.clone());
             let (block, target, there, here) = (f.handle.block_id.clone(), f.remote_host.clone(), f.remote_port, f.local_addr.port());
             let (id, sid, hk, ctrl, ep, inner, kept) = (f.id.clone(), f.handle.session_id.clone(), host_key.to_owned(), ctrl.clone(), ep.clone(), self.clone(), f.kept);
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let result = async {
                     listeners::verify_dial(&ctrl, &hk, &sid, &block, &target, there, here).await?;
                     reconnect.await
@@ -13474,7 +13739,17 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         let mut panes_at_loss = 0usize;
         // (The network the host's SSH connections were made on.)
         let mut pool_net = olo_net::generation();
+        // (A move that stops the host is waited for, here and in each await
+        // below. A move can't stop this computer's own server.)
+        let mut waits_for_moves = host_key != "local";
         loop {
+            if waits_for_moves {
+                match self.until_moved(&host_key, &retry).await {
+                    held::Next::Connect => {}
+                    held::Next::Asked => waits_for_moves = false,
+                    held::Next::End => return,
+                }
+            }
             let (endpoint_raw, reconnect_token, user_overrides, is_local_host, host_inst_id, is_ssh_host, connecting_seq) = {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 let overrides = keymap::overrides(&host_key, &st.settings.keymap_overrides);
@@ -13723,7 +13998,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         tokio::join!(biased; SessionSnapshot::read(&ctrl, &ticket_req), status, ctrl.server_version(), ctrl.hosts_list())
                     }
                 };
-                let actions = keymap::register_actions_for(ctrl.api_revision());
+                let serving = desktop::serving();
+                let actions = desktop::declared(ctrl.api_revision());
                 let identity = async {
                     if endpoint.account().is_none() {
                         let _ = ctrl.server_whoami().await;
@@ -13733,13 +14009,30 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     tokio::join!(biased; startup, keymap::negotiate(&ctrl, &host_key, &actions, &user_overrides), ctrl.block_creator_list(), identity);
                 let client_id = ctrl.client_id().map(str::to_owned);
                 let token = ctrl.reconnect_token().map(str::to_owned);
-                let (status, version, hosts_resp, km_resp, boot) = (status.ok(), version.ok().map(|r| r.payload), hosts_resp.ok().map(|r| r.payload), km_resp.ok(), boot?);
+                let km_resp = km_resp.ok().map(|(km, desktop)| (km, desktop, serving));
+                let (status, version, hosts_resp, boot) = (status.ok(), version.ok().map(|r| r.payload), hosts_resp.ok().map(|r| r.payload), boot?);
                 Ok::<_, olo_rex_client::RexError>((ctrl, events, client_id, token, status, version, hosts_resp, km_resp, boot, spares, verified_ssh, sock, endpoint))
             };
-            let connected = connection.until_retired(&self, &host_key, connected).await;
+            let connected = tokio::select! {
+                biased;
+                () = crate::moving::until_held(&host_key), if waits_for_moves => continue,
+                connected = connection.until_retired(&self, &host_key, connected) => connected,
+            };
             drop(login);
             match connected {
                 Ok((ctrl, mut events, client_id, token, status, version, hosts_resp, km_resp, boot, spares, verified_ssh, sock, transport)) => {
+                    if waits_for_moves {
+                        // (Let go of the host as soon as a move is about to
+                        // stop it, whatever is being awaited here. Its server
+                        // still runs then, and nothing starts it again.)
+                        let (host, ctrl) = (host_key.clone(), ctrl.clone());
+                        tokio::spawn(async move {
+                            tokio::select! {
+                                () = crate::moving::until_held(&host) => ctrl.close(),
+                                () = ctrl.disconnected() => {}
+                            }
+                        });
+                    }
                     let configured = endpoint;
                     let endpoint = transport;
                     let SessionSnapshot { seq: boot_seq, rows: summaries, views: initial_views, tickets: pre_tickets } = boot;
@@ -13971,13 +14264,18 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             if let Some(hr) = hosts_resp {
                                 h.synced_hosts = hr.hosts;
                             }
-                            if let Some((km, desktop)) = km_resp {
+                            if let Some((km, desktop, serving)) = km_resp {
                                 h.desktop_keys = desktop;
                                 h.keymap_bindings = km.bindings;
                                 h.keymap_modes = km.modes.unwrap_or_default();
                                 h.keymap_diagnostics = km.diagnostics;
                                 h.keymap_actions = km.actions.unwrap_or_default();
                                 h.keymap_config = Some(km.config);
+                                // (This client began to serve the desktop
+                                // while the host was being connected to.)
+                                if serving != desktop::serving() {
+                                    self.declare_soon(&host_key, &ctrl);
+                                }
                             }
                             h.session_summaries = summaries;
                             h.check_marks();
@@ -14089,7 +14387,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     self.restore_forwards(&host_key, &ctrl, &endpoint);
                     self.resume_saved_forwards(&host_key, &ctrl, &endpoint);
                     self.ensure_kept_forwards(&host_key, &ctrl, &endpoint);
-                    self.keep_folders_of(&host_key);
+                    self.keep_folders_anew(&host_key);
 
                     (self.notify)(HubNotice::StateChanged);
 
@@ -14134,6 +14432,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     last_seq = sequence.seen;
                     input_worker.abort();
                     window_worker.abort();
+                    let moved = waits_for_moves && crate::moving::held(&host_key).is_some();
                     let dropped_host = {
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                         let HubState { hosts, blocks, .. } = &mut *st;
@@ -14190,6 +14489,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                             None,
                         );
                     }
+                    self.write_palette_index();
+                    if moved {
+                        continue;
+                    }
                     (self.notify)(HubNotice::Attention {
                         owner: None,
                         activity: None,
@@ -14198,7 +14501,6 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         body: olo_kit::words::tr("The connection to the Rex server closed.").into(),
                         kind: olo_kit::notify::NoteKind::Important,
                     });
-                    self.write_palette_index();
                     (self.notify)(HubNotice::StateChanged);
                 }
                 Err(e) => {
@@ -14759,7 +15061,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         // (One opened beforehand for this connection, where the host is
         // being connected to.)
         let spare = self.take_spare(&bk.host_key, &ctrl);
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let (mut pre_ticket, mut spare) = (pre_ticket, spare);
             let session_endpoint = ep;
             let mut owner = owner;
@@ -16016,7 +16318,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     async fn refresh_host(self: &Arc<Self>, host_key: &str, ctrl: &ControlClient, ep: &RexEndpoint) -> Result<u64, olo_rex_client::RexError> {
         // (Asked together: one round trip of the link, not four.)
         let overrides = keymap::overrides(host_key, &self.state.lock().unwrap_or_else(|e| e.into_inner()).settings.keymap_overrides);
-        let actions = keymap::register_actions_for(ctrl.api_revision());
+        let actions = desktop::declared(ctrl.api_revision());
         let (snapshot, server, hosts, keymap) = tokio::join!(self.recover_sessions(host_key, ctrl), ctrl.server_status(), ctrl.hosts_list(), keymap::negotiate(ctrl, host_key, &actions, &overrides));
         let (snapshot, server, hosts, (keymap, desktop)) = (snapshot?, server?, hosts?, keymap?);
         let rows = snapshot.rows;
@@ -16449,23 +16751,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     (self.notify)(HubNotice::StateChanged);
                 }
             }
-            ControlEvent::KeymapChanged { .. } => {
-                let user_overrides = keymap::overrides(host_key, &self.state.lock().unwrap_or_else(|e| e.into_inner()).settings.keymap_overrides);
-                let km_actions = keymap::register_actions_for(ctrl.api_revision());
-                if let Ok((keymap, desktop)) = keymap::negotiate(ctrl, host_key, &km_actions, &user_overrides).await {
-                    let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(h) = st.hosts.get_mut(host_key).filter(|h| h.control.as_ref().is_some_and(|c| c.same_connection(ctrl))) {
-                        h.desktop_keys = desktop;
-                        h.keymap_bindings = keymap.bindings;
-                        h.keymap_modes = keymap.modes.unwrap_or_default();
-                        h.keymap_diagnostics = keymap.diagnostics;
-                        h.keymap_actions = keymap.actions.unwrap_or_default();
-                        h.keymap_config = Some(keymap.config);
-                    }
-                    drop(st);
-                    (self.notify)(HubNotice::StateChanged);
-                }
-            }
+            ControlEvent::KeymapChanged { .. } => self.declare(host_key, ctrl).await,
             ControlEvent::TailscaleStatusChanged(status) => {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(h) = st.hosts.get_mut(host_key).filter(|h| h.control.as_ref().is_some_and(|active| active.same_connection(ctrl)))
@@ -16564,26 +16850,21 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 (is_local, policy, reveal)
             };
             let done = Some(json!({ "ok": true }));
+            // (A host that may not open links here is told so by `bridge`,
+            // whatever it asked to open.)
+            let opens = action == "olo.open" && policy.allow_open_url;
             // A `rex://HOST/PATH` URI from a host (`olo open rex://…`): opened in Tracker.
-            if action == "olo.open"
-                && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| t.starts_with(olo_kit_base::tracker::REX_SCHEME))
-            {
-                if !policy.allow_open_url {
-                    return None;
-                }
+            if opens && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| t.starts_with(olo_kit_base::tracker::REX_SCHEME)) {
                 return Some(self.bridge_calls.answer(bridge::reveal_bridge_uri(target.to_owned())).await);
             }
             // A `file:` URI from a remote host (`olo open file:///PATH` or `file:/PATH`):
             // validate authority against that host and reveal in Tracker using its
             // immutable `id:KEY` authority (works for files & folders without requiring
             // a session/block, and never collides with a host labeled `Local`).
-            if action == "olo.open"
+            if opens
                 && !is_local
                 && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str).filter(|t| crate::links::is_file_url(t))
             {
-                if !policy.allow_open_url {
-                    return None;
-                }
                 let (reachable, known_names) = {
                     let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if !st.settings.policy_for_host(host_key, false).allow_open_url {
@@ -16605,14 +16886,11 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             // A bare absolute path of a far host's (`xdg-open FILE`, `olo open /PATH`):
             // copied here and opened in its app as Quick Look does (falling back to
             // Tracker via `id:KEY` for directories).
-            if action == "olo.open"
+            if opens
                 && !is_local
                 && let Some(target) = args.as_ref().and_then(|a| a.get("target")).and_then(Value::as_str)
                 && target.starts_with('/')
             {
-                if !policy.allow_open_url {
-                    return None;
-                }
                 if target.contains('\0') {
                     return Some(json!({ "ok": false, "stderr": "olo: invalid file path\n" }));
                 }
@@ -16650,7 +16928,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     // (`op`'s standard input and the files its flags read: the
                     // host's, sent with the request; `bridge::OpCarry`.)
                     let payload = if cmd == "op" { json!({ "stdin": arg("stdin"), "files": arg("files") }) } else { Value::Null };
-                    let req = bridge::BridgeRequest { cmd: cmd.to_owned(), session_id: session_id.clone(), block_id: block_id.clone(), args: given, payload };
+                    let origin = if cmd == "op" { self.state.lock().unwrap_or_else(|e| e.into_inner()).op_origin(host_key, sender) } else { Default::default() };
+                    let req = bridge::BridgeRequest { cmd: cmd.to_owned(), session_id: session_id.clone(), block_id: block_id.clone(), args: given, payload, origin };
                     let label = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).map(|h| h.label.clone()).unwrap_or_else(|| host_key.to_owned());
                     let (inner, hk, sid) = (self.clone(), host_key.to_owned(), session_id.clone());
                     let forward: bridge::LocalhostForwardFn = Arc::new(move |host, port| {
@@ -16713,14 +16992,18 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         .unwrap_or_default();
                     if !policy.allow_send_files {
                         return Some(
-                            json!({ "ok": false, "stderr": "olo: this host may not send files to the Olo desktop (Preferences ▸ Olo Rex Client: Send files to Downloads on this computer)\n", "data": { "code": bridge::REFUSED } }),
+                            json!({ "ok": false, "stderr": "olo: this host may not send files to the Olo desktop (Preferences ▸ Olo Rex Client: Send and sync files in Downloads on this computer)\n", "data": { "code": bridge::REFUSED } }),
                         );
                     }
                     if is_local {
                         return Some(json!({ "ok": true, "stdout": "These are the Olo desktop's own files: nothing to send.\n" }));
                     }
                     let (inner, hk) = (self.clone(), host_key.to_owned());
-                    return Some(self.bridge_calls.answer(async move { inner.bridge_send(&hk, given).await }).await);
+                    let sent = async move {
+                        let sending = inner.bridge_send(&hk, given);
+                        inner.while_it_may(|| inner.folder_for(&hk, None, true), sending).await.unwrap_or_else(|why| bridge::BridgeResponse::refused(format!("olo send: {why}")))
+                    };
+                    return Some(self.bridge_calls.answer(sent).await);
                 }
                 // A host's `olo sync …`: its folders kept in step here
                 // (`bridge_sync`), under the same leave as `olo send`.
@@ -16733,7 +17016,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                         .unwrap_or_default();
                     if !policy.allow_send_files {
                         return Some(
-                            json!({ "ok": false, "stderr": "olo: this host may not send files to the Olo desktop (Preferences ▸ Olo Rex Client: Send files to Downloads on this computer)\n", "data": { "code": bridge::REFUSED } }),
+                            json!({ "ok": false, "stderr": "olo: this host may not send files to the Olo desktop (Preferences ▸ Olo Rex Client: Send and sync files in Downloads on this computer)\n", "data": { "code": bridge::REFUSED } }),
                         );
                     }
                     if is_local {
@@ -16800,13 +17083,15 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     self.bridge_notice(host_key, session_id.as_deref(), block_id.as_deref(), args.as_ref().unwrap_or(&Value::Null));
                     return done;
                 }
+                "olo.clipboard.get" | "olo.clipboard.set" if !policy.allow_remote_control => {
+                    return Some(
+                        json!({ "ok": false, "stderr": "olo: this host may not read or set the clipboard of the Olo desktop (Preferences ▸ Olo Rex Client: Read and set the clipboard)\n", "data": { "code": bridge::REFUSED } }),
+                    );
+                }
                 // What's on this computer's clipboard, as text (a host's
                 // `wl-paste`, `xclip -o`, `olo paste`), where the host may
                 // read and set it.
                 "olo.clipboard.get" => {
-                    if !policy.allow_remote_control {
-                        return None;
-                    }
                     const TEXT: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"];
                     return clipboard?.read(&self.state, || olo_kit_base::clipboard::read(&TEXT)).await;
                 }
@@ -16816,7 +17101,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 "olo.clipboard.set" => {
                     let grant = clipboard?;
-                    if !policy.allow_remote_control || !grant.current(&self.state) {
+                    if !grant.current(&self.state) {
                         return None;
                     }
                     if let Some(text) = args.as_ref().and_then(|a| a.get("text")).and_then(Value::as_str) {
@@ -17047,7 +17332,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     fn follow_agents(self: &Arc<Self>, host_key: &str) {
         let epoch = self.invalidate_agents_follower(host_key, true);
         let (inner, hk) = (self.clone(), host_key.to_owned());
-        let task = tokio::spawn(async move {
+        let task = self.rt_handle.spawn(async move {
             let mut wait = Duration::from_secs(1);
             while inner.host_connected(&hk) {
                 inner.hand_over_kept_children(&hk).await;
@@ -17197,9 +17482,8 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     /// Rex's own Go to Anything listed these in a window of its own;
     /// Olo's palette is where a person looks for a thing.
     fn write_palette_index(&self) {
-        // Palette launches these rows with standalone olo-rex. OTalk
-        // publishes the active window's commands through its menu.
-        if crate::alternate::profile().is_some() || !kept_panes::on() {
+        // (One file for the desktop, from whichever client ran last.)
+        if !crate::alternate::serving() {
             return;
         }
         let entries: Vec<PaletteEntry> = {

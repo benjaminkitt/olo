@@ -158,7 +158,7 @@ fn inspect(hub: &RexHub, target: &LocalAgent) -> Result<Checked, String> {
                 _ => NOT_READY.into(),
             });
         }
-        (live.predict.settled_input().ok_or(NOT_READY)?, live.received_bytes, live.terminal.size(), live.terminal.active_bottom_text_unfaint(80))
+        (live.predict.settled_input().ok_or(NOT_READY)?, live.received_bytes, live.terminal.size(), live.terminal.active_bottom_text_unfaint(u16::MAX))
     };
     if !empty_prompt(target.harness, &plain, &unfaint) {
         if let Some(agent) = target.harness.screen() {

@@ -253,7 +253,7 @@ fn a_personal_writer_can_finish_before_the_last_save() {
     let mut unrelated = terminal(&home);
     let mut writer = terminal(&root);
     ids.send(vec![unrelated.id() as i32, writer.id() as i32]).unwrap();
-    let done = thread::spawn(move || session.finish());
+    let done = thread::spawn(move || session.finish(Left::Nothing));
     let waiting = loop {
         match rx.recv_timeout(HANG_GUARD) {
             Ok(Saved) => continue,
@@ -333,7 +333,7 @@ fn an_agy_run_saves_a_sign_in_in_either_of_its_files() {
         }
         assert_eq!(next(), Saved, "no save after the {case} changed");
         assert_eq!(observe.recv_timeout(HANG_GUARD).unwrap(), expected);
-        assert_eq!(session.finish(), Ok(()));
+        assert_eq!(session.finish(Left::Nothing), Ok(()));
         peer.join().unwrap();
     }
 }
@@ -933,7 +933,7 @@ fn the_last_writer_wakes_one_check_even_if_busy_arrives_late() {
     *demand.current.lock().unwrap() = None;
     drop(demand);
     install_program(&bin, b"1.5.31\n");
-    session.finish().unwrap();
+    session.finish(Left::Nothing).unwrap();
     writeln!(busy, r#"{{"managed":"busy"}}"#).unwrap();
     let check = checks.recv_timeout(HANG_GUARD).expect("no check after release");
     finish_check(check, &dir, &target().account, || {});
@@ -1220,7 +1220,6 @@ fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
     let (stream, mut peer) = UnixStream::pair().unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
-    let host = stream.try_clone().unwrap();
     let writer = thread::spawn(move || {
         let mut command = [0u8; 1];
         let mut commands = Vec::new();
@@ -1238,7 +1237,7 @@ fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
         }
     });
     let (events, rx) = mpsc::channel();
-    let session = Session::observe(stream, CliKind::Codex, dir.path().into(), Cancel::new().unwrap(), move |event| {
+    let session = Session::observe(stream.into(), CliKind::Codex, dir.path().into(), Cancel::new().unwrap(), move |event| {
         events.send(event).unwrap();
     }, || Ok(vec![])).unwrap();
     assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), Saved);
@@ -1247,12 +1246,12 @@ fn a_refused_update_returns_the_same_writer_to_the_running_daemon() {
     wrong.inode ^= 1;
     // SAFETY: this is the test's duplicate socket. A mismatched receipt
     // must leave the descriptor in the parked writer.
-    assert!(unsafe { wrong.take(&host) }.is_err());
-    assert!(parked.stream.peer_addr().is_ok());
+    assert!(unsafe { wrong.take() }.is_err());
+    assert!(parked.stream.as_ref().unwrap().peer_addr().is_ok());
     fs::write(dir.path().join("auth.json"), b"written while parked").unwrap();
     drop(parked);
     saved.recv_timeout(HANG_GUARD).expect("the original writer never saw the change");
-    session.finish().unwrap();
+    session.finish(Left::Nothing).unwrap();
     // The first read, parking and the change each save. A shared watch
     // overflow can request more saves before the one final release.
     let commands = writer.join().unwrap();
@@ -1288,7 +1287,6 @@ fn an_update_waits_for_the_pending_write_and_keeps_the_lease_open() {
     use std::os::fd::IntoRawFd;
     let dir = tempfile::tempdir().unwrap();
     let (stream, mut peer) = UnixStream::pair().unwrap();
-    let host = stream.try_clone().unwrap();
     stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
     peer.set_read_timeout(Some(HANG_GUARD)).unwrap();
     let (arrived, writing) = mpsc::channel();
@@ -1305,14 +1303,14 @@ fn an_update_waits_for_the_pending_write_and_keeps_the_lease_open() {
             writeln!(peer, r#"{{"managed":"ok"}}"#).unwrap();
         }
     });
-    let observe = |stream| Session::observe(stream, CliKind::Codex, dir.path().into(), Cancel::new().unwrap(), |_| {}, || Ok(vec![])).unwrap();
+    let observe = |stream: UnixStream| Session::observe(stream.into(), CliKind::Codex, dir.path().into(), Cancel::new().unwrap(), |_| {}, || Ok(vec![])).unwrap();
     let old = observe(stream);
     writing.recv_timeout(HANG_GUARD).unwrap();
     assert!(old.events.try_send(Event::Files).is_ok());
     let (reply, parked) = mpsc::channel();
     assert!(old.events.try_send(Event::Park(reply)).is_ok(), "a file event blocked the update");
     release.send(()).unwrap();
-    let parked = parked.recv_timeout(HANG_GUARD).unwrap().unwrap();
+    let parked = parked.recv_timeout(HANG_GUARD).unwrap();
     let inherit = |parked: &Parked| {
         let plan = parked.lend().unwrap();
         // SAFETY: the parked stream owns this descriptor through both calls.
@@ -1329,15 +1327,15 @@ fn an_update_waits_for_the_pending_write_and_keeps_the_lease_open() {
     let plan = inherit(&parked);
     drop(old.watch);
     drop(old.events);
-    let Parked { stream, _resume } = parked;
-    let fd = stream.into_raw_fd();
+    let Parked { stream, _resume, .. } = parked;
+    let fd = stream.unwrap().into_raw_fd();
     assert_eq!(fd, plan.fd);
     drop(_resume);
     assert_eq!(old.worker.join().unwrap(), Err(Uncertain));
     // SAFETY: the test just gave ownership of this socket to the plan.
-    let inherited = unsafe { plan.take(&host) }.unwrap();
+    let inherited = unsafe { plan.take() }.unwrap();
     let new = observe(inherited);
-    new.finish().unwrap();
+    new.finish(Left::Nothing).unwrap();
     writer.join().unwrap();
 }
 
@@ -1376,7 +1374,7 @@ fn a_managed_restart_can_resume_only_a_verified_conversation_in_its_own_folder()
 
 impl Session {
     pub(crate) fn for_update_test(stream: UnixStream, root: &Path) -> Self {
-        Self::observe(stream, CliKind::Codex, root.to_owned(), Cancel::new().unwrap(), |_| {}, || Ok(vec![])).unwrap()
+        Self::observe(stream.into(), CliKind::Codex, root.to_owned(), Cancel::new().unwrap(), |_| {}, || Ok(vec![])).unwrap()
     }
 }
 

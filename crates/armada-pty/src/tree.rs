@@ -27,6 +27,29 @@ fn stat_of(pid: i32) -> Option<(i32, bool)> {
     Some((fields.next()?.parse().ok()?, ended))
 }
 
+/// What `/proc` tells anybody of a process, one whose memory and files it hides included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub parent: i32,
+    /// When it started, in clock ticks since the computer did.
+    pub started: u64,
+    /// Ended, every thread of it, and not yet waited for by its parent.
+    pub ended: bool,
+}
+
+/// Process `pid` as [`Seen`] (None: it is gone).
+pub fn seen(pid: i32) -> Option<Seen> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let (_, mut fields) = stat_fields(&stat)?;
+    let state = fields.next()?;
+    let parent = fields.next()?.parse().ok()?;
+    // (Fields 20 and 22 of proc(5). A process whose first thread has ended shows as a zombie
+    // while another one runs on.)
+    let threads: u32 = fields.nth(15)?.parse().ok()?;
+    let started = fields.nth(1)?.parse().ok()?;
+    Some(Seen { parent, started, ended: matches!(state, "Z" | "X") && threads < 2 })
+}
+
 /// Where a process is, as [`below`] found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Below {

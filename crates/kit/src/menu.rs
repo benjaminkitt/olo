@@ -4213,6 +4213,30 @@ mod tests {
     }
 
     #[test]
+    fn a_window_is_active_for_what_is_chosen_in_its_menu() {
+        struct Front(std::sync::mpsc::Sender<bool>);
+        impl View for Front {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let send = self.0.clone();
+                MenuBar::with(cx, vec![Menu::new("Request").item("Stop…", "stop")], move |_, cx| send.send(cx.is_window_active()).unwrap(), false).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let (send, received) = std::sync::mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Front", 320.0, 200.0), move |_| Front(send));
+        crate::lint::drawn(&window, |cx| cx.headless_active(true));
+        assert!(asked(&window, focus_menu_bar));
+        // The display gives the keyboard to the menu.
+        asked(&window, |cx| cx.headless_active(false));
+        bar_key(&window, "enter");
+        assert!(received.recv_timeout(HANG_GUARD).unwrap());
+        crate::lint::until_drawn(&window, "the menu to go", |_, cx| !cx.is_window_active());
+        window.close();
+    }
+
+    #[test]
     fn a_submenu_shortcut_waits_for_return_on_the_checked_choice() {
         struct Looks(std::sync::mpsc::Sender<String>);
         impl View for Looks {

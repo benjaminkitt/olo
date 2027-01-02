@@ -427,6 +427,7 @@ async fn glance_follows_requests_socket_and_agent_events() -> Result {
     let socket = server.dir.join("new-listener");
     let program = std::env::var_os("OLO_REX_TEST_GLANCE").unwrap_or_else(|| env!("CARGO_BIN_EXE_olo-rex-glance").into());
     let mut child = tokio::process::Command::new(program)
+        .arg("--glance")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", server.dir.join("home"))

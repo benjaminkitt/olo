@@ -76,6 +76,15 @@ pub fn ring_cell(g: &mut olo_kit::Painter, cell: &mut olo_kit::widgets::Cell, wo
     cell.say(words.to_owned());
 }
 
+/// How wide a list's column must be to show the longest of `words`
+/// whole. `lit` leaves room for the light in a [`lit_cell`].
+pub fn column_width<'a>(words: impl IntoIterator<Item = &'a str>, lit: bool) -> f32 {
+    let font = style::ui_font(olo_kit::FontWeight::NORMAL);
+    let longest = words.into_iter().map(|word| f32::from(style::text_width(word.to_owned(), style::PLAIN_SIZE, font.clone()))).fold(0.0, f32::max);
+    let light = if lit { LIGHT + m::TIGHT } else { 0.0 };
+    (longest + light + 2.0 * m::CELL_INSET).ceil() + 1.0
+}
+
 /// Add Host's width: room for an address, and for a command a host is
 /// asked to run, on a line.
 pub const ADD_HOST_WIDTH: f32 = 480.0;

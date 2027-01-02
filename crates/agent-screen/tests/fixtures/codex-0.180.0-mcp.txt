@@ -1,0 +1,39 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› hello
+
+
+• I have finished the first part of the work.
+
+  Worked for <1s • 17:03
+
+
+› go on
+
+
+    ▸ Calling pears.count_pears
+
+
+
+
+
+
+
+
+
+
+
+
+  Field 1/1
+  Allow the pears MCP server to run tool "count_pears"?
+
+  crate: north
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+  enter to submit | esc to cancel

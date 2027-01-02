@@ -6,14 +6,14 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use zstd::zstd_safe::{self, CParameter, ResetDirective};
 
 use crate::chunk::{self, ChunkId, ChunkRef};
-use crate::index::{Entry, EntryKind, Index, validate_rel_path};
+use crate::folder::Folder;
+use crate::index::{Entry, EntryKind, Index};
 
 /// Maximum uncompressed size of a single `Data` piece (2 MiB), keeping both
 /// sender and receiver memory bounded at a few MiB for arbitrarily large files.
@@ -600,12 +600,13 @@ pub fn materialize(kind: RecipeKind, ops: &[PlanOp], read: &mut impl FnMut(u64, 
 /// Apply a [`Recipe`] against existing files under `root`, writing the
 /// reconstructed bytes to `out` and returning their whole-file BLAKE3.
 pub fn apply_recipe(recipe: &Recipe, root: &Path, out: &mut impl Write) -> io::Result<[u8; 32]> {
+    let root = Folder::open(root)?;
     let mut hasher = blake3::Hasher::new();
     let mut copy_buf = vec![0u8; 64 << 10];
     for piece in &recipe.pieces {
         match piece {
             Piece::Copy { from, offset, len } => {
-                let mut f = open_safe_basis(root, from)?;
+                let mut f = root.file_below(from)?;
                 f.seek(SeekFrom::Start(*offset))?;
                 let mut rem = *len;
                 while rem > 0 {
@@ -618,7 +619,7 @@ pub fn apply_recipe(recipe: &Recipe, root: &Path, out: &mut impl Write) -> io::R
             }
             Piece::Data { raw_len, codec, bytes } => {
                 let raw = decode_data_piece(*raw_len, codec, bytes, |from, off, len| {
-                    let mut f = open_safe_basis(root, from)?;
+                    let mut f = root.file_below(from)?;
                     f.seek(SeekFrom::Start(off))?;
                     let mut buf = vec![0u8; len];
                     f.read_exact(&mut buf)?;
@@ -632,19 +633,6 @@ pub fn apply_recipe(recipe: &Recipe, root: &Path, out: &mut impl Write) -> io::R
     Ok(*hasher.finalize().as_bytes())
 }
 
-fn open_safe_basis(root: &Path, rel: &str) -> io::Result<fs::File> {
-    validate_rel_path(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let mut cur = root.to_path_buf();
-    for seg in rel.split('/') {
-        cur.push(seg);
-        let meta = fs::symlink_metadata(&cur)?;
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "basis path traverses symlink"));
-        }
-    }
-    fs::File::open(cur)
-}
-
 fn zstd_err(code: usize) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, zstd_safe::get_error_name(code))
 }
@@ -653,6 +641,7 @@ fn zstd_err(code: usize) -> io::Error {
 mod tests {
     use super::*;
     use crate::index::Filter;
+    use std::fs;
 
     fn jsonl_lines(start: usize, count: usize) -> Vec<u8> {
         let mut out = Vec::new();

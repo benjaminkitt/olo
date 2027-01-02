@@ -410,9 +410,10 @@ impl Image {
     }
 }
 
+/// The largest icon file that is drawn, in bytes.
 // A launcher can name a file directly. Check the opened file too, and
 // cap the read even if it grows between the metadata check and EOF.
-const ICON_LIMIT: usize = 4 * 1024 * 1024;
+pub const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
 fn icon_bytes(path: &Path, limit: usize) -> Option<Vec<u8>> {
     #[cfg(test)]
@@ -770,6 +771,16 @@ pub fn spawn_detached_app_with(cmd: &str, app_id: &str, env: &[(&str, &str)]) ->
 /// (Deskbar's ⌘-click): the kit's `instance::forward` hands nothing over
 /// then, and clears it, so what the copy starts isn't one too.
 pub const NEW_INSTANCE: &str = "OLO_NEW_INSTANCE";
+
+/// Set for a login item, to the process ID of the session that starts it.
+pub(crate) const LOGIN_ITEM: &str = "OLO_LOGIN_ITEM";
+
+/// Whether the session started this program as a login item. The person
+/// didn't ask for it now, so it has nobody to tell that it can't open.
+/// (What a login item starts has the variable too, but another parent.)
+pub fn started_at_login() -> bool {
+    std::env::var(LOGIN_ITEM).is_ok_and(|session| session == std::os::unix::process::parent_id().to_string())
+}
 
 /// Wait for a launched child on a worker and return its pid to the launcher.
 pub fn reap_child(mut child: std::process::Child) -> u32 {

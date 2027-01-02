@@ -154,6 +154,69 @@ fn a_checked_tables_example_shows_count_first_and_the_pivot_controls_in_the_prev
     Ok(())
 }
 
+// A person compares the two versions to see what a change does. This change
+// adds only ordinary controls, and both pictures used to look the same.
+#[test]
+fn the_comparison_shows_a_change_that_adds_only_ordinary_controls() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{Proxy, lint, px, size};
+    use otalk_check::Fixture;
+    use otalk_package::{Layer, Package};
+    use std::{path::Path, sync::Arc};
+
+    const KEYS: &str = "Open ⌘O   Save ⌘S   Undo ⌘Z   Redo ⇧⌘Z   Bold ⌘B   Italic ⌘I   Underline ⌘U";
+    let _lint = lint::Lint::new();
+    let package = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/otalk/apps/tables"))?;
+    let change = Layer::parse(&format!(
+        r#"// @layer {{"id":"keys","name":"Keys","app":"tables","origin":"local","version":1,"host":[1,1],"base":[3,3]}}
+// @add matching-colors
+state matched = false
+// @replace formula-line
+view formulaLine(aggregate: Text, help: Bool, colors: Bool) for lines tables.layout, tables.formulas {{
+    Text("{KEYS}", id: "keys")
+    Row(id: "entry") {{
+        Button("Reset Colors", id: "reset-colors", press: () => matched = false)
+        Check(matched, label: "Match colors", id: "match", change: on => matched = on)
+        FormulaBar(completion: help, references: colors, grow: 1, id: "formula")
+        FormulaAction(aggregate, id: "quick-{{aggregate}}")
+    }}
+}}
+"#
+    ))?;
+    for (layers, added) in [(vec![], false), (vec![change], true)] {
+        let program = Arc::new(package.effective(&layers)?.compile(&[])?);
+        let fixture = Fixture { width: 748., height: 420., ..Default::default() };
+        let mut desktop = Desktop::comparison("olo.otalk.preview", "Tables", move |stop| {
+            let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &fixture, &[], &[], stop)?;
+            Ok((app, drafts))
+        })
+        .size(748., 420.);
+        desktop.isolate_preview();
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        lint::until_drawn(window, "the sheet", |w, _| w.component_node("cells").is_some());
+        // The whole line of keys fits the first width and ends in an
+        // ellipsis at the second. It is there at both.
+        for width in [748., 368.] {
+            lint::drawn(window, move |cx| cx.resize_window(size(px(width), px(420.))));
+            lint::until_drawn(window, "the resized sheet", move |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(width));
+            let nodes = lint::nodes(window);
+            let sheet = nodes.iter().find(|n| n.role == "Image" && n.name.as_deref() == Some("Spreadsheet")).expect("the sample");
+            let line = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref() == Some(KEYS));
+            assert_eq!(line.is_some(), added, "at {width}");
+            let Some(line) = line else { continue };
+            assert!(line.x >= sheet.x && line.x + line.width <= sheet.x + sheet.width + 1., "{line:?} in {sheet:?}");
+            for (role, name) in [("Button", "Reset Colors"), ("CheckBox", "Match colors")] {
+                let part = nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("{name} is missing at {width}"));
+                assert!(!part.enabled && !part.clickable && part.y >= line.y + line.height, "{part:?}");
+            }
+        }
+        window.close();
+    }
+    Ok(())
+}
+
 #[test]
 fn the_rex_preview_keeps_the_vault_link_at_the_requested_edge() -> anyhow::Result<()> {
     use crate::{Desktop, Hub};

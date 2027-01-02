@@ -570,7 +570,7 @@ def sandbox(opts, case, tmp, out):
                XDG_CONFIG_HOME="/work/config", XDG_DATA_HOME="/work/data", OLO_DATA="/src/data", TSESSION_TREE_ONLY="1",
                OLO_LANGUAGE=opts.language, CARGO_TARGET_DIR="/target", TSESSION_PROFILE="debug", OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0",
                OLO_REX_AGENTS_DIR="/work/agents", OLO_REX_LINK_LOCAL="/usr/bin/false", OLO_KEYCHAIN_SOCKET="/work/no-keychain",
-               OLO_OTALK_EXTERNAL_REX="1", REX_SERVER_SOCKET="unix:///work/no-default.sock", REX_SLOW_NAME="slow",
+               REX_SERVER_SOCKET="unix:///work/no-default.sock", REX_SLOW_NAME="slow",
                REX_SLOW_DIR="/work/slow", REX_SLOW_COUNT="/work/count.json")
     subprocess.run(cmd, env=env, check=True, stdin=subprocess.DEVNULL, timeout=420 if case in STATUS_CASES else 180)
 

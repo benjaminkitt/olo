@@ -49,6 +49,15 @@ pub fn takes_account_runs(file: &std::fs::File) -> bool {
     file_says(file, ".olo.account.runs", ACCOUNT_RUNS)
 }
 
+/// A daemon that takes those runs as they are, whatever Account Pool still has to do for
+/// them: a save that failed, an account change under way, a conversation not begun. One that
+/// doesn't say so ends as it starts over any of these, and every agent of the host with it.
+pub const TAKES_UNSETTLED_RUNS: &[u8; 33] = b"olo-armadad takes unsettled runs\n";
+
+pub fn takes_unsettled_runs(file: &std::fs::File) -> bool {
+    file_says(file, ".olo.account.unsettled", TAKES_UNSETTLED_RUNS)
+}
+
 pub fn takes_accounts(file: &std::fs::File, role: &[u8]) -> bool {
     file_says(file, ".olo.accounts", role)
 }

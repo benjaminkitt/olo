@@ -27,6 +27,7 @@ pub mod slider;
 pub mod slim_scroll;
 pub mod split;
 pub mod status;
+pub mod steps;
 pub mod strip;
 pub mod tabs;
 pub mod text_control;
@@ -41,7 +42,8 @@ pub mod wrap_table;
 
 pub use alert::{
     ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertChain, AlertFrame, AppAlert, ChainPlaces, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title,
-    alert_width, ask_to_save, button_row, message_width, open_alert, open_alert_keeping, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height, paragraph_lines,
+    alert_width, ask_to_save, button_row, message_width, open_access_alert, open_alert, open_alert_keeping, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height,
+    paragraph_lines,
     save_all::{FailureWords, Goes, Kind, Reason, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, StopCheck, UnsavedDoc, WordedSaveAll, ask_to_save_all, halt_save_all},
     ways_in,
 };
@@ -57,7 +59,7 @@ pub use find_bar::{find_bar, find_row, find_said};
 pub use image_view::{ImageView, image_view};
 pub use indicator::{INDICATOR_GAP, Indicator, indicators};
 pub use key_hint::KeyHint;
-pub use light::{LIGHT, Light, busy_of, light, light_of, paint as paint_light, paint_busy, paint_turning, ring_of, turning_of};
+pub use light::{LIGHT, Light, busy_of, light, light_of, paint as paint_light, paint_busy, paint_check, paint_turning, ring_of, turning_of};
 pub use link_text::{LinkKind, LinkText, LinkTextEvent, Look as LinkLook, Words, WordsLink, link_text, words_rows};
 pub use list::{Cell, Column, ColumnListView, HEADER_HEIGHT, ListModel, SortKey, list_height};
 pub use menu_field::{ALL_CHOSEN, MenuField, NONE_CHOSEN, divider_for, line_up};
@@ -71,6 +73,7 @@ pub use slider::Slider;
 pub use slim_scroll::{SLIM_BAR, SLIM_NEAR, SlimScrollBar};
 pub use split::{Split, split_divider, split_grip};
 pub use status::{BASELINE_TO_BAR, STATUS_GAP, StatusBar, level_bar};
+pub use steps::{STEPS_HEIGHT, StatusHeader, StepState, Steps, step_mark, step_row};
 pub use strip::{STRIP_FADED, STRIP_HEIGHT, STRIP_ROW, STRIP_SIDE_HEAD, STRIP_SIDE_MAX, STRIP_SIDE_MIN, STRIP_SIDE_WIDTH, StripAction, StripGroup, StripTab, TabStrip};
 pub use tabs::{TAB_HEIGHT, TabView, tabs_width};
 pub use text_control::TextControl;

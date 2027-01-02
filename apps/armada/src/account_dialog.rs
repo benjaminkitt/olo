@@ -2,7 +2,7 @@
 //! A pin change consumes the preview, so the next pin needs another one.
 use super::*;
 use crate::provider_accounts::{Event, eligibility, event, label, mode_name, percentage, reading, time, why};
-use olo_armada_proto::provider_accounts::{Account, Action, Command, Conflict, Period, Preview, Program, REVISION, Source, Window};
+use olo_armada_proto::provider_accounts::{Account, Action, Command, Conflict, Mode, Period, Preview, Program, REVISION, Source, Window};
 use olo_kit::words::{count, tr};
 
 fn sample(w: &Window) -> String {
@@ -32,7 +32,8 @@ struct Line {
 
 pub(super) struct Dialog {
     title: String,
-    detail: String,
+    /// Its paragraphs, above the list.
+    detail: Vec<String>,
     rows: Vec<Line>,
     list: ListModel,
     review: Option<(Preview, u64, olo_kit::Messenger<Msg>)>,
@@ -48,7 +49,7 @@ pub(super) enum Choice {
     Close,
 }
 
-fn show(title: String, detail: String, rows: Vec<Line>, review: Option<(Preview, u64, olo_kit::Messenger<Msg>)>) -> olo_kit::WindowHandle<Dialog> {
+fn show(title: String, detail: Vec<String>, rows: Vec<Line>, review: Option<(Preview, u64, olo_kit::Messenger<Msg>)>) -> olo_kit::WindowHandle<Dialog> {
     let opts = WindowOptions { fixed: true, ..WindowOptions::new(title.clone(), 640., 1.).dialog().child().fits_content() };
     open_window(opts, move |_| {
         let list = ListModel::new(false);
@@ -77,15 +78,22 @@ pub(super) fn details(p: &Program, selected: Option<&Account>) -> olo_kit::Windo
     if let Some(at) = p.expected_reset {
         detail.push_str(&format!("\n{}", olo_kit::tr!("Expected reset at {}", time(at))));
     }
-    show(olo_kit::tr!("{} accounts", p.cli.display_name()), detail, rows, None)
+    show(crate::provider_accounts::accounts_of(p.cli).into(), vec![detail], rows, None)
 }
 
-pub(super) fn review(p: Preview, account: Option<String>, visit: u64, to: olo_kit::Messenger<Msg>) -> Option<olo_kit::WindowHandle<Dialog>> {
+/// `lacks` is the kind of account (“Claude”) that Token Manager has none of for this program.
+pub(super) fn review(p: Preview, account: Option<String>, lacks: Option<&str>, visit: u64, to: olo_kit::Messenger<Msg>) -> Option<olo_kit::WindowHandle<Dialog>> {
     let program = p.cli.display_name();
     let (title, detail) = match p.action {
         Action::Mode => (
             olo_kit::tr!("Change how {} signs in?", program),
-            olo_kit::tr!("{} will use {} in every project on this host. Running agents will pause and start fresh sessions.", program, tr(mode_name(p.target?))),
+            match p.target? {
+                target @ Mode::AccountPool => olo_kit::tr!(
+                    "{} will use {} in every project on this host. Running agents will write a handoff and stop. Once an account is ready, one of them starts a fresh session. Account Pool runs one {} agent at a time.",
+                    program, tr(mode_name(target)), program
+                ),
+                target => olo_kit::tr!("{} will use {} in every project on this host. Running agents will pause and start fresh sessions.", program, tr(mode_name(target))),
+            },
         ),
         Action::Change => (
             olo_kit::tr!("Change the account for {}?", program),
@@ -98,19 +106,27 @@ pub(super) fn review(p: Preview, account: Option<String>, visit: u64, to: olo_ki
         ),
         _ => return None,
     };
+    let mut detail = vec![detail];
+    if let (Some(Mode::TokenPool), Some(kind)) = (p.target, lacks) {
+        detail.push(olo_kit::tr!("Token Manager has no {} account on this host. Until you add one, agents use {}’s own sign-in.", kind, program));
+    }
     let mut rows = Vec::new();
     for a in &p.affected {
         let missing = p.waiting.iter().any(|w| w.tree == a.tree && w.handle == a.handle);
         let mut reasons = Vec::new();
         let mut pin = None;
         if missing { reasons.push(tr("Missing handoff")); }
-        if matches!(p.action, Action::Mode) {
+        if matches!(p.action, Action::Mode | Action::Change) {
             for conflict in &a.conflicts {
                 reasons.push(tr(match conflict {
-                    Conflict::Pin => { pin = Some((a.tree.clone(), a.handle.clone())); "Pinned account" }
+                    Conflict::Pin => {
+                        // (Only a change of mode can clear it here.)
+                        pin = p.target.map(|_| (a.tree.clone(), a.handle.clone()));
+                        "Pinned account"
+                    }
                     Conflict::OptOut => "Token Manager is off for this agent",
                     Conflict::Override => "Check program settings and API keys",
-                    Conflict::Unconfirmed => "Verify the current session",
+                    Conflict::Unconfirmed => "Send it a message or stop it first",
                 }));
             }
         }
@@ -126,7 +142,7 @@ pub(super) fn review(p: Preview, account: Option<String>, visit: u64, to: olo_ki
 
 impl Dialog {
     fn blocked(&self) -> bool {
-        self.review.as_ref().is_some_and(|(p, ..)| matches!(p.action, Action::Mode) && p.affected.iter().any(|a| !a.conflicts.is_empty()))
+        self.review.as_ref().is_some_and(|(p, ..)| matches!(p.action, Action::Mode | Action::Change) && p.affected.iter().any(|a| !a.conflicts.is_empty()))
     }
 
     fn pin(&self) -> Option<&(String,String)> {
@@ -165,7 +181,7 @@ impl View for Dialog {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let mut body = vec![StringView::new(self.detail.clone()).wrap(true).into_element()];
+        let mut body: Vec<_> = self.detail.iter().map(|words| StringView::new(words.clone()).wrap(true).into_element()).collect();
         if !self.rows.is_empty() {
             let cols = vec![Column::new("Agent", 191.).no_sort(), Column::new("Details", 326.).no_sort()];
             let list = ColumnListView::new(cx, "account-work", &self.list, cols, self.rows.len(), |this: &Self, cell, g| {
@@ -180,7 +196,12 @@ impl View for Dialog {
                     body.push(StringView::new(olo_kit::tr!("Clear the pin for {}/{}? Other pins will stay in place.", tree, handle)).wrap(true).into_element());
                     keep_or_go(cx, Button::new("Clear Pin").on_click(cx.msg(Choice::Clear(tree.clone(),handle.clone()))), "Cancel", Choice::Close)
                 } else {
-                    body.push(StringView::new("Resolve the listed conflicts before changing the sign-in mode.").wrap(true).into_element());
+                    let account = matches!(p.action, Action::Change);
+                    body.push(
+                        StringView::new(if account { "Resolve the listed conflicts before changing the account." } else { "Resolve the listed conflicts before changing the sign-in mode." })
+                            .wrap(true)
+                            .into_element(),
+                    );
                     button_row().child(Button::new("Close").default(true).on_click(cx.msg(Choice::Close)))
                 }
             } else {

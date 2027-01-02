@@ -266,6 +266,18 @@ pub(super) fn norm_dir(d: &str) -> Option<String> {
     Some(if trimmed.is_empty() { "/".to_owned() } else { trimmed.to_owned() })
 }
 
+/// Whether a question asks to trust a repository whose root another account owns or can write
+/// to, or more than could be read. A person answers it in its tab. (On 2026-12-07 an empty
+/// `/var/tmp/.git`, not this account's, made every folder under `/var/tmp` part of one
+/// repository.) Armada's `trust_is_its_own` asks the same of a root.
+pub(super) fn persons_trust(asked: &olo_agent_screen::FolderTrustPrompt) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    let closed = |root: &str| std::fs::metadata(root).is_ok_and(|m| m.is_dir() && m.uid() == me && m.mode() & 0o1022 == 0);
+    asked.repository.as_deref().is_some_and(|root| !closed(root))
+}
+
 impl TrustAtStart {
     fn of(entry: &NativeSubagent, until: Instant) -> Self {
         let primary = entry.cwd.as_deref().and_then(norm_dir);
@@ -289,8 +301,17 @@ impl TrustAtStart {
     ///   launch `primary` directory (never a foreign folder). A pathless
     ///   primary prompt requires `primary.is_some()` (and the trust worker
     ///   additionally verifies process-cwd binding before confirming).
+    /// - The root of a repository is looked at by the worker ([`persons_trust`]).
     pub(super) fn owns_parts(primary: Option<&str>, add_dirs: &[String], asked: &olo_agent_screen::FolderTrustPrompt) -> bool {
+        // (A yes to more than a folder and its repository is a person's.)
+        if asked.repository.as_deref() == Some("") {
+            return false;
+        }
         let p_norm = primary.and_then(norm_dir);
+        // (Claude Code 2.1.358 names a repository by its root alone in a folder further down.)
+        if let Some(root) = asked.repository_alone() {
+            return p_norm.is_some_and(|own| std::path::Path::new(&own).starts_with(root));
+        }
         if asked.is_add_dir {
             asked.folder.as_deref().and_then(norm_dir).is_some_and(|f| add_dirs.iter().filter_map(|a| norm_dir(a)).any(|a| a == f) || p_norm.as_deref() == Some(f.as_str()))
         } else {
@@ -2626,6 +2647,10 @@ impl Service {
                     cls.summary = Some(why.clone());
                 } else if cls.summary.is_none() {
                     cls.summary = status_msg.clone();
+                }
+                // (`send` refuses every key there.)
+                if cls.folder_trust.as_ref().is_some_and(persons_trust) {
+                    cls.summary = cls.summary.map(|asks| format!("{asks} A person answers that in its tab."));
                 }
                 let draft = redraw.or_else(|| entry.cli.feedback_draft(&screen));
                 (cls, screen, draft)
@@ -6610,8 +6635,8 @@ impl Service {
     /// Startup `--trust` worker spawned immediately upon registration:
     /// - Strictly bounded by `until` (captured BEFORE `session.new_window`) on
     ///   all reads, locks, and key writes (`look_until`, `write_within`).
-    /// - Requires `looked.is_fresh_ordered()` and re-checks `TrustAtStart::owns_parts`
-    ///   AND intended folder on EVERY verifying frame (including after Down).
+    /// - Requires `looked.is_fresh_ordered()` and re-checks `TrustAtStart::owns_parts`,
+    ///   `persons_trust` AND intended folder on EVERY verifying frame (including after Down).
     /// - Verifies process cwd binding on pathless primary prompts (fail-closed)
     ///   and revalidates the prompt + selection if the screen changed during
     ///   the process query.
@@ -6631,7 +6656,7 @@ impl Service {
             let primary: Option<String> = entry.cwd.as_deref().and_then(norm_dir);
             let add_dirs: Vec<String> = entry.add_dirs.iter().filter_map(|d| norm_dir(d)).collect();
             let which = TrustAtStart::which;
-            let is_own = |trust: &olo_agent_screen::FolderTrustPrompt| TrustAtStart::owns_parts(primary.as_deref(), &add_dirs, trust);
+            let is_own = |trust: &olo_agent_screen::FolderTrustPrompt| TrustAtStart::owns_parts(primary.as_deref(), &add_dirs, trust) && !persons_trust(trust);
 
             struct AtStart<'a>(&'a Service, &'a str);
             impl Drop for AtStart<'_> {
@@ -11811,6 +11836,72 @@ mod box_tests {
         }
     }
 
+    /// Claude Code 2.1.358 can ask to trust a repository and the person's home folder with one
+    /// yes. A parent agent's keys answered it.
+    #[tokio::test]
+    async fn no_key_answers_a_question_that_trusts_more_than_the_childs_folder() {
+        let asks = |what: &str| json!({ "content": std::fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-2.1.358-trust-{what}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap() });
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        *target.screen.lock().unwrap() = asks("repository-and-home");
+        for keys in [&["worker", "--key", "Down"][..], &["worker", "--force", "--enter"]] {
+            let sent = target.ask("send", keys).await;
+            assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{keys:?}: {sent:?}");
+        }
+        *target.screen.lock().unwrap() = asks("folder");
+        let sent = target.ask("send", &["worker", "--key", "Down"]).await;
+        assert!(sent.ok, "{sent:?}");
+    }
+
+    /// Where another account had left an empty `.git` in `/var/tmp`, `start --trust` trusted all
+    /// of `/var/tmp` for a child in one of its folders.
+    #[tokio::test]
+    async fn a_start_trusts_a_repository_only_where_nobody_else_can_write_to_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let (_scratch, root) = crate::scratch::new("trust-root");
+        let own = root.join("child");
+        std::fs::create_dir(&own).unwrap();
+        let (repository, folder) = (root.display().to_string(), own.display().to_string());
+        let recorded = |name: &str| std::fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-{name}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        for asks in [
+            // (2.1.358 names the root and not the folder.)
+            recorded("2.1.358-trust-repository").replace("/home/rae/Projects/Somewhere with a long name", &repository),
+            recorded("2.1.339-first-start-in-repository-120x40").replace("/var/tmp/olo-armada-lead/never-seen-0HTBWy", &folder).replace("\n /var/tmp\n", &format!("\n {repository}\n")),
+        ] {
+            let marked = asks.replace("❯ No", "  No").replace("  Yes", "❯ Yes");
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, Some(DONE), vec![marked]).await;
+            let service = &target.mock.service;
+            // The child's program works in its folder.
+            target.mock.process_view();
+            let program = service.paths.dir.join("proc/2000000001");
+            std::fs::create_dir(&program).unwrap();
+            std::os::unix::fs::symlink(&own, program.join("cwd")).unwrap();
+            let mut worker = test_entry("sa-w", "worker");
+            worker.cwd = Some(folder.clone());
+            for (mode, answered) in [(0o777, false), (0o755, true)] {
+                std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+                *target.screen.lock().unwrap() = json!({ "content": asks });
+                let until = Instant::now() + Duration::from_secs(10);
+                service.lock().live.get_mut("sa-w").unwrap().trust = Some(TrustAtStart::of(&worker, until));
+                service.spawn_trust_at_start(&worker, until);
+                let over = async {
+                    while service.lock().live["sa-w"].trust.is_some() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(12), over).await.expect("the answering ends by itself");
+                let keys: &[&str] = if answered { &["\x1b[B", "\r"] } else { &[] };
+                assert_eq!(target.writes.lock().unwrap().as_slice(), keys, "{mode:o}:\n{asks}");
+                if !answered {
+                    let status = target.ask("status", &["worker", "--json"]).await;
+                    assert!(status.data["summary"].as_str().is_some_and(|said| said.ends_with("A person answers that in its tab.")), "{status:?}");
+                    let sent = target.ask("send", &["worker", "--force", "--key", "Down"]).await;
+                    assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{sent:?}");
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_message_stops_at_a_feedback_draft_even_in_a_command_tab() {
         let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, Some(DRAFT)).await;
@@ -12907,6 +12998,17 @@ mod box_tests {
         assert!(TrustAtStart::owns_parts(Some("/"), &[], &root_trust));
         let root_add = olo_agent_screen::FolderTrustPrompt { is_add_dir: true, ..root_trust.clone() };
         assert!(TrustAtStart::owns_parts(Some("/var/tmp"), &["/".into()], &root_add));
+        // Claude Code 2.1.358's questions. A repository named by its root alone has to hold the
+        // child's folder. `--trust` never covers the person's home folder besides.
+        let asks = |what: &str| {
+            let screen = std::fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/claude-2.1.358-trust-{what}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            olo_agent_screen::parse_folder_trust(&screen).unwrap()
+        };
+        let own = "/home/rae/.local/share/olo/otalk/.agent";
+        assert!(TrustAtStart::owns_parts(Some(own), &[], &asks("folder")));
+        assert!(TrustAtStart::owns_parts(Some("/home/rae/Projects/Somewhere with a long name/otalk"), &[], &asks("repository")));
+        assert!(!TrustAtStart::owns_parts(Some(own), &[], &asks("repository")));
+        assert!(!TrustAtStart::owns_parts(Some(own), &[], &asks("repository-and-home")));
 
         // 2. A6 / N7: 3-choice answered box with truncated session-choice label keeps the same answered box (no b2).
         let full_ap = asking("cargo test --all");

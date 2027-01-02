@@ -218,39 +218,26 @@ fn a_second_limit_keeps_the_undelivered_assignment_and_its_copy() {
     assert!(first.finish_rollout(&db).is_err());
 }
 
+/// A host on which v2027.01.01 held a project because it could not save a transcript there.
+/// Nothing let such a project go, so none of its agents ever started again.
 #[test]
-fn a_damaged_copy_holds_only_its_project_after_the_other_returns() {
+fn a_project_that_an_earlier_release_held_is_let_go_while_its_change_waits() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("state");
-    let db = Db::open(&path).unwrap();
-    let run = |tree:&str| Run {tree:tree.into(),agent:tree.into(),spawn:if tree=="first" {1} else {2},session:"old".into(),cwd:"/studio".into()};
-    let mut change = Change::begin(&db,OWNER,vec![run("first"),run("second")],vec![],NOW,Action::Stop).unwrap();
-    for tree in ["first","second"] {
-        let target = run(tree);
-        change.claim_stop(&db,&target,NOW).unwrap();
-        change.exited(&db,&target).unwrap();
-        let path = (tree=="second").then(|| "/studio/second.txt".to_owned());
-        if path.is_none() { caller::hold(&db,tree,caller::Cause::Project,change.id()).unwrap() }
-        change.synced(&db,&target,path).unwrap();
-    }
-    change.stage(&db,roster()[0].clone(),roster()[1].clone()).unwrap();
-    let owner = Account {id:SAM,generation:5,..OWNER};
-    change.accept_switch(&db,owner).unwrap();
-    assert!(!change.permits("first"));
-    change.save_children(&db, vec![Child {
-        tree: "first".into(), parent: "first".into(), agent: "build".into(),
-        handle: "api".into(), cli: CliKind::Claude, run: Some((4, "p4".into())),
-        stopped: Some(NOW), released: false,
-    }]).unwrap();
-    assert!(!change.ready_to_release(&db).unwrap());
-    change.update_return(&db,"second",|r|r.done=true).unwrap();
-    change.finish_rollout(&db).unwrap();
-    drop(db);
-    let db = Db::open(path).unwrap();
-    let reserve = |tree:&str,owner| caller::Admission::new(&db,owner).reserve(tree,Start{tree:tree.into(),agent:"other".into(),spawn:9}).unwrap();
-    assert!(reserve("second",owner));
-    assert!(!reserve("first",owner));
-    assert!(!reserve("first",Account{program:CliKind::Claude,..owner}));
+    let db = Db::open(dir.path().join("state")).unwrap();
+    let kim = Run { tree: "studio".into(), agent: "kim".into(), spawn: 1, session: "old".into(), cwd: "/studio".into() };
+    let mut change = Change::begin(&db, OWNER, vec![kim.clone()], vec![], NOW, Action::Stop).unwrap();
+    change.claim_stop(&db, &kim, NOW).unwrap();
+    change.exited(&db, &kim).unwrap();
+    change.synced(&db, &kim, None).unwrap();
+    caller::hold(&db, "studio", caller::Cause::Project, change.id()).unwrap();
+    let starts = |program| {
+        let start = Start { tree: "studio".into(), agent: "sam".into(), spawn: 9 };
+        caller::Admission::new(&db, Account { program, ..OWNER }).reserve("studio", start).unwrap()
+    };
+    assert!(!starts(CliKind::Claude));
+    db.end_project_holds().unwrap();
+    assert!(starts(CliKind::Claude));
+    assert!(!starts(OWNER.program), "the change itself still waits");
 }
 
 #[test]

@@ -149,9 +149,20 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
     if let Some(link) = link {
         args.push(link.to_owned());
     }
-    if olo_kit::instance::forward(&instance, &args) {
+    let handed = if terminal { otalk_kit::one_client::forward(&instance, &args) } else { olo_kit::instance::forward(&instance, &args) };
+    if handed {
         return acknowledge(flags);
     }
+    // Before anything of the app is opened. This lasts until the app ends.
+    let _only = match terminal.then(|| otalk_kit::one_client::otalk(&profile.root, &args)).transpose() {
+        Ok(only) => only,
+        Err(other) => {
+            // An alert stays until the person has read it. The next launch
+            // must not wait for that.
+            drop((launching, lease));
+            return Ok(other.finish()?);
+        }
+    };
     let (draft, installed) = match checked {
         Some(pair) => pair,
         None => {
@@ -211,6 +222,9 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
     if let Some((kind, published)) = installed {
         desktop = desktop.foundation(kind, published);
     }
+    // (Activity's window has its title in the person's language.)
+    olo_kit::words::choose();
+    let entry = crate::launcher::window::Entry::new(&profile, id, safe, private, &draft, desktop.window_title());
     if let Some(host) = models {
         desktop = desktop.document_models(host);
     }
@@ -222,6 +236,8 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
     }
     if native == Foundation::Rex {
         desktop = desktop.terminal_profile(&dir.join("terminal"), quick && !crate::restarting(), flags.contains(&"--new-window"), link.filter(|_| !crate::restarting()), forwarding)?;
+        let chosen = entry.clone();
+        otalk_kit::follow_terminal_icon(move |icon| chosen.choose(icon));
         crate::rex::program_panels::install()?;
         crate::terminal::listen(&profile)?;
     }
@@ -241,7 +257,14 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
             desktop = desktop.barriers(rx);
         }
         desktop = desktop.sandboxed_revisions(&registry, id, build)?;
-        if !private {
+        let shown = entry.clone();
+        if private {
+            desktop = desktop.rendered(move |revision, success| {
+                if success {
+                    shown.follow(revision);
+                }
+            });
+        } else {
             let app = id.to_owned();
             let started = profile.clone();
             let attempt = std::sync::Mutex::new(attempt);
@@ -260,6 +283,9 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
                 }
                 if let Err(e) = registry.rendered(&app, revision, success) {
                     eprintln!("Could not record the first frame of {app} at {revision}. {e}");
+                }
+                if success {
+                    shown.follow(revision);
                 }
             });
             desktop = desktop.trusted_host(crate::editor::Editor { owner: owner.clone(), profile: profile.clone(), app: id.to_owned() });
@@ -295,6 +321,8 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
         }
         return Err(error);
     }
+    // app_server and Deskbar look for it as soon as they see the window.
+    entry.save(&draft.base);
     acknowledge(flags)?;
     olo_kit::on_looper_exit(move || drop(lease));
     drop(owner);

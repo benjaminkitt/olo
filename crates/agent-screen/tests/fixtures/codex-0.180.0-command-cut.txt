@@ -1,0 +1,40 @@
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: May I count sixty pears?
+
+  $ printf 'pear 1\n'
+  printf 'pear 2\n'
+  printf 'pear 3\n'
+  printf 'pear 4\n'
+  printf 'pear 5\n'
+  printf 'pear 6\n'
+  printf 'pear 7\n'
+  printf 'pear 8\n'
+  printf 'pear 9\n'
+  printf 'pear 10\n'
+  printf 'pear 11\n'
+  printf 'pear 12\n'
+  printf 'pear 13\n'
+  printf 'pear 14\n'
+  printf 'pear 15\n'
+  printf 'pear 16\n'
+  printf 'pear 17\n'
+  printf 'pear 18\n'
+  printf 'pear 19\n'
+  printf 'pear 20\n'
+  printf 'pear 21\n'
+  printf 'pear 22\n'
+  printf 'pear 23\n'
+  printf 'pear 24\n'
+  printf 'pear 25\n'
+  printf 'pear 26\n'
+  printf 'pear 27\n'
+  printf 'pear 28\n'
+  [… 66 lines] ^a view all
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `printf "pear 1\\n"` (p)
+  3. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel

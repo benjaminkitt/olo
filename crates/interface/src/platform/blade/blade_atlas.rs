@@ -31,6 +31,9 @@ struct Uploads {
 struct BladeAtlasState {
     #[cfg(not(gles))]
     gpu: Arc<gpu::Context>,
+    /// What uploads are copied from. Each keeps its place in it until the
+    /// GPU is done with the frame that copies it, or until its tile is let
+    /// go before any frame copies it.
     #[cfg(not(gles))]
     upload_belt: BufferBelt,
     storage: BladeAtlasStorage,
@@ -52,6 +55,10 @@ struct BladeAtlasState {
     /// still draw it (none: the one being recorded).
     #[cfg(not(gles))]
     unused: Vec<(BladeAtlasTexture, Option<gpu::SyncPoint>)>,
+    /// Where the frame being recorded copies tiles from that were let go
+    /// since. It reads them all the same if it is submitted.
+    #[cfg(not(gles))]
+    let_go: Vec<gpu::BufferPiece>,
     /// Textures made so far (each a buffer of the GPU's: 4 MB for one of
     /// pictures): for tests, and to say what a change here costs.
     textures_made: u64,
@@ -224,6 +231,7 @@ impl BladeAtlas {
             last_frame: None,
             recording: false,
             unused: Vec::new(),
+            let_go: Vec::new(),
             textures_made: 0,
         }))
     }
@@ -247,34 +255,39 @@ impl BladeAtlas {
         lock.last_frame = Some(sync_point.clone());
         lock.recording = false;
         lock.recorded.initializations.clear();
-        lock.recorded.uploads.clear();
         for (_, last) in &mut lock.unused {
             last.get_or_insert_with(|| sync_point.clone());
         }
-        // Olo: a window's looper puts glyphs in the atlas while the
-        // display thread draws. What it put in since this frame took its
-        // uploads (`before_frame`) is still to be copied, from the very
-        // buffers this would hand back for reuse once the frame is done:
-        // the next glyph in would be written over pixels not yet in
-        // their texture (text in an alert that opened as its window's
-        // scale changed came out as stripes). They're kept until the
-        // frame that copies them.
-        if lock.pending.uploads.is_empty() {
-            lock.upload_belt.flush(sync_point);
+        let BladeAtlasState { gpu, upload_belt, recorded, let_go, .. } = &mut *lock;
+        if recorded.uploads.is_empty() && let_go.is_empty() {
+            return;
         }
+        // Olo: these are only the uploads this frame copies. A window's
+        // looper puts glyphs in the atlas while the display thread draws.
+        // Those that came since this frame took its uploads (`before_frame`)
+        // are for the next one to copy, and their place in the belt stays
+        // theirs until then. (It was once handed back with this frame's. The
+        // next glyph in was written over pixels not yet in their texture,
+        // and text in an alert that opened as its window's scale changed
+        // came out as stripes.)
+        let copied = recorded.uploads.drain(..).map(|upload| upload.data);
+        upload_belt.submitted(copied.chain(let_go.drain(..)), sync_point, gpu);
     }
 
     /// The encoder was discarded. Copy the surviving tiles next time,
     /// before any new uploads. The GPU never saw this frame.
     pub(super) fn cancel_frame(&self) {
         let mut lock = self.0.lock();
-        let BladeAtlasState { recording, pending, recorded, last_frame, unused, gpu, .. } = &mut *lock;
+        let BladeAtlasState { recording, pending, recorded, last_frame, unused, let_go, upload_belt, gpu, .. } = &mut *lock;
         if !std::mem::take(recording) {
             return;
         }
         recorded.initializations.append(&mut pending.initializations);
         recorded.uploads.append(&mut pending.uploads);
         std::mem::swap(recorded, pending);
+        for piece in let_go.drain(..) {
+            upload_belt.abandoned(piece);
+        }
         unused.retain_mut(|(texture, last)| {
             if last.is_none() {
                 last.clone_from(last_frame);
@@ -285,6 +298,15 @@ impl BladeAtlas {
             }
             true
         });
+    }
+
+    /// A window of the program rests. The atlas gives back the memory it
+    /// keeps to copy pictures from, except what the next frame has still to
+    /// copy and what the GPU may be reading.
+    pub(super) fn rest(&self) {
+        let mut lock = self.0.lock();
+        let BladeAtlasState { gpu, upload_belt, .. } = &mut *lock;
+        upload_belt.trim_all(gpu);
     }
 
     pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
@@ -350,8 +372,8 @@ impl PlatformAtlas for SharedTiles {
                 let BladeAtlasState { pending, recorded, .. } = &mut *lock;
                 for batch in [pending, recorded] {
                     batch.initializations.retain(|i| *i != id);
-                    batch.uploads.retain(|u| u.id != id);
                 }
+                lock.forget_uploads(|u| u.id == id);
                 lock.storage[id.kind].free_list.push(texture.id.index as usize);
                 // (A window lets a frame's pictures go as it begins the
                 // next, and the GPU may still be drawing that frame. A
@@ -384,10 +406,7 @@ impl PlatformAtlas for SharedTiles {
                 *texture_slot = Some(texture);
                 // (Nothing still to copy into it either: made and let go
                 // before a frame, its pixels are nobody's.)
-                let BladeAtlasState { pending, recorded, .. } = &mut *lock;
-                for batch in [pending, recorded] {
-                    batch.uploads.retain(|u| !(u.id == id && u.bounds == tile.bounds));
-                }
+                lock.forget_uploads(|u| u.id == id && u.bounds == tile.bounds);
             }
         }
     }
@@ -467,10 +486,29 @@ impl BladeAtlasState {
 
     fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: Cow<'_, [u8]>) {
         #[cfg(not(gles))]
-        let data = self.upload_belt.alloc_bytes(&bytes, &self.gpu);
+        let data = self.upload_belt.stage_bytes(&bytes, &self.gpu);
         #[cfg(gles)]
         let data = bytes.into_owned();
         self.pending.uploads.push(PendingUpload { id, bounds, data });
+    }
+
+    /// Drops the uploads that are `gone`: their tiles were let go. What was
+    /// waiting for a frame gives its place in the belt back at once. What
+    /// the frame being recorded copies keeps its place until that frame is
+    /// submitted or given up.
+    #[cfg(not(gles))]
+    fn forget_uploads(&mut self, gone: impl Fn(&PendingUpload) -> bool) {
+        for upload in self.pending.uploads.extract_if(.., |u| gone(u)) {
+            self.upload_belt.abandoned(upload.data);
+        }
+        self.let_go.extend(self.recorded.uploads.extract_if(.., |u| gone(u)).map(|u| u.data));
+    }
+
+    #[cfg(gles)]
+    fn forget_uploads(&mut self, gone: impl Fn(&PendingUpload) -> bool) {
+        for batch in [&mut self.pending, &mut self.recorded] {
+            batch.uploads.retain(|u| !gone(u));
+        }
     }
 
     #[cfg(not(gles))]
@@ -973,5 +1011,363 @@ mod tests {
             assert_eq!(destroyed(), made(), "all it made");
             gpu.destroy_command_encoder(&mut encoder);
         });
+    }
+
+    /// The memory pictures are copied from. Their bytes wait in chunks of it
+    /// (`BufferBelt`) for the frame that copies them to a texture. Each test
+    /// needs a GPU (and says so without one).
+    #[cfg(all(target_os = "linux", not(gles)))]
+    mod staging {
+        use super::*;
+
+        const MB: u64 = 1 << 20;
+        /// The side of a small picture, 16 KB. Four of them fill a chunk.
+        const SMALL: i32 = 64;
+        /// The bytes of a picture's corner, 16 pixels square.
+        const CORNER: usize = 16 * 16 * 4;
+
+        /// Runs `test` in a program of its own (`alone`). One runs at a time,
+        /// as some take over 100 MB of the GPU's memory.
+        fn in_turn(name: &str, test: impl FnOnce(&Arc<gpu::Context>)) {
+            let _one = ONE_GPU.lock().unwrap_or_else(|e| e.into_inner());
+            alone(&format!("platform::blade::blade_atlas::tests::staging::{name}"), test);
+        }
+
+        /// An atlas and the pictures in it, numbered as they are put in. Each
+        /// is a square with its number in every byte.
+        struct Pictures<'a> {
+            gpu: &'a Arc<gpu::Context>,
+            atlas: BladeAtlas,
+            encoder: gpu::CommandEncoder,
+            shown: Vec<(usize, AtlasTile)>,
+            made: usize,
+            frames: usize,
+        }
+
+        /// A frame the GPU was given. It reads back a corner of each picture
+        /// it shows.
+        struct Frame {
+            shown: Vec<usize>,
+            corners: gpu::Buffer,
+            sync: gpu::SyncPoint,
+        }
+
+        impl<'a> Pictures<'a> {
+            fn new(gpu: &'a Arc<gpu::Context>) -> Self {
+                let encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "test", buffer_count: 2 });
+                Self { gpu, atlas: BladeAtlas::new(gpu), encoder, shown: Vec::new(), made: 0, frames: 0 }
+            }
+
+            fn put(&mut self, side: i32) -> usize {
+                self.made += 1;
+                let n = self.made;
+                let size = Size { width: DevicePixels(side), height: DevicePixels(side) };
+                let pixels = vec![n as u8; (side * side * 4) as usize];
+                let tile = self.atlas.get_or_insert_with(&picture(n), &mut || Ok(Some((size, Cow::Borrowed(&pixels[..]))))).unwrap().unwrap();
+                self.shown.push((n, tile));
+                n
+            }
+
+            fn remove(&mut self, n: usize) {
+                self.atlas.remove(&picture(n));
+                self.shown.retain(|(shown, _)| *shown != n);
+            }
+
+            /// A window puts the next picture in before it lets the last one go.
+            fn replace(&mut self, n: usize, side: i32) -> usize {
+                let next = self.put(side);
+                self.remove(n);
+                next
+            }
+
+            /// Replaces picture `n` eight times over with no frame between.
+            fn replace_unseen(&mut self, mut n: usize, side: i32) {
+                let mut held = Vec::new();
+                for _ in 0..8 {
+                    n = self.replace(n, side);
+                    held.push(self.held());
+                }
+                assert_bounded(&held);
+            }
+
+            /// Puts small pictures in until they take another chunk. By then
+            /// they have written over every chunk the atlas took to be free.
+            fn crowd(&mut self) {
+                let held = self.held();
+                while self.held() == held {
+                    self.put(SMALL);
+                }
+            }
+
+            /// The bytes of GPU memory held to copy pictures from.
+            fn held(&self) -> u64 {
+                self.atlas.0.lock().upload_belt.held_bytes()
+            }
+
+            /// How many chunks of that memory were made since `count`. (Or one
+            /// more than that, if the encoder made a buffer too.) The rest of
+            /// what was made is textures, and a buffer of corners a frame.
+            fn chunks_made(&self) -> usize {
+                made() - self.atlas.0.lock().textures_made as usize - self.frames
+            }
+
+            /// Draws a frame as a window does. `meanwhile` is what its looper
+            /// does as the frame is recorded. The last frame but one must be
+            /// done, for there are two command buffers.
+            fn draw(&mut self, meanwhile: impl FnOnce(&mut Self)) -> Frame {
+                self.frames += 1;
+                let shown: Vec<_> = self.shown.iter().map(|(n, _)| *n).collect();
+                let corners = self.gpu.create_buffer(gpu::BufferDesc { name: "corners", size: (shown.len() * CORNER) as u64, memory: gpu::Memory::Shared });
+                self.encoder.start();
+                self.atlas.before_frame(&mut self.encoder);
+                {
+                    let mut read = self.encoder.transfer("corners");
+                    for (i, (_, tile)) in self.shown.iter().enumerate() {
+                        let texture = self.atlas.0.lock().storage[tile.texture_id].raw;
+                        read.copy_texture_to_buffer(
+                            gpu::TexturePiece { texture, mip_level: 0, array_layer: 0, origin: [tile.bounds.origin.x.into(), tile.bounds.origin.y.into(), 0] },
+                            corners.at((i * CORNER) as u64),
+                            16 * 4,
+                            gpu::Extent { width: 16, height: 16, depth: 1 },
+                        );
+                    }
+                }
+                meanwhile(self);
+                let sync = self.gpu.submit(&mut self.encoder);
+                self.atlas.after_frame(&sync);
+                Frame { shown, corners, sync }
+            }
+        }
+
+        impl Drop for Pictures<'_> {
+            fn drop(&mut self) {
+                self.gpu.destroy_command_encoder(&mut self.encoder);
+            }
+        }
+
+        impl Frame {
+            /// Waits for the frame, which must show each picture's own pixels.
+            fn check(self, gpu: &gpu::Context) {
+                assert!(gpu.wait_for(&self.sync, 75_000), "the hang guard expired: the GPU never drew the frame");
+                // SAFETY: the buffer has a corner for each picture, and the GPU is done with it.
+                let corners = unsafe { std::slice::from_raw_parts(self.corners.data(), self.shown.len() * CORNER) };
+                let drawn: Vec<Vec<u8>> = corners
+                    .chunks(CORNER)
+                    .map(|corner| {
+                        let mut found = corner.to_vec();
+                        found.dedup();
+                        found
+                    })
+                    .collect();
+                gpu.destroy_buffer(self.corners);
+                let own: Vec<Vec<u8>> = self.shown.iter().map(|&n| vec![n as u8]).collect();
+                assert_eq!(drawn, own, "the pixels each picture was drawn with, and its own");
+            }
+        }
+
+        /// Checks what was held after each of eight pictures that take 16 MB.
+        /// Two are in the atlas at once, as one replaces the other.
+        fn assert_bounded(held: &[u64]) {
+            let held: Vec<_> = held.iter().map(|bytes| bytes / MB).collect();
+            assert!(held.iter().all(|mb| *mb <= 32), "two pictures at a time took more than 32 MB to copy from: {held:?} MB");
+        }
+
+        /// A window out of sight draws no frames, and each picture it paints
+        /// replaces one that was never drawn. (Remote Desktop filled 42 GB of
+        /// the GPU's memory this way.) Once the window is back in sight, it
+        /// shows the newest picture.
+        #[test]
+        fn pictures_replaced_out_of_sight_take_no_more_memory() {
+            in_turn("pictures_replaced_out_of_sight_take_no_more_memory", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                let first = pictures.put(2048);
+                pictures.replace_unseen(first, 2048);
+                pictures.draw(|_| ()).check(gpu);
+            });
+        }
+
+        /// The same with an icon that waits for a frame all the while. It
+        /// keeps none of the memory that the pictures go round in.
+        #[test]
+        fn pictures_replaced_while_an_icon_waits_take_no_more_memory() {
+            in_turn("pictures_replaced_while_an_icon_waits_take_no_more_memory", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                // (A picture of this size leaves room for the icon in its chunk.
+                // An icon put there would keep the chunk from later pictures.)
+                let first = pictures.put(1792);
+                pictures.put(16);
+                pictures.replace_unseen(first, 1792);
+                pictures.draw(|_| ()).check(gpu);
+            });
+        }
+
+        /// A window in sight whose looper puts the next picture in while each
+        /// frame is recorded. The window lets a picture go as it begins the
+        /// frame after the one that showed it.
+        #[test]
+        fn pictures_put_in_as_frames_are_recorded_take_no_more_memory() {
+            in_turn("pictures_put_in_as_frames_are_recorded_take_no_more_memory", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                let mut shown = pictures.put(2048);
+                let mut held = Vec::new();
+                for _ in 0..8 {
+                    let mut next = 0;
+                    pictures.draw(|pictures| next = pictures.put(2048)).check(gpu);
+                    held.push(pictures.held());
+                    pictures.remove(shown);
+                    shown = next;
+                }
+                assert_bounded(&held);
+            });
+        }
+
+        /// Each frame shows every picture as it was put in, whatever is put in
+        /// and let go around it. Nothing is written over bytes a frame has
+        /// still to copy. Once every frame is done, all that is held has room
+        /// for more pictures.
+        #[test]
+        fn a_frame_shows_each_picture_as_it_was_put_in() {
+            in_turn("a_frame_shows_each_picture_as_it_was_put_in", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                // A picture is replaced before its frame. That frame is given
+                // up after another of its pictures is let go.
+                let first = pictures.put(SMALL);
+                pictures.replace(first, SMALL);
+                let other = pictures.put(SMALL);
+                let mut given_up = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "test", buffer_count: 1 });
+                given_up.start();
+                pictures.atlas.before_frame(&mut given_up);
+                pictures.remove(other);
+                pictures.atlas.cancel_frame();
+                gpu.destroy_command_encoder(&mut given_up);
+                pictures.crowd();
+
+                // All that the next frame shows is let go while it is
+                // recorded, and more pictures are put in beside them.
+                let frame = pictures.draw(|pictures| {
+                    for (n, _) in pictures.shown.clone() {
+                        pictures.remove(n);
+                    }
+                    pictures.crowd();
+                });
+                frame.check(gpu);
+                pictures.crowd();
+
+                // The GPU is late with the next frame, which copies from
+                // chunks the last one read too. A picture put in for the frame
+                // after it is let go again.
+                let late = gpu.hold_queue();
+                let mut other = 0;
+                let frame = pictures.draw(|pictures| other = pictures.put(SMALL));
+                pictures.remove(other);
+                pictures.crowd();
+                gpu.release_queue(late);
+                frame.check(gpu);
+
+                pictures.draw(|_| ()).check(gpu);
+                let held = pictures.held();
+                for _ in 0..held / (SMALL * SMALL * 4) as u64 {
+                    pictures.put(SMALL);
+                }
+                assert_eq!(pictures.held(), held, "every frame is done, but some of what is held can't be used again");
+            });
+        }
+
+        /// Large pictures that keep coming go round in the chunks the first
+        /// three took. To begin with, every frame has a new one. Then three
+        /// frames in a row do, and the next ninety have only something small.
+        /// (A chunk this large is slow to make again on Intel, whose driver
+        /// builds it from 2 MB pieces.)
+        #[test]
+        fn pictures_that_keep_coming_go_round_in_the_same_chunks() {
+            in_turn("pictures_that_keep_coming_go_round_in_the_same_chunks", |gpu| {
+                count();
+                let mut pictures = Pictures::new(gpu);
+                let mut icon = pictures.put(16);
+                for between in [0, 90] {
+                    let mut made = Vec::new();
+                    for _ in 0..4 {
+                        // The GPU is late with two frames, and the next picture
+                        // is put in as each is recorded. By the second frame
+                        // all three chunks are in use.
+                        let first = pictures.put(1792);
+                        let late = gpu.hold_queue();
+                        let frames = [(); 2].map(|()| {
+                            pictures.draw(|pictures| {
+                                pictures.put(1792);
+                            })
+                        });
+                        gpu.release_queue(late);
+                        for frame in frames {
+                            frame.check(gpu);
+                        }
+                        // The GPU catches up, and then no chunk is in use.
+                        pictures.draw(|_| ()).check(gpu);
+                        for n in first..first + 3 {
+                            pictures.remove(n);
+                        }
+                        for _ in 0..between {
+                            icon = pictures.replace(icon, 16);
+                            pictures.draw(|_| ()).check(gpu);
+                        }
+                        made.push(pictures.chunks_made());
+                    }
+                    assert_eq!(made, [made[0]; 4], "chunks made by the end of each round, with {between} frames between three pictures and the next");
+                }
+            });
+        }
+
+        /// A window that rests gives back the memory pictures were copied
+        /// from. A frame the GPU is late with keeps its own, and so does a
+        /// picture that the next frame has still to copy.
+        #[test]
+        fn a_window_that_rests_gives_back_only_what_no_frame_needs() {
+            in_turn("a_window_that_rests_gives_back_only_what_no_frame_needs", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                pictures.put(2048);
+                let late = gpu.hold_queue();
+                let frame = pictures.draw(|_| ());
+                pictures.put(1024);
+                pictures.atlas.rest();
+                assert_eq!(pictures.held() / MB, 20, "MB held: 16 for the late frame and 4 for the next one");
+                gpu.release_queue(late);
+                frame.check(gpu);
+                pictures.atlas.rest();
+                assert_eq!(pictures.held() / MB, 4, "MB held: those for the next frame");
+                pictures.draw(|_| ()).check(gpu);
+                pictures.atlas.rest();
+                assert_eq!(pictures.held(), 0, "bytes held once every frame is done");
+            });
+        }
+
+        /// A burst is drawn in one frame, then one small picture after another.
+        /// The memory the burst was copied from is given back, whether one
+        /// large picture took it or 64 thumbnails did. (The GPU is not done
+        /// with a frame yet when the atlas is told of it, as in a window.)
+        #[test]
+        fn the_memory_a_burst_took_is_given_back() {
+            in_turn("the_memory_a_burst_took_is_given_back", |gpu| {
+                let mut pictures = Pictures::new(gpu);
+                for (count, side, then) in [(1, 4096, 16), (64, 256, 256)] {
+                    let burst: Vec<_> = (0..count).map(|_| pictures.put(side)).collect();
+                    pictures.draw(|_| ()).check(gpu);
+                    let mut shown = pictures.put(then);
+                    for n in burst {
+                        pictures.remove(n);
+                    }
+                    let mut frames = 0;
+                    while pictures.held() > 4 * MB {
+                        assert!(frames < 600, "{} MB still held after {frames} frames of small pictures", pictures.held() / MB);
+                        shown = pictures.replace(shown, then);
+                        let late = gpu.hold_queue();
+                        let frame = pictures.draw(|_| ());
+                        gpu.release_queue(late);
+                        frame.check(gpu);
+                        frames += 1;
+                    }
+                    pictures.remove(shown);
+                }
+            });
+        }
     }
 }

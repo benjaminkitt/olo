@@ -60,8 +60,11 @@ pub fn agenda_start(d: Date, short: bool) -> String {
     }
 }
 
+/// From a day on. Elsewhere “From {}” names a host, an agent or a
+/// package, and many languages have another word for that.
 pub fn agenda_forms(d: Date) -> Vec<String> {
-    date_forms(d, |short| agenda_start(d, short)).into_iter().map(|date| olo_kit::tr!("From {}", date)).collect()
+    let from = olo_kit::words::tr_keyed("From day {}", "From {}");
+    date_forms(d, |short| agenda_start(d, short)).into_iter().map(|date| olo_kit::words::fill(from, &[&date])).collect()
 }
 
 pub fn span_forms(first: Date, last: Date) -> Vec<String> {

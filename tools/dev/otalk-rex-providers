@@ -1,18 +1,52 @@
-"""Check both Rex clients on the disposable desktop used by otalk-rex."""
+"""Check what the desktop's programs find of Rex, on the disposable desktop
+used by otalk-rex.
 
+Only one client at a time serves the desktop. The staging profile's client
+never does. The Rex app that ships with OTalk does, with no olo-rex there.
+"""
+
+import contextlib
+import fcntl
 import json
 import os
 import socket
+import struct
 from pathlib import Path
 
 
 SESSION = "NativeSparrow"
+ADDED = "NativeHeron"
 REFERENCE = "Olo Rex Client Reference"
 
 
 def stamp(path):
     meta = path.stat()
     return meta.st_ino, meta.st_mtime_ns, path.read_bytes()
+
+
+def served(session):
+    """The client with the role of serving the desktop, and the process that
+    answers at each name where other programs look for Rex."""
+    desktop = session.desktop()
+    runtime, display = Path(desktop["XDG_RUNTIME_DIR"]), desktop["WAYLAND_DISPLAY"]
+    role, answers = None, {}
+    with contextlib.suppress(FileNotFoundError), (runtime / f"olo-rex-serving-{display}.lock").open() as lock:
+        # The file stays behind. Only a running client keeps it locked.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            role = json.loads(lock.readline())
+    names = dict(files=runtime / f"olo-rex-files-{display}.sock", manage=session.env["OLO_REX_MANAGE_SOCK"],
+                 screens=runtime / f"olo-rex-screens/rex-{display}.sock")
+    for name, path in names.items():
+        with socket.socket(socket.AF_UNIX) as asks, contextlib.suppress(FileNotFoundError, ConnectionRefusedError):
+            asks.connect(str(path))
+            peer = asks.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            answers[name] = struct.unpack("3i", peer)[0]
+    return role, answers
+
+
+NOBODY = (None, {})
 
 
 def prepare(session, check):
@@ -32,7 +66,7 @@ def prepare(session, check):
     check(start["otalk_enabled"] and not start["rex"]["hosts"] and "rex.sidebar" not in start["keyboard"]["profile"]["shortcuts"],
           "Expected the fresh desktop profile.")
 
-    # Desktop Palette routes this session to standalone Rex. Never launch it.
+    # What an older standalone client left here. Never open this row.
     index = state / "olo/rex/palette-index.json"
     check(index.resolve() == index, "The private Rex index points elsewhere.")
     index.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -65,9 +99,9 @@ def exercise(session, title, probe, invoke, registry, actions, *, target, rpc, h
     names = sorted(a["name"] for a in actions)
     check(names and len(names) == len(set(names)) and names == sorted(a["name"] for a in registry["registration"]),
           "The client registered missing or duplicate server actions.")
-    proof = dict(launchers=1, registered_once=len(names), standalone_index=stamp(index) == baseline)
+    proof = dict(launchers=1, registered_once=len(names), index_kept=stamp(index) == baseline, served=served(session))
     save_report("providers", proof)
-    check(proof["standalone_index"], "The OTalk workspace overwrote the standalone Rex session index.")
+    check(proof["index_kept"] and proof["served"] == NOBODY, "A Rex client in a staging profile served the desktop.")
 
     def settings():
         return session.ipc("get_settings")["settings"]
@@ -178,19 +212,21 @@ def exercise(session, title, probe, invoke, registry, actions, *, target, rpc, h
         session.kit("run", "olo-palette", "--toggle")
         wait_for("Palette to close", lambda: not palette())
 
-    def match(query, value):
+    def match(query, place):
         check(session.front(title)["id"] == owner["id"], "Expected the same workspace in front.")
         open_palette(query)
         _, visible = rows(query, ready=lambda found: any(r["name"] == query for r in found))
         hits = [r for r in visible if r["name"] == query]
-        check(len(hits) == 1 and hits[0].get("value") == value, f"Expected a single {query} from {value}.")
+        check(len(hits) == 1 and (hits[0].get("value") or "").startswith(place), f"Expected a single {query} from {place}.")
         return hits[0]
+
+    def choose(row):
+        session.kit("click", *(round(row[k] + row[d] / 2) for k, d in (("x", "width"), ("y", "height"))))
+        wait_for("the selected row to leave Palette", lambda: not palette())
 
     match(SESSION, "Olo Rex Client · This computer · Command")
     close_palette()
-    command = match("Host Tools", title + " ▸ View · Command")
-    session.kit("click", *(round(command[k] + command[d] / 2) for k, d in (("x", "width"), ("y", "height"))))
-    wait_for("the selected command to leave Palette", lambda: not palette())
+    choose(match("Host Tools", title + " ▸ View · Command"))
     current, _ = session.find("Host tools", title, role="ComboBox", value="Connection")
     check(current["id"] == owner["id"], "Palette opened Host Tools on another window.")
     session.click("Done", title)
@@ -260,6 +296,37 @@ def exercise(session, title, probe, invoke, registry, actions, *, target, rpc, h
     close_palette()
     check(settings()["rex"] == start["rex"] and settings()["keyboard"] == start["keyboard"],
           "A provider changed the desktop’s Rex settings, grants or keyboard profile.")
-    check(stamp(index) == baseline, "A desktop change replaced the standalone Rex index.")
+    check(stamp(index) == baseline, "A desktop change replaced the sessions that Palette lists.")
     proof.update(launcher_counts=[1, 0, 1], same_layer=True, settings_unchanged=True)
+    save_report("providers", proof)
+
+    # The Rex app that ships with OTalk runs in the desktop's own profile.
+    check(served(session) == NOBODY, "Something serves the desktop with no client there.")
+    session.profile = Path(session.desktop()["XDG_DATA_HOME"]) / "olo/otalk"
+    session.kit("run", "REX_SERVER_SOCKET=" + session.env["REX_SERVER_SOCKET"],
+                "OLO_REX_MANAGE_SOCK=" + session.env["OLO_REX_MANAGE_SOCK"], session.client_binary, "bundled", "rex")
+    owner = session.front(title)
+    this = dict(client="otalk", pid=owner["pid"]), dict.fromkeys(("files", "manage", "screens"), owner["pid"])
+    wait_for("the shipped client to serve the desktop", lambda: served(session) == this)
+    added = rpc("session.create", label=ADDED, initial_windows=[dict(layout=layout)])["session_id"]
+
+    def listed():
+        found = json.loads(index.read_bytes())
+        return found if {target, added} <= {r["session_id"] for r in found} else None
+
+    clients = {r.get("client") for r in wait_for("the sessions that Palette lists", listed)}
+    check(clients == {"otalk"}, f"Palette would open these sessions in {clients}.")
+
+    def shown():
+        return [s["id"] for s in invoke("perform", data=json.dumps(dict(intent="GetRexSessionsIntent", onlyCurrent=True)))["sessions"]]
+
+    check(shown() != [added], "The client already shows the session that Palette is to open.")
+    choose(match(ADDED, "Olo Rex Client · This computer · "))
+    wait_for("the session chosen in Palette", lambda: shown() == [added])
+    check(served(session) == this, "Opening a session from Palette started another client.")
+    check(session.menu(invoke_window=dict(surface=owner["surface"], command="quit"))["ok"], "Rex declined Quit.")
+    wait_for("the shipped client to exit", exited, 15)
+    wait_for("its names to be free", lambda: served(session) == NOBODY)
+    check(harness(target, block, "codex") == pid, "Quitting changed the program in the test pane.")
+    proof.update(shipped=dict(served=sorted(this[1]), opened_from_palette=True, names_free=True))
     save_report("providers", proof)

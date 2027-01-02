@@ -1465,6 +1465,8 @@ fn main() {
         return;
     }
     rex_live::set_profile(profile);
+    // (An OTalk Rex client's own Preferences has digits in its ID.)
+    olo_kit::app_menu::set_app_name("Preferences".into());
     // The kit reuses the original arguments on reload. They include the
     // scoped panel name, so an upgrade reconnects to exactly this client.
     let app_id = instance_id.clone();

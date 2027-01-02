@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use olo_rex_sync::index::{Filter, Index};
-use olo_rex_sync::twoway::{Conflict, apply_mutations, decode_index_frame, plan as plan_twoway, post_sync_baseline};
+use olo_rex_sync::twoway::{Conflict, apply_mutations, decode_index_frame, plan as plan_twoway, post_sync_baseline, settled_baseline};
 use olo_rex_sync::wire::{FolderSource, Options, PathError, Report, Source};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -600,7 +600,7 @@ pub async fn sync_both(
     let remote_fut = fetch_index(pool, target, askpass.clone(), helper_id, there, create_remote);
     let (local_idx, (remote_idx, index_bytes)) = tokio::try_join!(local_fut, remote_fut)?;
 
-    let baseline = Index::load(&baseline_path).ok();
+    let mut baseline = Index::load(&baseline_path).ok();
     let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string();
     let plan = plan_twoway(baseline.as_ref(), &local_idx, &remote_idx, host_label, &stamp);
 
@@ -608,10 +608,13 @@ pub async fn sync_both(
 
     let mut report = TwoWayReport { files: local_idx.file_count(), bytes_received: index_bytes, conflicts: plan.conflicts.clone(), all_conflicts: conflict_paths_in(&local_idx), ..Default::default() };
 
+    if let Some(settled) = baseline.as_ref().and_then(|base| settled_baseline(base, &local_idx, &remote_idx)) {
+        save_baseline(&settled, &baseline_path);
+        baseline = Some(settled);
+    }
     if plan.is_empty() {
         if baseline.is_none() {
-            let next_base = post_sync_baseline(&local_idx, &remote_idx, &plan);
-            let _ = next_base.save(&baseline_path);
+            save_baseline(&post_sync_baseline(&local_idx, &remote_idx, &plan), &baseline_path);
         }
         return Ok(report);
     }
@@ -636,6 +639,14 @@ pub async fn sync_both(
     report.bytes_sent += mut_bytes;
     report.removed_local = plan.local_remove.len() as u64;
     report.removed_remote = plan.remote_remove.len() as u64;
+    // (Said now, since a transfer can fail. A file written again on one side
+    // would then look deleted on the other.)
+    if let Some(mut base) = baseline.filter(|_| report.removed_local + report.removed_remote > 0) {
+        for path in plan.local_remove.iter().chain(&plan.remote_remove) {
+            base.entries.remove(path);
+        }
+        save_baseline(&base, &baseline_path);
+    }
 
     // 2. Pull host -> desktop, then push desktop -> host.
     if !plan.pull_paths.is_empty() {
@@ -665,7 +676,7 @@ pub async fn sync_both(
         let next_base = post_sync_baseline(&local_idx, &remote_idx, &plan);
         report.files = next_base.file_count();
         report.all_conflicts = conflict_paths_in(&next_base);
-        let _ = next_base.save(&baseline_path);
+        save_baseline(&next_base, &baseline_path);
         let here_cache = here;
         let cache_update = local_cache;
         let _ = tokio::task::spawn_blocking(move || {
@@ -677,6 +688,16 @@ pub async fn sync_both(
     }
 
     Ok(report)
+}
+
+/// Saves what both sides agree on. An old baseline left in its place could
+/// have the next sync delete a file, so one that can't be replaced goes, and
+/// that sync deletes nothing.
+fn save_baseline(baseline: &Index, path: &std::path::Path) {
+    if let Err(e) = baseline.save(path) {
+        tracing::warn!("rex: what both sides of a kept folder have couldn't be saved: {e}");
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Gather every error, skipped entry, missing sender confirmation, or absent

@@ -38,13 +38,15 @@ pub(super) fn held(c: &Connection, tree: &str, agent: &str) -> Result<bool> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Cause<'a> {
+    /// Releases up to v2027.01.01 held a whole project for one transcript.
+    /// The daemon ends such a hold as it starts (`Db::end_project_holds`).
+    #[cfg(test)]
     Project,
     Parent(&'a str),
 }
 
-/// A project repair affects every program. A parent hold names the
-/// descendant and the lead change that raised it. Neither lives in the
-/// outgoing program's snapshot.
+/// A parent hold names the descendant and the lead change that raised it.
+/// It doesn't live in the outgoing program's snapshot.
 pub(crate) fn hold(db: &Db, tree: &str, cause: Cause<'_>, source: &str) -> Result<()> {
     set_hold(db, tree, cause, source, true)
 }
@@ -60,6 +62,7 @@ fn set_hold(db: &Db, tree: &str, cause: Cause<'_>, source: &str, raised: bool) -
         return Err(stale());
     }
     let agent = match cause {
+        #[cfg(test)]
         Cause::Project => "",
         Cause::Parent(agent) if !agent.is_empty() => agent,
         _ => return Err(stale()),
@@ -171,6 +174,21 @@ impl<'a> Admission<'a> {
             return Err(stale());
         }
         change.manual_stop(self.db, run)
+    }
+
+    /// The program of `start` ended, or never began, before its conversation was known.
+    pub fn never_began(&mut self, change: &mut Change, start: &Start) -> Result<()> {
+        if self.pending.is_some() {
+            return Err(stale());
+        }
+        change.never_began(self.db, start)?;
+        self.finish(start);
+        Ok(())
+    }
+
+    /// A start that an update carried here. Its conversation isn't known yet.
+    pub fn inherit(&mut self, start: Start) {
+        self.starting.insert(start.agent.clone(), start);
     }
 
     pub fn contains(&self, start: &Start) -> bool {

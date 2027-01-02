@@ -15,8 +15,8 @@
       A word handed to a widget through a helper of the file's own (a
       closure's or a function's first parameter: `button("Undo Move", …)`)
       is gathered as the widget's. For messages from protocol, armada-core,
-      armada-proto, pool, otalk-runtime, rex or rex-panels, put /* words */
-      immediately before a string the receiving app translates.
+      armada-proto, pool, otalk-runtime, rex, rex-manage or rex-panels, put
+      /* words */ immediately before a string the receiving app translates.
 
   words self-test
       The gatherer on a tree of its own: a helper's words gathered, an
@@ -241,7 +241,7 @@ MARKER = "/* words */"
 def producer_keys():
     """English sent to an app that translates it. The wire keeps Rust's original text."""
     keys = set()
-    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-panels"):
+    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-manage", "rex-panels"):
         for path in glob.glob(os.path.join(ROOT, "crates", crate, "src/**/*.rs"), recursive=True):
             src = open(path).read()
             if MARKER not in src:
@@ -262,17 +262,15 @@ def in_code(installer=False):
     asked = set() if installer else producer_keys()
     found = asked.copy()
     # Include the windows shared by Tracker and Armada, Rex and Preferences,
-    # the backup pages in DiskBackup and Rex, and the previews in Tracker and Viewer.
+    # the backup pages in DiskBackup and Rex, the previews in Tracker and Viewer
+    # and the windows of OTalk's apps.
     apps = "apps/installer/src/**/*.rs" if installer else "apps/*/src/**/*.rs"
-    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs", "crates/preview/src/**/*.rs", "crates/rex-panels/src/**/*.rs", "crates/diskbackup-ui/src/**/*.rs")
-    for path in sorted(glob.glob(os.path.join(ROOT, apps), recursive=True) + [p for g in shown for p in glob.glob(os.path.join(ROOT, g), recursive=True)]):
+    shown = () if installer else ("crates/kit/src/**/*.rs", "crates/folder-view/src/**/*.rs", "crates/preview/src/**/*.rs", "crates/rex-panels/src/**/*.rs", "crates/diskbackup-ui/src/**/*.rs", "crates/otalk-kit/src/**/*.rs")
+    for path in sources(apps, *shown):
         rel = os.path.relpath(path, ROOT)
         if rel.startswith(SERVICES) or rel.endswith("lint.rs"):
             continue
-        src = open(path, errors="replace").read()
-        cut = src.find("#[cfg(test)]\nmod tests")
-        if cut >= 0:
-            src = src[:cut]
+        src = before_tests(open(path, errors="replace").read())
         # (Not a comment's example, nor a block only tests and demos take.)
         src = "\n".join(l for l in src.split("\n") if not l.lstrip().startswith("//"))
         src = without_test_blocks(src)
@@ -356,6 +354,20 @@ def self_test():
         os.makedirs(preview)
         with open(os.path.join(preview, "load.rs"), "w") as f:
             f.write('fn io_failure() { use olo_kit_base::words::tr; tr("This file is no longer there."); }\n')
+        # OTalk's pages name their test file above their code.
+        otalk = os.path.join(d, "crates/otalk-kit/src")
+        os.makedirs(os.path.join(otalk, "updates"))
+        with open(os.path.join(otalk, "updates/tests.rs"), "w") as f:
+            f.write('fn page() { Button::new("File Fixture"); }\n')
+        with open(os.path.join(otalk, "updates.rs"), "w") as f:
+            f.write(
+                "#[cfg(test)]\nmod tests;\n\n"
+                'fn offer() { Button::new("Review Draft…"); }\n\n'
+                "#[cfg(test)]\nmod tests {\n"
+                "    const BRACE: char = '}';\n"
+                '    fn page() { Button::new("Page Fixture"); }\n'
+                "}\n"
+            )
         refusal = "Its provider refused the sign-in."
         running = "`{}` is running: stop it first (oa stop {} {})"
         sources = {
@@ -425,8 +437,8 @@ def self_test():
         finally:
             WORDS = words
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service", "This file is no longer there."} | marked
-    want.update({"No chats", "Start a conversation.", "Connect a Phone…", "Couldn’t refresh the list of Wi-Fi networks."})
-    never = {"internal-id", "not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
+    want.update({"No chats", "Start a conversation.", "Connect a Phone…", "Couldn’t refresh the list of Wi-Fi networks.", "Review Draft…"})
+    never = {"internal-id", "not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture", "Page Fixture", "File Fixture"}
     missed, wrong = want - found, never & found
     if missed or wrong:
         sys.exit(f"words self-test: FAIL: missed {sorted(missed)}, gathered {sorted(wrong)}")
@@ -439,6 +451,22 @@ def self_test():
     if not os.path.isfile(SETUP_KEYS) or open(SETUP_KEYS).read() != installer_keys():
         sys.exit("words self-test: Installer words changed. Run tools/dev/words gather --write.")
     print("words self-test: PASS (Setup carries the words its code asks for)")
+
+
+# tests.rs, page_tests.rs, test_dir.rs and everything in a tests folder.
+TEST_FILE = re.compile(r"/(?:tests?|test_\w+|\w+_tests?)(?:\.rs$|/)")
+
+
+def sources(*patterns):
+    """The checkout's files that match, less those only tests use."""
+    found = {path for pattern in patterns for path in glob.glob(os.path.join(ROOT, pattern), recursive=True)}
+    return sorted(path for path in found if not TEST_FILE.search("/" + os.path.relpath(path, ROOT)))
+
+
+def before_tests(src):
+    """`src` up to the test module in it. `mod tests;` names another file and
+    can stand first, so the code after it counts."""
+    return re.split(r"#\[cfg\(test\)\]\nmod tests\s*\{", src, maxsplit=1)[0]
 
 
 # A test field or its initializer ends at a comma. Looking for the
@@ -496,14 +524,11 @@ def without_test_blocks(src):
 def literals():
     """Every string the code holds as a literal, outside its tests."""
     held = set()
-    for path in sorted(glob.glob(os.path.join(ROOT, "apps/*/src/**/*.rs"), recursive=True) + glob.glob(os.path.join(ROOT, "crates/*/src/**/*.rs"), recursive=True)):
+    for path in sources("apps/*/src/**/*.rs", "crates/*/src/**/*.rs"):
         # (Nor the settings index, written from what the lint drew.)
         if path.endswith("lint.rs") or path.endswith("crates/preferences-index/src/lib.rs"):
             continue
-        src = open(path, errors="replace").read()
-        cut = src.find("#[cfg(test)]\nmod tests")
-        if cut >= 0:
-            src = src[:cut]
+        src = before_tests(open(path, errors="replace").read())
         # (Not a block only tests and demos take: `if cfg!(test) || …demo…
         # { …fixtures… }`.)
         src = without_test_blocks(src)
