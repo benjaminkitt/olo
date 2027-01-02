@@ -1018,8 +1018,7 @@ const HALVES: [[u8; 4]; 12] = [
 
 /// Box drawing (U+2500 to U+257F), blocks (U+2580 to U+259F) and the
 /// Powerline arrows, drawn to the cell (`x, y, w, h`) so adjacent cells
-/// connect exactly. False for a character that isn't drawn here (a double
-/// line that meets a single one, a diagonal), which the font draws.
+/// connect exactly. False for a diagonal, which the font draws.
 fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) -> bool {
     let one = 1.0 / scale;
     let snap = |v: f32| (v * scale).round() / scale;
@@ -1108,36 +1107,48 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
             pts.push((if hx > 0.0 { x1 } else { rx }, c.1));
             out.push(Shape::Line(pts, n, color));
         }
-        // Double lines. Each arm is two lines; where arms meet, a line
-        // stops short (inner) or runs on to the corner (outer) depending on
-        // whether another arm is on its side.
-        0x2550 | 0x2551 | 0x2554 | 0x2557 | 0x255a | 0x255d | 0x2560 | 0x2563 | 0x2566 | 0x2569 | 0x256c => {
-            let (al, ar, au, ad) = match code {
-                0x2550 => (true, true, false, false),
-                0x2551 => (false, false, true, true),
-                0x2554 => (false, true, false, true),
-                0x2557 => (true, false, false, true),
-                0x255a => (false, true, true, false),
-                0x255d => (true, false, true, false),
-                0x2560 => (false, true, true, true),
-                0x2563 => (true, false, true, true),
-                0x2566 => (true, true, false, true),
-                0x2569 => (true, true, true, false),
-                _ => (true, true, true, true),
+        // Double lines, and single ones that meet them. Where arms meet, a
+        // line stops short (inner) or runs on to the corner (outer)
+        // depending on whether another arm is on its side.
+        0x2550..=0x256c => {
+            // ═ and ║, then ┌ ┐ └ ┘ ├ ┤ ┬ ┴ ┼ in threes: double across,
+            // double down and double both ways.
+            let (shape, way) = match code {
+                0x2550 => ('─', 2),
+                0x2551 => ('│', 2),
+                _ => (['┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'][(code - 0x2552) as usize / 3], (code - 0x2552) % 3),
             };
+            let [al, ar, au, ad] = LINES[shape as usize - 0x2500].map(|arm| arm > 0);
+            let (across, down) = (way != 1, way != 0);
+            // (A double line is two, one on each side of the middle.)
+            let sides = |double: bool| -> &'static [i8] { if double { &[-1, 1] } else { &[0] } };
             let g = snap(light * 1.5).max(light * 1.5);
+            let (ga, gd) = (if across { g } else { 0.0 }, if down { g } else { 0.0 });
             let c = (snap(cx - n / 2.0), snap(cy - n / 2.0));
-            for side in [-1.0f32, 1.0] {
-                let y = c.1 + side * g;
-                let inner = if if side < 0.0 { au } else { ad } { g } else { -g };
+            for &side in sides(across) {
+                let y = c.1 + f32::from(side) * g;
+                let stops = match side {
+                    -1 => au,
+                    1 => ad,
+                    // (A single line stops at a double one that runs past it.)
+                    _ => au && ad && !(al && ar),
+                };
+                let inner = if stops { gd } else { -gd };
                 if ar {
                     fill(c.0 + inner, y, x1, y + n);
                 }
                 if al {
                     fill(rx, y, c.0 - inner + n, y + n);
                 }
-                let x = c.0 + side * g;
-                let inner = if if side < 0.0 { al } else { ar } { g } else { -g };
+            }
+            for &side in sides(down) {
+                let x = c.0 + f32::from(side) * g;
+                let stops = match side {
+                    -1 => al,
+                    1 => ar,
+                    _ => al && ar && !(au && ad),
+                };
+                let inner = if stops { ga } else { -ga };
                 if ad {
                     fill(x, c.1 + inner, x + n, y1);
                 }
@@ -2334,7 +2345,8 @@ mod tests {
     }
 
     // Claude Code draws `╌` across its questions, and Rich draws `┡━╇━┩`
-    // under a table's head. Terminal drew each of those as a cross.
+    // under a table's head. Terminal drew each of those as a cross. Python's
+    // tabulate draws `╒═╤═╕`, whose lines broke where the font drew one.
     #[test]
     fn terminal_draws_dashed_and_mixed_weight_lines_as_themselves() {
         use olo_kit::{WindowOptions, lint};
@@ -2344,7 +2356,7 @@ mod tests {
         }
         let _lint = lint::Lint::new();
         let (session, link, drawn) = mouse_link_session();
-        print_link_row(&session, &link, &drawn, "─│╌┊┡╇┩╱");
+        print_link_row(&session, &link, &drawn, "─│╌┊┡╇┩╱═║╤╟");
         let screen = Screen(session.source(), Arc::default());
         let pane = screen.1.clone();
         let window = olo_kit::open_window(WindowOptions::new("Lines", 700., 80.), move |_| screen);
@@ -2366,13 +2378,15 @@ mod tests {
         }
         let dashes = [(0..8).map(|x| inked(2, x, across)).collect::<Vec<_>>(), (0..16).map(|y| inked(3, down, y)).collect()];
         assert!(dashes.iter().all(|line| line.contains(&true) && line.contains(&false)), "╌ and ┊ aren't dashed: {dashes:?}");
+        // Where a cell has ink at a side, and at its top or bottom.
+        let side = |col, x| (0..16).filter(|&y| inked(col, x, y)).collect::<Vec<_>>();
+        let end = |col, y| (0..8).filter(|&x| inked(col, x, y)).collect::<Vec<_>>();
         // How thick the line at each edge is: left, right, top and bottom.
-        let edges = |col| {
-            let (side, end) = (|x| (0..16).filter(|&y| inked(col, x, y)).count(), |y| (0..8).filter(|&x| inked(col, x, y)).count());
-            [side(0), side(7), end(0), end(15)]
-        };
+        let edges = |col| [side(col, 0), side(col, 7), end(col, 0), end(col, 15)].map(|ink| ink.len());
         assert_eq!([4, 5, 6].map(edges), [[0, 2, 2, 1], [2, 2, 2, 1], [2, 0, 2, 1]], "the edges of ┡, ╇ and ┩");
         assert!(edges(7) == [0; 4] && !row.glyphs.is_empty(), "the font draws ╱");
+        assert_eq!([side(10, 0), side(10, 7), end(10, 15)], [side(8, 7), side(8, 0), end(1, 0)], "═ and │ go on in ╤");
+        assert_eq!([end(11, 0), end(11, 15), side(11, 7)], [end(9, 15), end(9, 0), side(0, 0)], "║ and ─ go on in ╟");
     }
 
     #[test]
