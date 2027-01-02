@@ -1517,7 +1517,9 @@ impl BlockRuntime {
 
     /// Read the active screen even when the person is looking through history.
     fn screen_bottom(&self, n: u16) -> String {
-        let mut text = self.terminal.active_bottom_text(n, |read| drawn_rows(read, n));
+        // (Claude Code's diff panel is known by its first row. Its words could
+        // be taken for what the agent is doing.)
+        let mut text = self.terminal.active_bottom_text(n, |read| drawn_rows(read, n) && !olo_agent_screen::panel_above(read));
         text.truncate(text.trim_end().len());
         text
     }

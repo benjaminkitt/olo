@@ -272,7 +272,7 @@ pub fn doing_line_of(agent: olo_agent_screen::Agent, screen_text: &str) -> Optio
             // with the field's own rule under it.)
             doing_line(&format!("{}\n{}\n{}\n", above.join("\n"), "─".repeat(40), "─".repeat(40)))
         }
-        None => doing_line(screen_text),
+        None => doing_line(&olo_agent_screen::foreground_rows(agent, screen_text).join("\n")),
     }
 }
 

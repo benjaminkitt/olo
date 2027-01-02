@@ -1,0 +1,32 @@
+                                                                      │                                     ✕
+                                                                      │1 file changed +1 -1 source: Current ▾
+❯ /diff                                                               │
+  ⎿  Diff panel shown                                                 │hours.txt                        +1 -1
+                                                                      │
+❯ Write about the week.                                               │──────────────────────────────────────
+                                                                      │hours.txt                      [ ask ]
+● I will do that now.                                                 │──────────────────────────────────────
+                                                                      │ 1 -Mon 4
+● Update(hours.txt)                                                   │ 1 +Mon 6
+                                                                      │ 2  Tue 5
+──────────────────────────────────────────────────────────────────────│ 3  Wed 4
+ Edit file                                                            │ 4  Thu 4
+ hours.txt                                                            │
+                                                                      │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+ 2  Tue 5                                                             │
+ 3  Wed 4                                                             │
+ 4  Thu 4                                                             │
+ 5 -Fri 4                                                             │
+ 5 +Fri 5, and what is written here about the week is one long line th│
+   +at has to wrap beside the panel, as it does at the edge of a pane,│
+   + more than once                                                   │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+                                                                      │
+ Do you want to make this edit to hours.txt?                          │
+ ❯ 1. Yes                                                             │
+   2. Yes, and switch to accept edits (auto-approve file edits and    │
+      common file commands) for this session (shift+tab)              │
+   3. No                                                              │
+                                                                      │
+ tab to amend · esc to cancel                                         │

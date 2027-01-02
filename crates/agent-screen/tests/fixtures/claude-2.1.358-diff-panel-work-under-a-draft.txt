@@ -1,0 +1,40 @@
+      23 +row 08                                                             │                                                            ✕
+      24 +row 09                                                             │1 file changed +28          /diff to close  source: Current ▾
+      25 +row 10                                                             │
+      26 +│ one │ two │                                                      │hours.txt                                                 +28
+      27 +│ 1   │ 2   │                                                      │
+      28 +                                                                   │─────────────────────────────────────────────────────────────
+      29 +✻ Brewing… (3s · esc to interrupt)                                 │hours.txt                                             [ ask ]
+      30 +Do you want to proceed?                                            │─────────────────────────────────────────────────────────────
+      31 +❯ 1. Yes                                                           │  3  Wed 4
+      32 +  2. No                                                            │  4  Thu 4
+      33 +Esc to cancel                                                      │  5  Fri 4
+                                                                             │  6 +What its screen says, for the handbook:
+● That is done.                                                              │  7 +
+                                                                             │  8 +Do you want to proceed?
+✻ Cooked for 0s · done 8:14 PM                                               │  9 +❯ 1. Yes
+                                                                             │ 10 +  2. Yes, and don't ask again for ls commands
+❯ /diff                                                                      │ 11 +  3. No
+  ⎿  Diff panel shown                                                        │ 12 +Esc to cancel · Tab to amend
+                                                                             │ 13 +
+❯ Add Saturday.                                                              │ 14 +  ⎿  API Error: 529 Overloaded
+                                                                             │ 15 +  ⎿  You've hit your limit · resets 8pm
+● I will do that now.                                                        │ 16 +row 01
+                                                                             │ 17 +row 02
+  Did not run 1 call                                                         │ 18 +row 03
+  ⎿  $ cat >> hours.txt <<'END'                                              │ 19 +row 04
+     │ 曜日 │ 時間 │…                                                        │ 20 +row 05
+  ⎿  Interrupted · What should Claude do instead?                            │ 21 +row 06
+                                                                             │ 22 +row 07
+❯ How much is that?                                                          │ 23 +row 08
+                                                                             │ 24 +row 09
+● still working still working still working still working still working still│ 25 +row 10
+  working still working still working still working still working still      │ 26 +│ one │ two │
+                                                                             │ 27 +│ 1   │ 2   │
+✽ Mulling… (5s · ↓ 52 tokens)                                                │ 28 +
+  ⎿  Tip: Use /theme to change the color theme                               │ 29 +✻ Brewing… (3s · esc to interrupt)
+                                                                             │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ and round it up
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on

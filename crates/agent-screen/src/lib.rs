@@ -444,11 +444,99 @@ fn agy_trailing_task_box(lines: &[&str]) -> Option<(usize, usize)> {
     agy_task_box_inside(&lines[top + 1..bottom]).then_some((top, bottom))
 }
 
-/// Rows used to read a prompt, dialog, or status. Antigravity's task commands
+/// How many cells of a terminal's row `text` takes, at least and at most. ASCII and the box
+/// drawings take one each. Any other character can take none (a mark on the letter before it),
+/// one or two, and some readings of a screen give the second cell of a wide one as a blank.
+fn cells(text: &str) -> (usize, usize) {
+    text.chars().fold((0, 0), |(least, most), c| if c.is_ascii() || ('\u{2500}'..='\u{259F}').contains(&c) { (least + 1, most + 1) } else { (least, most + 2) })
+}
+
+/// Where in `row` a rule "│" stands in the `column`th cell. It is the last one that can be in
+/// that cell, so nothing to the left of the rule is ever taken for what is beside it.
+fn rule_at(row: &str, column: usize) -> Option<usize> {
+    let rules = row.match_indices('│').map(|(at, _)| (at, cells(&row[..at])));
+    rules.take_while(|(_, (least, _))| *least <= column).filter(|(_, (_, most))| *most >= column).last().map(|(at, _)| at)
+}
+
+/// How many of `rows`, from the first down, have a rule "│" in the `column`th cell, where it
+/// runs to the last of them or to a rule as wide as the screen: the upper one of Claude Code's
+/// field, or the "▔" over a menu of its own.
+fn ruled_beside(rows: &[&str], column: usize) -> Option<usize> {
+    let n = rows.iter().take_while(|row| rule_at(row, column).is_some()).count();
+    (n > 0 && rows.get(n).is_none_or(|row| row.starts_with("────") || row.starts_with("▔▔▔▔"))).then_some(n)
+}
+
+/// Where Claude Code's diff panel stands among `rows`, a screen from its top: the cell that
+/// the panel's left edge "│" is in, and how many rows it takes. Claude Code 2.1.358 opens the
+/// panel by itself after an edit, at the right of a pane of 110 columns or more. Each row of a
+/// question then ended in the panel's text, and Auto Approve never counted down (Ben,
+/// 2027-01-01). The diff can also quote a question, an error or "esc to interrupt".
+///
+/// Only where it is certain, since Auto Approve says yes to what is left of the question. The
+/// panel's first row holds its "✕" and nothing else. Its edge runs down from there in one
+/// column, beside blank rows too, to the foot of the screen or to what is as wide as the
+/// screen. Nothing a command shows can pass for that. The rows that Claude Code draws under the
+/// command ("Do you want to proceed?" and the blank ones) would have to end in the edge as well.
+fn diff_panel(rows: &[&str]) -> Option<(usize, usize)> {
+    let (left, close) = rows.first()?.rsplit_once('│')?;
+    if close.trim() != "✕" {
+        return None;
+    }
+    let (least, most) = cells(left);
+    (least..=most).find_map(|column| ruled_beside(rows, column).map(|n| (column, n)))
+}
+
+/// Takes the diff panel out of `rows` ([`diff_panel`]).
+fn leave_out_panel(rows: &mut [&str]) {
+    let Some((column, beside)) = diff_panel(rows) else { return };
+    for row in &mut rows[..beside] {
+        if let Some(at) = rule_at(row, column) {
+            *row = row[..at].trim_end();
+        }
+    }
+}
+
+/// The rows of `screen` without Claude Code's diff panel. Whatever reads a screen that can be
+/// Claude Code's takes its rows from here.
+fn own_rows(screen: &str) -> Vec<&str> {
+    let mut rows: Vec<&str> = screen.lines().collect();
+    leave_out_panel(&mut rows);
+    rows
+}
+
+/// Whether `bottom`, the last rows of Claude Code's screen, may stand beside its diff panel
+/// with the panel's first row further up: a rule runs down beside all of them. Without that
+/// row nobody can say which words are the panel's, so the rest of the screen is to be read
+/// first. [`question_above`] says so as well. Where the screen's own top has no such row, the
+/// rule is another program's (tmux draws one between two panes).
+pub fn panel_above(bottom: &str) -> bool {
+    let rows = own_rows(bottom);
+    rows.first().is_some_and(|first| {
+        first.match_indices('│').any(|(at, _)| {
+            let (least, most) = cells(&first[..at]);
+            (least..=most).any(|column| ruled_beside(&rows, column).is_some())
+        })
+    })
+}
+
+/// Whether the diff panel may hide a part of the question `asked` beside it. Claude Code wraps
+/// the words of a question one cell short of the panel, so words that reach it would go on
+/// behind it. Only the rows of an edit wrap right at the panel.
+fn behind_panel(screen: &str, asked: &ApprovalPrompt) -> bool {
+    let all: Vec<&str> = screen.lines().collect();
+    let Some((column, beside)) = diff_panel(&all) else { return false };
+    let own = own_rows(screen);
+    let top = box_top(&own).map_or(0, |(top, _)| top);
+    let edit = if asked.tool.as_deref() == Some("Edit") { fenced(&own, top) } else { vec![false; own.len()] };
+    (top..beside).any(|i| rule_at(all[i], column) == Some(own[i].len()) && !drawn_only(own[i]) && !edit[i])
+}
+
+/// Rows used to read a prompt, dialog, or status, without Claude Code's diff
+/// panel beside them. Antigravity's task commands
 /// can contain the words of a chooser. Keep the field's lower rule and the
 /// real footer, skipping the task rows and their lower rule.
 pub fn foreground_rows(agent: Agent, screen: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = screen.lines().collect();
+    let mut lines = own_rows(screen);
     if agent == Agent::Codex
         && let Some(last) = lines.iter_mut().rev().find(|line| !line.trim().is_empty())
     {
@@ -538,7 +626,7 @@ pub fn field_rows(agent: Agent, screen: &str) -> Option<(usize, usize)> {
 /// harness's own lines (its hints and status line: Claude Code's "? for shortcuts", Codex's
 /// "← for agents"). None where its field isn't found.
 pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     // (The nearest row over the prompt's that isn't blank, where it is the field's edge:
     // a rule, or a box's top.)
     let edge_over = |row: usize| match lines[..row].iter().rposition(|l| !l.trim().is_empty()) {
@@ -901,7 +989,7 @@ pub fn trust_says_no(label: &str) -> bool {
 /// none of them is one. For whoever is told of the box: "dialog redrawing"
 /// was all that was said of one that stood for minutes (BUG-45).
 pub fn unread_box_question(screen: &str) -> Option<String> {
-    unread_box_question_in(screen.lines().rev())
+    unread_box_question_in(own_rows(screen).into_iter().rev())
 }
 
 pub fn unread_box_question_for(agent: Agent, screen: &str) -> Option<String> {
@@ -1194,7 +1282,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         let spinning = agy_spinner_above(&lines, top);
         return if hinted || spinning { State::Working } else { State::Idle };
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let non_empty: Vec<&str> = lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
     let chooser_lines = if agent == Agent::Codex { codex_chooser_rows(&lines) } else { &lines };
     let scoped;
@@ -1458,12 +1546,13 @@ fn claude_foot<'a>(lines: &[&'a str]) -> Option<&'a str> {
 /// field's upper rule, one of its turning figures and a word ending "…" ("· Simmering…
 /// (0s · ↓ 23 tokens · thinking)", "* Determining…"). A finished turn's row is "✻ Brewed
 /// for 3s · done 7:09 AM", and the model's own words are never at the edge after a figure
-/// (its first line after "●", the rest set in).
+/// (its first line after "●", the rest set in). Under the spinner's row 2.1.358 writes a tip
+/// or its tasks, set in ("  ⎿  Tip: …"), and a hint at the right end ("● high · /effort").
 fn claude_spinner_over_field(screen: &str) -> bool {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let Some(mark) = claude_field_row(&lines) else { return false };
     let Some(upper) = lines[..mark].iter().rposition(|l| !l.trim().is_empty()) else { return false };
-    let Some(row) = lines[..upper].iter().rev().find(|l| !l.trim().is_empty()) else { return false };
+    let Some(row) = lines[..upper].iter().rev().find(|l| !l.trim().is_empty() && !l.starts_with(' ')) else { return false };
     let mut chars = row.chars();
     let turning = chars.next().is_some_and(|c| matches!(c, '✻' | '✽' | '✶' | '✳' | '✢' | '·' | '*')) && chars.next() == Some(' ');
     turning && chars.as_str().split(' ').next().is_some_and(|word| word.chars().count() > 1 && word.ends_with('…'))
@@ -1486,7 +1575,7 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     if feedback_draft(agent, screen).is_some() {
         return false;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     if agent == Agent::Claude {
         return claude_field_row(&lines).is_some();
     }
@@ -1754,7 +1843,7 @@ fn claude_limit_said(lines: &[&str], i: usize) -> Option<String> {
 /// else its question. Never the words alone: a turn that quotes the screen has its prompt
 /// under it, a draft its field, and neither has a box at the foot.
 pub fn claude_limit_menu(screen: &str) -> Option<String> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let rule = |l: &str| {
         let t = l.trim();
         t.chars().count() >= 4 && t.chars().all(|c| c == '─')
@@ -1803,7 +1892,7 @@ pub fn claude_limit_menu(screen: &str) -> Option<String> {
 /// (`❯ /rate-limit-options`) and what it said under it, then its field. Its words. Never a
 /// tool's output that quotes them (its `⎿` is under a "●" call), nor the model's prose.
 pub fn claude_limit_line(screen: &str) -> Option<String> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let field = claude_field_row(&lines)?;
     let upper = lines[..field].iter().rposition(|l| !l.trim().is_empty())?;
     // (Up from the field's upper rule: the menu's command and its answers, passed over.)
@@ -2147,7 +2236,7 @@ pub fn field_empty(agent: Agent, screen: &str) -> bool {
     if !at_prompt(agent, screen) {
         return false;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     match agent {
         Agent::Antigravity => {
             let Some((top, bottom, true)) = agy_input_box(&lines) else { return false };
@@ -2198,7 +2287,7 @@ pub fn field_text(agent: Agent, screen: &str) -> Option<String> {
     if !at_prompt(agent, screen) {
         return None;
     }
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let rows: Vec<String> = match agent {
         Agent::Claude => {
             let i = claude_field_row(&lines)?;
@@ -2247,7 +2336,10 @@ pub fn field_empty_drawn(agent: Agent, screen: &str, unfaint: &str) -> bool {
     if !at_prompt(agent, screen) {
         return false;
     }
-    let lines: Vec<&str> = screen.split('\n').collect();
+    // (The diff panel's edge is drawn faint, so `unfaint` can't tell where the panel is. Nothing
+    // of the panel is beside the field or under it.)
+    let mut lines: Vec<&str> = screen.split('\n').collect();
+    leave_out_panel(&mut lines);
     let drawn: Vec<&str> = unfaint.split('\n').collect();
     // (Rows of another screen than `screen`'s: nobody can say.)
     if lines.len() != drawn.len() {
@@ -2404,7 +2496,7 @@ impl FolderTrustPrompt {
 /// that answer is the person's.
 pub fn approvable(screen: &str) -> Option<Ask> {
     // (Without its countdown's rows: see [`AutoBlock`].)
-    let all: Vec<&str> = screen.lines().collect();
+    let all = own_rows(screen);
     let (lines, _) = without_auto_block(&all);
     // (Antigravity's chooser is a plain ">", which is also where a
     // message is typed: taken for a chooser only on a screen that has
@@ -2575,7 +2667,7 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         0 => yes,
         _ => return None,
     };
-    if !asked.seen_whole() {
+    if !asked.seen_whole() || behind_panel(screen, &asked) {
         return Some(Countdown::Unseen(if codex_edit(agent, &asked.question) { Unseen::Edit } else { Unseen::Part }));
     }
     Some(Countdown::Ready(Ask { key: asked.key, request_key: asked.request_key(agent), choices_key: asked.choices_key(), was: asked.key_was, question: asked.question, down, selected: at_mark }))
@@ -2596,8 +2688,12 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
 /// command's first rows above the 30 read, and no countdown began for a
 /// command seen in part (v2027.01.01). One pass over the rows and nothing
 /// parsed: asked of every reading, it costs that
-/// (`the_cost_of_reading_a_box`).
+/// (`the_cost_of_reading_a_box`). Beside Claude Code's diff panel all of the
+/// screen is to be read, a question on it or not ([`panel_above`]).
 pub fn question_above(agent: Agent, bottom: &str) -> bool {
+    if agent == Agent::Claude && panel_above(bottom) {
+        return true;
+    }
     let lines = foreground_rows(agent, bottom);
     let answer = |l: &str| {
         let t = l.trim_start().trim_start_matches(['❯', '›', '>']).trim_start();
@@ -2722,7 +2818,7 @@ pub struct Survey {
 /// after the other at the screen's foot, each from its line's start. (A
 /// message that quotes the survey in its prose isn't one.)
 pub fn parse_survey(agent: Agent, screen: &str) -> Option<Survey> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     if agent == Agent::Antigravity {
         return parse_agy_survey(&lines).map(|(_, survey)| survey);
     }
@@ -2896,7 +2992,7 @@ pub fn feedback_draft(agent: Agent, screen: &str) -> Option<String> {
 /// Return into the foreground draft.")
 pub fn feedback_draft_in_front(agent: Agent, screen: &str) -> bool {
     let Some((at, _)) = feedback_draft_at(agent, screen) else { return false };
-    let below = screen.lines().skip(at).collect::<Vec<_>>().join("\n");
+    let below = own_rows(screen)[at..].join("\n");
     parse_folder_trust(&below).is_none() && parse_approval(agent, &below).is_none()
 }
 
@@ -2905,7 +3001,7 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
     if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
-    feedback_draft_rows(&screen.lines().collect::<Vec<_>>())
+    feedback_draft_rows(&own_rows(screen))
 }
 
 fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
@@ -2924,7 +3020,7 @@ fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
 /// field. Use this only for an offer already seen above its field.
 /// A quoted legend alone must never announce a new offer.
 pub fn trailing_feedback_keys(screen: &str) -> Option<String> {
-    let lines = screen.lines().collect::<Vec<_>>();
+    let lines = own_rows(screen);
     feedback_keys_above(&lines, lines.len()).map(|(_, keys)| keys)
 }
 
@@ -3070,7 +3166,7 @@ fn codex_rows_in_all(line: &str) -> Option<usize> {
 /// Whether `question` is Codex's about an edit: "Would you like to make the following edits?"
 /// More can follow. Where its sandbox refused the edit, the row under that ends with "?" too
 /// ("Description: command failed; retry without sandbox?") and is read as a part of it.
-fn codex_edit(agent: Agent, question: &str) -> bool {
+pub fn codex_edit(agent: Agent, question: &str) -> bool {
     agent == Agent::Codex && question.contains(" edits?")
 }
 
@@ -3297,8 +3393,7 @@ fn indent_of(line: &str) -> usize {
 /// ([`AutoBlock`]), the last on `screen`: where it stands among the
 /// screen's lines and the seconds it says are left.
 pub fn auto_block(screen: &str) -> Option<AutoBlock> {
-    let lines: Vec<&str> = screen.lines().collect();
-    auto_blocks(&lines).pop()
+    auto_blocks(&own_rows(screen)).pop()
 }
 
 /// `lines` without the rows of the countdown of the box asking now
@@ -3604,7 +3699,7 @@ pub struct FullPermissionsWarning {
 /// draft under its prompt, nor one with a prompt drawn below it (gone by, in its
 /// scrollback).
 pub fn parse_full_permissions_warning(screen: &str) -> Option<FullPermissionsWarning> {
-    let lines: Vec<&str> = screen.lines().collect();
+    let lines = own_rows(screen);
     let input_spans = ruled_input_box_spans(&lines);
     let in_draft = |i: usize| {
         let t = lines[i].trim();
@@ -3656,8 +3751,7 @@ fn trust_footer(line: &str) -> bool {
 /// Detects Claude Code's startup folder-trust / `--add-dir` trust dialog or Codex's
 /// directory-trust safety dialog and reports exact cursor & trust indices.
 pub fn parse_folder_trust(screen: &str) -> Option<FolderTrustPrompt> {
-    let lines: Vec<&str> = screen.lines().collect();
-    parse_folder_trust_rows(&lines)
+    parse_folder_trust_rows(&own_rows(screen))
 }
 
 /// Read a folder-trust dialog in the foreground of a known harness.
@@ -4019,7 +4113,9 @@ pub fn parse_approval(agent: Agent, screen: &str) -> Option<ApprovalPrompt> {
     if parse_folder_trust_rows(&lines).is_some() {
         return None;
     }
-    parse_tool_approval_rows(agent, &lines)
+    let mut asked = parse_tool_approval_rows(agent, &lines)?;
+    asked.command_whole &= !behind_panel(screen, &asked);
+    Some(asked)
 }
 
 fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalPrompt> {
@@ -4662,7 +4758,7 @@ pub fn claude_model_now(screen: &str) -> Option<&str> {
     // The animated logo can occupy any of the first three rows.
     let block = |c: char| ('\u{2580}'..='\u{259f}').contains(&c);
     let margin = |c| c == ' ' || block(c);
-    let mut rows = screen.trim_start().lines();
+    let mut rows = own_rows(screen).into_iter().skip_while(|row| row.trim().is_empty());
     let top = rows.next()?;
     let second = rows.next()?;
     let release = top.trim_start_matches(margin).trim_end().strip_prefix("Claude Code v")?;
@@ -5158,7 +5254,7 @@ pub fn error_line(screen: &str) -> Option<String> {
         let t = l.trim_start();
         ['❯', '›'].iter().any(|m| t.strip_prefix(*m).is_some_and(|rest| !rest.trim().is_empty())) || t.strip_prefix("> ").is_some_and(|rest| !rest.trim().is_empty())
     };
-    let lines: Vec<_> = screen.lines().collect();
+    let lines = own_rows(screen);
     let end = claude_field_row(&lines).unwrap_or(lines.len());
     lines[..end].iter().rev().filter(|l| !l.trim().is_empty()).take(60).take_while(|l| !said(l)).find_map(|l| {
         let words = l.trim().trim_start_matches(['●', '•', '⎿', '└', '│', '*', ' ']).trim();
@@ -5239,7 +5335,7 @@ pub fn parse_api_error(agent: Agent, screen: &str) -> Option<String> {
 
 /// Parses usage percentage and rate-limit banners from an agent's live screen footer/status bar.
 pub fn parse_usage(screen: &str) -> Option<UsageInfo> {
-    parse_usage_in(screen.lines().rev())
+    parse_usage_in(own_rows(screen).into_iter().rev())
 }
 
 pub fn parse_usage_for(agent: Agent, screen: &str) -> Option<UsageInfo> {
@@ -8459,6 +8555,86 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             // (`olo agent`'s lists of what to allow go by this.)
             assert!(parse_approval(agent, &screen).is_none_or(|asked| !asked.command_whole), "{name}");
         }
+    }
+
+    /// Claude Code 2.1.358 opens its diff panel by itself after an edit, at the right of a pane
+    /// of 110 columns or more. Each row of its screen then ends in the panel's text, and no
+    /// question in such a pane was read: Auto Approve showed no countdown and no note (Ben,
+    /// 2027-01-01). Beside the panel a question is the same one as without it.
+    #[test]
+    fn a_question_beside_claude_codes_diff_panel_counts_down() {
+        let agent = Agent::Claude;
+        let beside = |what: &str| recorded(&format!("claude-2.1.358-diff-panel-{what}.txt"));
+        // (One question in a pane of 173 columns, and of 108, where Claude Code closes the panel.)
+        let (with, without) = (beside("command"), recorded("claude-2.1.358-no-panel-command.txt"));
+        assert!(approvable_for(agent, &without).is_some());
+        assert_eq!(approvable_for(agent, &with), approvable_for(agent, &without));
+        // (`olo agent` tells the model by the banner, which is beside the panel as well.)
+        assert_eq!(claude_model_now(&with), Some("Opus 5.6"));
+
+        // An edit's rows run right up to the panel. A table in a command has rules of its own,
+        // and Rex writes a blank for the second cell of each wide character in it.
+        let (edit, table) = (beside("edit"), beside("table"));
+        assert!(approvable_for(agent, &edit).is_some(), "no countdown for:\n{edit}");
+        let in_rex = |text: &str| -> String { text.chars().flat_map(|c| [c, ' '].into_iter().take(if c > '\u{3000}' { 2 } else { 1 })).collect() };
+        let command = "cat >> hours.txt <<'END'\n│ 曜日 │ 時間 │\n│ 土   │    5 │\nEND";
+        for (screen, command) in [(table.clone(), command.to_owned()), (in_rex(&table), in_rex(command))] {
+            assert!(approvable_for(agent, &screen).is_some(), "no countdown for:\n{screen}");
+            assert_eq!(parse_approval(agent, &screen).unwrap().command, Some(command));
+        }
+
+        // Rex and Terminal read the last 30 rows first. The panel can't be told from the
+        // question there, so they have to read on, up to the panel's first row.
+        for screen in [&with, &edit, &table] {
+            let rows: Vec<&str> = screen.lines().collect();
+            assert!(question_above(agent, &rows[rows.len() - 30..].join("\n")), "nothing read above:\n{screen}");
+        }
+    }
+
+    /// What a diff quotes stands in the panel beside Claude Code's field: here a whole question
+    /// and "esc to interrupt". Rex showed such a pane as at work with nothing under way. With a
+    /// person's words in the field only the spinner says that a turn is on, and 2.1.358 writes a
+    /// tip under it: the turn read as over.
+    #[test]
+    fn what_claude_codes_diff_panel_quotes_is_not_its_state() {
+        let agent = Agent::Claude;
+        let [idle, working] = ["idle", "work-under-a-draft"].map(|what| recorded(&format!("claude-2.1.358-diff-panel-{what}.txt")));
+        assert_eq!(classify(agent, &idle), State::Idle);
+        assert_eq!(classify(agent, &working), State::Working);
+        // (The panel's edge is drawn faint. Without what is faint there are blanks in its place.)
+        assert!(field_empty_drawn(agent, &idle, &idle.replace('│', " ")));
+        assert!(!field_empty_drawn(agent, &working, &working.replace('│', " ")));
+
+        // Rex looks at 16 rows for the state, which don't reach up to the panel's first row.
+        let last_16 = |screen: &str| screen.lines().skip(screen.lines().count() - 16).collect::<Vec<_>>().join("\n");
+        assert!(panel_above(&last_16(&idle)));
+        assert!(!panel_above(&last_16(&recorded("claude-2.1.358-no-panel-command.txt"))), "the whole screen read at every look");
+    }
+
+    /// Auto Approve says yes to what it reads of a question, so nothing of a question may be
+    /// taken for the diff panel. This command draws the panel's edge, "✕" and heading in its own
+    /// rows, and removes a file to the right of that edge.
+    #[test]
+    fn no_part_of_a_question_is_taken_for_claude_codes_diff_panel() {
+        let agent = Agent::Claude;
+        let screen = recorded("claude-2.1.358-command-like-the-diff-panel.txt");
+        let asked = parse_approval(agent, &screen).expect("a question");
+        assert!(asked.seen_whole() && asked.command.is_some_and(|command| command.contains("rm -r pears")), "{screen}");
+        let rows: Vec<&str> = screen.lines().collect();
+        let close = rows.iter().position(|row| row.ends_with('✕')).unwrap();
+        assert!(approvable_for(agent, &rows[close..].join("\n")).is_none(), "the rows above the \"✕\" were left out");
+
+        // A row without the edge, or no "✕" at the top: it may be something else, so nothing is
+        // left out, and the person answers.
+        let beside = recorded("claude-2.1.358-diff-panel-command.txt");
+        for unsure in [beside.replace("│2 files changed", " 2 files changed"), beside.replace('✕', " ")] {
+            assert!(approvable_for(agent, &unsure).is_none(), "{unsure}");
+        }
+        // A command that runs right up to the panel may go on behind it.
+        let (command, _) = beside.lines().find(|row| row.starts_with(" touch made.txt ")).unwrap().split_once('│').unwrap();
+        let hidden = beside.replace(command, &format!("{:x<width$}", command.trim_end(), width = command.len()));
+        assert!(matches!(countdown_reading(agent, &hidden), Some(Countdown::Unseen(Unseen::Part))), "{hidden}");
+        assert!(!parse_approval(agent, &hidden).unwrap().seen_whole());
     }
 
     /// All below the "$" of Codex's question is the command. A row that began "Reason:" or

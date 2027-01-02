@@ -1,0 +1,40 @@
+       6 +What its screen says, for the handbook:                            │                                                            ✕
+       7 +                                                                   │1 file changed +28          /diff to close  source: Current ▾
+       8 +Do you want to proceed?                                            │
+       9 +❯ 1. Yes                                                           │hours.txt                                                 +28
+      10 +  2. Yes, and don't ask again for ls commands                      │
+      11 +  3. No                                                            │─────────────────────────────────────────────────────────────
+      12 +Esc to cancel · Tab to amend                                       │hours.txt                                             [ ask ]
+      13 +                                                                   │─────────────────────────────────────────────────────────────
+      14 +  ⎿  API Error: 529 Overloaded                                     │  3  Wed 4
+      15 +  ⎿  You've hit your limit · resets 8pm                            │  4  Thu 4
+      16 +row 01                                                             │  5  Fri 4
+      17 +row 02                                                             │  6 +What its screen says, for the handbook:
+      18 +row 03                                                             │  7 +
+      19 +row 04                                                             │  8 +Do you want to proceed?
+      20 +row 05                                                             │  9 +❯ 1. Yes
+      21 +row 06                                                             │ 10 +  2. Yes, and don't ask again for ls commands
+      22 +row 07                                                             │ 11 +  3. No
+      23 +row 08                                                             │ 12 +Esc to cancel · Tab to amend
+      24 +row 09                                                             │ 13 +
+      25 +row 10                                                             │ 14 +  ⎿  API Error: 529 Overloaded
+      26 +│ one │ two │                                                      │ 15 +  ⎿  You've hit your limit · resets 8pm
+      27 +│ 1   │ 2   │                                                      │ 16 +row 01
+      28 +                                                                   │ 17 +row 02
+      29 +✻ Brewing… (3s · esc to interrupt)                                 │ 18 +row 03
+      30 +Do you want to proceed?                                            │ 19 +row 04
+      31 +❯ 1. Yes                                                           │ 20 +row 05
+      32 +  2. No                                                            │ 21 +row 06
+      33 +Esc to cancel                                                      │ 22 +row 07
+                                                                             │ 23 +row 08
+● That is done.                                                              │ 24 +row 09
+                                                                             │ 25 +row 10
+✻ Cooked for 0s · done 8:14 PM                                               │ 26 +│ one │ two │
+                                                                             │ 27 +│ 1   │ 2   │
+❯ /diff                                                                      │ 28 +
+  ⎿  Diff panel shown                                                        │ 29 +✻ Brewing… (3s · esc to interrupt)
+                                                                             │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
