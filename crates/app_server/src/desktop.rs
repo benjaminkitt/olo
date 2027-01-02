@@ -190,6 +190,10 @@ pub struct WindowMeta {
     /// (`keep_alerts_above`) until it or its parent is given the
     /// keyboard.
     pub kept_back: Cell<bool>,
+    /// It opened as an alert that names no parent. An app can take the
+    /// word for that (xdg_dialog) back before it closes the window, as
+    /// Olo's kit does, so it is read as the window opens.
+    pub(crate) opened_as_alert: Cell<bool>,
     /// Held for its parent (`layout::hold_for_parent`): how many times
     /// the keyboard had gone to another window by then
     /// (`AnvilState::keyboard_moves`). Released, it takes the keyboard
@@ -478,6 +482,7 @@ impl WindowElement {
             restored_focus: Cell::new(None),
             focus_when_drawn: Cell::new(None),
             kept_back: Cell::new(false),
+            opened_as_alert: Cell::new(false),
             held_at: Cell::new(None),
             born_in: Cell::new(None),
             focus_before: Default::default(),

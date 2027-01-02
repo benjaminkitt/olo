@@ -477,7 +477,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             closed_here: false,
             at: now(),
             pid: meta.owner.borrow().as_ref().map_or(0, |(pid, _)| *pid),
-            transient: crate::shell::groups::placed_as_dialog(w),
+            transient: meta.opened_as_alert.get() || crate::shell::groups::placed_as_dialog(w),
             parent: self.parent_id(w),
             parent_slot: 0,
             client: meta.owner.borrow().as_ref().map(|(_, c)| c.clone()),

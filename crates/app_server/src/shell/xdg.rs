@@ -1918,6 +1918,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (One that names a parent not placed yet waits for it, out of
         // sight: `hold_for_parent`.)
         if surface_initial_mapped(surface) && !self.place_pip(surface) {
+            window.meta().opened_as_alert.set(super::groups::is_parentless_alert(window));
             // A file panel can close and its app open an alert before
             // the client hears which window got the keyboard back.
             // restore_placement consumes this record of the previous focus.
@@ -1928,11 +1929,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             };
             if self.restore_placement(surface) && !self.hold_for_parent(window) {
                 self.place_independent_dialog(window, document.as_ref());
-                // The kit destroys xdg_dialog before xdg_toplevel. Check
-                // the modal hint here, while both are still present.
                 if let Some(layer) = desktop
                     && let Some(before) = window.user_data().get::<DesktopAlert>()
-                    && super::groups::is_parentless_alert(window)
+                    && window.meta().opened_as_alert.get()
                     && window.app_id() == "olo.tracker"
                     && !self.quiet(window)
                     && window.meta().born_in.get().is_none()
