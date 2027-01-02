@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""Exercise the OTalk terminal or external Rex picker in a private desktop.
+"""Exercise the OTalk Rex client in a private desktop.
 
-Build olo-otalk, olo-rex, app_server, olo-bus and olo-fakesound in dev.
-For --client, build olo-deskbar beside the desktop programs too.
+Build olo-otalk, app_server, olo-bus, olo-fakesound and olo-deskbar in dev.
+The desktop has no olo-rex. The OTalk client must do everything on its own.
 Add olo-session for --client-case reload, quick-reload or sessions. Run sessions
 alone to check navigation and sidebar restoration with duplicate names.
 Use --fixture-only --brush-launch BRUSH HELPER to start a command through
@@ -109,7 +109,7 @@ gdbus, PipeWire and WirePlumber. The guest has its own bus and no devices.
 Use --startup-only with --server-bin /absolute/path/to/private/rex to
 check a private helper's start, rediscovery and idle stop without a desktop.
 Use --client to exercise the installed OTalk client on an empty local
-server. Use --fixture-only for the picker without the desktop. The test
+server. Use --fixture-only for the fake agents without a desktop. The test
 uses Bubblewrap and the selected server binary. It needs no live account.
 """
 
@@ -325,8 +325,8 @@ def fixture():
     print("Rex identified all five fake agents.")
 
 
-CHOOSER = "Choose an Agent"
-REVIEW = "Review Prompt"
+# Shared with otalk-embedded, which asks for a change in Hours and makes
+# an app called Booklets.
 NEW = "New App"
 ASK = "Group the week by project."
 BRIEF = "Count booklets in bundles of five."
@@ -343,7 +343,7 @@ def tab(name):
         candidates = [s for s in sessions() if s["label"] == "otalk"]
         if not candidates:
             return None
-        check(len(candidates) == 1, "The picker created a second otalk session.")
+        check(len(candidates) == 1, "OTalk created a second otalk session.")
         sid = candidates[0]["session_id"]
         chosen = [w for w in view(sid)["windows"] if w.get("label") == name]
         if not chosen:
@@ -358,17 +358,6 @@ def tab(name):
 
 def received(pid):
     return (WORK / "logs" / f"{pid}.input").read_bytes()
-
-
-def check_prompt(text, pid, expected):
-    folder = Path(json.loads((WORK / "logs" / f"{pid}.json").read_bytes())["cwd"])
-    check(folder.resolve().is_relative_to(WORK), "The agent opened outside the scratch folder.")
-    reference = (ROOT / ".claude/skills/otalk/SKILL.md").read_bytes()
-    for name in (".agents", ".claude"):
-        check((folder / name / "skills/otalk/SKILL.md").read_bytes() == reference, f"The {name} skill differs.")
-    for item in (*expected, str(folder / ".agents/skills/otalk/SKILL.md")):
-        check(item in text, f"Missing {item} in the prompt.")
-    return folder
 
 
 def edit(file, old, new):
@@ -457,7 +446,7 @@ class Desktop(DEV["Session"]):
         self.pid = current["pid"]
         return current
 
-    def click(self, name, title=CHOOSER, role="Button"):
+    def click(self, name, title, role="Button"):
         self.front(title)
         window, node = self.find(name, title, role=role, enabled=True)
         content = window["content"]
@@ -488,12 +477,6 @@ class Desktop(DEV["Session"]):
         check(self.menu(invoke_window=dict(surface=window["surface"], command=name))["ok"], f"Hours declined {label}")
 
     def snapshot(self, label, title):
-        if self.args.compact and title in (CHOOSER, REVIEW, SOURCE, NEW):
-            w = self.front(title)
-            frame = dict(w["frame"])
-            frame.update(x=93, y=93, width=360, height=320)
-            self.ipc("place", id=w["id"], frame=frame)
-
         def settled():
             reviews = self.menu(review=True)
             window, nodes = self.inspect()
@@ -532,295 +515,12 @@ class Desktop(DEV["Session"]):
     def gone(self, title):
         wait_for("closing " + title, lambda: not any(w["title"] == title for w in self.screen()))
 
-    def choose(self, title):
-        self.click("Choose Agent…", title)
-        window, _ = self.find("Codex", CHOOSER, role="Button", enabled=True)
-        check(Path(f"/proc/{window['pid']}/exe").samefile(DEV["PROGRAM"].with_name("olo-rex")),
-              "The chooser does not belong to this build of Olo Rex Client.")
-        for label in AGENTS.values():
-            self.find(label, CHOOSER, role="Button", enabled=True)
-
-    def ask(self):
-        self.launch("open", "hours")
-        self.find("Note", "Hours", role="TextInput", value="Review the tide chart")
-        self.fill("Note", "Hours", NOTE)
-        self.command("Source", "Ask for a Change…", "otalk-ask")
-        self.find("Ask with Rex", SOURCE, role="RadioButton")
-        self.fill("Requested change", SOURCE, ASK)
-        self.snapshot("ask", SOURCE)
-        check(not sessions(), "Opening the request created a Rex session.")
-        self.choose(SOURCE)
-        self.snapshot("chooser", CHOOSER)
-        self.click("Codex")
-        sid, wid, block = tab("Codex")
-        pid = harness(sid, block, "codex")
-        self.find("Place in Tab", REVIEW, role="Button", enabled=True)
-        _, prompt = self.find("Prompt", REVIEW, role="TextInput")
-        initial = prompt["value"]
-        revision = self.cli("status", "hours")["revision"]
-        folder = check_prompt(initial, pid, (ASK, "app hours", str(self.profile), revision))
-        check(folder.parent == self.profile / "rex", "The new tab did not open in the change folder.")
-        check("tide chart" not in initial, "The prompt contains an Hours note.")
-        edited = initial.replace(ASK, ASK + " Keep the week total.")
-        self.fill("Prompt", REVIEW, edited)
-        self.kit("key", 28)  # Return adds a line in the editor.
-        self.ipc("insert_text", text="Second line")
-        self.find("Prompt", REVIEW, role="TextInput", value=edited + "\nSecond line")
-        self.fill("Prompt", REVIEW, edited)
-        self.snapshot("review", REVIEW)
-        check(not received(pid), "Codex received input before Place in Tab.")
-        self.click("Place in Tab", REVIEW)
-        data = wait_for("a complete bracketed paste", lambda: received(pid) if b"\x1b[201~" in received(pid) else None)
-        check(data == b"\x1b[200~" + edited.encode() + b"\x1b[201~", "The prompt changed or was submitted.")
-        self.gone(REVIEW)
-        check(view(sid)["active_window_id"] == wid, "Rex focused the wrong tab.")
-        save_report("placed", dict(agent="Codex", bytes=len(data), session=sid, window=wid, block=block))
-        self.find("Check for Reply", SOURCE, role="Button", enabled=True)
-        self.answer(initial, revision)
-        check(received(pid) == data, "Reviewing the change sent extra input to the agent.")
-        return sid, wid, block, pid, data
-
     def client(self, operation, **values):
         request = dict(op=operation, version=1, app="hours", id="test-" + operation, **values)
         response = self.cli("client", data=json.dumps(request) + "\n")
         save_report("client-" + operation, response)
         check(response["ok"], f"The Hours client refused {operation}. {response.get('error')}")
         return response["result"]
-
-    def answer(self, prompt, revision):
-        # Build an answer through the same otalk client the prompt names.
-        # The fake terminal never sends a request or handles a reply.
-        [saved] = self.client("requests")["requests"]
-        check(saved["base"] == revision and saved["text"] == ASK and saved["id"] in prompt,
-              "The prompt does not match the saved question.")
-        self.click("Defer", SOURCE)
-        self.gone(SOURCE)
-        self.command("Source", "Ask for a Change…", "otalk-ask")
-        self.find("Check for Reply", SOURCE, role="Button", enabled=True)
-        self.find("Details", SOURCE, value=ASK)
-        self.snapshot("pending", SOURCE)
-        fixture = {r["op"]: r for r in map(json.loads, (ROOT / "crates/otalk-tools/tests/hours.jsonl").read_text().splitlines())}
-        layer = (ROOT / "data/otalk/layers/weekly-totals.otalk").read_text()
-        change = self.client("batch", base=revision, expect=fixture["batch"]["expect"],
-                             edits=[dict(edit="write", path="layers/weekly-totals.otalk", text=layer)])
-        expected = fixture["batch"]["expect"][0]
-        failed = [e for e in change["before"]["evidence"] if e["status"] == "failed"]
-        check(change["valid"] and len(failed) == 1 and all(failed[0][key] == value for key, value in expected.items()),
-              "Expected only the new project subtotal check to fail before the change.")
-        draft = change["draft"]
-        preview = self.client("preview", base=revision, draft=draft, fixture=fixture["preview"]["fixture"])
-        for side, expected in (("before", DAYS), ("after", PROJECTS)):
-            check(totals(preview_controls(preview[side]["view"]["nodes"])) == expected and not preview[side]["effects"],
-                  f"Wrong totals or unexpected effects in the {side} preview.")
-        reply = self.client("reply", base=revision, request=saved["id"], draft=draft)
-        check(not reply["applied"] and reply["draft"] == draft and reply["request"] == saved["id"],
-              "The checked reply must wait for approval.")
-        self.find("Accept", SOURCE, role="Button", enabled=True)
-        _, summary = self.find("Details", SOURCE)
-        check(ASK in summary["value"] and "Changed files" not in summary["value"], "The reply should open with the request and its example.")
-        self.click("Show Details", SOURCE)
-        self.find("Hide Details", SOURCE, role="Button", enabled=True)
-        _, details = self.find("Details", SOURCE)
-        for expected in (ASK, "Installed", "Proposed", "Changing groups keeps the weekly total."):
-            check(expected in details["value"], f"The inline comparison omitted {expected}.")
-        first = details["value"].splitlines()[:5]
-        for heading in ("Installed", "Proposed"):
-            check(any(line.startswith(heading) for line in first), "The comparison is below the visible request.")
-        self.snapshot("reply", SOURCE)
-        check(self.cli("status", "hours")["revision"] == revision, "The reply changed Hours before acceptance.")
-        self.click("Accept", SOURCE)
-        self.gone(SOURCE)
-        self.find("Atlas total", "Hours", value=PROJECTS["Atlas total"])
-        self.front("Hours")
-        self.wait(lambda nodes: totals(nodes) == PROJECTS and any(n.get("name") == "Note" and n.get("value") == NOTE for n in nodes))
-        installed = self.cli("status", "hours")
-        save_report("accepted", installed)
-        check(installed["revision"] != revision and "weekly-totals" in installed["layers"], "Hours kept the old revision.")
-        self.snapshot("accepted-hours", "Hours")
-
-    def new_app(self, placed):
-        sid, wid, block, pid, data = placed
-        self.command("File", "New App…", "otalk-new-app")
-        self.fill("Name", NEW, APP)
-        self.fill("What should it do?", NEW, BRIEF)
-        self.find("Create App", NEW, role="Button", enabled=False)
-        self.snapshot("new-request", NEW)
-        self.choose(NEW)
-        [stage] = self.cli("new-apps")
-        app, root = stage["id"], Path(stage["root"])
-        check(stage["name"] == APP and "text" not in stage, "Unexpected entry in new-apps.")
-        check(root.resolve() == root and root.name == app and root.parent.parent == self.profile.parent
-              and root.parent.name.startswith(".otalk-new-"), "Expected a private sibling of the live profile.")
-        check(self.cli("review-app", app) is None, "The starter already appeared as a submitted app.")
-        prompt = self.existing(sid, wid, block, root, app)
-        check(received(pid) == data, "Choosing a running tab changed its input.")
-        self.switch(sid, root, app, prompt)
-        self.submit(root, app)
-        logs = list((WORK / "logs").glob("*.input"))
-        check(len(logs) == len(AGENTS), "Rex started an unexpected number of agents.")
-        for path in logs:
-            expected = data if int(path.stem) == pid else b""
-            check(path.read_bytes() == expected, f"Unexpected input in {path.name}.")
-
-    def existing(self, sid, wid, block, root, app):
-        def codex_row(n):
-            return (n.get("name") or "").startswith("Codex  otalk / Codex")
-        self.find(codex_row, CHOOSER, role="Row")
-        self.snapshot("running", CHOOSER)
-        self.click(codex_row, role="Row")
-        self.click("Use Tab")
-        _, prompt = self.find("Prompt", REVIEW, role="TextInput")
-        for part in (APP, BRIEF, str(root), "preview-app " + app, "submit-app " + app):
-            check(part in prompt["value"], f"New App omitted {part} from the prompt.")
-        check(str(self.profile) not in prompt["value"], "The request points to the live profile.")
-        check(tab("Codex") == (sid, wid, block) and len(view(sid)["windows"]) == 1, "Use Tab started a new agent.")
-        self.find("Place in Tab", REVIEW, role="Button", enabled=False)
-        self.snapshot("reused", REVIEW)
-        return prompt["value"]
-
-    def switch(self, sid, root, app, prompt):
-        observations = []
-        for name, label in AGENTS.items():
-            if name == "codex":
-                continue
-            self.click("Switch Agent…", REVIEW)
-            self.click(label)
-            session, window, block = tab(label)
-            check(session == sid and len(view(sid)["windows"]) == len(observations) + 2,
-                  f"{label} did not join the otalk session.")
-            pid = harness(sid, block, name)
-            self.find("Prompt", REVIEW, role="TextInput", value=prompt)
-            folder = check_prompt(prompt, pid, (BRIEF, "submit-app " + app))
-            check(folder == root, f"{label} opened outside the staged project.")
-            wait_for("the active " + label + " tab", lambda: view(sid)["active_window_id"] == window)
-            observations.append(dict(agent=label, pid=pid, window=window, block=block))
-            if name == "droid":
-                self.manual(sid, window, prompt)
-            else:
-                self.snapshot("review-" + name, REVIEW)
-            check(not received(pid), f"Selecting {label} sent terminal input.")
-        save_report("switches", observations)
-
-    def manual(self, sid, window, prompt):
-        self.find("Place in Tab", REVIEW, role="Button", enabled=False)
-        self.find("Copy Prompt", REVIEW, role="Button", enabled=True)
-        self.snapshot("copy-only", REVIEW)
-        self.click("Copy Prompt", REVIEW)
-        self.find(lambda n: (n.get("name") or "").startswith("Copied."), REVIEW)
-        close_tab(sid, window)
-        self.click("Refresh", REVIEW)
-        self.find(lambda n: any(text in (n.get("name") or "").lower()
-                                for text in ("tab closed", "tab changed", "pane changed")), REVIEW)
-        self.find("Place in Tab", REVIEW, role="Button", enabled=False)
-        self.find("Prompt", REVIEW, role="TextInput", value=prompt)
-        self.snapshot("closed", REVIEW)
-        if self.args.compact:
-            self.kit("key", 1)  # Escape
-        else:
-            self.click("Defer", REVIEW)
-        self.gone(REVIEW)
-
-    def submit(self, root, app):
-        # A failed example must leave Create App disabled. Then repair the
-        # example, preview the new behavior and submit it for review.
-        source = root / "source"
-        edit(source / "app.otalk", "count += 1", "count += 5")
-        command = [DEV["PROGRAM"], "--profile", root]
-        bad = subprocess.run([*command, "submit-app", app], cwd=WORK, env=self.env, stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, timeout=30)
-        (OUT / "failed-check.txt").write_text(bad.stderr)
-        check(bad.returncode and "Check “Add one” failed." in bad.stderr
-              and "The left side was 5.0 and the right side was 1.0." in bad.stderr
-              and not (root / "ready.json").exists(),
-              f"Expected the outdated example to block submission. {bad.stderr}")
-        self.click("Check for Preview", NEW)
-        self.find("Check for Preview", NEW, role="Button", enabled=True)
-        self.find("Create App", NEW, role="Button", enabled=False)
-        edit(source / "checks.otalk", "== 1", "== 5")
-        for path in ("app.otalk", "checks.otalk", "catalogs/en.json"):
-            edit(source / path, "Add one", "Add five")
-        edit(source / "spec.md", "Add one increases the count by one", "Add five increases the count by five")
-        preview = json.loads(self.run(*command, "preview-app", app))
-        expected = review_report("preview", preview, app)
-        check(not preview["submitted"] and self.cli("review-app", app) is None, "Preview submitted the app.")
-        answer = json.loads(self.run(*command, "submit-app", app))
-        check(answer["submitted"] and review_report("answer", answer, app) == expected,
-              "The submitted archive differs from the preview.")
-        review = self.cli("review-app", app)
-        check(review["digest"] and review_report("review-app", review, app) == expected,
-              "The review differs from the submission.")
-        self.find("Create App", NEW, role="Button", enabled=True)
-        self.snapshot("approved-preview", NEW)
-        self.click("Defer", NEW)
-        self.gone(NEW)
-        self.launch("new-app")
-        self.click("Resume Latest", NEW)
-        self.find("Name", NEW, role="TextInput", value=APP)
-        self.find("What should it do?", NEW, role="TextInput", value=BRIEF)
-        window, _ = self.find("Create App", NEW, role="Button", enabled=True)
-        [resumed] = self.cli("new-apps")
-        check(resumed["id"] == app and self.cli("review-app", app)["sha256"] == expected,
-              "Resuming the draft changed its ID or checked source.")
-        save_report("resumed", resumed)
-        declined = self.menu(invoke_window=dict(surface=window["surface"], command="create-app"))
-        save_report("declined", declined)
-        check(not declined["ok"], "The command socket accepted Create App.")
-        rejected = subprocess.run([DEV["PROGRAM"], "--profile", self.profile, "create-app", app, review["digest"]],
-                                  cwd=WORK, env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-        check(rejected.returncode and not json.loads(rejected.stderr)["ok"], "The CLI accepted Create App.")
-        save_report("declined-cli", json.loads(rejected.stderr))
-        check(not any(r["id"] == app for r in self.cli("list")), "Submit installed the app without approval.")
-        self.click("Create App", NEW)
-        self.find("Open App", NEW, role="Button", enabled=True)
-        installed = self.cli("status", app)
-        check(installed["installed"] and installed["base_sha256"] == expected and not self.cli("new-apps"),
-              "The installed app differs from the approved preview.")
-        self.snapshot("created", NEW)
-        self.click("Open App", NEW)
-        self.click("Add five", APP)
-        self.find("total", APP, value="5")
-        self.snapshot("booklets", APP)
-
-
-def desktop(args):
-    scratch = WORK / "desk"
-    scratch.mkdir(mode=0o700)
-    s = Desktop(scratch, args)
-    s.env["REX_SERVER_SOCKET"] = ENDPOINT
-    s.cli("init", "atlas")
-    desk = scratch / "desks" / s.name
-    try:
-        s.kit("start", "2560x1600", "--owner", os.getpid(), "--scale", args.scale)
-        s.appearance(args.theme)
-        socket = Path(s.desktop()["OLO_REX_MANAGE_SOCK"])
-        check(socket.parent.resolve() == desk, "Expected the private Olo Rex Client socket.")
-        s.env["OLO_REX_MANAGE_SOCK"] = str(socket)
-        s.launch("new-app")
-        s.find("Create App", NEW, role="Button", enabled=False)
-        s.snapshot("new-blank", NEW)
-        s.click("Cancel", NEW)
-        s.gone(NEW)
-        check(not s.cli("new-apps") and not sessions(), "Canceling a blank form created a request or tab.")
-        s.new_app(s.ask())
-    except Exception:
-        with contextlib.suppress(Exception):
-            windows = s.screen()
-            save_report("windows", windows)
-            for s.pid in {w["pid"] for w in windows if w.get("pid")}:
-                with contextlib.suppress(Exception):
-                    save_report(f"last-{s.pid}", s.menu(tree=True))
-            s.kit("shot", OUT / "failure.png")
-        raise
-    finally:
-        save_report("modes", s.modes)
-        save_report("review-findings", s.failures)
-        with contextlib.suppress(Exception):
-            s.kit("stop")
-        for path in desk.glob("*.log"):
-            shutil.copyfile(path, OUT / ("desktop-" + path.name))
-    print("Checked all five agent choices, an unsent prompt, tab reuse, a closed tab and a reviewed New App submission.")
-    if s.failures:
-        print("Review the layout findings listed in review-findings.json.")
 
 
 def exercise_terminal(session, title, target, intent, sample):
@@ -934,12 +634,12 @@ def exercise_terminal(session, title, target, intent, sample):
     check(prompt_reads(""), "The copy search sent text to the shell.")
 
     # Check the clipboard through a paste in the same private client.
-    # No Return follows the paste. Ctrl+U discards the entire line.
+    # No Return follows the paste. Command+Backspace discards the entire line.
     session.kit("key", 45)  # x
     wait_for("the physical key", lambda: prompt_reads("x"))
     action("pane.paste", dict(id="pane.send_key", args={"key": "z"}))
     wait_for("one paste before the named key", lambda: prompt_reads("xjadeosloz"))
-    session.kit("key", 29, 22)
+    session.kit("key", 125, 14)
     wait_for("the empty input line", lambda: prompt_reads(""))
     enter, leave = "pane.copy_mode.enter", "pane.copy_mode.exit"
     swap, yank = "pane.copy_mode.swap_ends", "pane.copy_mode.yank"
@@ -5312,10 +5012,8 @@ def exercise():
                 os.read(0, 1)  # The parent closes this pipe when the desktop stops.
         elif args.client:
             workspace(args)
-        elif args.fixture_only:
-            fixture()
         else:
-            desktop(args)
+            fixture()
 
 
 # Each case lists only the extra drivers mounted in the test desktop.
@@ -5418,7 +5116,7 @@ def drivers(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", action="store_true", help="run the alternate OTalk workspace with a private live server")
+    parser.add_argument("--client", action="store_true", help="run the OTalk workspace with a private live server")
     parser.add_argument("--client-case", action="append", choices=sorted(STANDALONE.keys() | REPEATABLE.keys()),
                         help="run one workflow or repeat for compatible cases on the same private desktop")
     parser.add_argument("--server-bin", type=Path, help="use a trusted absolute path to a specific Linux Rex executable")
@@ -5431,14 +5129,13 @@ def main():
     parser.add_argument("--unlisted-user", action="store_true", help="omit the test user from /etc/passwd for --identity-only")
     parser.add_argument("--migration-agent", choices=("claude", "codex", "pi"),
                         help="choose the private test program for migration-agent (defaults to claude)")
-    parser.add_argument("--desktop-dir", type=Path, help="directory containing olo-app-server, olo-bus, olo-fakesound and, for --client, olo-deskbar")
+    parser.add_argument("--desktop-dir", type=Path, help="directory containing olo-app-server, olo-bus, olo-fakesound and olo-deskbar")
     parser.add_argument("--previous-desktop-dir", type=Path, help="earlier private client, session and window server for update-accept or update-install")
     parser.add_argument("--out", type=Path, help="new folder for test evidence")
     parser.add_argument("--theme", choices=THEMES, default="light", help="theme to use while exercising the controls")
     parser.add_argument("--scale", type=float, choices=SCALES, default=2, help="display scale to use during the run")
     parser.add_argument("--pictures", action="store_true", help="capture every state in light, dark and night at 1×, 1.5× and 2×")
     parser.add_argument("--fractional", action="store_true", help="include 1.25× and 1.75× in --pictures")
-    parser.add_argument("--compact", action="store_true", help="use the smallest request and picker windows")
     args = parser.parse_args()
     if args.brush_launch and (not args.fixture_only or not all(
             p.is_absolute() and p.is_file() and os.access(p, os.X_OK) for p in args.brush_launch)):
@@ -5468,12 +5165,14 @@ def main():
         args.fixture_only = True
     if args.client and args.fixture_only:
         parser.error("Choose the workspace test or the server-only fixture.")
+    if args.client_case and not args.client:
+        parser.error("--client-case requires --client")
+    if not args.client and not args.fixture_only:
+        parser.error("Choose --client, --fixture-only, --startup-only or --identity-only.")
     if len(args.client_case or ()) > 1:
         for case in args.client_case:
             if case in STANDALONE:
                 parser.error(f"Run --client-case {case} on its own. It needs a fresh desktop.")
-    if args.client_case and not args.client:
-        parser.error("--client-case requires --client")
     if args.migration_agent and args.client_case != ["migration-agent"]:
         parser.error("--migration-agent requires --client-case migration-agent")
     if args.codex_bin:
@@ -5615,26 +5314,26 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
         runpy.run_path(str(ROOT / "tools/dev/otalk-rex-ssh"))["mount"](cmd, scratch)
     if not args.fixture_only:
         directory = DEV["PROGRAM"].parent
-        programs = ["otalk", "olo-rex", "olo-app-server", "olo-bus", "olo-fakesound"]
-        if args.client:
-            programs.append("olo-deskbar")
-            if args.client_case in (["notifications"], ["notification-move"], ["notification-restart"], ["host-reminders"]):
-                programs.append("olo-notifications")
-            if args.client_case in (["drag"], ["remote-drag"], ["tree-drag"], ["remote-tree-drag"], ["tree-stop"], ["drop-batch"], ["drop-changed"], ["drop-conflicts"], ["paths"]):
-                programs.append("olo-tracker")
-            if args.client_case == ["remote-files"]:
-                programs.append("olo-pbcopy")
-            if args.client_case == ["providers"]:
-                programs.append("olo-palette")
-            if args.client_case == ["share-window"]:
-                programs.append("olo-portal")
-            if args.client_case == ["quick-look"]:
-                programs.append("olo-viewer")
-            if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"],
-                                    ["profile-upgrade"], ["program-panels"]):
-                programs.append("olo-preferences")
-            if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"]):
-                programs.append("olo-session")
+        programs = ["otalk", "olo-app-server", "olo-bus", "olo-fakesound", "olo-deskbar"]
+        if worklist is not None:
+            programs.append("olo-rex")  # Its check runs in either client.
+        if args.client_case in (["notifications"], ["notification-move"], ["notification-restart"], ["host-reminders"]):
+            programs.append("olo-notifications")
+        if args.client_case in (["drag"], ["remote-drag"], ["tree-drag"], ["remote-tree-drag"], ["tree-stop"], ["drop-batch"], ["drop-changed"], ["drop-conflicts"], ["paths"]):
+            programs.append("olo-tracker")
+        if args.client_case == ["remote-files"]:
+            programs.append("olo-pbcopy")
+        if args.client_case == ["providers"]:
+            programs.append("olo-palette")
+        if args.client_case == ["share-window"]:
+            programs.append("olo-portal")
+        if args.client_case == ["quick-look"]:
+            programs.append("olo-viewer")
+        if args.client_case in (["hosts"], ["host-states"], ["restart"], ["quick"], ["setup"], ["open-url"],
+                                ["profile-upgrade"], ["program-panels"]):
+            programs.append("olo-preferences")
+        if "reload" in (args.client_case or ()) or args.client_case in (["sessions"], ["tab-return"], ["quick-reload"], ["reload-hosts"]):
+            programs.append("olo-session")
         candidate = set()
         if args.client_case in UPDATE_CASES:
             programs.extend(["olo-session", "olo-preferences", "olo-release"])
@@ -5679,14 +5378,14 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
                OLO_REX_AGENTS_DIR="/work/agents", OLO_REX_LINK_LOCAL="/usr/bin/false",
                OLO_KEYCHAIN_SOCKET="/work/no-keychain", OLO_DATA="/src/data",
                OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0", REX_SERVER_SOCKET=ENDPOINT,
-               CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1", OLO_OTALK_EXTERNAL_REX="1")
+               CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1")
     if args.previous_desktop_dir:
         env["OT_REX_EARLIER"] = "1"
     if brush:
         env.update(SHELL="/bin/bash", OT_REX_BRUSH_LAUNCH="1")
     if args.unlisted_user:
         env.update(SHELL="/bin/bash", OT_REX_UNLISTED_USER="1")
-    env["OT_REX_OPTIONS"] = json.dumps({k: getattr(args, k) for k in ("client", "client_case", "migration_agent", "fixture_only", "identity_only", "startup_only", "theme", "scale", "pictures", "fractional", "compact")})
+    env["OT_REX_OPTIONS"] = json.dumps({k: getattr(args, k) for k in ("client", "client_case", "migration_agent", "fixture_only", "identity_only", "startup_only", "theme", "scale", "pictures", "fractional")})
     cmd += ["--chdir", WORK, "--", "/usr/bin/python3", "-IB", "-c",
             f'import runpy; runpy.run_path("/src/tools/dev/{entry}")["exercise"]()']
     if serve:

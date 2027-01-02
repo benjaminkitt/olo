@@ -12,7 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::client::{private, read, save};
+use crate::{
+    Operation, Response,
+    client::{private, read, save},
+    work::{self, Kind, Task},
+};
+
+/// How far back a request is followed through its revisions.
+const REVISIONS: usize = 16;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +36,10 @@ struct Item {
 impl Item {
     fn answer(&self) -> Result<Option<Answer>> {
         Ok(self.reply.as_ref().map(Answer::deserialize).transpose()?)
+    }
+
+    fn asks(&self, id: &str, base: &str, rule: Option<&str>, text: &str) -> bool {
+        self.id == id && self.base == base && self.rule.as_deref() == rule && self.text == text
     }
 }
 
@@ -85,6 +96,79 @@ pub fn path(registry: &Registry, app: &str, id: &str) -> Result<PathBuf> {
     file(&folder(registry, app)?, id)
 }
 
+/// Where a request stands. A window reads this again when one of the
+/// `watched` files changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// A draft waits for review.
+    pub drafted: bool,
+    /// The person stopped it, declined its draft or replaced it.
+    pub retired: bool,
+    /// The app is still at the revision the request names.
+    pub current: bool,
+    /// Claude Code’s sandbox kept its last command from saving a draft.
+    pub blocked: bool,
+    /// What Claude Code did so far, oldest first.
+    pub steps: Vec<work::Step>,
+}
+
+pub fn standing(registry: &Registry, app: &str, id: &str, base: &str) -> Result<Standing> {
+    let path = path(registry, app, id)?;
+    let current = live(registry, app, base).is_ok();
+    if !path.try_exists()? {
+        return Ok(Standing { retired: true, current, ..Default::default() });
+    }
+    if question(&path, id, base)?.reply.is_some() {
+        return Ok(Standing { drafted: true, current, ..Default::default() });
+    }
+    let blocked = work::note(&path).is_some_and(|note| note.exists());
+    Ok(Standing { current, blocked, steps: work::steps(&path), ..Default::default() })
+}
+
+pub fn watched(registry: &Registry, app: &str, id: &str) -> Result<Vec<PathBuf>> {
+    let path = path(registry, app, id)?;
+    let mut all = vec![path.with_extension("steps"), registry.active_path(app)?];
+    all.extend(work::note(&path));
+    all.push(path);
+    Ok(all)
+}
+
+/// The draft that an answered question names. It can be damaged or gone.
+pub(crate) fn drafted(question: &Path) -> Option<String> {
+    let item: Item = serde_json::from_slice(&read(question).ok()?).ok()?;
+    Some(item.reply?.get("draft")?.as_str()?.to_owned())
+}
+
+/// The person asks Claude Code about this request again, so what stopped
+/// it before no longer counts.
+pub fn asking(registry: &Registry, app: &str, id: &str) -> Result<()> {
+    work::unblocked(&path(registry, app, id)?);
+    Ok(())
+}
+
+/// A request that a later one replaced, with the draft it had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    pub id: String,
+    pub base: String,
+    pub text: String,
+    pub draft: Option<String>,
+}
+
+/// The requests before this one, newest first. The person asked for a
+/// different draft, or for one that fits the app as it is now.
+pub fn earlier(registry: &Registry, app: &str, id: &str) -> Result<Vec<Earlier>> {
+    let mut all = Vec::new();
+    let mut prior = path(registry, app, id)?.with_extension("previous");
+    while all.len() < REVISIONS && prior.try_exists()? {
+        let item: Item = serde_json::from_slice(&read(&prior)?)?;
+        prior = path(registry, app, &item.id)?.with_extension("previous");
+        let draft = item.answer().ok().flatten().map(|answer| answer.proposal.draft);
+        all.push(Earlier { id: item.id, base: item.base, text: item.text, draft });
+    }
+    Ok(all)
+}
+
 /// The native review displays both previews from one checked candidate.
 /// Its approval token stays in the host process.
 pub struct Review {
@@ -111,8 +195,8 @@ impl ReviewToken {
     pub(crate) fn bind(&mut self, registry: &Registry, draft: &Draft, request: &str, reply: &CheckedReply) -> Result<()> {
         let bytes = read(&path(registry, &draft.base.manifest.id, request)?)?;
         let item = parse_question(&bytes, request, draft.expected.as_deref().context("The draft has no installed base.")?)?;
-        let answer = item.answer()?.context("The reply is no longer available.")?;
-        ensure!(answer.proposal == *reply && answer_stamp(draft, request, reply, None)? == answer.source, "The reply changed. Refresh the review.");
+        let answer = item.answer()?.context("The draft is no longer available.")?;
+        ensure!(answer.proposal == *reply && answer_stamp(draft, request, reply, None)? == answer.source, "The draft changed. Look at it again before you accept it.");
         self.question = Some((request.to_owned(), hex::encode(Sha256::digest(bytes))));
         Ok(())
     }
@@ -121,8 +205,8 @@ impl ReviewToken {
     // directly here so we never take the questions lock in reverse order.
     pub(crate) fn check_question(&self, registry: &Registry, app: &str) -> Result<()> {
         if let Some((request, digest)) = &self.question {
-            let current = read(&path(registry, app, request)?).context("The reply is no longer available.")?;
-            ensure!(&hex::encode(Sha256::digest(current)) == digest, "The reply changed. Refresh the review before accepting it.");
+            let current = read(&path(registry, app, request)?).context("The draft is no longer available.")?;
+            ensure!(&hex::encode(Sha256::digest(current)) == digest, "The draft changed. Look at it again before you accept it.");
         }
         Ok(())
     }
@@ -152,7 +236,7 @@ pub(crate) fn changed_files(live: &Draft, proposed: &Draft) -> Vec<String> {
 
 fn live(registry: &Registry, app: &str, base: &str) -> Result<()> {
     let state = registry.status(app)?;
-    ensure!(state.installed && state.enabled && state.revision == base, "The app changed. Review its current revision before asking again.");
+    ensure!(state.installed && state.enabled && state.revision == base, "The app changed. Ask again.");
     Ok(())
 }
 
@@ -258,7 +342,81 @@ pub fn cancel_update(registry: &Registry, app: &str, id: &str, base: &str) -> Re
     bound(registry, app, &path, &question(&path, id, base)?)?;
     fs::rename(&path, path.with_extension("cancelled"))?;
     lock.sync_all()?;
+    work::forget(&path);
     Ok(())
+}
+
+/// End a request and return the draft that waited for review. Its ID stays
+/// taken even if its first save never happened.
+pub(crate) fn retire(registry: &Registry, app: &str, id: &str, base: &str) -> Result<Option<String>> {
+    let dir = folder(registry, app)?;
+    let lock = File::open(&dir)?;
+    lock.lock()?;
+    let path = file(&dir, id)?;
+    let gone = path.with_extension("cancelled");
+    if !path.try_exists()? {
+        if !gone.try_exists()? {
+            save(&gone, b"")?;
+        }
+        return Ok(None);
+    }
+    let item = question(&path, id, base)?;
+    fs::rename(&path, gone)?;
+    lock.sync_all()?;
+    work::forget(&path);
+    Ok(item.answer().ok().flatten().map(|answer| answer.proposal.draft))
+}
+
+/// Replace a request by a new one. The old request ends last, so an
+/// interruption leaves it open and the same call finishes the work.
+pub(crate) fn revise(registry: &Registry, app: &str, previous: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<()> {
+    check_text(text)?;
+    check_rule(rule)?;
+    ensure!(id != previous && !id.starts_with("update-"), "Choose a new request ID.");
+    live(registry, app, base)?;
+    let dir = folder(registry, app)?;
+    let lock = File::open(&dir)?;
+    lock.lock()?;
+    let (old, next) = (file(&dir, previous)?, file(&dir, id)?);
+    let prior = next.with_extension("previous");
+    if next.try_exists()? {
+        let item: Item = serde_json::from_slice(&read(&next)?)?;
+        ensure!(prior.try_exists()? && item.asks(id, base, rule, text), "This request ID already belongs to another question.");
+    } else {
+        unused(&next)?;
+        let bytes = read(&old).context("Reopen the original request.")?;
+        ensure!(serde_json::from_slice::<Item>(&bytes)?.id == previous, "Reopen the original request.");
+        save(&prior, &bytes)?;
+        save(&next, &serde_json::to_vec(&Item { id: id.into(), base: base.into(), rule: rule.map(str::to_owned), text: text.into(), reply: None })?)?;
+    }
+    if old.try_exists()? {
+        fs::rename(&old, old.with_extension("cancelled"))?;
+        lock.sync_all()?;
+    }
+    work::forget(&old);
+    Ok(())
+}
+
+/// Check that a request still waits for this agent, and note what it does.
+pub(crate) fn begin(registry: &Registry, task: &Task, op: &Operation) -> Result<Option<u64>> {
+    let dir = folder(registry, &task.app)?;
+    let lock = File::open(&dir)?;
+    lock.lock()?;
+    let path = file(&dir, &task.question)?;
+    ensure!(path.try_exists()?, "The person stopped this request in OTalk. Stop working on it. OTalk takes no draft for it.");
+    let item: Item = serde_json::from_slice(&read(&path)?)?;
+    let state = registry.status(&task.app)?;
+    ensure!(state.revision == item.base, "{} changed after the person asked, so OTalk takes no draft for this request. Stop working on it. The person can ask again.", state.name);
+    work::writable(&path).map_err(anyhow::Error::msg)?;
+    // A record that can't be kept must not stop the work itself.
+    Ok(Kind::of(op).filter(|_| item.reply.is_none()).and_then(|kind| work::begin(&path, kind).ok()))
+}
+
+pub(crate) fn end(registry: &Registry, task: &Task, step: u64, response: &Response) -> Result<()> {
+    let dir = folder(registry, &task.app)?;
+    let lock = File::open(&dir)?;
+    lock.lock()?;
+    Ok(work::end(&file(&dir, &task.question)?, step, response)?)
 }
 
 fn answer_stamp(draft: &Draft, request: &str, reply: &CheckedReply, package: Option<&otalk_package::Package>) -> Result<String> {
@@ -323,7 +481,7 @@ fn answer_under_lock(registry: &Registry, app: &str, dir: &Path, id: &str, base:
 fn checked_answer(registry: &Registry, app: &str, item: Item, package: &otalk_package::Package) -> Result<Option<(Draft, CheckedReply)>> {
     let Some(answer) = item.answer()? else { return Ok(None) };
     let draft = crate::candidate(registry, app, &answer.proposal.draft, &item.base)?;
-    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, Some(package))? == answer.source, "This update proposal changed. Ask for a new reply.");
+    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, Some(package))? == answer.source, "The draft was edited after Claude Code sent it. Ask for changes.");
     Ok(Some((draft, answer.proposal)))
 }
 
@@ -360,11 +518,18 @@ pub fn revise_update(registry: &Registry, app: &str, previous: &str, id: &str, b
             return Err(error.into());
         }
         Ok(())
-    })
+    })?;
+    work::forget(&old);
+    Ok(())
 }
 
 fn check_text(text: &str) -> Result<()> {
     ensure!(!text.trim().is_empty() && text.len() <= 16 * 1024, "Write a request of up to 16 KiB.");
+    Ok(())
+}
+
+fn check_rule(rule: Option<&str>) -> Result<()> {
+    ensure!(rule.is_none_or(|r| !r.is_empty() && r.len() <= 256 && !r.chars().any(char::is_control)), "Choose a rule from this app.");
     Ok(())
 }
 
@@ -385,6 +550,11 @@ fn unused_update(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn unused(path: &Path) -> Result<()> {
+    ensure!(!path.with_extension("cancelled").try_exists()?, "This request was stopped. Ask again.");
+    Ok(())
+}
+
 /// The native editor may post a question and later retrieve its answer.
 /// A retry must repeat the same words and the same base.
 pub fn ask(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<Option<String>> {
@@ -393,7 +563,7 @@ pub fn ask(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&s
 
 pub fn ask_with_summary(registry: &Registry, app: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<Option<CheckedReply>> {
     check_text(text)?;
-    ensure!(rule.is_none_or(|r| !r.is_empty() && r.len() <= 256 && !r.chars().any(char::is_control)), "Choose a rule from this app.");
+    check_rule(rule)?;
     live(registry, app, base)?;
     let dir = folder(registry, app)?;
     let lock = File::open(&dir)?;
@@ -401,7 +571,7 @@ pub fn ask_with_summary(registry: &Registry, app: &str, id: &str, base: &str, ru
     let path = file(&dir, id)?;
     if path.try_exists()? {
         let item: Item = serde_json::from_slice(&read(&path)?)?;
-        ensure!(item.id == id && item.base == base && item.rule.as_deref() == rule && item.text == text, "This request ID already belongs to another question.");
+        ensure!(item.asks(id, base, rule, text), "This request ID already belongs to another question.");
         if id.starts_with("update-") {
             return Ok(answer_under_lock(registry, app, &dir, id, base)?.map(|(_, reply)| reply));
         }
@@ -416,6 +586,8 @@ pub fn ask_with_summary(registry: &Registry, app: &str, id: &str, base: &str, ru
             ensure!(find_update(registry, app, &dir, base, target)?.is_none(), "Reopen the existing update request or cancel it before asking again.");
             let binding = Binding::new(&item, &package, generation, &[])?;
             save(&path.with_extension("update"), &serde_json::to_vec(&binding)?)?;
+        } else {
+            unused(&path)?;
         }
         save(&path, &serde_json::to_vec(&item)?)?;
     }
@@ -425,7 +597,7 @@ pub fn ask_with_summary(registry: &Registry, app: &str, id: &str, base: &str, ru
 fn local_answer(registry: &Registry, app: &str, item: &Item) -> Result<Option<CheckedReply>> {
     let Some(answer) = item.answer()? else { return Ok(None) };
     let draft = crate::candidate(registry, app, &answer.proposal.draft, &item.base)?;
-    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, None)? == answer.source, "The proposed change has been edited. Ask for a new reply.");
+    ensure!(answer_stamp(&draft, &item.id, &answer.proposal, None)? == answer.source, "The draft was edited after Claude Code sent it. Ask again.");
     live(registry, app, &item.base)?;
     Ok(Some(answer.proposal))
 }
@@ -465,7 +637,9 @@ pub fn pending(registry: &Registry, app: &str) -> Result<Value> {
     Ok(json!({"requests":requests,"more":more}))
 }
 
-pub(crate) fn reply_checked(registry: &Registry, app: &str, base: &str, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, reply: CheckedReply) -> Result<Value> {
+/// Hand over a checked draft. While the request is open, a newer draft takes
+/// the place of the one before it. Return the draft that was replaced.
+pub(crate) fn reply_checked(registry: &Registry, app: &str, base: &str, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, reply: CheckedReply) -> Result<Option<String>> {
     ensure!(!request.starts_with("update-"), "Use update_plan to answer an App Update request.");
     ensure!(saved.base.manifest.id == app && saved.expected.as_deref() == Some(base), "The answer belongs to another app or revision.");
     publish(registry, request, saved, cancel, reply, None)
@@ -479,10 +653,9 @@ pub(crate) fn reply_update(registry: &Registry, request: &str, saved: &Draft, ca
     Ok(())
 }
 
-fn publish(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, proposal: CheckedReply, update: Option<&otalk_package::Package>) -> Result<Value> {
+fn publish(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_check::StopFlag, proposal: CheckedReply, update: Option<&otalk_package::Package>) -> Result<Option<String>> {
     let app = &saved.base.manifest.id;
     let base = saved.expected.as_deref().context("This reply has no installed base.")?;
-    let draft = saved.id.as_str();
     live(registry, app, base)?;
     let dir = folder(registry, app)?;
     let path = file(&dir, request)?;
@@ -493,14 +666,17 @@ fn publish(registry: &Registry, request: &str, saved: &Draft, cancel: &otalk_che
     if let Some(package) = update {
         Binding::verify(&path, &item, package, registry.status(app)?.generation)?;
     }
-    registry.with_saved(saved, || {
+    let previous = registry.with_saved(saved, || {
         ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire), "The reply was canceled.");
-        if let Some(previous) = item.answer()? {
-            ensure!(previous.proposal == proposal && previous.source == source, "A different answer is already waiting for review.");
-        } else {
-            item.reply = Some(serde_json::to_value(Answer { source, proposal })?);
-            save(&path, &serde_json::to_vec(&item)?)?;
+        let previous = item.answer()?;
+        if previous.as_ref().is_some_and(|answer| answer.proposal == proposal && answer.source == source) {
+            return Ok(None);
         }
-        Ok(json!({"request":request,"draft":draft,"base":base,"applied":false}))
-    })
+        ensure!(update.is_none() || previous.is_none(), "A different answer is already waiting for review.");
+        item.reply = Some(serde_json::to_value(Answer { source, proposal })?);
+        save(&path, &serde_json::to_vec(&item)?)?;
+        Ok(previous.map(|answer| answer.proposal.draft).filter(|draft| *draft != saved.id))
+    })?;
+    work::forget(&path);
+    Ok(previous)
 }

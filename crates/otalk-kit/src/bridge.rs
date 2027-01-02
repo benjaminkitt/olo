@@ -25,12 +25,14 @@ use serde_json::{Value, json};
 use crate::{
     Foundation, HubEvent, Offer, Options,
     access::{AccessRequest, Denied, Panel},
+    agent::Job,
     controls::{
         Controls, Props as _, keypad,
         platform::{Platform, Sample},
     },
     files::Cancellation,
     inputs::SavedInput,
+    request_notice::{self, Notice},
     timing::{Capture, Jobs, Staging, monotonic_us},
     worker::{Completed, Notify, Opening, Picture, Request, Starting, Task, Worker},
 };
@@ -58,6 +60,7 @@ pub(crate) enum Message {
     ModelAccess(model_access::Reply),
     DeferredUpdate(Result<(), String>),
     UpdateNotice,
+    Request(Option<(Job, Notice)>),
     AccessChanged,
     Documents(crate::controls::platform::DocumentReply),
     Compared(u64, Vec<std::path::PathBuf>, usize),
@@ -248,6 +251,8 @@ pub(crate) struct Window {
     notify: Notify,
     first_open: bool,
     sensitive: bool,
+    /// What to say about a request of the person that no window shows.
+    request_notice: Option<(Job, Notice)>,
 }
 
 impl Drop for Window {
@@ -334,6 +339,7 @@ impl Window {
             }),
             first_open: true,
             sensitive: false,
+            request_notice: None,
         };
         if !window.options.embedded {
             window.enqueue(Task::Open, None, cx);
@@ -1840,6 +1846,61 @@ impl Window {
         olo_kit::window_actions::Authoring::from_entries(std::process::id(), surface, &self.options.app_id, &entries)
     }
 
+    /// What the bar above the document offers: the person's own request for a
+    /// change first, then a newer version of the app.
+    fn notice_bar(&self, cx: &mut Cx<Self>) -> Option<Element> {
+        if self.sensitive || self.options.preview || self.options.private || self.picture.is_none() || self.closing {
+            return None;
+        }
+        let open = |label: &'static str, command: &'static str| {
+            Button::new(label).on_click(cx.listener(move |w: &mut Window, _, _| w.hub.send(HubEvent::Author(crate::drafts::Owner::Document(w.id), command.into(), None))))
+        };
+        let (said, action, later) = if let Some((job, notice)) = self.request_notice {
+            let later = Button::new("Later").on_click(cx.listener(move |w: &mut Window, _, _| {
+                if !agent::invoking() {
+                    w.hub.send(HubEvent::RequestLater(job));
+                }
+            }));
+            (notice.words().to_owned(), open(notice.action(), request_notice::command(job)), later)
+        } else {
+            let source = self.options.releases.as_ref()?;
+            let version = source.announcement()?;
+            let source = source.clone();
+            let later = Button::new("Later").on_click(cx.listener(move |_: &mut Window, _, cx| {
+                if agent::invoking() {
+                    return;
+                }
+                let source = source.clone();
+                cx.work(move || source.later().map_err(|e| e.to_string()), Message::DeferredUpdate);
+            }));
+            (olo_kit::tr!("Version {} is available from Olo.", version), open(olo_kit::en!("Review Update…"), "otalk-update"), later)
+        };
+        let inset = if self.options.foundation.workspace().is_some() { m::SPACING } else { m::WINDOW_INSET };
+        let room = f32::from(cx.viewport_size().width) - 2. * inset;
+        let actions = action.natural_width() + m::SPACING + later.natural_width();
+        let can_defer = room >= actions;
+        let label = StringView::new(said);
+        let beside = room > actions + m::SPACING && label.lines_at(room - actions - m::SPACING) == 1;
+        // A tool bar's band. Without the rule it reads as a part of the app.
+        let ground = canvas(|g, b| {
+            let p = theme::palette();
+            style::fill_rect(g, b, style::c(p.panel_background));
+            style::hline_above(g, b.left(), b.right(), b.bottom(), style::shade(&p, p.panel_background, 1.3));
+        })
+        .paint_key(style::key("notice-bar"))
+        .absolute()
+        .inset_0();
+        let bar = div().relative().w_full().flex_shrink_0().flex().px(px(inset)).pt(px(if barless(self.options.foundation) { m::WINDOW_INSET } else { m::TIGHT })).pb(px(m::TIGHT)).child(ground);
+        // The words say what the buttons are for, so a narrow window has them
+        // above the buttons.
+        Some(if beside {
+            bar.items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(label)).children(can_defer.then_some(later)).child(action)
+        } else {
+            let buttons = div().w_full().flex().items_center().justify_end().gap(px(m::SPACING)).children(can_defer.then_some(later)).child(action);
+            bar.flex_col().gap(px(m::TIGHT)).child(label.lines(2)).child(buttons)
+        })
+    }
+
     fn authoring_menus(&self) -> Vec<Menu> {
         let mut menus = Vec::new();
         if !self.options.private && !self.sensitive && self.options.authoring.is_some() && !self.options.preview {
@@ -2152,48 +2213,7 @@ impl View for Window {
             // An unavailable collection cannot be described as empty.
             return root.child(card);
         }
-        let root = if let Some(source) = &self.options.releases
-            && !self.sensitive
-            && !self.options.preview
-            && !self.options.private
-            && self.picture.is_some()
-            && !self.closing
-            && let Some(version) = source.announcement()
-        {
-            let width = f32::from(cx.viewport_size().width);
-            let inset = if self.options.foundation.workspace().is_some() { m::SPACING } else { m::WINDOW_INSET };
-            let room = width - 2. * inset;
-            let text = olo_kit::tr!("Version {} is available from Olo.", version);
-            let later = source.clone();
-            let review = Button::new("Review Update…").on_click(cx.listener(|w: &mut Window, _, _| w.hub.send(HubEvent::Author(crate::drafts::Owner::Document(w.id), "otalk-update".into(), None))));
-            let defer = Button::new("Later").on_click(cx.listener(move |_: &mut Window, _, cx| {
-                if agent::invoking() {
-                    return;
-                }
-                let source = later.clone();
-                cx.work(move || source.later().map_err(|e| e.to_string()), Message::DeferredUpdate);
-            }));
-            let actions = review.natural_width() + m::SPACING + defer.natural_width();
-            let can_defer = room >= actions;
-            let label = StringView::new(text);
-            let caption = room > actions + m::SPACING && label.lines_at(room - actions - m::SPACING) == 1;
-            root.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .justify_end()
-                    .gap(px(m::SPACING))
-                    .px(px(inset))
-                    .pt(px(if matches!(self.options.foundation, Foundation::Calculator | Foundation::Capture) { m::WINDOW_INSET } else { m::TIGHT }))
-                    .pb(px(m::TIGHT))
-                    .children(caption.then(|| div().flex_1().min_w_0().child(label)))
-                    .children(can_defer.then_some(defer))
-                    .child(review),
-            )
-        } else {
-            root
-        };
+        let root = root.children(self.notice_bar(cx));
         let mut root = self.gestures.watch(root, cx);
         // Document drops carry the active tab's ID through View::drop_over.
         // A second receiver here would accept files while that tab is paused.
@@ -2304,6 +2324,10 @@ impl View for Window {
                 cx.invalidate();
             }
             Message::UpdateNotice => cx.invalidate(),
+            Message::Request(notice) => {
+                self.request_notice = notice;
+                cx.invalidate();
+            }
             Message::AccessChanged => {
                 self.stop.activity_access_changed(&self.options.remembered);
                 if let Some(revision) = &self.revision {

@@ -50,8 +50,15 @@ impl Review {
         Some((self.question.as_ref()?.id.clone(), self.proposal.clone()?))
     }
 
+    /// The person's request about this update has no draft that could be
+    /// reviewed. With a problem, the draft it had can't be used.
     pub fn pending(&self) -> bool {
         self.question.is_some() && self.proposal.is_none()
+    }
+
+    /// Claude Code still owes the draft.
+    pub fn waits(&self) -> bool {
+        self.pending() && self.problem.is_none()
     }
 
     pub fn needs_help(&self) -> bool {
@@ -65,17 +72,13 @@ impl Review {
             return self.description.clone();
         }
         let mut lines = Vec::new();
-        if self.pending() && self.problem.is_some() {
-            lines.push(tr!("This proposal is out of date. Refresh the review before continuing.").to_owned());
-        } else if self.pending() {
-            lines.push(tr!("Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.", tr!("Review Update…")));
-        } else if let Some(summary) = self.proposal.as_ref().and_then(|reply| reply.summary.as_ref()) {
+        if let Some(summary) = self.proposal.as_ref().and_then(|reply| reply.summary.as_ref()) {
             lines.push(summary.clone());
         } else if self.needs_help() && self.layers.iter().any(|layer| layer.needs_check) {
-            lines.push(tr!("The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.").to_owned());
+            lines.push(tr!("Claude Code can adapt your changes, keep the parts you want or leave them out. You approve the result.").to_owned());
         } else if self.needs_help() {
-            lines.push(tr!("Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.").to_owned());
-            lines.push(tr!("The agent will ask about conflicts and propose an update. You decide whether to use it.").to_owned());
+            lines.push(tr!("Some of your changes need a decision. Claude Code can help you keep them, adapt them or leave them out of this update.").to_owned());
+            lines.push(tr!("Claude Code asks about conflicts and sends you a draft. You decide whether to use it.").to_owned());
         } else if self.personal {
             lines.push(tr!("Olo can keep your changes with this update.").to_owned());
         }
@@ -98,9 +101,9 @@ impl Review {
                 if layer.needs_check && self.needs_help() {
                     let [first, last] = layer.range;
                     return if first == last {
-                        tr!("“{}” was written for version {}. Ask the agent to check it with version {}.", layer.name, last, self.to)
+                        tr!("“{}” was written for version {}. Ask Claude Code to check it with version {}.", layer.name, last, self.to)
                     } else {
-                        tr!("“{}” was written for versions {} through {}. Ask the agent to check it with version {}.", layer.name, first, last, self.to)
+                        tr!("“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.", layer.name, first, last, self.to)
                     };
                 }
                 let state = if layer.paused || layer.disabled { tr!("Off") } else { tr!("On") };
@@ -223,8 +226,8 @@ impl Releases {
                 Ok(None) => {}
                 Err(_) => {
                     // The question still belongs to this release. Let its
-                    // owner retire a reply whose draft has changed or gone.
-                    review.problem = Some(tr!("This proposal is out of date. Refresh the review before continuing.").to_owned());
+                    // owner ask again for a draft that has changed or gone.
+                    review.problem = Some(tr!("It was changed or deleted after Claude Code sent it. Ask again for a new one.").to_owned());
                 }
             }
             review.question = Some(crate::ChangeRequest { id, text, base: review.revision.clone(), rule: None });
@@ -446,7 +449,7 @@ impl Releases {
             let app = &self.newest.manifest.id;
             let base = draft.expected.as_deref().ok_or_else(|| anyhow::anyhow!(stale()))?;
             return otalk_tools::requests::with_update_answer(&self.registry, app, &id, base, |current, saved| {
-                ensure!(!rollback && current == draft && current.saved_stamp() == draft.saved_stamp() && saved == &reply, tr!("This proposal is out of date. Refresh the review before continuing."));
+                ensure!(!rollback && current == draft && current.saved_stamp() == draft.saved_stamp() && saved == &reply, tr!("The draft changed. Refresh the review before continuing."));
                 self.apply(current, false)
             });
         }
@@ -463,7 +466,7 @@ impl Releases {
     }
 }
 
-fn stale() -> &'static str {
+pub(super) fn stale() -> &'static str {
     tr!("This app changed. Refresh the review before continuing.")
 }
 

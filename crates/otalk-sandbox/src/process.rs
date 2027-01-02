@@ -6,7 +6,7 @@ use std::{
     io::{self, Read, Write},
     ops::Range,
     os::{fd::OwnedFd, unix::net::UnixStream},
-    process::{Child, Command as Spawn, Stdio},
+    process::{Child, Command as Spawn, ExitStatus, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use otalk_lang::{Interface, Program, Span};
 use otalk_runtime::{Host, Node, RowViewports, Stop, Tone, View, WindowContext};
 use serde_json::Value as J;
@@ -28,14 +28,22 @@ use crate::{
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 
-fn startup_error(cause: &anyhow::Error, cancelled: &AtomicBool) -> Stop {
+/// What a person reads when a worker cannot start. The outermost words of
+/// `cause` name the step and its I/O error holds the system's reason.
+/// `ended` says how the worker exited if it closed the connection first.
+fn startup_error(cause: &anyhow::Error, ended: Option<ExitStatus>, cancelled: &AtomicBool) -> Stop {
     if cancelled.load(Ordering::Acquire) {
-        error("The action was canceled.")
-    } else if cause.is::<io::Error>() {
-        error("The app worker could not start. Check available memory and process limits.")
-    } else {
-        error(format!("The app worker did not confirm protocol {}. Reopen the app with a compatible host.", wire::VERSION))
+        return error("The action was canceled.");
     }
+    let Some(reason) = cause.downcast_ref::<io::Error>() else {
+        return error(format!("The app worker did not confirm protocol {}. Reopen the app with a compatible host.", wire::VERSION));
+    };
+    let said = match ended {
+        Some(status) => format!("The app worker stopped before it was ready ({status})."),
+        None => format!("The app worker could not start. {cause} failed: {reason}."),
+    };
+    let short = ended.is_some() || matches!(reason.kind(), io::ErrorKind::OutOfMemory | io::ErrorKind::WouldBlock);
+    error(if short { said + " Check available memory and process limits." } else { said })
 }
 
 /// Keep the bytes already read when a cancellation check interrupts a packet.
@@ -67,6 +75,19 @@ impl Pending<'_> {
 // Startup runs off the looper. Reap a child that never reached the
 // broker before returning an error to its caller.
 struct Starting(Option<Child>);
+
+impl Starting {
+    /// Say why this worker cannot start. One that closed its connection has
+    /// already exited, so its own status is there to collect.
+    fn failed(&mut self, cause: &anyhow::Error, cancelled: &AtomicBool) -> Stop {
+        let closed = cause.downcast_ref::<io::Error>().is_some_and(|e| matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe));
+        let ended = self.0.as_mut().filter(|_| closed).and_then(|child| {
+            let _ = child.kill();
+            child.wait().ok()
+        });
+        startup_error(cause, ended, cancelled)
+    }
+}
 
 impl Drop for Starting {
     fn drop(&mut self) {
@@ -106,10 +127,11 @@ impl PendingWindow {
         Ok(Self(compiler))
     }
 
-    fn compile(self, source: &WindowSource, cancel: &AtomicBool, failed: &AtomicBool, end: Instant) -> Result<Compiler, Stop> {
+    fn compile(mut self, source: &WindowSource, cancel: &AtomicBool, failed: &AtomicBool, end: Instant) -> Result<Compiler, Stop> {
         if self.0.peer.prepare_window {
             let mut pending = Pending { socket: &self.0.socket, cancel, binding_failed: Some(failed), end };
-            wire::encode(source).map_err(crate::encoding_error)?.send(&mut pending).map_err(|e| startup_error(&e, cancel))?;
+            let packet = wire::encode(source).map_err(crate::encoding_error)?;
+            packet.send(&mut pending).context("Sending it the app").map_err(|e| self.0.child.failed(&e, cancel))?;
             let Preparation::Compiled =
                 wire::receive(&mut pending).map_err(|_| if cancel.load(Ordering::Acquire) { error("The action was canceled.") } else { error("The worker could not compile this window.") })?;
         }
@@ -119,26 +141,28 @@ impl PendingWindow {
 
 impl Compiler {
     fn start(cancel: &AtomicBool, binding_failed: Option<&AtomicBool>, end: Instant, prepare_window: bool, defer_empty_checks: bool) -> Result<Self, Stop> {
-        let (socket, child) = Self::spawn().map_err(|e| startup_error(&e, cancel))?;
+        let (socket, mut child) = Self::spawn().map_err(|e| startup_error(&e, None, cancel))?;
         let pending = Pending { socket: &socket, cancel, binding_failed, end };
-        let peer = Self::negotiate(pending, prepare_window, defer_empty_checks)?;
+        let peer = Self::negotiate(pending, prepare_window, defer_empty_checks).map_err(|e| child.failed(&e, cancel))?;
         Ok(Self { socket, child, peer })
     }
 
-    fn negotiate(mut pending: Pending<'_>, prepare_window: bool, defer_empty_checks: bool) -> Result<wire::Capabilities, Stop> {
-        let cancel = pending.cancel;
-        let mut peer = wire::announce(&mut pending, prepare_window, defer_empty_checks).and_then(|()| wire::agree(&mut pending)).map_err(|e| startup_error(&e, cancel))?;
+    fn negotiate(mut pending: Pending<'_>, prepare_window: bool, defer_empty_checks: bool) -> Result<wire::Capabilities> {
+        wire::announce(&mut pending, prepare_window, defer_empty_checks).context("Sending it the first message")?;
+        let mut peer = wire::agree(&mut pending).context("Reading its first message")?;
         peer.prepare_window &= prepare_window;
         peer.defer_empty_checks &= defer_empty_checks;
         Ok(peer)
     }
 
     fn spawn() -> Result<(UnixStream, Starting)> {
-        let (socket, endpoint) = UnixStream::pair()?;
-        socket.set_read_timeout(Some(Duration::from_millis(50)))?;
-        socket.set_write_timeout(Some(Duration::from_millis(50)))?;
-        let child =
-            Spawn::new(std::env::current_exe()?).arg("sandbox-init").env_clear().current_dir("/").stdin(Stdio::from(OwnedFd::from(endpoint))).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        let (socket, endpoint) = UnixStream::pair().context("Opening its connection")?;
+        for set in [UnixStream::set_read_timeout, UnixStream::set_write_timeout] {
+            set(&socket, Some(Duration::from_millis(50))).context("Setting up its connection")?;
+        }
+        let mut worker = Spawn::new(std::env::current_exe().context("Finding this program's file")?);
+        worker.arg("sandbox-init").env_clear().current_dir("/").stdin(Stdio::from(OwnedFd::from(endpoint))).stdout(Stdio::null()).stderr(Stdio::null());
+        let child = worker.spawn().context("Running this program for it")?;
         Ok((socket, Starting(Some(child))))
     }
 
@@ -674,13 +698,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_short_greeting_is_not_a_version_mismatch() {
+    fn a_failed_start_names_what_failed() {
+        use std::os::unix::process::ExitStatusExt;
+
         let cancelled = AtomicBool::new(false);
-        let lost = anyhow::Error::new(io::Error::from(io::ErrorKind::UnexpectedEof));
-        assert!(startup_error(&lost, &cancelled).say.contains("memory"));
-        assert!(startup_error(&anyhow::anyhow!("Incompatible worker protocol."), &cancelled).say.contains("protocol"));
+        let at = |step: &'static str, e: io::Error| anyhow::Error::new(e).context(step);
+        let said = |cause: &anyhow::Error, ended| startup_error(cause, ended, &cancelled).say;
+        let gone = said(&at("Running this program for it", io::Error::from_raw_os_error(libc::ENOENT)), None);
+        assert!(gone.contains("Running this program for it failed: No such file or directory") && !gone.contains("memory"), "{gone}");
+        let full = said(&at("Running this program for it", io::Error::from_raw_os_error(libc::EAGAIN)), None);
+        assert!(full.contains("process limits"), "{full}");
+        // A worker that exits before its greeting did not answer with
+        // another protocol version.
+        let lost = at("Reading its first message", io::ErrorKind::UnexpectedEof.into());
+        let killed = said(&lost, Some(ExitStatus::from_raw(libc::SIGKILL)));
+        assert!(killed.contains("SIGKILL") && killed.contains("memory") && !killed.contains("protocol"), "{killed}");
+        assert!(said(&anyhow::anyhow!("Incompatible worker protocol.").context("Reading its first message"), None).contains("protocol"));
         cancelled.store(true, Ordering::Release);
-        assert!(startup_error(&lost, &cancelled).say.contains("canceled"));
+        assert!(startup_error(&lost, None, &cancelled).say.contains("canceled"));
     }
 
     #[test]

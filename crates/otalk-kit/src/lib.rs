@@ -9,6 +9,7 @@ mod assets;
 mod author;
 mod bridge;
 mod catalog;
+mod comparison;
 mod controls;
 mod document_requests;
 mod drafts;
@@ -20,11 +21,15 @@ mod native;
 mod opening;
 mod permissions;
 pub mod program_panel;
+mod request_notice;
 mod table;
+#[cfg(test)]
+mod test_request;
 mod timing;
 mod tones;
 mod updates;
 mod worker;
+mod working;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,12 +46,18 @@ use drafts::{Owner, Panel};
 use olo_kit::{Proxy, WindowHandle, WindowOptions, instance};
 pub use olo_rex::app_ssh::LoginRevision;
 pub use olo_rex::automation as terminal_automation;
+pub use olo_rex::one_client;
 pub use olo_rex::program_ui;
 
 /// The launcher and the running terminal must agree on which links
 /// belong to a workspace and which belong to Tracker.
 pub fn accepts_terminal_link(raw: &str) -> Result<bool, String> {
     olo_rex::HostedRex::accepts_link(raw)
+}
+
+/// Follows the icon the person chose for Rex, both now and whenever it changes.
+pub fn follow_terminal_icon(told: impl Fn(&'static str) + Send + Sync + 'static) {
+    olo_rex::HostedRex::follow_icon(told)
 }
 pub use opening::opening_size;
 use otalk_runtime::InputDraft;
@@ -96,9 +107,11 @@ pub struct Permission {
 /// The kit runs these calls outside the editor and app loopers.
 pub trait TrustedHost: Send + Sync {
     fn compare(&self, draft: &str) -> anyhow::Result<String>;
-    /// An answer includes the host's receipt for the question and saved edits.
-    fn compare_reviewed(&self, _reply: &otalk_tools::requests::CheckedReply, _token: &otalk_tools::requests::ReviewToken, _cancel: otalk_check::StopFlag) -> anyhow::Result<String> {
-        anyhow::bail!("This host cannot open a checked reply.")
+    /// Both versions, for the person to try in the window that shows the
+    /// reply. They open where its example ends. The active one comes first.
+    /// The token is the receipt for the question and the saved edits.
+    fn compare_live(&self, _reply: &otalk_tools::requests::CheckedReply, _token: &otalk_tools::requests::ReviewToken, _cancel: otalk_check::StopFlag) -> anyhow::Result<Box<[Desktop; 2]>> {
+        anyhow::bail!("This host can’t run a draft here.")
     }
     /// Use the same example records as Compare, even when someone has
     /// edited their local copy of those records.
@@ -116,14 +129,10 @@ pub trait TrustedHost: Send + Sync {
     fn ask_with_summary(&self, request: &ChangeRequest) -> anyhow::Result<Option<otalk_tools::requests::CheckedReply>> {
         Ok(self.ask(request)?.map(|draft| otalk_tools::requests::CheckedReply { draft, summary: None, example: None }))
     }
-    fn choose_agent(&self, _request: &ChangeRequest, _cancel: &AtomicBool) -> anyhow::Result<()> {
+    /// What Claude Code needs to work on a saved request, with the folder it
+    /// runs in. It starts nothing. Call this on a worker.
+    fn agent_request(&self, _request: &ChangeRequest, _cancel: &AtomicBool) -> anyhow::Result<agent::Request> {
         anyhow::bail!("This host can only save requests here.")
-    }
-    /// Prepare the agent folder and editable prompt on a worker. Hosts
-    /// with a separate agent picker can handle the request themselves.
-    fn agent_request(&self, request: &ChangeRequest, cancel: &AtomicBool) -> anyhow::Result<Option<agent::Request>> {
-        self.choose_agent(request, cancel)?;
-        Ok(None)
     }
     fn new_app(&self) -> anyhow::Result<()> {
         anyhow::bail!("This host can’t open New App.")
@@ -325,6 +334,11 @@ impl Desktop {
     pub fn private_preview(mut self) -> Self {
         self.options.preview_title = Some(olo_kit::words::en("Private Preview"));
         self.private(true).preview()
+    }
+
+    /// What its first window is called until the app sets a title.
+    pub fn window_title(&self) -> String {
+        self.options.window_title()
     }
 
     fn with_builder(app_id: &str, title: &str, build: Build) -> Self {
@@ -836,9 +850,6 @@ impl Desktop {
             }
             ready();
         });
-        if terminal {
-            olo_rex::HostedRex::shutdown();
-        }
     }
 }
 
@@ -888,6 +899,11 @@ enum HubEvent {
     Compared(Vec<PathBuf>, usize, olo_kit::ExpectedWindow),
     New,
     Author(Owner, String, Option<String>),
+    RequestShown(agent::Job, bool),
+    RequestFound(agent::Job, u64, Box<agent::Request>),
+    RequestMoved(agent::Job, u64, Arc<agent::State>),
+    RequestLater(agent::Job),
+    RequestFinished(Option<String>),
     VaultAccess(u64, olo_rex::vault_controls::ReviewOrigin),
     RestoreDialog(Box<Panel>),
     UpdateNotice,
@@ -937,6 +953,9 @@ struct Hub {
     proxy: Proxy,
     windows: BTreeMap<u64, WindowHandle<Window>>,
     author: Option<WindowHandle<author::Author>>,
+    /// The document window that the editor was opened from.
+    author_from: Option<u64>,
+    unattended: request_notice::Unattended,
     updates: Option<WindowHandle<updates::Updater>>,
     access: Option<WindowHandle<permissions::Access>>,
     next: u64,
@@ -968,7 +987,26 @@ impl Hub {
                 }
             }
         }
-        Self { options, proxy, windows: BTreeMap::new(), author: None, updates: None, access: None, next: 1, turn: 0, decision: None, session: None, launches: Vec::new(), _watches: watches }
+        let mut unattended = request_notice::Unattended::default();
+        for job in [agent::Job::Change, agent::Job::Update] {
+            unattended.look(job, &options, &proxy);
+        }
+        Self {
+            options,
+            proxy,
+            windows: BTreeMap::new(),
+            author: None,
+            author_from: None,
+            unattended,
+            updates: None,
+            access: None,
+            next: 1,
+            turn: 0,
+            decision: None,
+            session: None,
+            launches: Vec::new(),
+            _watches: watches,
+        }
     }
 
     fn terminal_link(&mut self, raw: &str) {
@@ -1099,6 +1137,9 @@ impl Hub {
             }
             window
         });
+        if let Some(notice) = self.unattended.notice() {
+            handle.messenger().send(Message::Request(Some(notice)));
+        }
         self.windows.insert(id, handle);
         if self.session.is_some() {
             self.answer_session(ending::Check::Opened(id));
@@ -1164,6 +1205,8 @@ impl Hub {
         if let Some(window) = self.updates.as_ref().filter(|w| w.is_open()) {
             Self::bring_forward(window, activation);
         } else if let (Some(source), Some(host)) = (self.options.releases.clone(), self.options.trusted.clone()) {
+            self.unattended.release(agent::Job::Update);
+            self.tell_request();
             self.updates = Some(updates::open(&self.options.title, source, host, self.proxy.clone(), resume, owner, self.parent(owner)));
         }
     }
@@ -1210,6 +1253,12 @@ impl Hub {
             && let Some(window) = &self.author
         {
             window.messenger().send(author::Msg::Rule(rule.into()));
+        }
+    }
+
+    fn tell_request(&self) {
+        for window in self.windows.values() {
+            window.messenger().send(Message::Request(self.unattended.notice()));
         }
     }
 
@@ -1292,8 +1341,39 @@ impl Hub {
             HubEvent::Author(owner, command, activation) => match command.as_str() {
                 "otalk-update" => self.review(owner, None, activation),
                 "otalk-access" => self.access(owner, activation),
-                _ => self.author(&command, None, activation),
+                _ => {
+                    if let Owner::Document(id) = owner {
+                        self.author_from = Some(id);
+                    }
+                    self.author(&command, None, activation);
+                }
             },
+            // A window shows the request, or it no longer does.
+            HubEvent::RequestShown(job, shown) => {
+                if shown {
+                    self.unattended.release(job);
+                } else {
+                    self.unattended.look(job, &self.options, &self.proxy);
+                }
+                self.tell_request();
+            }
+            HubEvent::RequestFound(job, turn, request) => self.unattended.follow(job, turn, *request, &self.proxy),
+            HubEvent::RequestMoved(job, turn, state) => {
+                if self.unattended.moved(job, turn, &state) {
+                    self.tell_request();
+                }
+            }
+            HubEvent::RequestLater(job) => {
+                self.unattended.later(job);
+                self.tell_request();
+            }
+            // The press on Done brings the app to the front.
+            HubEvent::RequestFinished(activation) => {
+                let asked = self.author_from.and_then(|id| self.windows.get(&id)).filter(|window| window.is_open());
+                if let Some(window) = asked.or_else(|| self.windows.values().find(|window| window.is_open())) {
+                    Self::bring_forward(window, activation);
+                }
+            }
             HubEvent::VaultAccess(id, origin) => {
                 if self.options.foundation == Foundation::Rex
                     && !self.options.private

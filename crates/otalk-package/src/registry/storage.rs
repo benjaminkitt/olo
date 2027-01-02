@@ -212,7 +212,8 @@ impl Registry {
             let previous = self.pending(app, &draft.id)?;
             let last = previous.events.last().context("Missing draft history.")?;
             ensure!(!previous.events.iter().any(|e| matches!(e.phase, Phase::Active | Phase::Reverted)), "Open another draft to change the active revision.");
-            let unchanged = previous.snapshot == pending.snapshot && previous.expected == draft.expected && previous.generation == draft.generation && previous.rollback == draft.rollback;
+            let same = previous.snapshot == pending.snapshot && previous.expected == draft.expected && previous.rollback == draft.rollback;
+            let unchanged = same && previous.generation == draft.generation;
             let observed = draft.observed.token();
             ensure!((unchanged && observed.is_empty()) || (!observed.is_empty() && observed == previous.stamp), "The saved draft changed. Open it again.");
             if !checking && last.phase == Phase::Draft && unchanged && last.actor == actor {
@@ -221,7 +222,7 @@ impl Registry {
             }
             // Each check gets a new attempt. Keep the save token for an
             // unchanged reply so cancelling the vote leaves it reviewable.
-            if checking && unchanged {
+            if checking && same {
                 pending.stamp = previous.stamp;
             }
             ensure!(!matches!(last.phase, Phase::Checking | Phase::Waiting | Phase::Ready), "Cancel the pending activation before editing this draft.");
@@ -243,9 +244,15 @@ impl Registry {
         Ok(pending)
     }
 
+    /// A saved draft, ready for the app as it is installed now. The app
+    /// keeps its revision while someone turns it off and on or trusts it,
+    /// so a draft for that revision still fits.
     pub fn load(&self, app: &str, id: &str) -> Result<Draft> {
         let mut draft = self.saved_source(app, id, None)?;
         if let Some(live) = self.current(app)? {
+            if draft.expected.as_ref() == Some(&live.revision) {
+                draft.generation = live.generation;
+            }
             draft.layer_origins = live.layer_origins;
         }
         Ok(draft)

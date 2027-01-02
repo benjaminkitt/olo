@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Moves words back to the edge of a control's frame. `text()` leaves 4 pt
+/// before them, and a frame stands 1 pt inside its cell.
+pub(super) const EDGE: f32 = -3.;
+
 #[derive(Hash, Clone)]
 pub(super) enum Mark {
     Icon(&'static str),
@@ -10,6 +14,8 @@ pub(super) enum Mark {
     VectorTool(&'static str, &'static str, bool),
     BitmapTool(&'static str, &'static str, bool),
     Text(String),
+    /// A label of the app's own. It ends in an ellipsis where the row does.
+    Words(String),
     /// A plain caption aligned with the text inside a field beneath it.
     FieldLabel(String),
     Field(String),
@@ -20,7 +26,11 @@ pub(super) enum Mark {
     DisabledAction(&'static str),
     Action(&'static str),
     NavigationAction(olo_kit::SharedString),
+    /// A button of the app's own, and whether it can be pressed there.
+    Button(String, bool),
     Toggle(&'static str, bool),
+    /// A check box of the app's own.
+    Check(String, bool),
     Line,
     Space,
     Group(Vec<Self>),
@@ -40,15 +50,17 @@ impl Mark {
 
     fn width(&self) -> f32 {
         match self {
-            Self::Text(s) | Self::FieldLabel(s) => measure(s) + 2. * m::TIGHT,
+            Self::Text(s) | Self::Words(s) | Self::FieldLabel(s) => measure(s) + 2. * m::TIGHT,
             Self::Field(s) | Self::Entry(s) => (measure(s) + 2. * m::SPACING).max(48.),
             Self::Hint(..) => 48.,
             Self::Search(_, short) => measure(short) + m::LIST_ROW + 2. * m::SPACING,
             Self::Filter(_, s) => measure(s) + m::SPACING + olo_kit::widgets::MENU_MARK_ROOM,
             Self::DisabledAction(s) => (measure(s) + 2. * m::SPACING).max(96.),
-            Self::Action(s) => (measure(s) + 2. * m::SPACING).max(42.),
+            Self::Action(s) => action_width(s),
+            Self::Button(s, _) => action_width(s),
             Self::NavigationAction(s) => olo_kit::widgets::button_width_of(s.clone(), false),
-            Self::Toggle(s, _) => m::LIST_ROW + measure(s) + 2. * m::TIGHT,
+            Self::Toggle(s, _) => toggle_width(s),
+            Self::Check(s, _) => toggle_width(s),
             Self::Space | Self::Line => m::TIGHT,
             _ => m::CONTROL_HEIGHT,
         }
@@ -87,6 +99,13 @@ impl Mark {
                 text(g, area, s, style::Align::Left, false, ink);
                 describe(g, cell, "Label", s, None);
             }
+            // It starts where a field's frame does in the row above or
+            // below, and its bounds are those of its line.
+            Self::Words(s) => {
+                text(g, slice(cell, true, EDGE, f32::from(cell.size.width) - EDGE), s, style::Align::Left, false, ink);
+                let above = (f32::from(cell.size.height) - m::LABEL_ROW).max(0.) * 0.5;
+                describe(g, slice(cell, false, above, m::LABEL_ROW), "Label", s, None);
+            }
             Self::Search(full, short) => {
                 let frame = style::snap(g, cell.inset(px(1.)));
                 style::fill_rect(g, frame, style::c(p.panel_background));
@@ -109,18 +128,11 @@ impl Mark {
                 olo_kit::widgets::list::sort_arrow(g, frame.left() + px(room), frame.center().y, false, ink);
                 describe(g, frame, "ComboBox", name, Some(s));
             }
-            Self::DisabledAction(s) => {
-                use olo_kit::widgets::{ControlState, DISABLED_OPACITY, button_face};
-                // Process actions require a selection. The sample list is read-only.
-                let frame = style::snap(g, cell.inset(px(1.)));
-                let fade = !p.is_dark();
-                g.with_element_opacity(fade.then_some(DISABLED_OPACITY), |g| {
-                    button_face(g, frame, ControlState { enabled: fade, ..Default::default() });
-                    text(g, frame, s, center, false, if fade { style::c(p.control_text) } else { style::disabled_text(p) });
-                });
-                describe(g, frame, "Button", s, None);
-            }
+            // Process actions require a selection. The sample list is read-only.
+            Self::DisabledAction(s) => disabled_action(g, cell, p, s),
             Self::Action(s) => action(g, cell, p, s),
+            Self::Button(s, true) => action(g, cell, p, s),
+            Self::Button(s, false) => disabled_action(g, cell, p, s),
             Self::NavigationAction(s) => {
                 use olo_kit::widgets::{ControlState, button_face};
                 let frame = style::snap(g, cell.inset(px(1.)));
@@ -129,6 +141,7 @@ impl Mark {
                 describe(g, frame, "Button", s.as_str(), None);
             }
             Self::Toggle(s, on) => toggle(g, cell, p, s, *on),
+            Self::Check(s, on) => toggle(g, cell, p, s, *on),
             Self::Field(s) | Self::Entry(s) => field(g, cell, p, s, None),
             Self::Hint(full, short) => field(g, cell, p, full, Some(short)),
         }
@@ -156,12 +169,31 @@ pub(super) fn action(g: &mut Painter, cell: Rect, p: &Palette, label: &str) {
     describe(g, frame, "Button", label, None);
 }
 
-pub(super) fn toggle(g: &mut Painter, row: Rect, p: &Palette, label: &'static str, checked: bool) {
+fn disabled_action(g: &mut Painter, cell: Rect, p: &Palette, label: &str) {
+    use olo_kit::widgets::{ControlState, DISABLED_OPACITY, button_face};
+    let frame = style::snap(g, cell.inset(px(1.)));
+    let fade = !p.is_dark();
+    g.with_element_opacity(fade.then_some(DISABLED_OPACITY), |g| {
+        button_face(g, frame, ControlState { enabled: fade, ..Default::default() });
+        text(g, frame, label, style::Align::Center, false, if fade { style::c(p.control_text) } else { style::disabled_text(p) });
+    });
+    describe(g, frame, "Button", label, None);
+}
+
+fn action_width(label: &str) -> f32 {
+    (measure(label) + 2. * m::SPACING).max(42.)
+}
+
+fn toggle_width(label: &str) -> f32 {
+    m::LIST_ROW + measure(label) + 2. * m::TIGHT
+}
+
+pub(super) fn toggle(g: &mut Painter, row: Rect, p: &Palette, label: &str, checked: bool) {
     let cell = slice(row, true, 0., m::LIST_ROW);
     let frame = style::snap_centred(g, cell.center(), m::MARK_SIZE, m::MARK_SIZE);
     olo_kit::widgets::check_box_look(g, frame, p, checked);
     text(g, slice(row, true, m::LIST_ROW, f32::from(row.size.width) - m::LIST_ROW), label, style::Align::Left, false, style::c(p.panel_text));
-    g.agent(olo_kit::agent::Node { role: "CheckBox", name: Some(label.into()), checked: Some(checked), enabled: false, clickable: false, bounds: row, ..Default::default() });
+    g.agent(olo_kit::agent::Node { role: "CheckBox", name: Some(label.to_owned().into()), checked: Some(checked), enabled: false, clickable: false, bounds: row, ..Default::default() });
 }
 
 const TOOL: f32 = m::CONTROL_HEIGHT + 2.;
@@ -218,7 +250,7 @@ fn layout_controls(b: Rect, items: &[Mark], mut draw: impl FnMut(&Mark, Rect)) -
     let width = f32::from(b.size.width);
     // Wrapped captions use label rows. Buttons and marks need room for
     // their frames and a gap before the next row.
-    let captions = items.iter().all(|item| matches!(item, Mark::Text(_)));
+    let captions = items.iter().all(|item| matches!(item, Mark::Text(_) | Mark::Words(_)));
     let (height, gap) = if captions { (m::LABEL_ROW, 0.) } else { (m::CONTROL_HEIGHT, m::TIGHT) };
     let (mut left, mut top) = (0., 0.);
     for item in items {
@@ -321,7 +353,10 @@ pub(super) fn paint(g: &mut Painter, b: Rect, p: &Palette, items: &[Mark]) {
         if i > 0 {
             next += gap(&items[i - 1], mark);
         }
-        let w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Hint(..) | Mark::Search(..) | Mark::Space) { extra / gaps as f32 } else { 0. };
+        let mut w = mark.width() + if matches!(mark, Mark::Entry(_) | Mark::Hint(..) | Mark::Search(..) | Mark::Space) { extra / gaps as f32 } else { 0. };
+        if matches!(mark, Mark::Words(_)) && width - next >= 2. * m::CONTROL_HEIGHT {
+            w = w.min(width - next);
+        }
         if next + w > width + 0.01 {
             break;
         }

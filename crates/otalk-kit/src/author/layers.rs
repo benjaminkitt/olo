@@ -313,12 +313,12 @@ impl Author {
         self.status = if let Some((id, first, last, version)) = self.older_layer() {
             let name = self.manager.label(id);
             let explanation = if first == last {
-                tr!("“{}” was written for version {}. Ask the agent to check it with version {}.", name, last, version)
+                tr!("“{}” was written for version {}. Ask Claude Code to check it with version {}.", name, last, version)
             } else {
-                tr!("“{}” was written for versions {} through {}. Ask the agent to check it with version {}.", name, first, last, version)
+                tr!("“{}” was written for versions {} through {}. Ask Claude Code to check it with version {}.", name, first, last, version)
             };
             self.manager.overview = Some(format!("{explanation}\n\n{}", self.layer()));
-            "Review with an agent"
+            "Choose how to handle the older layer."
         } else if self.manager.blocked {
             "Resolve the conflicts first."
         } else {

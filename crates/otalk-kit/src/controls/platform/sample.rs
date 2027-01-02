@@ -18,7 +18,6 @@ mod terminal;
 mod vault;
 
 use self::{inspectors::Detail, strips::Mark};
-pub(crate) use vault::choices as vault_choices;
 use super::*;
 use olo_activity::{ExampleSeries, Section, example_series};
 use olo_kit::{
@@ -27,6 +26,7 @@ use olo_kit::{
     widgets::charts,
     words::tr,
 };
+pub(crate) use vault::choices as vault_choices;
 
 type Rect = Bounds<Pixels>;
 
@@ -197,6 +197,20 @@ fn browser(n: &Node) -> Piece {
     Piece::Stack(true, vec![side, activity::page(body)])
 }
 
+// An ordinary control that the app adds among the provider's parts. It can
+// be all that a change adds, so a comparison has to show it.
+fn plain(n: &Node) -> Option<Mark> {
+    // A row shows one line. Never measure a long text whole.
+    let line = |s: &str| s.lines().map(str::trim).find(|s| !s.is_empty()).map(|s| s.chars().take(160).collect::<String>());
+    Some(match n.kind.as_str() {
+        "Text" | "Help" => Mark::Words(line(n.string("content"))?),
+        "Button" => Mark::Button(line(n.menu_caption())?, !n.flag("disabled")),
+        "Check" | "Switch" => Mark::Check(line(n.menu_caption())?, n.flag("on")),
+        "Choices" => Mark::Field(line(n.props.get("options")?.get(n.usize("chosen"))?.as_str()?)?),
+        _ => return None,
+    })
+}
+
 struct Layout<'a> {
     root: &'a Node,
     provider: &'a str,
@@ -245,7 +259,7 @@ impl Layout<'_> {
             "ConnectedComputer" => Mark::Text("studio.example".into()),
             "DisconnectButton" => Mark::Text(tr("Disconnect").into()),
             "VectorFileStatus" | "BitmapTitle" => Mark::Text(tr("Untitled").into()),
-            _ => return None,
+            _ => return plain(n),
         })
     }
 
@@ -317,7 +331,8 @@ impl Layout<'_> {
             // The example GPU exposes only its memory counter.
             "GraphicsReadings" if n.props.get("memory").is_some_and(|v| v == false) => return None,
             "VectorPalette" | "BitmapToolbox" => {
-                let tools = children().take(32).filter_map(|child| self.mark(child)).collect::<Vec<_>>();
+                // A tool's cell is square. Words wouldn't fit in one.
+                let tools = children().take(32).filter(|child| plain(child).is_none()).filter_map(|child| self.mark(child)).collect::<Vec<_>>();
                 return (!tools.is_empty()).then_some(Piece::Rail(tools));
             }
             "VectorInspector" | "BitmapInspector" | "SheetInspector" | "ComparisonInspector" | "AudioInspector" | "TableNavigator" | "FontPanel" | "FontList" => {
@@ -565,7 +580,7 @@ impl Piece {
                     Self::Toolbar { .. } if !*across => m::TOOLBAR_HEIGHT,
                     // Leave room between a raised button or field and the next row.
                     Self::Strip(marks) if !*across => {
-                        if marks.iter().any(|m| matches!(m, Mark::Action(_) | Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) {
+                        if marks.iter().any(|m| matches!(m, Mark::Action(_) | Mark::Button(..) | Mark::Field(_) | Mark::Entry(_) | Mark::Hint(..))) {
                             m::CONTROL_HEIGHT + m::TIGHT
                         } else {
                             m::CONTROL_HEIGHT
@@ -1106,7 +1121,8 @@ pub(super) fn model(n: &Node, mode: Sample, shorten: bool, cx: &mut Cx<Window>) 
         let mut bar = if control_row { m::CONTROL_HEIGHT } else { m::LIST_ROW }.min(h);
         // Activity and Tracker fill the window. Inset only the heading,
         // counting the space a panel already gave it and the 4 pt in text().
-        let inset = |outside: f32| (m::WINDOW_INSET - outside.max(0.) - 4.).max(2.);
+        // In a panel it lines up with the frames of the controls below it.
+        let inset = |outside: f32| (m::WINDOW_INSET - outside.max(0.) - 4.).max(strips::EDGE);
         // Match the terminal prompt inside its snapped border at each scale.
         let left = if matches!(body, Some(Piece::Art(Scene::Console(_)))) {
             let pane = well(g, b);

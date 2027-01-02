@@ -43,11 +43,13 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// Hold the same lock as discard while preparing the handoff. A
+    /// Hold the same lock as discard while Claude Code’s tab opens. A
     /// window can outlive the request or its original folder.
     pub fn lock_for_agent(&self, profile: &Profile) -> Result<File> {
+        let changed = "This request changed. Reopen the current draft.";
+        ensure!(load(profile, &self.id).is_ok_and(|now| now == *self), changed);
         let lock = exclusive(&self.root)?;
-        ensure!(load(profile, &self.id)? == *self, "This request changed. Reopen the current draft.");
+        ensure!(load(profile, &self.id).is_ok_and(|now| now == *self), changed);
         Ok(lock)
     }
 
@@ -293,11 +295,16 @@ struct Checked {
     preview: Preview,
 }
 
+// The window checks a package where Claude Code can't change it meanwhile.
 fn check(package: &Package, cancel: &StopFlag) -> Result<Checked> {
+    check_in(Path::new("/var/tmp"), package, cancel)
+}
+
+fn check_in(folder: &Path, package: &Package, cancel: &StopFlag) -> Result<Checked> {
     running(cancel)?;
     // A fresh registry has no installed predecessor, personal layers,
     // permissions or data owner. Each check gets its own synthetic store.
-    let temp = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/var/tmp")?;
+    let temp = tempfile::Builder::new().prefix(".check-").permissions(fs::Permissions::from_mode(0o700)).tempdir_in(folder)?;
     let registry = Registry::new(temp.path());
     let draft = registry.propose(package.clone())?;
     let mut fixture = Fixture::default();
@@ -400,7 +407,9 @@ fn prepare(profile: &Profile, id: &str, submit: bool) -> Result<Value> {
     let item = request(root, id)?;
     let package = source(root, id, &item.name)?;
     let sha256 = package.inspect()?.sha256;
-    let checked = check(&package, &StopFlag::default())?;
+    // Claude Code runs this. A person can turn on its sandbox, and then
+    // a command can write only in the folder it was started in.
+    let checked = check_in(root, &package, &StopFlag::default())?;
     if submit {
         let path = archive(root, &sha256)?;
         if !path.try_exists()? {
@@ -589,7 +598,7 @@ pub fn install_with_cancel(profile: &Profile, id: &str, digest: &str, cancel: St
         ensure!(live.installed && live.enabled && prior.digest == digest && prior.revision == live.revision, "This app has changed since installation.");
         return Ok(live.id);
     }
-    let (package, sha256) = submitted(profile, id)?.context("Wait for the agent to submit a checked app.")?;
+    let (package, sha256) = submitted(profile, id)?.context("Wait for Claude Code to submit a checked app.")?;
     let checked = check(&package, &cancel)?;
     verify_plan(profile, &package, &checked.program, &sha256, digest)?;
     running(&cancel)?;

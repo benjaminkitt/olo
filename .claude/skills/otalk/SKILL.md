@@ -112,14 +112,14 @@ or grant access to a Rex host or session. **Always** sets the lifetime
 of a grant. Use example entries to check the layout. Never open the
 person’s vault, choose fields or approve a request to test a draft.
 
-## Show the change in Compare
+## Show the change
 
 For a reply or update plan, include an `example` if an action reveals
 the change. Each version starts with empty simulated records. OTalk
 runs `example.steps` once on each, then continues the proposal with
 `example.draft_steps`. Put a new command there. Omit `steps` or use
-`[]` if the command needs no shared setup. Mention the extra action
-in the summary. Show code or client messages only if asked.
+`[]` if the command needs no shared setup. Show code or client
+messages only if asked.
 
 To size a `preview`, put `"fixture":{"width":440,"height":340}` beside
 `steps` and `draft_steps`. In `reply` and `update_plan`, put `width`, `height`
@@ -469,13 +469,15 @@ fresh counter that gives its total a stable control ID.
 
 Check `result.valid` even when `ok` is true. Read
 `result.summary.new_access` for additional permissions. When
-`result.summary.recheck_access` is true, tell the person to review
-record access after acceptance, even when the list is empty. Changing
-the base source or a layer that uses records can require fresh consent.
-Use a setting when it meets the request.
+`result.summary.recheck_access` is true, OTalk asks the person to
+review record access after acceptance, even when the list is empty.
+Changing the base source or a layer that uses records can require
+fresh consent. Use a setting when it meets the request.
 
 Compare the draft checks in `result.report.evidence` with the original
-in `result.before.evidence`. Keep `result.draft` on failure. When a
+in `result.before.evidence`. The command for one request leaves out the
+source, steps and effects of a check that passed. `result.left_out`
+says how to ask for them. Keep `result.draft` on failure. When a
 diagnostic's `at.revision` matches that ID, send
 `read_effective` with the same `base`, the draft ID and `at.file` as
 `path`. Use its UTF-8 byte offsets in the returned text. For example,
@@ -511,10 +513,13 @@ it. Leave it disabled in your reply unless asked to enable it.
 
 For an in-app request, send the checked draft ID and the original
 question's ID as `request`. The outer `id` identifies this new write.
-Include a short `summary` in the person's language. Explain where
-to try the change and answer any questions. Use one plain line up to
-1,000 UTF-8 bytes. The review shows the summary under **Agent’s proposal**.
-Omit this optional field on an older host whose `guide api` omits it.
+Include a `summary` in the person's language. OTalk shows it above the
+draft, where three lines fit. Write at most two short sentences, what
+is new and how to try it, in one plain line of under 200 characters.
+If the person asked a question, answer it in one more sentence. OTalk
+itself tells them about the comparison, the checks, the sample data
+and record access. Omit this optional field on an older host whose
+`guide api` omits it.
 
 A reply with an `example` requires a `summary`. Copy `steps` and any
 `draft_steps` from the successful preview request. For example, to show
@@ -534,7 +539,7 @@ route. Right-click the window’s title tab and choose **Change App ▸
 Manage Layers…** (**Change Game** for a game). Select the layer by
 its display name, choose **Disable**, review what stays on, then
 choose **Check** and **Apply**. Use **Enable** to bring it back.
-If **Enable** shows an older version, **Ask an Agent…** opens a
+If **Enable** shows an older version, **Ask Claude Code…** opens a
 request to adapt the feature. See `guide layers` for that ordinary
 change request. The person still reviews the draft and decides
 whether to turn the feature on.
@@ -544,13 +549,12 @@ whether to turn the feature on.
 ```
 
 Expect `result.applied` to be false. The answered question leaves
-the pending `requests` list. The embedded terminal watches for the
-reply. If needed the person can choose **Check for Reply**. **Compare**
-opens each version where its example left it. Without an
-example it shows their starting views. For wide tools, a short, wide
-example lets OTalk fit one window above the other. **Show Details**
-reveals files and check results.
-They can **Accept** or **Defer** and reopen **Ask for a Change…** later.
+the pending `requests` list. OTalk checks the draft again and opens
+both versions where the example left them. Without an example they
+open as the app does. The person tries them under **Now** and **With
+the Change**. **Details** has the changed files and the checks. They
+can choose **Accept**, **Ask for Changes…** or **Decline…**, or close
+the window and come back later.
 Stop there. For a direct task without a pending question, return the
 draft unless the person asked for activation. Only then send `apply`
 with the app, base and draft. Verify the new revision and report how

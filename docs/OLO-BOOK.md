@@ -842,7 +842,11 @@ desktop, notifications), `.no_panel()`.
   window shows changes under its menus (another document, another
   project), `menu::put_away(cx)` puts away every menu open over it, the
   menu bar's too, as Escape does: one left open speaks of what was
-  there, and its commands act on what came after. Alerts:
+  there, and its commands act on what came after. The window counts as
+  active while a menu of its own is open, and for the command chosen in
+  it, so a command can ask `cx.is_window_active()`. A message that the
+  command sends with `cx.send` comes later, when the menu has gone and
+  the keyboard may not be back yet. Alerts:
   `widgets::open_alert(cx, title, icon, message, buttons, on_choose)`.
   Files: `file_panel::show(title, FilePanel::open(dir).types(..),
   |answer| ..)`. All come back as a call to your handler (make it
@@ -972,6 +976,7 @@ lets the user accept the checked substitute.
 | | `MonthGrid::new(name, year, month, today).chosen(a, b).marked(days).on_pick(..).on_turn(..)` | a month to pick a day from; it keeps nothing, you show what it says |
 | | `ArrowButton::back("Previous Week")`, `ArrowButton::on("Next Week")` | a pair, flush, to step through what a window shows |
 | | `Split::new(height, min)`, `split_divider(&split, y, name, on_change)` | a pane under the rest (what is selected, read whole), sized by its divider and kept by the app, giving way first where the window is short; `split_grip` is the divider alone, for the gap over a pane with a heading of its own; `SidePane` is the same beside |
+| | `Steps::new(steps, now, width)`, `StatusHeader::new(icon, title, said)`, `step_row(state, said, when)` | a job in a few steps: a band with a mark for each step, a heading that says how the job stands and what comes next, and a row for each thing that was done; agents read each of them as a Status |
 | | `Sidebar`, `SidePane`, `Split`, `ToolBar`, `Banner`, `KeyHint`, `Graph`, `Timeline`, `Spectrum`, `CellGrid`, `ThumbnailPicker`, `find_bar` | what BeOS didn't have |
 
 **If an app needs a widget or behavior another could use, it goes in

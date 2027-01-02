@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 
 pub(super) type Data = TerminalDataStream<UnixStream>;
-pub(super) type Terminal = Arc<Mutex<GhosttyTerminal>>;
+pub(in crate::agent) type Terminal = Arc<Mutex<GhosttyTerminal>>;
 
 #[derive(Default)]
 struct Prefix {
@@ -49,24 +49,26 @@ impl Prefix {
 pub(super) async fn next(data: &mut Data) -> Result<Vec<u8>> {
     match data.next_frame().await {
         Ok(TerminalStreamFrame::Bytes(bytes)) => Ok(bytes),
-        Ok(TerminalStreamFrame::Closed { .. }) | Err(_) => anyhow::bail!(super::OFFLINE),
+        Ok(TerminalStreamFrame::Closed { .. }) | Err(_) => anyhow::bail!(super::disconnected()),
     }
 }
 
-pub(super) struct Screen {
+pub(super) struct Display {
     pub terminal: Terminal,
+    /// The status of a program that has ended.
+    pub exit: Option<i32>,
     demux: InlineApcDemuxer,
 }
 
-impl Screen {
+impl Display {
     pub async fn first(data: &mut Data) -> Result<Self> {
         let mut prefix = Prefix::default();
         loop {
             let bytes = next(data).await?;
             if let Some((term, tail)) = prefix.push(&bytes).await? {
-                let mut screen = Self { terminal: Arc::new(Mutex::new(term)), demux: InlineApcDemuxer::new(data.welcome.channel_nonce) };
-                screen.write(&tail)?;
-                return Ok(screen);
+                let mut display = Self { terminal: Arc::new(Mutex::new(term)), exit: None, demux: InlineApcDemuxer::new(data.welcome.channel_nonce) };
+                display.write(&tail)?;
+                return Ok(display);
             }
         }
     }
@@ -80,7 +82,7 @@ impl Screen {
                     DemuxItem::Apc(InlineApc::Resize { cols, rows, cell_width_px, cell_height_px, .. }) => {
                         self.terminal.lock().unwrap_or_else(|e| e.into_inner()).resize(cols, rows, cell_width_px, cell_height_px)?;
                     }
-                    DemuxItem::Apc(InlineApc::ChildExited { .. }) => anyhow::bail!("The agent exited. Choose another agent."),
+                    DemuxItem::Apc(InlineApc::ChildExited { exit_code }) => self.exit = Some(exit_code),
                     // The local renderer applies the desktop's current theme.
                     DemuxItem::Apc(_) => {}
                 }

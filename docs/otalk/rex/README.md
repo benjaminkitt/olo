@@ -6,6 +6,12 @@ complete shipped package before it prepares a terminal profile. A new
 package with the same ID, a preview, a private window and a safe launch
 get no terminal access.
 
+The client does everything without the standalone one (`olo-rex`), and
+only one of the two runs at a time. If the standalone client is open,
+this one shows an alert that says so and ends before it changes a file
+or connects to a host. A client in another OTalk profile and a personal
+app with Rex in it can run beside either one.
+
 Start in `data/otalk/apps/rex/app.otalk`. The app chooses a layout,
 remembers the last list across focus changes and decides which setup
 or host page to show. Its other files have distinct responsibilities.
@@ -66,8 +72,9 @@ identifies a color choice without exposing the terminal contents.
 Choose **Hosts ▸ Add Host…** or select a remote host and choose
 **Hosts ▸ Set Up This Host’s Account…**. The OTalk client opens its
 own Preferences connection for the selected host. Its profile has
-its own management socket. Switching to a different profile or the
-standalone client cannot answer that request.
+its own management socket, so a client in another profile cannot
+answer that request. If you quit the client in the default profile and
+open the standalone one, the Preferences window connects to that one.
 
 The **Host Tools** panel uses the same host selection as the menu.
 For a personal app, `RexHostTool("account")`, `RexSetupTool("setup")`
@@ -89,9 +96,8 @@ account details or keys. The SSH agent you choose in Rex Preferences
 handles your own sign-in to the host. That sign-in and any fields you
 share through Secrets Vault give no forwarding permission.
 
-The Rex app that comes with Olo needs one setting for each host. It
-works whether or not the standalone client is running. A personal app
-also needs your permission for each account.
+The Rex app that comes with Olo needs one setting for each host. A
+personal app also needs your permission for each account.
 
 1. In OTalk Rex, select a remote host and choose **View ▸ Host Tools**.
    Open **Permissions** and choose **SSH Agent Forwarding…**. In a
@@ -394,7 +400,8 @@ It uses the default profile (`$XDG_DATA_HOME/olo/otalk`, normally
 choose **O ▸ OTalk Apps ▸ Olo Rex Client**. This installs Rex in the
 default profile and opens it. If the standalone client (`olo-rex`) isn’t
 installed, other Olo programs that open Rex install it the same way, and
-it opens at the place they asked for.
+it opens at the place they asked for. While the standalone client runs,
+the shortcut shows or hides the same tab in that client.
 
 If you previously tried the `otalk-demo-rex` profile, the menu reopens
 that copy until you install Rex in the default profile. To do that,

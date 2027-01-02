@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, atomic::Ordering};
 
 use anyhow::{Result, bail, ensure};
-use otalk_check::{Expectation, Options, Report, Runner, Status, StopFlag, affected, compare_reports};
+use otalk_check::{Expectation, Fixture, Options, Preview, Report, Runner, Status, StopFlag, affected, compare_reports};
 use otalk_lang::{Inputs, Problem, Program, SourceIndex, Span};
 use otalk_package::{Draft, Effective, LiveInputs, Registry};
 use serde_json::{Value, json};
@@ -24,10 +24,22 @@ thread_local! {
     static COMPILER: RefCell<otalk_lang::Compiler>=RefCell::default();
 }
 
+/// What the host knows about the app's own window. The call takes the program
+/// and a way to draw the screen in question.
+pub(crate) type Window = dyn Fn(&Program, &dyn Fn() -> Result<Preview>) -> Result<()> + Send + Sync;
+
+/// The runtime draws a screen that a native control can still refuse. Find
+/// that before the draft reaches the person.
+pub(crate) fn require_window(window: Option<&Window>, program: &Program, screen: &dyn Fn() -> Result<Preview>) -> Result<()> {
+    let Some(accepts) = window else { return Ok(()) };
+    accepts(program, screen).map_err(|error| anyhow::anyhow!("The app’s window cannot show this draft. {error}"))
+}
+
 pub(crate) struct Trial<'a> {
     pub id: &'a str,
     pub registry: &'a Registry,
     pub catalog: &'a Catalog,
+    pub window: Option<&'a Window>,
     pub cancel: StopFlag,
     pub notify: &'a dyn Fn(Event),
 }
@@ -173,6 +185,16 @@ impl Trial<'_> {
             summary["restore_layer"] = json!(layer);
         }
         comparison.issues.extend(issues);
+        if comparison.passed() {
+            let opening = || {
+                let fixture = Fixture { settings: effective.settings.clone(), ..Default::default() };
+                otalk_check::preview_with(program.clone(), &fixture, &[], &imports.programs, self.cancel.clone())
+            };
+            if let Err(refused) = require_window(self.window, &program, &opening) {
+                self.running()?;
+                comparison.issues.push(refused.to_string());
+            }
+        }
         let valid = comparison.passed();
         let result = json!({"valid":valid,"diagnostics":diagnostics,"summary":summary,"report":comparison.after,
             "before":comparison.before,"issues":comparison.issues});

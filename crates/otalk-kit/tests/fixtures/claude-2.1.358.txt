@@ -1,0 +1,582 @@
+=== working
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  TALK 25
+
+● still working still working still working still working still working still working still working
+  still working still working still working still working still working still working still working
+  still working still working still working still working still working still working still working
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Reticulating… (10s · ↓ 92 tokens)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+
+=== done
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. First words.
+
+● Ready.
+
+✻ Baked for 0s · done 7:13 PM
+
+                                                                                  ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+
+=== signed-out
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  ⎿  Not logged in · Please run /login
+
+                                                                                  ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+
+=== refused-key
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+✻ 401 invalid x-api-key · retrying in 7s · attempt 5/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+
+=== model
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+∷ There's an issue with the selected model (claude-opus-5-6). It may not exist or you may
+  not have access to it. Run /model to pick a different model.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== dropped
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+✻ Connection dropped (ECONNRESET) · retrying in 3s · attempt 5/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+
+=== refused
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+✻ Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED) · retrying in 14s ·
+  attempt 6/10
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt
+
+=== refused-last
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== overloaded
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+∷ API Error: Repeated 529 Overloaded errors. The API is at capacity — this is usually
+  temporary. Try again in a moment. If it persists, check your inference gateway
+  (127.0.0.1:8701).
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== rate-limit
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+∷ API Error: Request rejected (429) · This request would exceed your account's rate limit.
+  Please try again later.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== rate-limit-over
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+
+∷ API Error: Request rejected (429) · This request would exceed your account's rate limit.
+  Please try again later.
+
+❯ RUN true
+
+  Ran 1 shell command
+
+● The command finished.
+
+✻ Baked for 0s · done 7:00 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== limit
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · Claude Max
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  ⎿  You've hit your limit · resets 8:06pm (America/Los_Angeles)
+
+∷ Usage limit reached · set to continue automatically at 8:06pm
+
+                                                                                  ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⚠ Usage limit reached · limit resets 8:06pm
+    Continuing automatically at 8:06pm · esc to cancel
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
+
+=== limit-menu
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · Claude Max
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  ⎿  You've hit your limit · resets 8:06pm (America/Los_Angeles)
+
+∷ Usage limit reached · set to continue automatically at 8:06pm
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  What do you want to do?
+
+  ❯ 1. Stop and wait for limit to reset
+    2. Don’t continue automatically
+    3. Upgrade your plan
+
+  enter to confirm · esc to cancel
+
+=== limit-cancelled
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · Claude Max
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  ⎿  You've hit your limit · resets 8:06pm (America/Los_Angeles)
+     /upgrade to increase your usage limit.
+
+∷ Usage limit reached · set to continue automatically at 8:06pm
+
+∷ Automatic continue cancelled · /rate-limit-options to wait again
+
+                                                                      automatic continue cancelled
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+
+=== text-style
+Welcome to Claude Code v2.1.358
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Let's get started.
+
+ Choose the text style that looks best with your terminal
+ To change this later, run /theme
+
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+     Dark mode (colorblind-friendly)
+     Light mode (colorblind-friendly)
+     Dark mode (ANSI colors only)
+     Light mode (ANSI colors only)
+
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1  function greet() {
+  2 -  console.log("Hello, World!");
+  2 +  console.log("Hello, Claude!");
+  3  }
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting
+
+=== own-key
+Welcome to Claude Code v2.1.358
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Detected a custom API key in your environment
+
+  ANTHROPIC_API_KEY: sk-ant-...key-0000000000000000
+
+  Do you want to use this API key?
+
+    Yes
+  ❯ No (recommended)
+
+  enter to confirm · esc to cancel
+
+=== sign-in-method
+Welcome to Claude Code v2.1.358
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Claude Code can be used with your Claude subscription or billed based on API usage through your
+ Console account.
+
+ Select login method:
+
+ ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI
+
+=== sign-in-code
+Welcome to Claude Code v2.1.358
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Browser didn't open? Use the URL below to sign in (c to copy)
+
+https://claude.ai/oauth/authorize?a-made-up-address
+
+ Hold Shift while selecting to use your terminal's native copy
+
+ Paste code here if prompted
+ >
+
+ esc to go back
+
+=== security-notes
+Welcome to Claude Code v2.1.358
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Security notes:
+
+ 1. Claude can make mistakes.
+    You're responsible for Claude's actions and should always
+    review them, especially when running code.
+
+ 2. Due to prompt injection risks, only use it with code you trust
+    Learn more: https://code.claude.com/docs/en/security
+
+ Press Enter to continue
+
+=== trust
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /home/rae/.local/share/olo/otalk/.agent
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== trust-wrapped
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/rae/Projects/Somewhere with a long name/that the dialog has to wrap/onto a second
+ │ row/otalk/.agent
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+=== trust-home
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository and your home folder?
+
+ /home/rae
+ Opened from /home/rae/.local/share/olo/otalk/.agent
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this repository and my home folder
+
+ enter to confirm · esc to cancel
+
+=== login
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+▎ Auto mode is now Claude Code's default permission mode.
+▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for
+▎ risky actions and prompt injection before executing, runs the ones it assesses as lower-risk, and
+▎ blocks the rest.
+▎ https://code.claude.com/docs/en/permission-modes
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  ⎿  Not logged in · Please run /login
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Login
+
+  Claude Code can be used with your Claude subscription or billed based on API usage through your
+  Console account.
+
+  Select login method:
+
+  ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+    2. Anthropic Console account · API usage billing
+    3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI
+
+  esc to cancel
+
+=== permission
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with high effort · API Usage Billing
+ ▝▝   ▝▝   ~/.local/share/olo/otalk/.agent
+
+❯ Propose a change to Hours in otalk. Add a week total.
+  RUN /home/rae/.local/bin/olo-otalk --profile /home/rae/.local/share/olo/otalk list
+
+● Sending the request to OTalk
+  ⎿  $ /home/rae/.local/bin/olo-otalk --profile /home/rae/.local/share/olo/otalk list
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Send the request to OTalk
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ /home/rae/.local/bin/olo-otalk --profile /home/rae/.local/share/olo/otalk list
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: /home/rae/.local/bin/olo-otalk *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

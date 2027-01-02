@@ -12,7 +12,8 @@ pub(super) struct Prepared {
 }
 
 struct Build {
-    desktop: Option<(Desktop, String)>,
+    desktop: Desktop,
+    sha256: String,
     verdict: Verdict,
 }
 
@@ -31,6 +32,9 @@ pub(super) struct Live {
     opening: Option<(Frame, Verdict)>,
     outdated: bool,
     restart: bool,
+    /// Whether the last check found an app that Claude Code sent. None before
+    /// the first one is done.
+    sent: Option<bool>,
 }
 
 impl Live {
@@ -58,14 +62,9 @@ fn review(stage: &Stage, result: Result<Option<new_app::Review>>) -> Result<Opti
     Ok(Some(Checked { digest: review.digest, sha256: review.sha256, summary: review.summary, displayed: false }))
 }
 
-fn build(profile: &Profile, stage: &Stage, external: bool, cancel: Arc<AtomicBool>) -> Result<Build> {
-    let (desktop, result) = if external {
-        (None, new_app::review_with_cancel(profile, &stage.id, cancel))
-    } else {
-        let live = new_app::preview_and_review(profile, stage, cancel)?;
-        (Some((live.desktop, live.sha256)), live.verdict)
-    };
-    Ok(Build { desktop, verdict: review(stage, result).map_err(|e| e.to_string()) })
+fn build(profile: &Profile, stage: &Stage, cancel: Arc<AtomicBool>) -> Result<Build> {
+    let live = new_app::preview_and_review(profile, stage, cancel)?;
+    Ok(Build { desktop: live.desktop, sha256: live.sha256, verdict: review(stage, live.verdict).map_err(|e| e.to_string()) })
 }
 
 impl NewApp {
@@ -99,7 +98,6 @@ impl NewApp {
         self.live.reset_signal();
         let changed = self.live.changed.clone();
         let subscribe = self.live.watch.is_none();
-        let external = self.external;
         let to = cx.messenger();
         self.work(Task::Check, "Checking…", cx, move |p, cancel| {
             // Subscribe before reading. The signal blocks approval even if the
@@ -113,7 +111,7 @@ impl NewApp {
             } else {
                 None
             };
-            let build = build(&p, &stage, external, cancel).map_err(|e| e.to_string());
+            let build = build(&p, &stage, cancel).map_err(|e| e.to_string());
             Ok(Done::Reviewed(Box::new(Prepared { watch, build })))
         });
     }
@@ -125,15 +123,17 @@ impl NewApp {
         if stopped {
             self.live.reset_signal();
             self.live.restart = false;
+            self.live.sent.get_or_insert(false);
             self.show("Stopped.", false, cx);
             return;
         }
         if self.live.changed.load(Ordering::Acquire) {
             return self.refresh(false, cx);
         }
+        self.live.sent = Some(matches!(&result.build, Ok(Build { verdict: Ok(Some(_)), .. })));
         match result.build {
             Err(reason) => self.show(&reason, true, cx),
-            Ok(Build { desktop: Some((desktop, sha256)), verdict }) if self.live.restart || !self.live.showing(&sha256) => {
+            Ok(Build { desktop, sha256, verdict }) if self.live.restart || !self.live.showing(&sha256) => {
                 let serial = self.serial;
                 let pane = desktop.embed(move |window: &mut Self, result, cx| window.frame(serial, result, cx), cx);
                 self.live.opening = Some((Frame { serial, sha256, pane, failed: false }, verdict));
@@ -185,17 +185,16 @@ impl NewApp {
         self.live.outdated = false;
         self.live.restart = false;
         match verdict {
-            Ok(Some(checked)) if self.external || self.live.showing(&checked.sha256) => {
+            Ok(Some(checked)) if self.live.showing(&checked.sha256) => {
                 self.checked = Some(checked);
-                self.show(if self.external { "Checked. Choose Create App to add it." } else { "Checked. Review the preview before creating the app." }, false, cx);
+                self.show("Checked. Review the preview before creating the app.", false, cx);
             }
             Ok(Some(_)) => {
                 self.live.invalidate();
                 self.show("The submission changed. Restart the preview.", true, cx);
             }
-            Ok(None) if self.external => self.show(EMPTY, false, cx),
             Ok(None) if self.live.watch.is_none() => self.show("Choose Restart to check for changes.", false, cx),
-            Ok(None) => self.show("Waiting for the agent to submit this app.", false, cx),
+            Ok(None) => self.show("Waiting for Claude Code to submit this app.", false, cx),
             Err(e) => self.show(&e, true, cx),
         }
     }
@@ -204,12 +203,9 @@ impl NewApp {
         if self.pending.is_some() || self.installed.is_some() || self.live.opening() || self.live.outdated || self.live.changed.load(Ordering::Acquire) {
             return None;
         }
-        let checked = self.checked.as_ref()?;
-        if !self.external {
-            let frame = self.live.frame.as_ref()?;
-            if !self.preview_visible(cx) || !self.live.showing(&checked.sha256) || !frame.pane.ready(cx) {
-                return None;
-            }
+        let (checked, frame) = (self.checked.as_ref()?, self.live.frame.as_ref()?);
+        if !self.preview_visible(cx) || !self.live.showing(&checked.sha256) || !frame.pane.ready(cx) {
+            return None;
         }
         self.form(cx).matches(self.stage.as_ref()?).then_some(checked.digest.as_str())
     }
@@ -244,14 +240,11 @@ impl NewApp {
             });
         }
         Button::new(CREATE).height(height).enabled(displayed.is_some()).on_click(cx.listener(move |window: &mut Self, _: &ClickEvent, cx| {
-            // The kit marks a command socket invocation only during dispatch.
             // The button must still name the visible, checked submission.
-            if olo_kit::agent::invoking() || !cx.is_window_active() || window.serial != serial {
-                return;
-            }
+            let Some(press) = agent::pressed(cx).filter(|_| window.serial == serial) else { return };
             let Some(digest) = displayed.as_ref().filter(|d| window.approval(cx) == Some(d.as_str())).cloned() else { return };
             let Some(id) = window.stage.as_ref().map(|s| s.id.clone()) else { return };
-            window.work(Task::Install, "Creating app…", cx, move |p, cancel| new_app::install_with_cancel(&p, &id, &digest, cancel).map(Done::Installed));
+            window.work(Task::Install, "Creating app…", cx, move |p, cancel| Ok(Done::Installed(new_app::install_with_cancel(&p, &id, &digest, cancel)?, Some(press))));
         }))
     }
 
@@ -307,7 +300,7 @@ impl NewApp {
         }
         let header = header.child(button("Edit").min_width(0.).enabled(!installing).on_click(cx.msg_with(|_| Msg::Edit)));
         top = top.child(status).child(restart);
-        let mut panel = div().flex().flex_col().flex_1().min_h_0().min_w_0().gap(px(m::TIGHT)).child(top);
+        let mut panel = div().flex().flex_col().flex_1().min_h_0().min_w_0().gap(px(m::TIGHT));
         if let Some((next, _)) = &self.live.opening {
             panel = panel.child(next.pane.preparing(self.live.frame.as_ref().map(|old| &old.pane)));
             if visible && next.pane.ready(cx) {
@@ -328,19 +321,16 @@ impl NewApp {
             let lines = if compact { 2. } else { 4. };
             let details = lines * TextView::line_height() + 2. * TextView::MARGINS.1 + m::SELECTION_PAD;
             panel = panel.child(div().h(px(details)).flex_shrink_0().child(&self.summary));
-        } else if self.live.opening() {
-            panel = panel.child(StringView::new("Opening preview…").height(height));
-        } else if self.live.frame.is_some() {
-            panel = panel.child(StringView::new(olo_kit::words::of_said(&self.status)).height(height).cut_words(true));
         }
-        let body = match &self.workspace {
-            Some(workspace) => workspace.body(panel, cx),
-            None => panel,
+        // The summary says it where there is no sample, and it has the whole
+        // text of an error.
+        let said = (!self.error && (self.live.opening() || self.live.frame.is_some())).then(|| olo_kit::words::of_said(&self.status));
+        let side = agent::Side { top, said, body: panel };
+        let body = match (&self.workspace, &self.stage) {
+            (Some(workspace), Some(stage)) => workspace.body(agent::Draft { app: &stage.name, words: &stage.text, sent: self.live.sent }, height, side, cx),
+            _ => side.alone(cx),
         };
         let mut footer = row().justify_end();
-        if installing {
-            footer = footer.child(div().flex_1().min_w_0().child(StringView::new(olo_kit::words::of_said(&self.status)).height(height).cut_words(true)));
-        }
         if busy {
             let serial = self.serial;
             footer = footer.child(button("Stop").on_click(cx.msg_with(move |_| Msg::Stop(serial))));
@@ -354,6 +344,7 @@ impl NewApp {
 mod tests {
     use super::*;
     use olo_kit::{WindowHandle, lint};
+    use std::os::unix::fs::OpenOptionsExt as _;
 
     fn on<T: Send + 'static>(window: &WindowHandle<NewApp>, f: impl FnOnce(&mut NewApp, &mut Cx<NewApp>) -> T + Send + 'static) -> T {
         lint::drawn(window, move |cx| cx.update_main_view(f).unwrap())
@@ -361,15 +352,11 @@ mod tests {
 
     fn open_review(owner: Profile, id: &str) -> WindowHandle<NewApp> {
         let saved = Saved { request: Some(id.to_owned()), ..Default::default() };
-        let window = olo_kit::open_window(WindowOptions::new("New App", 480., 432.).dialog(), move |cx| {
-            let mut app = NewApp::new(owner, saved, cx);
-            app.external = false;
-            app
-        });
+        let window = olo_kit::open_window(WindowOptions::new("New App", 480., 432.).dialog(), move |cx| NewApp::new(owner, saved, cx));
         lint::until_drawn(&window, "the submitted preview", |app, _| app.live.opening() || app.error);
         let (hidden, error) = on(&window, |app, cx| (app.approval(cx).is_none(), app.error.then(|| app.status.clone())));
         assert!(hidden && error.is_none(), "{error:?}");
-        for label in ["Preview", CHOOSE] {
+        for label in ["Preview", ASK] {
             assert!(lint::nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.enabled));
         }
         assert!(on(&window, |app, cx| {
@@ -388,6 +375,57 @@ mod tests {
 
     fn count(window: &WindowHandle<NewApp>, expected: &'static str) {
         lint::until_drawn(window, "the edited preview", move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("total") && n.value.as_deref() == Some(expected)));
+    }
+
+    /// In a program of its own, without Claude Code and without a Rex server.
+    #[test]
+    fn claude_code_starts_only_after_a_press_and_its_page_survives_a_reload() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let ran = lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.path();
+            child.env_clear().env("OLO_LANGUAGE", "en").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+            child.envs(std::env::var_os("LD_LIBRARY_PATH").map(|path| ("LD_LIBRARY_PATH", path)));
+            child.env("HOME", home).env("TMPDIR", home).env("PATH", home.join("bin")).env("XDG_RUNTIME_DIR", home.join("run")).env("REX_SERVER_SOCKET", home.join("absent.sock"));
+        });
+        if ran.is_some() {
+            return Ok(());
+        }
+        let _lint = lint::Lint::new();
+        let owner = Profile::new(Some(&std::path::Path::new(&std::env::var_os("HOME").unwrap()).join("owner")))?;
+        let open = |saved: Saved| {
+            let profile = owner.clone();
+            olo_kit::open_window(WindowOptions::new("New App", 840., 560.), move |cx| NewApp::new(profile, saved, cx))
+        };
+        let shows = |window: &WindowHandle<NewApp>, progress: agent::Progress| {
+            lint::until_drawn(window, "Claude Code’s side", move |app, cx| app.workspace.as_ref().is_some_and(|w| w.session().ready(cx) && w.session().state(cx).progress == progress));
+        };
+        let says = |window: &WindowHandle<NewApp>, words: &str| lint::nodes(window).iter().any(|n| n.name.as_deref() == Some(words));
+        // A command from a program is no press, and neither is this one in a
+        // window that isn’t in front.
+        let window = open(Saved { form: Form { name: "Booklets".into(), text: "Count booklets.".into() }, ..Default::default() });
+        assert!(on(&window, |app, cx| app.command("ask-claude", cx)));
+        shows(&window, agent::Progress::Saved);
+        assert!(says(&window, "Your request is saved"));
+        let state = on(&window, |app, cx| app.save_state(cx)).unwrap();
+        window.close();
+
+        let window = open(serde_json::from_str(&state)?);
+        shows(&window, agent::Progress::Saved);
+        lint::drawn(&window, |cx| cx.headless_active(true));
+        click(&window, ASK);
+        shows(&window, agent::Progress::Stopped(agent::Reason::NotInstalled));
+        assert!(says(&window, "Claude Code isn’t installed") && says(&window, "Install Claude Code…"));
+        // It is there when the person comes back to the window.
+        let bin = std::path::PathBuf::from(std::env::var_os("PATH").unwrap());
+        std::fs::create_dir(&bin)?;
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(bin.join("claude"))?;
+        for active in [false, true] {
+            lint::drawn(&window, move |cx| cx.headless_active(active));
+        }
+        shows(&window, agent::Progress::Saved);
+        assert_eq!(new_app::list_with_cancel(&owner, &AtomicBool::new(false))?.len(), 1);
+        window.close();
+        Ok(())
     }
 
     #[test]

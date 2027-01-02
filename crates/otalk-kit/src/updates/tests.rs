@@ -133,6 +133,39 @@ fn a_source_update_combines_independent_edits_and_rejects_stale_or_broken_choice
     Ok(())
 }
 
+/// A person who changed the app can ask about the update. Only their press
+/// in the window in front asks, and until there is a draft they can cancel.
+#[test]
+fn only_the_person_asks_claude_code_about_an_update() -> Result<()> {
+    use crate::test_request::{Installed, alone, click, close, finish, in_front, shows};
+    use otalk_tools::requests;
+
+    let Some(home) = alone() else { return Ok(()) };
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // A request about an update needs two releases that Olo shipped.
+    let calculator = Installed::new(&home, |registry| registry.propose(Package::open(here.join("../otalk-examples/history/calculator-v2"))?))?;
+    let mut mine = calculator.registry.edit("calculator")?;
+    change(&mut mine.base, "width 266", "width 300");
+    let live = activate(&calculator.registry, &mine, "resize")?.revision;
+    let releases = offer(&calculator.registry, Package::open(here.join("../../data/otalk/apps/calculator"))?)?;
+    let to = releases.newest.manifest.version;
+    let window = open("DeskCalc", releases, calculator.clone(), olo_kit::Proxy::new(|_| {}), None, crate::drafts::Owner::Author, None);
+    let asked = || requests::current_update(&calculator.registry, "calculator", &live, to).unwrap().is_some();
+    click(&window, "Ask Claude Code");
+    finish(&window);
+    assert!(!asked());
+    in_front(&window, true);
+    click(&window, "Ask Claude Code");
+    shows(&window, "Claude Code isn’t installed");
+    assert!(asked());
+    click(&window, "Cancel Request");
+    shows(&window, "Update…");
+    assert!(!asked());
+    assert_eq!(calculator.revision(), live);
+    close(&window);
+    Ok(())
+}
+
 #[test]
 fn an_update_replays_the_new_command_only_in_the_proposed_pane() -> Result<()> {
     use otalk_tools::{Client, requests};
@@ -253,7 +286,7 @@ fn each_update_menu_controls_only_its_own_preview() {
 
         lint::drawn(&window, |cx| cx.resize_window(olo_kit::size(px(620.), px(500.))));
         totals(&["9"]);
-        click("Segment", tr!("Current version"), 1);
+        click("Segment", tr!("Now"), 1);
         totals(&["0"]);
         show_example(1);
         totals(&["4"]);
@@ -261,7 +294,7 @@ fn each_update_menu_controls_only_its_own_preview() {
         olo_kit::refresh_all_windows();
         totals(&["4"]);
         assert_eq!(title().as_ref(), "Counter · Save · App Update");
-        click("Segment", tr!("Proposed version"), 1);
+        click("Segment", tr!("With the Update"), 1);
         totals(&["9"]);
         assert_eq!(registry.status("counter")?, live);
         window.close();

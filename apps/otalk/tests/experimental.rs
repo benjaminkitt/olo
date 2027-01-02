@@ -2,26 +2,67 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-fn command(home: &Path, args: &[&str]) -> Command {
+fn host(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_otalk"));
     cmd.env_clear()
         .current_dir(home)
         .env("HOME", home)
         .env("XDG_RUNTIME_DIR", home)
         .env("TMPDIR", home)
-        .arg("--profile")
-        .arg(home.join("profile"))
-        .args(args)
+        .env("OLO_POOL_PORT", "0")
+        .env("OLO_POOL_PROXY_PORT", "0")
+        .env("OLO_REX_AGENTS_DIR", home.join("none"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd
+}
+
+fn command(home: &Path, args: &[&str]) -> Command {
+    let mut cmd = host(home);
+    cmd.arg("--profile").arg(home.join("profile")).args(args);
+    cmd
+}
+
+/// A desktop where OTalk is on. Every launch may go ahead.
+fn desktop(home: &Path) -> PathBuf {
+    let path = home.join("desktop.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        for launch in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                for _ in BufReader::new(&launch).lines().map_while(Result::ok) {
+                    let _ = writeln!(&launch, "{}", json!({"type":"ok"}));
+                }
+            });
+        }
+    });
+    path
+}
+
+/// A stand-in for the Rex app that runs on this desktop. It passes on the
+/// first launch it is handed.
+fn running_rex(home: &Path) -> mpsc::Receiver<Value> {
+    // (It listens under the name of its launcher, which this tells.)
+    let launcher = host(home).arg("--profile").arg(home.join(".local/share/olo/otalk")).args(["unregister", "rex"]).output().unwrap();
+    let launcher: Value = serde_json::from_slice(&launcher.stdout).unwrap();
+    let listener = UnixListener::bind(home.join(format!("{}-wayland-0.sock", launcher["desktop"].as_str().unwrap()))).unwrap();
+    let (taken, launches) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut launch = String::new();
+        BufReader::new(&socket).read_line(&mut launch).unwrap();
+        write!(socket, "olo-instance 2\nok\n").unwrap();
+        let _ = taken.send(serde_json::from_str(&launch).unwrap());
+    });
+    launches
 }
 
 fn refusal(output: Output) -> String {
@@ -40,6 +81,7 @@ fn window_commands_require_an_enabled_desktop_before_opening_a_profile() {
         &["_requested", "hours"],
         &["demo", "rex"],
         &["bundled", "rex"],
+        &["bundled", "rex", "rex://show"],
         &["bundled", "billing"],
         &["open", "rex", "--quick-terminal"],
         &["rex", "inventory"],
@@ -68,6 +110,39 @@ fn window_commands_require_an_enabled_desktop_before_opening_a_profile() {
     let error = refusal(command(root.path(), &["open", "draw", "--file"]).arg(raw).output().unwrap());
     assert!(error.contains("Preferences ▸ Experimental"), "{error}");
     assert!(!root.path().join("profile").exists());
+}
+
+/// The desktop's other programs ask for a place in Rex whether or not
+/// anyone has opened the app before.
+#[test]
+fn the_first_opening_of_rex_installs_it_and_keeps_the_place() {
+    let pane = "rex://show?host=id%3Alocal&session=session%3A7&block=block%3A9";
+    for place in [pane, "rex://settings", "/"] {
+        let root = tempfile::tempdir_in("/var/tmp").unwrap();
+        let home = root.path();
+        let launches = running_rex(home);
+        let mut child = host(home).args(["bundled", "rex", place]).env("OLO_SOCKET", desktop(home)).spawn().unwrap();
+        let launch = launches.recv_timeout(Duration::from_secs(60));
+        if launch.is_err() {
+            let _ = child.kill();
+        }
+        let out = child.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(launch.unwrap_or_else(|_| panic!("{place}: {said}"))["args"], json!([place]));
+        assert!(out.status.success(), "{place}: {said}");
+        assert!(home.join(".local/share/olo/otalk/rex/active.json").is_file(), "{place}");
+    }
+}
+
+#[test]
+fn rex_is_not_installed_for_a_place_it_would_refuse() {
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
+    let home = root.path();
+    let socket = desktop(home);
+    for place in [&["--private"][..], &["--quick-terminal"], &["rex://harbor/etc"], &["rex://show?host="], &["https://example.com/"], &["/var/tmp/no such folder"], &["rex://show", "--safe"]] {
+        refusal(host(home).args(["bundled", "rex"]).args(place).env("OLO_SOCKET", &socket).output().unwrap());
+        assert!(!home.join(".local/share/olo").exists(), "{place:?}");
+    }
 }
 
 #[test]

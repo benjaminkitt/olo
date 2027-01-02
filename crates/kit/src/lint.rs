@@ -378,9 +378,10 @@ fn program_marker(parent: u32, test: &str) -> String {
     format!("{parent} {test}")
 }
 
-/// The arguments that have a test program run `test` alone.
-fn alone(test: &str) -> [&str; 3] {
-    ["--exact", test, "--nocapture"]
+/// The arguments that have a test program run `test` alone, also one that
+/// is run only when asked for (`#[ignore]`).
+fn alone(test: &str) -> [&str; 4] {
+    ["--exact", test, "--nocapture", "--include-ignored"]
 }
 
 /// Whether this program's parent started it for `test`: the variable

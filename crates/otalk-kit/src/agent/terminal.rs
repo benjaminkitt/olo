@@ -1,19 +1,20 @@
-//! A local Rex pane. The stream applies output and grid changes in server
-//! order. Only this child owns the captured rows, selection gestures and focus.
+//! The window’s end of a request: what the engine said last, and the
+//! terminal. The stream applies output and grid changes in server order.
+//! Only this view owns the captured rows, a selection and the keyboard.
 
 mod input;
 
 use std::{
     cell::Cell,
     collections::VecDeque,
-    sync::{Arc, Mutex, TryLockError},
-    time::{Duration, Instant},
+    mem,
+    sync::{Arc, TryLockError},
+    time::{Duration, Instant, SystemTime},
 };
 
-use anyhow::{Result, ensure};
 use olo_kit::{
-    Bounds, ContentMask, CursorStyle, Cx, Element, FocusHandle, InteractiveElement as _, MouseButton, ParentElement as _, Pixels, RenderImage, Styled as _, TimerId, View, agent, div, px, style,
-    theme, widgets::SlimScrollBar,
+    Bounds, ContentMask, CursorStyle, Cx, Element, FocusHandle, InteractiveElement as _, MouseButton, ParentElement as _, Pixels, RenderImage, Size, Styled as _, TimerId, View, agent, app_kit::pool,
+    div, px, style, theme, tr, widgets::SlimScrollBar,
 };
 use olo_rex_term::{
     frame::Frame,
@@ -21,18 +22,26 @@ use olo_rex_term::{
     terminal_pane::{self, Metrics, PanePaintArgs, PaneVisualState},
     themes,
 };
-use olo_rex_vt::{GhosttyTerminal, RenderState, ScrollbarState, TerminalTheme, input::MouseEncoder};
+use olo_rex_vt::{RenderState, ScrollbarState, TerminalTheme, input::MouseEncoder};
+use tokio::sync::watch;
 
 use super::{
-    local::Choice,
-    stream::{Event, Stream},
+    Notice, Request,
+    engine::{Engine, News},
+    memory::Files,
+    progress::{Doing, Progress, State, Step},
+    stream::{Colors, Link, Look, Terminal},
 };
 use input::Action;
 
 const INSET: f32 = 2.0;
+/// A key that was meant for the page must not answer a question that came
+/// up in its place.
+const UNREAD: Duration = Duration::from_millis(500);
 
 pub(super) enum Message {
-    Transport(Box<Event>),
+    News(News),
+    Focus,
     Layout(Bounds<Pixels>),
     Caret(Bounds<Pixels>),
     Scroll(f32),
@@ -41,9 +50,24 @@ pub(super) enum Message {
 }
 
 pub(super) struct Pane {
-    stream: Stream,
-    connected: bool,
-    display: Option<Arc<Mutex<GhosttyTerminal>>>,
+    /// None in a test that says itself how the request stands.
+    engine: Option<Engine>,
+    files: Option<Files>,
+    pub state: Arc<State>,
+    pub ready: bool,
+    /// The person’s last choice of Show Terminal. None until it is read.
+    shown: Option<bool>,
+    /// The terminal’s share of New App, as the person left it.
+    pub share: Option<f32>,
+    link: Option<Link>,
+    /// This window has the tab, and keys go there.
+    ours: bool,
+    /// The terminal came up by itself.
+    revealed: Option<Instant>,
+    /// What the tab is to look like, for the engine.
+    wanted: watch::Sender<Look>,
+    room: Option<Size<Pixels>>,
+    display: Option<Terminal>,
     render: Option<RenderState>,
     frame: Frame,
     visual: PaneVisualState,
@@ -55,8 +79,8 @@ pub(super) struct Pane {
     metrics: Metrics,
     theme: TerminalTheme,
     palette_key: Option<u64>,
-    bounds: Option<Bounds<Pixels>>,
-    requested: Option<(u16, u16, u32, u32)>,
+    /// The display has the theme.
+    themed: bool,
     grid: (u16, u16),
     history: ScrollbarState,
     mouse: Option<MouseEncoder>,
@@ -70,13 +94,21 @@ pub(super) struct Pane {
 }
 
 impl Pane {
-    pub(super) fn new(choice: Choice, cx: &mut Cx<Self>) -> Self {
-        let send = cx.messenger();
-        let stream = Stream::start(choice, move |event| send.send(Message::Transport(Box::new(event))));
+    pub(super) fn new(request: Option<Request>, cx: &mut Cx<Self>) -> Self {
         let look = TermLook::default();
-        Self {
-            stream,
-            connected: false,
+        let (wanted, wants) = watch::channel(Look::default());
+        let mut pane = Self {
+            engine: None,
+            files: request.as_ref().map(|request| Files::new(&request.profile, &request.id)),
+            state: Arc::new(State::saved()),
+            ready: false,
+            shown: None,
+            share: None,
+            link: None,
+            ours: false,
+            revealed: None,
+            wanted,
+            room: None,
             display: None,
             render: None,
             frame: Frame::new(),
@@ -89,8 +121,7 @@ impl Pane {
             theme: themes::resolve_theme(&look, &theme::palette()),
             look,
             palette_key: None,
-            bounds: None,
-            requested: None,
+            themed: false,
             grid: (0, 0),
             history: ScrollbarState::default(),
             mouse: None,
@@ -101,74 +132,183 @@ impl Pane {
             retry: None,
             updating: None,
             revision: 0,
+        };
+        // Claude Code’s first page already has the colors of this window.
+        pane.recolor();
+        let send = cx.messenger();
+        pane.engine = request.map(|request| {
+            let tell = Arc::new(move |news| {
+                send.send(Message::News(news));
+            });
+            Engine::start(request, true, wants, tell)
+        });
+        pane
+    }
+
+    pub(super) fn ask(&mut self, cx: &mut Cx<Self>) {
+        self.press(Engine::ask, Progress::Starting, cx);
+    }
+
+    pub(super) fn sign_in(&mut self, cx: &mut Cx<Self>) {
+        self.press(Engine::sign_in, Progress::SigningIn, cx);
+    }
+
+    pub(super) fn stop(&mut self, cx: &mut Cx<Self>) {
+        self.press(Engine::stop, Progress::Saved, cx);
+    }
+
+    /// Show at once what a press began. The engine says more in a moment.
+    fn press(&mut self, order: fn(&Engine), progress: Progress, cx: &mut Cx<Self>) {
+        self.recolor();
+        if let Some(engine) = &self.engine {
+            order(engine);
         }
+        let mut steps = self.state.steps.clone();
+        steps.retain(|step| !step.turning);
+        if progress == Progress::Starting {
+            steps.push(Step { doing: Doing::Starting, at: SystemTime::now(), turning: true });
+        }
+        self.state = Arc::new(State { progress, steps, ..State::saved() });
+        self.ready = true;
+        cx.emit(Notice::Changed);
+    }
+
+    pub(super) fn show_tab(&self) {
+        if let Some(engine) = &self.engine {
+            engine.show();
+        }
+    }
+
+    pub(super) fn take_back(&self) {
+        if let Some(engine) = &self.engine {
+            engine.take_back();
+        }
+    }
+
+    /// A test says how the request stands.
+    #[cfg(test)]
+    pub(super) fn tell(&mut self, state: State, cx: &mut Cx<Self>) {
+        self.state = Arc::new(state);
+        self.ready = true;
+        cx.emit(Notice::Changed);
     }
 
     pub(super) fn focus(&self, cx: &mut Cx<Self>) {
         self.focus.focus(cx);
     }
 
-    fn live(&self) -> bool {
-        self.connected && self.display.is_some() && self.render.is_some()
+    pub(super) fn revealed(&mut self) {
+        self.revealed = Some(Instant::now());
     }
 
-    pub(super) fn place(&mut self, prompt: String, cx: &mut Cx<Self>) -> Result<()> {
-        ensure!(!agent::invoking(), "Place the prompt from the agent window.");
-        ensure!(self.live() && cx.is_window_active(), "Wait for the agent terminal to connect.");
-        ensure!(self.pending.is_empty() && self.preedit.is_empty(), "Finish typing or pasting in the terminal first.");
-        self.stream.place(prompt)
+    fn unread(&self) -> bool {
+        self.revealed.is_some_and(|at| at.elapsed() < UNREAD)
     }
 
-    fn transport(&mut self, event: Event, cx: &mut Cx<Self>) {
-        match event {
-            Event::Display(display) => {
-                self.display = Some(display);
-                self.render = RenderState::new().ok();
-                if self.render.is_none() {
-                    cx.emit(Event::Error("Couldn’t prepare the terminal display.".into()));
-                }
-                self.palette_key = None;
-                self.fit(cx);
-                cx.invalidate();
-            }
-            Event::Changed => cx.invalidate_at_frame(),
-            event => {
-                match &event {
-                    Event::Connected(_) => {
-                        self.connected = true;
-                        self.fit(cx);
-                        cx.invalidate();
-                    }
-                    Event::Closed { .. } => {
-                        self.connected = false;
-                        self.clear_input(cx);
-                        self.preedit.clear();
-                        self.held = None;
-                        cx.invalidate();
-                    }
-                    Event::Error(_) => self.clear_input(cx),
-                    _ => {}
-                }
-                cx.emit(event);
-            }
+    pub(super) fn shown(&self) -> bool {
+        self.shown.unwrap_or(false)
+    }
+
+    pub(super) fn keep_shown(&mut self, shown: bool) {
+        self.shown = Some(shown);
+        if let Some(files) = self.files.clone() {
+            pool::run(move || files.keep_shown(shown)).detach();
         }
     }
 
-    fn fit(&mut self, cx: &mut Cx<Self>) {
-        let Some(bounds) = self.bounds.filter(|_| self.live()) else { return };
-        let width = f32::from(bounds.size.width) - 2.0 * INSET;
-        let height = f32::from(bounds.size.height) - 2.0 * INSET;
+    /// The size of the box that the terminal stands in, frame included. It
+    /// counts while the terminal is hidden too.
+    pub(super) fn room(&mut self, room: Size<Pixels>) {
+        self.room = Some(room);
+        self.fit();
+    }
+
+    fn live(&self) -> bool {
+        self.ours && self.link.is_some() && self.display.is_some() && self.render.is_some()
+    }
+
+    fn hear(&mut self, news: News, cx: &mut Cx<Self>) {
+        match news {
+            News::Kept { shown, share } => {
+                self.shown.get_or_insert(shown);
+                self.share = share;
+                cx.emit(Notice::Changed);
+            }
+            News::State { order, ready, state } => {
+                // An answer to an earlier press is old.
+                let newest = self.engine.as_ref().is_some_and(|engine| engine.newest() == order);
+                if newest && (self.ready != ready || self.state != state) {
+                    self.ready = ready;
+                    self.state = state;
+                    cx.emit(Notice::Changed);
+                }
+            }
+            News::Display(link, display) => {
+                self.link = Some(link);
+                self.display = Some(display);
+                // Rows, pictures and a selection belong to one terminal.
+                self.frame = Frame::new();
+                self.visual = PaneVisualState::default();
+                self.selected = false;
+                if let Some((_, timer)) = self.updating.take() {
+                    cx.cancel(timer);
+                }
+                self.render = RenderState::new().ok();
+                if self.render.is_none() {
+                    cx.emit(Notice::Failed(tr!("Couldn’t draw the terminal.").into()));
+                }
+                self.themed = false;
+                cx.invalidate();
+            }
+            News::Changed => cx.invalidate_at_frame(),
+            News::Held(ours) => {
+                self.ours = ours;
+                self.let_go(cx);
+            }
+            News::Closed => {
+                self.link = None;
+                self.ours = false;
+                self.let_go(cx);
+            }
+            News::Failed(reason) => cx.emit(Notice::Failed(reason)),
+        }
+    }
+
+    /// What was typed for one owner of the tab is not for the next one.
+    fn let_go(&mut self, cx: &mut Cx<Self>) {
+        self.clear_input(cx);
+        self.preedit.clear();
+        self.held = None;
+        cx.invalidate();
+    }
+
+    fn fit(&self) {
+        let Some(room) = self.room else { return };
+        let width = f32::from(room.width) - 2.0 * INSET;
+        let height = f32::from(room.height) - 2.0 * INSET;
         if width <= 2.0 * PADDING.0 || height <= 2.0 * PADDING.1 {
             return;
         }
         let (cols, rows) = self.metrics.grid_size(width, height, PADDING);
         let (cw, ch) = self.metrics.device_cell();
-        let size = (cols, rows, cw, ch);
-        if self.requested != Some(size) {
-            self.requested = Some(size);
-            if let Err(error) = self.stream.resize(cols, rows, cw, ch) {
-                cx.emit(Event::Error(error.to_string()));
-            }
+        let size = Some((cols, rows, cw, ch));
+        self.wanted.send_if_modified(|look| mem::replace(&mut look.size, size) != size);
+    }
+
+    /// Take the colors that the window has now.
+    fn recolor(&mut self) {
+        let palette = theme::palette();
+        let t = palette.terminal_in(palette.mode);
+        let key = style::key((&t.name, t.background, t.foreground, t.cursor, t.selection, t.ansi));
+        if self.palette_key.replace(key) != Some(key) {
+            self.theme = themes::resolve_theme(&self.look, &palette);
+            self.themed = false;
+            let colors = Some(Colors::of(&self.theme));
+            self.wanted.send_if_modified(|look| {
+                let other = look.colors != colors;
+                look.colors = colors;
+                other
+            });
         }
     }
 
@@ -187,36 +327,33 @@ impl Pane {
     }
 
     fn prepare(&mut self, cx: &mut Cx<Self>) {
-        self.stream.painted();
+        if let Some(link) = &self.link {
+            link.painted();
+        }
         if self.metrics.scale != cx.scale_factor() || self.metrics.size != self.look.font_size {
             self.metrics = Metrics::from_settings(cx.scale_factor(), &self.look);
-            self.fit(cx);
+            self.fit();
         }
+        self.recolor();
         self.drain(cx);
         let Some(display) = self.display.clone() else { return };
         let mut term = match display.try_lock() {
             Ok(term) => term,
             Err(TryLockError::WouldBlock) => return self.retry(cx),
             Err(TryLockError::Poisoned(_)) => {
-                self.connected = false;
                 self.display = None;
                 self.clear_input(cx);
-                cx.emit(Event::Error("The agent terminal stopped updating.".into()));
+                cx.emit(Notice::Failed(tr!("Couldn’t draw the terminal.").into()));
                 return;
             }
         };
-        let palette = theme::palette();
-        let t = palette.terminal_in(palette.mode);
-        let key = style::key((&t.name, t.background, t.foreground, t.cursor, t.selection, t.ansi));
-        if self.palette_key != Some(key) {
-            self.theme = themes::resolve_theme(&self.look, &palette);
+        if !mem::replace(&mut self.themed, true) {
             let _ = term.apply_theme(&self.theme);
-            self.palette_key = Some(key);
         }
         // Keep the last complete screen during a synchronized update.
         // A program that never ends the update cannot freeze the pane.
         let limit = Duration::from_secs(1);
-        if self.connected && term.dec_mode(2026) {
+        if self.link.is_some() && term.dec_mode(2026) {
             let (since, _) = self.updating.get_or_insert_with(|| (Instant::now(), cx.after_do(limit, |_, cx| cx.invalidate())));
             if since.elapsed() < limit {
                 return;
@@ -293,11 +430,9 @@ impl View for Pane {
 
     fn message(&mut self, msg: Message, cx: &mut Cx<Self>) {
         match msg {
-            Message::Transport(event) => self.transport(*event, cx),
-            Message::Layout(bounds) => {
-                self.bounds = Some(bounds);
-                self.fit(cx);
-            }
+            Message::News(news) => self.hear(news, cx),
+            Message::Focus => self.focus(cx),
+            Message::Layout(bounds) => self.room(bounds.size),
             Message::Caret(bounds) => {
                 if self.live() && self.focus.is_focused(cx) && self.caret.get() == Some(bounds) {
                     cx.set_ime_position(bounds);

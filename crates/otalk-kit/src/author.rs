@@ -2,7 +2,9 @@
 //! An incomplete edit stays in the profile, separate from installed files.
 
 mod changes;
+mod draft;
 mod layers;
+mod request;
 pub(crate) use changes::Actions;
 
 use std::{
@@ -46,13 +48,13 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
     let app_title = title.to_owned();
     let title = editor_title(&app_title, standalone);
     let spec = if standalone {
-        WindowOptions::new(title, 480., 320.).floating().min_size(360., 320.).restore_key("ask")
+        WindowOptions::new(title, 640., 540.).floating().min_size(400., 480.).restore_key("ask")
     } else {
         WindowOptions::new(title, 680., 510.).min_size(364., 204.).restore_key("source")
     };
     olo_kit::open_window(spec, move |cx| {
         let root = profile.join(&app).join("source-draft.json");
-        let client = Client::new(profile);
+        let client = Client::new(profile).with_window(crate::Desktop::accepts);
         let events = client.subscribe();
         let target = cx.messenger();
         std::thread::spawn(move || {
@@ -70,6 +72,11 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
         let details = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, false));
         let mut work = restore.unwrap_or_else(|| Work { app: app.clone(), path: "app.otalk".into(), ..Default::default() });
         work.in_editor = false;
+        let completed = work.finished.take();
+        if ask {
+            // The window comes up with the page it is about to have.
+            cx.hold_commit(changes::HOLD);
+        }
         let mut editor = Author {
             app_title,
             field_language: None,
@@ -89,7 +96,7 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
             requested_rule: None,
             layers: vec![],
             manager: layers::Manager::new(cx),
-            changes: changes::Changes::new(actions, ask, standalone, cx),
+            changes: changes::Changes::new(actions, ask, standalone, completed, cx),
             status: "Opening…".into(),
             request: None,
             generation: 0,
@@ -118,6 +125,18 @@ pub(crate) struct Work {
     // Only the desktop handoff needs to know which window to return to.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     in_editor: bool,
+    /// The change that was accepted, for the page that says so. Only the
+    /// desktop handoff needs this too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finished: Option<changes::Completed>,
+}
+
+/// What a window reads besides the app's source when it opens.
+#[derive(Default)]
+pub(crate) struct Opened {
+    saved: Option<Work>,
+    safe_start: Option<String>,
+    icon: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -137,12 +156,14 @@ pub(crate) enum Kind {
 pub(crate) enum Msg {
     Installed(String),
     LayerDetails,
-    Done(Kind, u64, Box<Response>, Option<Work>, Option<String>),
+    Done(Kind, u64, Box<Response>, Opened),
     Host(changes::Finish),
-    Compared(String),
-    QuestionWatch(String, Option<olo_kit::watch::Watch>, bool),
-    QuestionChanged(String),
+    Seen(String),
     ReviewChanged(String),
+    Part(usize),
+    Sample(String, usize),
+    Confirmed(String, bool),
+    ClaudeInstalled(bool),
     Progress(Event),
     Tab(usize),
     Rule(String),
@@ -186,6 +207,14 @@ pub(crate) struct Author {
     exporting: Option<Cancellation>,
 }
 
+/// The request that an app left for Claude Code. Call this on a worker.
+pub(crate) fn saved_request(profile: &Path, app: &str) -> Option<crate::ChangeRequest> {
+    // The window that had it can have closed a moment ago.
+    store::flush();
+    let work = store::load::<Work>(&profile.join(app).join("source-draft.json"))?;
+    work.question.filter(|question| question.saved).map(|question| question.request)
+}
+
 fn request_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!("window-{}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(), NEXT.fetch_add(1, Ordering::Relaxed))
@@ -217,16 +246,20 @@ impl Author {
         let client = self.client.clone();
         cx.work(
             move || {
-                let safe_start = profile.and_then(|profile| layers::safe_start(&std::env::current_exe().ok()?, &profile, &request.app));
+                let mut opened = Opened::default();
+                if let Some(profile) = profile {
+                    opened.safe_start = std::env::current_exe().ok().and_then(|program| layers::safe_start(&program, &profile, &request.app));
+                    opened.icon = olo_xdg::icon_for_app(olo_kit::app_id());
+                }
                 let response = client.request(request);
-                let saved = recover.as_ref().and_then(|path| {
+                if let Some(path) = recover {
                     // A window closed moments ago may still have its draft in the writer's queue.
                     store::flush();
-                    store::load::<Work>(path)
-                });
-                (response, saved, safe_start)
+                    opened.saved = store::load::<Work>(&path);
+                }
+                (response, opened)
             },
-            move |(r, s, safe)| Msg::Done(kind, generation, Box::new(r), s, safe),
+            move |(response, opened)| Msg::Done(kind, generation, Box::new(response), opened),
         );
         cx.invalidate();
     }
@@ -656,18 +689,25 @@ impl Author {
         if matches!(
             command,
             "review-access"
-                | "send-request"
                 | "ask-change"
                 | "ask-layer"
-                | "ask-rex"
-                | "ask-local"
-                | "revise-request"
-                | "view-question"
-                | "view-details"
-                | "choose-agent"
-                | "check-reply"
-                | "defer-change"
-                | "cancel-change"
+                | "ask-claude"
+                | "ask-again"
+                | "edit-request"
+                | "stop-request"
+                | "save-request"
+                | "ask-for-changes"
+                | "back-to-draft"
+                | "decline-draft"
+                | "undo-change"
+                | "finish-change"
+                | "hide-request"
+                | "show-terminal"
+                | "open-in-rex"
+                | "copy-prompt"
+                | "copy-details"
+                | "sign-in"
+                | "install-claude"
                 | "compare-windows"
                 | "stop-preview"
         ) {
@@ -757,7 +797,7 @@ impl Author {
                 let mut edits = self.work.edits.clone();
                 edits.extend(self.work.files.iter().map(|(path, text)| Edit::Write { path: path.clone(), text: text.clone() }));
                 let expect = if command == "confirm-failures" { self.failed.clone() } else { vec![] };
-                let op = if edits.is_empty() { Operation::Check { rules: vec![] } } else { Operation::Batch { edits, expect } };
+                let op = if edits.is_empty() { Operation::Check { rules: vec![], draft: None } } else { Operation::Batch { edits, expect } };
                 self.ask(op, Kind::Check, cx);
             }
             "preview" if !self.dirty() || self.valid => self.ask(Operation::Preview { draft: self.draft.clone(), fixture: Default::default(), steps: vec![], draft_steps: vec![] }, Kind::Preview, cx),
@@ -808,6 +848,35 @@ impl Author {
             _ => return false,
         }
         true
+    }
+}
+
+impl Author {
+    /// The commands for text. They go to the field or the page that shows.
+    fn edit_menu(&self, cx: &Cx<Self>) -> Menu {
+        let asked = self.changes.active();
+        let naming = (!asked && self.manager.naming()).then(|| self.manager.field().read(cx));
+        let page = self.changes.field().or((!asked && self.tab == 0).then_some(&self.source)).map(|page| page.read(cx));
+        // The terminal has the keyboard, and with it these commands.
+        let typed = self.changes.work.session().is_some_and(|session| session.has_focus(cx));
+        let undo = page.is_some_and(|page| page.can_undo()) || naming.is_some_and(|text| text.can_undo());
+        let redo = page.is_some_and(|page| page.can_redo()) || naming.is_some_and(|text| text.can_redo());
+        let menu = undo::edit_items_named(Menu::new("Edit"), undo.then_some(""), redo.then_some(""))
+            .separator()
+            .item("Cut", "cut")
+            .key("x")
+            .enabled(page.is_some_and(|page| !page.selection().is_empty()) || naming.is_some_and(|text| !text.selection().is_empty()))
+            .item("Copy", "copy")
+            .key("c")
+            .item("Paste", "paste")
+            .key("v")
+            .enabled(page.is_some() || naming.is_some() || typed)
+            .item("Select All", "select-all")
+            .key("a");
+        if !asked {
+            return menu;
+        }
+        menu.separator().item("Copy Details", "copy-details").enabled(self.offers("copy-details", cx))
     }
 }
 
@@ -994,10 +1063,14 @@ fn preview_nodes(view: &otalk_runtime::View) -> impl Iterator<Item = (&otalk_run
 #[derive(Clone, Debug, Default)]
 struct PreviewPage {
     lines: Vec<String>,
-    heading: Option<usize>,
-    swatch_captions: Vec<usize>,
-    hints: BTreeMap<usize, [String; 2]>,
     choices: Vec<(&'static str, Vec<String>)>,
+}
+
+impl PreviewPage {
+    fn text(&self) -> String {
+        let choices = self.choices.iter().filter(|(_, options)| !options.is_empty()).map(|(name, options)| format!("{name}    {}", options.join(" · ")));
+        self.lines.iter().cloned().chain(choices).collect::<Vec<_>>().join("\n")
+    }
 }
 
 type PreviewLines = [Option<PreviewPage>; 2];
@@ -1009,18 +1082,6 @@ fn preview_lines(result: &Value) -> PreviewLines {
         let mut controls = preview_nodes(&view).peekable();
         let mut page = PreviewPage::default();
         while let Some((node, name, words)) = controls.next() {
-            if node.kind == "Text" && node.string("style") == "heading" && name.is_empty() {
-                page.heading.get_or_insert(page.lines.len());
-            }
-            // A sample palette can differ from the desktop. Remember the
-            // public label next to a swatch while keeping its value in Details.
-            if node.kind == "Text"
-                && name.is_empty()
-                && (node.flag("emphasis") || node.string("style") == "heading")
-                && controls.peek().is_some_and(|(next, name, text)| next.kind == "Text" && name.is_empty() && text.starts_with('#') && next.string("fill").eq_ignore_ascii_case(text))
-            {
-                page.swatch_captions.push(page.lines.len());
-            }
             let mut line = if name.is_empty() || name == words {
                 words.clone()
             } else if words.is_empty() {
@@ -1028,21 +1089,11 @@ fn preview_lines(result: &Value) -> PreviewLines {
             } else {
                 format!("{name}    {words}")
             };
-            // A field chooses its hint at paint time. Remember both
-            // alternatives on the same line as the public, empty field.
+            // A field chooses its hint when it is drawn, so this has both.
             if node.kind == "Field" && !node.multiline() && node.string("text").is_empty() {
-                let hint = node.string("hint");
                 let compact = node.string("compact_hint");
-                if !hint.is_empty() && !compact.is_empty() && compact != hint {
-                    let full = changes::short(&words);
-                    let brief = changes::short(compact);
-                    let context = if name.is_empty() || name == compact || name.contains(['\n', '\r']) || name.chars().take(40).count() + 4 + brief.chars().count() > 40 {
-                        brief.clone()
-                    } else {
-                        format!("{name}    {brief}")
-                    };
-                    page.hints.insert(page.lines.len(), [full, context]);
-                    line.push_str(&format!("    {}    {brief}", tr!("Short")));
+                if !compact.is_empty() && !node.string("hint").is_empty() && compact != node.string("hint") {
+                    line.push_str(&format!("    {}    {}", tr!("Short"), draft::short(compact)));
                 }
             }
             // A trail of matching rings needs one line in the review.
@@ -1066,21 +1117,7 @@ fn preview_lines(result: &Value) -> PreviewLines {
 }
 
 fn preview_text(lines: &PreviewLines, headings: [&str; 2]) -> String {
-    headings
-        .into_iter()
-        .zip(lines)
-        .filter_map(|(heading, page)| {
-            let page = page.as_ref()?;
-            let mut text = format!("{heading}\n{}", page.lines.join("\n"));
-            for (name, options) in &page.choices {
-                if !options.is_empty() {
-                    text.push_str(&format!("\n{name}    {}", options.join(" · ")));
-                }
-            }
-            Some(text)
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    headings.into_iter().zip(lines).filter_map(|(heading, page)| Some(format!("{heading}\n{}", page.as_ref()?.text()))).collect::<Vec<_>>().join("\n\n")
 }
 
 fn preview(result: &Value) -> String {
@@ -1095,18 +1132,12 @@ impl View for Author {
             "close" => cx.request_close(),
             "quit" => olo_kit::close_all_and_quit(),
             "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" => {
-                if self.changes.embedded() {
-                    return false;
-                }
-                if self.manager.naming() {
-                    return self.manager.field_command(command, cx);
-                }
-                let page = if self.changes.editing() {
-                    &self.changes.page
-                } else if self.tab == 0 {
-                    &self.source
-                } else {
-                    &self.details
+                let page = match self.changes.field() {
+                    Some(page) => page,
+                    None if self.changes.active() => return self.changes.work.session().is_some_and(|session| session.edit(command, cx)),
+                    None if self.manager.naming() => return self.manager.field_command(command, cx),
+                    None if self.tab == 0 => &self.source,
+                    None => &self.details,
                 };
                 return page.update(cx, |p, cx| p.command(command, cx));
             }
@@ -1123,10 +1154,15 @@ impl View for Author {
                 self.refresh(cx);
             }
             Msg::Host(finish) => self.finished(finish, cx),
-            Msg::Compared(id) => self.compared(&id, cx),
-            Msg::QuestionWatch(id, watch, changed) => self.watching_question(&id, watch, changed, cx),
-            Msg::QuestionChanged(id) => self.question_changed(&id, cx),
+            Msg::Seen(id) => self.seen(&id, cx),
             Msg::ReviewChanged(id) => self.review_changed(&id, cx),
+            Msg::Part(part) => {
+                self.changes.part = part;
+                cx.invalidate();
+            }
+            Msg::Sample(id, index) => self.show_sample(&id, index, cx),
+            Msg::Confirmed(id, yes) => self.confirmed(&id, yes, cx),
+            Msg::ClaudeInstalled(installed) => self.claude_installed(installed, cx),
             Msg::Exported(outcome) => {
                 self.request = None;
                 self.exporting = None;
@@ -1142,28 +1178,27 @@ impl View for Author {
                 self.status = format!("{rule}  ·  {}", tr!("{} of {}", event.done, event.total)).into();
                 cx.invalidate();
             }
-            Msg::Done(kind, n, response, saved, safe_start) => {
-                if matches!(kind, Kind::Load) && self.request.as_deref() == Some(&response.id) {
-                    self.safe_start = safe_start;
+            Msg::Done(kind, n, response, opened) => {
+                let loaded = matches!(kind, Kind::Load) && self.request.as_deref() == Some(&response.id);
+                if loaded {
+                    self.safe_start = opened.safe_start;
                 }
-                self.done(kind, n, *response, saved, cx);
+                self.done(kind, n, *response, opened.saved, cx);
+                if loaded {
+                    // An app without an entry of its own can name an icon
+                    // that comes with Olo.
+                    let named = || self.info["manifest"]["icon"].as_str().filter(|name| !name.is_empty() && !name.contains('/')).map(str::to_owned);
+                    self.changes.icon = opened.icon.or_else(named).map_or(SharedString::new_static("application"), SharedString::from);
+                }
                 if self.request.is_none() && std::mem::take(&mut self.changes.open_after_load) {
-                    if self.work.base.is_some() {
-                        self.change_command("ask-change", cx);
-                    }
-                    // A recovered edit can require attention before the
-                    // person can ask for another change.
-                    if self.changes.standalone && !self.changes.active() {
-                        self.changes.standalone = false;
-                        self.refresh(cx);
-                    }
+                    self.opened(cx);
                 }
             }
             Msg::Rule(rule) => {
                 if self.request.is_some() && self.changes.active() {
                     return;
                 }
-                self.changes.hide();
+                self.leave_request(cx);
                 self.requested_rule = Some(rule);
                 self.choose_rule();
                 self.refresh(cx);
@@ -1172,11 +1207,9 @@ impl View for Author {
                 if self.request.is_some() && self.changes.active() {
                     return;
                 }
-                if index != self.tab && self.changes.active() {
-                    self.changes.hide();
-                    self.keep(cx);
-                    self.status = "Request saved.".into();
-                    self.results.clear();
+                if self.changes.active() {
+                    self.leave_request(cx);
+                    self.status = "Installed source".into();
                 }
                 if index != self.tab && self.manager.pending() {
                     self.manager.reset();
@@ -1207,22 +1240,28 @@ impl View for Author {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         cx.set_window_title(editor_title(&self.app_title, self.changes.standalone));
         if self.field_language != Some(olo_kit::words::current().code) {
-            let (language, [source, details, request, hint]) = olo_kit::words::tr_together(["Source", "Details", "Requested change", "Describe what should change and how to check it."]);
+            let (language, [source, details, request, change, revision, smaller]) = olo_kit::words::tr_together([
+                "Source",
+                "Details",
+                "Requested change",
+                "For example: Show each button’s keyboard shortcut.",
+                "What should be different?",
+                "For example: Use smaller letters.",
+            ]);
             self.source.update(cx, |page, cx| page.labels(source, "", cx));
             self.details.update(cx, |page, cx| page.labels(details, "", cx));
-            self.changes.page.update(cx, |page, cx| page.labels(request, hint, cx));
+            self.changes.page.update(cx, |page, cx| page.labels(request, change, cx));
+            self.changes.revision.update(cx, |page, cx| page.labels(revision, smaller, cx));
             self.field_language = Some(language.code);
         }
-        if self.changes.embedded() {
-            return self.agent_view(cx);
-        }
         let bar = MenuBar::of(self, cx, |a, cx| {
+            if a.changes.standalone {
+                let request = a.request_items(Menu::new("Request").app_items(None), cx).close_quit();
+                return vec![request, a.edit_menu(cx), a.claude_menu(cx)];
+            }
             let ready = a.request.is_none() && !a.manager.pending() && !a.changes.active();
             let checking = a.request.is_none() && a.manager.can_check() && !a.changes.active();
-            let text = a.manager.field().read(cx);
-            let naming = a.manager.naming();
-            let page = if a.changes.editing() { a.changes.page.read(cx) } else { a.source.read(cx) };
-            let source = a.tab == 0 || a.changes.editing();
+            let page = a.source.read(cx);
             let mut menus = vec![
                 Menu::new("File")
                     .app_items(None)
@@ -1242,28 +1281,16 @@ impl View for Author {
                     .item("Discard Draft…", "discard")
                     .enabled(ready && a.dirty())
                     .close_quit(),
-                undo::edit_items_named(
-                    Menu::new("Edit"),
-                    (source && page.can_undo() || naming && text.can_undo()).then_some(""),
-                    (source && page.can_redo() || naming && text.can_redo()).then_some(""),
-                )
-                .separator()
-                .item("Cut", "cut")
-                .key("x")
-                .enabled(source && !page.selection().is_empty() || naming && !text.selection().is_empty())
-                .item("Copy", "copy")
-                .key("c")
-                .item("Paste", "paste")
-                .key("v")
-                .enabled(source || naming)
-                .item("Select All", "select-all")
-                .key("a"),
+                a.edit_menu(cx),
             ];
             if !a.layers.is_empty() || a.safe_start.is_some() {
                 menus.push(a.layer_menu());
             }
-            if let Some(menu) = a.change_menu() {
+            if let Some(menu) = a.change_menu(cx) {
                 menus.push(menu);
+            }
+            if a.changes.active() {
+                menus.push(a.claude_menu(cx));
             }
             let mut revision = Menu::new("Revision")
                 .item("Show Rule for Selection", "show-rule")
@@ -1303,7 +1330,7 @@ impl View for Author {
             menus
         });
         if self.changes.active() {
-            return div().size_full().flex().flex_col().child(bar).child(self.change_view(cx));
+            return div().size_full().flex().flex_col().child(bar).child(self.request_page(cx));
         }
         let width = f32::from(cx.viewport_size().width);
         let ready = self.request.is_none();
@@ -1375,12 +1402,22 @@ impl View for Author {
         div().size_full().flex().flex_col().child(bar).child(div().flex().flex_col().flex_1().min_h_0().gap(px(m::SPACING)).p(px(m::SPACING)).child(div().flex_1().min_h_0().child(tabs)).child(footer))
     }
 
+    fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
+        if active {
+            self.activated(cx);
+        }
+    }
+
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        self.changes.detach();
+        if self.close_later(cx) {
+            return false;
+        }
         if self.request.is_some() {
             self.operation("cancel", cx);
         }
-        if self.dirty() || self.work.question.is_some() {
+        if self.changes.active() {
+            self.let_go(cx);
+        } else if self.dirty() || self.work.question.is_some() {
             self.keep(cx);
         }
         true
@@ -1390,6 +1427,7 @@ impl View for Author {
         if self.changes.active() || self.changes.open_after_load {
             let mut work = self.work.clone();
             work.in_editor = !self.changes.standalone;
+            work.finished = self.changes.completed.clone();
             serde_json::to_string(&crate::drafts::Panel::Ask(work)).ok()
         } else {
             serde_json::to_string(&self.work).ok()
@@ -1419,6 +1457,13 @@ mod tests {
         let [before, after] = preview_lines(&serde_json::json!({"before":{"view":view}}));
         assert_eq!(before.unwrap().lines, ["Ring × 2", "Ring", "Ring", "Ring"]);
         assert!(after.is_none());
+    }
+
+    #[test]
+    fn preview_distinguishes_a_missing_proposal_from_an_empty_screen() {
+        let blank = serde_json::json!({"view":otalk_runtime::View::default()});
+        assert!(!preview(&serde_json::json!({"before":blank,"after":null})).contains("Proposed view"));
+        assert!(preview(&serde_json::json!({"before":blank,"after":blank})).contains("Proposed view"));
     }
 
     #[test]

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 
 use anyhow::{Context, Result, bail, ensure};
 use olo_files::file::{open_regular, read_bounded};
-use otalk_check::{Fixture, PreviewStepError, Step, StopFlag, preview_with};
+use otalk_check::{Fixture, Preview, PreviewStepError, Step, StopFlag, preview_with};
+use otalk_lang::Program;
 use otalk_package::{Draft, Receipt, Registry};
 use serde_json::{Value, json};
 
@@ -18,8 +19,9 @@ use crate::{
     mapping::{self, Catalog},
     requests::{CheckedReply, ReviewToken},
     reviews::Reviews,
-    trial::Trial,
+    trial::{Trial, Window, require_window},
     validation::{self, Imports},
+    work::Task,
 };
 
 pub(crate) const MAX_REQUEST: usize = 4 * 1024 * 1024;
@@ -69,11 +71,21 @@ pub struct Client {
     registry: Registry,
     activity: Arc<Mutex<Activity>>,
     catalog: Arc<Catalog>,
+    window: Option<Arc<Window>>,
+    task: Option<Task>,
 }
 
 impl Client {
     pub fn new(root: impl AsRef<Path>) -> Self {
-        Self { root: root.as_ref().to_owned(), registry: Registry::new(root), activity: Default::default(), catalog: Default::default() }
+        Self { root: root.as_ref().to_owned(), registry: Registry::new(root), activity: Default::default(), catalog: Default::default(), window: None, task: None }
+    }
+
+    /// Work on one request. `json` then refuses another app, another
+    /// request and every operation that changes an app, so an agent can run
+    /// it without a question to the person.
+    pub fn for_question(mut self, app: &str, question: &str) -> Self {
+        self.task = Some(Task { app: app.into(), question: question.into() });
+        self
     }
 
     /// Accept the host's static type descriptions or a projection's
@@ -81,6 +93,14 @@ impl Client {
     pub fn with_provider_schemas(mut self, schemas: impl serde::Serialize) -> Result<Self> {
         self.catalog = Arc::new(Catalog::new(schemas)?);
         Ok(self)
+    }
+
+    /// Check a draft against the window of its app too. Only the host knows
+    /// what a native control refuses. `accepts` gets the program and a call
+    /// that draws the screen to check, which most programs don't need.
+    pub fn with_window(mut self, accepts: impl Fn(&Program, &dyn Fn() -> Result<Preview>) -> Result<()> + Send + Sync + 'static) -> Self {
+        self.window = Some(Arc::new(accepts));
+        self
     }
 
     /// A slow observer can miss intermediate events. Request progress for
@@ -155,7 +175,7 @@ impl Client {
     pub fn describe_draft(&self, app: &str, draft: &str, base: &str) -> Result<Value> {
         let live = self.registry.edit(app)?;
         ensure!(live.expected.as_deref() == Some(base), "The app changed. Read its current revision.");
-        let trial = Trial { id: draft, registry: &self.registry, cancel: StopFlag::default(), notify: &|_| {}, catalog: &self.catalog };
+        let trial = Trial { id: draft, registry: &self.registry, cancel: StopFlag::default(), notify: &|_| {}, catalog: &self.catalog, window: self.window.as_deref() };
         let (_, _, checked) = self.inspect_saved(&live, draft, &trial)?;
         let mut result = checked.result;
         ensure!(self.registry.status(app)?.revision == base, "The app changed during the check. Read its current revision.");
@@ -163,8 +183,14 @@ impl Client {
         Ok(result)
     }
 
-    pub fn question_paths(&self, app: &str, question: &str) -> Result<[PathBuf; 2]> {
-        Ok([crate::requests::path(&self.registry, app, question)?, self.registry.active_path(app)?])
+    /// The files that decide whether an answer can be used: the question,
+    /// the app's active revision and the files of the draft it names.
+    pub fn question_paths(&self, app: &str, question: &str) -> Result<Vec<PathBuf>> {
+        let question = crate::requests::path(&self.registry, app, question)?;
+        let draft = crate::requests::drafted(&question).and_then(|draft| self.review_paths(app, &draft).ok());
+        let mut paths = vec![question, self.registry.active_path(app)?];
+        paths.extend(draft.into_iter().flatten());
+        Ok(paths)
     }
 
     /// Check the short gap between posting a request and installing
@@ -173,6 +199,38 @@ impl Client {
         let path = crate::requests::path(&self.registry, app, id)?;
         let item: Value = serde_json::from_slice(&read(&path)?)?;
         Ok(item["id"] == id && item["base"] == base && item["reply"].is_null() && self.registry.status(app)?.revision == base)
+    }
+
+    /// Stop a request, decline its draft or take its words back. The ID
+    /// stays retired, so a draft that comes later is refused.
+    pub fn retire(&self, app: &str, question: &str, base: &str) -> Result<()> {
+        let Some(draft) = crate::requests::retire(&self.registry, app, question, base)? else { return Ok(()) };
+        // Nobody can accept it now. One that the person edited stays.
+        let _ = self.registry.edit(app).and_then(|live| match crate::requests::update_target(question) {
+            // An update has no edit log. Its one save is the whole draft.
+            Some(_) => self.registry.discard_unchanged(&live, &draft, |_| self.registry.load(app, &draft)),
+            None => self.discard(&live, &draft, &self.changes(app, &draft)?),
+        });
+        Ok(())
+    }
+
+    /// Ask for more, or ask again on the app’s present revision `base`. The
+    /// new request replaces `previous` in one step, and repeating the call
+    /// after an interruption finishes it.
+    pub fn revise(&self, app: &str, previous: &str, id: &str, base: &str, rule: Option<&str>, text: &str) -> Result<()> {
+        if crate::requests::update_target(previous).is_some() {
+            return crate::requests::revise_update(&self.registry, app, previous, id, base, text);
+        }
+        crate::requests::revise(&self.registry, app, previous, id, base, rule, text)
+    }
+
+    fn discard(&self, live: &Draft, draft: &str, changes: &Changes) -> Result<()> {
+        let [edits, source] = self.review_paths(&live.base.manifest.id, draft)?;
+        if source.try_exists()? {
+            self.registry.discard_unchanged(live, draft, |base| changes.apply(base))?;
+        }
+        fs::remove_file(edits)?;
+        Ok(())
     }
 
     /// Subscribe before reading the answer. The source and the edits used
@@ -188,7 +246,7 @@ impl Client {
     }
 
     /// Render a submitted example again on the checked versions. A reply
-    /// without steps shows the usual example that opens in Compare.
+    /// without steps shows the app’s usual example.
     pub fn review_proposal(&self, app: &str, request: &str, reply: &CheckedReply, base: &str, opening: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
         reply.check()?;
         self.review_saved(app, &reply.draft, base, Some((request, reply)), opening, cancel)
@@ -203,10 +261,10 @@ impl Client {
         let (changes, path, bytes) = self.read_edits(app, &draft.id)?;
         let mut current = ReviewToken::new(draft, &changes)?;
         current.bind(&self.registry, draft, request, reply)?;
-        ensure!(&current == review, "The reply changed. Refresh the review.");
+        ensure!(&current == review, "The draft changed. Look at it again before you accept it.");
         let verify = move || {
             self.registry.with_saved(draft, || {
-                ensure!(read(&path)? == bytes, "The reply changed. Refresh the review.");
+                ensure!(read(&path)? == bytes, "The draft changed. Look at it again before you accept it.");
                 review.check_question(&self.registry, app)
             })
         };
@@ -217,7 +275,7 @@ impl Client {
     fn review_saved(&self, app: &str, draft: &str, base: &str, answer: Option<(&str, &CheckedReply)>, opening: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
         let live = self.registry.edit(app)?;
         ensure!(live.expected.as_deref() == Some(base), "The app changed. Read its current revision.");
-        let trial = Trial { id: draft, registry: &self.registry, cancel: cancel.clone(), notify: &|_| {}, catalog: &self.catalog };
+        let trial = Trial { id: draft, registry: &self.registry, cancel: cancel.clone(), notify: &|_| {}, catalog: &self.catalog, window: self.window.as_deref() };
         let (candidate, changes, checked) = self.inspect_saved(&live, draft, &trial)?;
         let mut token = ReviewToken::new(&candidate, &changes)?;
         if let Some((request, reply)) = answer {
@@ -250,7 +308,10 @@ impl Client {
             Response::empty(String::new()).fail("too_large", "A request can contain up to 4 MiB.")
         } else {
             match serde_json::from_str::<Request>(line) {
-                Ok(request) => self.request(request),
+                Ok(request) => match &self.task {
+                    Some(task) => self.work(task, request),
+                    None => self.request(request),
+                },
                 Err(error) => {
                     let header = serde_json::from_str::<Value>(line).unwrap_or_default();
                     let id = header["id"].as_str().unwrap_or_default().to_owned();
@@ -263,6 +324,40 @@ impl Client {
             }
         };
         serde_json::to_string(&response).expect("JSON response")
+    }
+
+    /// Anyone can read the guide and the version. The rest needs the request
+    /// to be open, and a sandbox that lets a draft be saved.
+    fn work(&self, task: &Task, mut request: Request) -> Response {
+        if request.version != VERSION || matches!(request.operation, Operation::Guide { .. }) {
+            return self.request(request);
+        }
+        // The command line names the app. `discover` without one asks for a
+        // list of all apps, and this command has none.
+        if request.app.is_empty() && !matches!(request.operation, Operation::Discover) {
+            request.app.clone_from(&task.app);
+        }
+        let refuse = |reason: String| Response::empty(request.id.clone()).fail("refused", reason);
+        if let Some(reason) = task.refusal(&request) {
+            return refuse(reason);
+        }
+        let step = match crate::requests::begin(&self.registry, task, &request.operation) {
+            Ok(step) => step,
+            Err(reason) => return refuse(reason.to_string()),
+        };
+        let listing = matches!(request.operation, Operation::Requests);
+        let whole = matches!(request.operation, Operation::Check { .. });
+        let mut response = self.request(request);
+        if listing && let Some(all) = response.result.get_mut("requests").and_then(Value::as_array_mut) {
+            all.retain(|item| item["id"] == *task.question);
+        }
+        if let Some(step) = step {
+            let _ = crate::requests::end(&self.registry, task, step, &response);
+        }
+        if !whole {
+            task.shorten(&mut response.result);
+        }
+        response
     }
 
     pub fn request(&self, request: Request) -> Response {
@@ -349,7 +444,7 @@ impl Client {
     fn dispatch(&self, req: &Request, token: StopFlag, reserve: &dyn Fn(&Receipt) -> Result<()>, review: Option<&ReviewToken>) -> Response {
         let mut response = Response::empty(req.id.clone());
         let notify = |event| self.notify(event);
-        let trial = Trial { id: &req.id, registry: &self.registry, cancel: token.clone(), notify: &notify, catalog: &self.catalog };
+        let trial = Trial { id: &req.id, registry: &self.registry, cancel: token.clone(), notify: &notify, catalog: &self.catalog, window: self.window.as_deref() };
         let app = &req.app;
         let mut code = "invalid_request";
         let result = (|| -> Result<Value> {
@@ -389,6 +484,7 @@ impl Client {
                     Operation::UpdateInfo { .. }
                         | Operation::UpdatePlan { .. }
                         | Operation::Preview { draft: Some(_), .. }
+                        | Operation::Check { draft: Some(_), .. }
                         | Operation::PlanLayer { .. }
                         | Operation::ReadEffective { .. }
                         | Operation::InspectSource { .. }
@@ -399,7 +495,7 @@ impl Client {
                 bail!("Send the current revision in base. Read it again if the app has changed.");
             }
             let proposed = match &req.operation {
-                Operation::Preview { draft: Some(id), .. } | Operation::ReadEffective { draft: Some(id), .. } => {
+                Operation::Preview { draft: Some(id), .. } | Operation::ReadEffective { draft: Some(id), .. } | Operation::Check { draft: Some(id), .. } => {
                     let changes = self.changes(app, id)?;
                     let saved = self.current_save(&live, id, &changes).inspect_err(|_| code = "conflict")?;
                     Some(match saved {
@@ -434,7 +530,11 @@ impl Client {
                         self.reply_example(&live, &candidate, example, trial.cancel.clone())?;
                         code = "rejected";
                     }
-                    crate::requests::reply_checked(&self.registry, app, base, request, &candidate, &trial.cancel, reply)
+                    if let Some(replaced) = crate::requests::reply_checked(&self.registry, app, base, request, &candidate, &trial.cancel, reply)? {
+                        // Nobody can accept it now. One that the person edited stays.
+                        let _ = self.changes(app, &replaced).and_then(|changes| self.discard(&live, &replaced, &changes));
+                    }
+                    Ok(json!({"request":request,"draft":draft,"base":base,"applied":false}))
                 }
                 Operation::Read { path, draft } => {
                     let text = if let Some(id) = draft { self.read_draft(app, id, path)? } else { changes::read(&live, path)? };
@@ -470,11 +570,7 @@ impl Client {
                 Operation::Preview { fixture, steps, draft_steps, .. } => self.preview(&live, proposed.as_ref(), fixture, Script::Preview { steps, draft_steps }, token.clone()),
                 Operation::Discard { draft } => {
                     let changes = self.changes(app, draft)?;
-                    let [edits, source] = self.review_paths(app, draft)?;
-                    if source.try_exists()? {
-                        self.registry.discard_unchanged(&live, draft, |base| changes.apply(base)).inspect_err(|_| code = "conflict")?;
-                    }
-                    fs::remove_file(edits)?;
+                    self.discard(&live, draft, &changes).inspect_err(|_| code = "conflict")?;
                     Ok(json!({"discarded":draft}))
                 }
                 Operation::Apply { draft } => {
@@ -486,14 +582,14 @@ impl Client {
                     code = "rejected";
                     let candidate = self.saved(&live, draft, &changes)?;
                     if let Some(token) = review {
-                        ensure!(ReviewToken::new(&candidate, &changes)?.saved == token.saved, "The reply changed. Refresh the review before accepting it.");
+                        ensure!(ReviewToken::new(&candidate, &changes)?.saved == token.saved, "The draft changed. Look at it again before you accept it.");
                         token.check_question(&self.registry, app)?;
                     }
                     // The registry rechecks the candidate under its lock.
                     // The reviewed edits also contain the expected failures.
                     let publish = || {
                         if let Some(token) = review {
-                            ensure!(read(&path)? == bytes, "The reply changed. Refresh the review before accepting it.");
+                            ensure!(read(&path)? == bytes, "The draft changed. Look at it again before you accept it.");
                             token.check_question(&self.registry, app)?;
                         }
                         trial.running()
@@ -532,7 +628,7 @@ impl Client {
                     receipt_json(&mut response, receipt)
                 }
                 _ => {
-                    let view = Inspection::new(&self.registry, app, &live)?;
+                    let view = Inspection::new(&self.registry, app, proposed.as_ref().unwrap_or(&live))?;
                     match &req.operation {
                         Operation::Outline { query } => view.outline(query),
                         Operation::Discover => Ok(self.catalog.describe(view.discover(&self.registry, &self.catalog)?)),
@@ -547,15 +643,17 @@ impl Client {
                             Reviews::record(&self.registry, app, revision, *kind, rule, note)?;
                             Ok(json!({"recorded":rule}))
                         }
-                        Operation::Check { rules } => {
+                        Operation::Check { rules, draft } => {
                             code = "rejected";
                             validation::require_spec(&view.index, &view.effective)?;
                             let mut opts = validation::options(&view.effective, &view.imports, self.registry.observe(app)?.as_ref())?;
                             opts.rules = rules.clone();
                             opts.rerun = true;
-                            opts.revision = live.expected.clone().unwrap_or_default();
+                            opts.revision = draft.as_ref().or(live.expected.as_ref()).cloned().unwrap_or_default();
                             let report = trial.checks(view.program, opts, "checking");
-                            let _ = Reviews::rerun(&self.registry, app, &report);
+                            if draft.is_none() {
+                                let _ = Reviews::rerun(&self.registry, app, &report);
+                            }
                             Ok(json!({"passed":report.passed(),"report":report}))
                         }
                         _ => unreachable!("handled above"),
@@ -635,7 +733,11 @@ impl Client {
             let mut inputs = fixture.clone();
             let (program, dependencies) = validation::prepare_preview(&self.registry, draft, &mut inputs)?;
             let sequence = side.sequence(steps, draft_steps);
-            run(program, &inputs, &sequence, &dependencies, cancel.clone()).map_err(|error| side.step_error(steps.len(), error))
+            let screen = run(program.clone(), &inputs, &sequence, &dependencies, cancel.clone()).map_err(|error| side.step_error(steps.len(), error))?;
+            if let PreviewSide::After = side {
+                require_window(self.window.as_deref(), &program, &|| Ok(screen.clone()))?;
+            }
+            Ok(screen)
         };
         let before = render(live, PreviewSide::Before)?;
         let after = proposed.map(|draft| render(draft, PreviewSide::After)).transpose()?;

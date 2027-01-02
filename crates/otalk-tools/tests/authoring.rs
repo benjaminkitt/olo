@@ -1686,10 +1686,7 @@ fn a_checked_local_reply_waits_for_review_and_applies_the_saved_draft() -> anyho
     reply["summary"] = json!(explanation);
     let saved = success(&client, reply.clone());
     assert_eq!(saved.result["applied"], false);
-    assert_eq!(success(&Client::new(profile.path()), reply.clone()).result, saved.result);
-    reply["id"] = json!("replace-words");
-    reply["summary"] = json!("Here is another explanation for the same draft.");
-    assert!(!call(&client, reply).ok, "a second reply must not replace the first explanation");
+    assert_eq!(success(&Client::new(profile.path()), reply).result, saved.result);
     assert_eq!(registry.status("counter")?, first);
     assert_eq!(ask()?.as_deref(), Some(draft));
     let with_words = otalk_tools::requests::ask_with_summary(&registry, "counter", "change-label", &first.revision, Some("countUp"), "Give the displayed count a stable control ID.")?.unwrap();

@@ -7,7 +7,7 @@
 //! Manager's Hosts window is the second app to (2026-11-23), so they are
 //! the kit's.
 
-use olo_interface::{Element, Hsla, IntoElement as _, Styled as _, canvas, px};
+use olo_interface::{Element, Hsla, IntoElement as _, Styled as _, canvas, point, px};
 
 use crate::{style, theme};
 
@@ -111,6 +111,24 @@ pub fn paint_busy(g: &mut olo_interface::Painter, center: olo_interface::Point<o
     let quarter = std::f32::consts::FRAC_PI_2;
     // (From three o'clock round through the foot and the left to twelve.)
     g.paint_sector(r.center(), outer - px(line), outer, quarter, 3.0 * quarter, style::neutral_bar(&theme::palette()));
+}
+
+/// A thing finished, where a light would stand: a check `across` points
+/// wide around `center`, as Rex's Activity draws an agent that is done.
+/// Its shape tells it from a dot without its color. Its line is `line`
+/// points in whole device pixels, so it stays sharp in a mark of 12
+/// points or less, where [`style::check_mark`] is soft.
+pub fn paint_check(g: &mut olo_interface::Painter, center: olo_interface::Point<olo_interface::Pixels>, across: f32, line: f32, ink: Hsla) {
+    let s = g.scale_factor();
+    let line = (line * s).round().max(1.0) / s;
+    let r = style::snap_centred(g, center, across, across * 0.8);
+    let mut path = olo_interface::PathBuilder::stroke(px(line));
+    path.move_to(point(r.left(), r.top() + r.size.height * 0.52));
+    path.line_to(point(r.left() + r.size.width * 0.38, r.bottom()));
+    path.line_to(point(r.right(), r.top()));
+    if let Ok(path) = path.build() {
+        g.paint_path(path, ink);
+    }
 }
 
 /// How long a [`paint_turning`] ring takes to go round once, in seconds.

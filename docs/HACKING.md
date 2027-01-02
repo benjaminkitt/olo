@@ -1999,8 +1999,8 @@ The headless OTalk tests opt in on their own private desktop.
 
 With OTalk enabled, the desktop session and Armada both install
 the [otalk skill](../.claude/skills/otalk/SKILL.md).
-Rex copies the same file into each change request and New App staging
-folder. Update the source skill and the guides together. Verify the
+OTalk puts the same file in the folder where Claude Code works on a
+request. Update the source skill and the guides together. Verify the
 actual client prompts on disposable profiles. `guide change` includes
 a checked Rex example. `guide layers` starts with a remembered toggle.
 Use `outline` for edit points and `definition` for the whole target. A separately running agent uses the same host’s `client` command
@@ -2353,8 +2353,8 @@ and revised rules without their IDs or setting markup. A catalog entry
 such as `spec.rex.hosts` can translate a rule when the English entry
 matches its current wording. Keep manual choices behind **Show Code**.
 
-**Ask an Agent…** opens a conversation about the user's features.
-Use `otalk guide update` for the client messages. `update_info`
+**Ask Claude Code** in App Update starts a conversation about the user's
+features. Use `otalk guide update` for the client messages. `update_info`
 returns `upstream_notes` or a requested file at the three revisions.
 `update_plan` prepares and tests a candidate. Its optional `example`
 replays the same steps in two fresh sandboxes with empty records and
@@ -2499,16 +2499,70 @@ DeskCalc and Screenshot use this menu for right-click and Shift+F10.
 Use `Authoring::current_command` to recheck the chosen label, rule and
 window before invoking a local command.
 
-**Ask for a Change…** and **New App…** share
-[`agent::Workspace`](../crates/otalk-kit/src/agent.rs). Each terminal
-connects to the local server with `olo-rex-client` and draws with
-`olo-rex-term`. The picker lists local interactive agents. Start and
-Resume claim the pane once. When another client claims it, otalk
-detaches. **Insert Prompt** rechecks the connection, pane, foreground
-process and empty editor, then sends one bracketed paste without Return.
-The account's desktop client can keep running throughout.
+**Ask for a Change…**, **New App…** and help with an app update all go
+to Claude Code. Each window holds an
+[`agent::Session`](../crates/otalk-kit/src/agent.rs) for its saved
+request. The session finds the request's tab, follows its files and its
+screen and draws the terminal. `State::words` has the titles and
+sentences for all three windows. New App sets its session beside the
+preview with `agent::Workspace`. While no window shows a request about
+an app, the app follows it with `agent::Follow`. A bar above its
+documents then says when there is a draft or a question, or when Claude
+Code stopped.
 
-The host watches for a checked reply to the original question.
+Only a person's press in the window in front starts, stops or answers
+Claude Code (`agent::pressed`). A program can read the request and how
+it stands. `engine.rs` runs `claude` in a new tab of the `otalk` session
+on the local Rex server. It passes the request as an argument and names
+Opus 5.6 and high effort. Asking again goes on in the same conversation.
+`--settings` lists the exact commands that this request needs, so Claude
+Code runs them without a question. The person's own Claude Code settings
+decide everything else. OTalk puts no sandbox around Claude Code. It
+answers the folder question only for the folder it made, and only while
+that folder has no Claude Code settings and no `.mcp.json`.
+
+Another Rex client can take the tab, for example after **Open in Rex**.
+OTalk then reads the screen without holding the tab, and **Show
+Terminal** takes it back. `agent-tabs` in the profile keeps the tab and
+the conversation of each request. A file from v2027.01.01 or earlier can
+name another agent's tab. `Files::kept` reads such a file as empty, so
+OTalk leaves that tab open and shows the request as saved.
+
+In Ask for a Change, `author/changes.rs` knows which page shows (`Mode`)
+and `author/request.rs` draws it. Every page has the line of steps, one
+`StatusHeader` with how the request stands and what comes next, the main
+part and a row of buttons. Say a state there once. A stop has the
+`warning` icon, one sentence that names the cause and one button that
+helps. `working.rs` is the page while Claude Code has the request, in
+App Update too. Its Progress has one row for each kind of work, with the
+time of the last one. `comparison.rs` shows the app as it is now or with
+the draft, and `author/draft.rs` has the words under **Details**. In the
+source editor the same pages can be only 204 points high. Under 345
+points they leave out the steps, and a draft has only its details. The
+same goes for a draft whose cautions leave it no room. They then come
+first among the details, because a person has to know them before
+**Accept**.
+
+The default button is the one that moves the request on. While Claude
+Code works and while a draft waits there is none, because a draft can
+arrive while the person types. **Accept** is in no menu, and its button
+accepts only the draft it was drawn with. In a question that stops or
+deletes something, the default is the button that keeps it.
+`request_notice.rs` is the bar in the app. What the person puts off with
+**Later** stays away until the request stands differently.
+
+Add a new page to `pages()` in `author/changes/tests.rs`. The lead runs
+`jato dev test -p otalk-kit --lib every_page_fits_in_every_language -- --include-ignored`,
+which draws each of them at 640 × 540 and 400 × 480 points. It fails on a
+word that is cut or a button outside the page. For live windows run
+`tools/dev/ui-lint --dev --exact "otalk's Change Request" "otalk's Change Request, Draft"`.
+The script keeps the request and sends the draft itself, so it starts no
+Claude Code. A test in which a person asks Claude Code runs in a program
+of its own without the caller's environment (`test_request::alone`).
+Otherwise it would find the `claude` and the Rex server of the person
+who runs it.
+
+The session watches the original question for a checked reply.
 `Client::review_proposal` checks the draft, summary and any shared
 preview steps. OTalk replays those steps against both versions using
 empty records. It refuses input to secret fields before invoking the
@@ -2525,18 +2579,19 @@ publishing the first revision. An embedded preview cannot open real
 file panels, take focus on load or set the window's default button.
 
 Build `olo-otalk`, `app_server`, `olo-bus` and `olo-fakesound`. Run
-`/usr/bin/python3 -IB tools/dev/otalk-embedded` for the two workflows,
-including a second client taking ownership. The test uses Bubblewrap,
-a private Rex server and five stand-ins. It checks the exact bytes the
-terminal receives. Add `--pictures --fractional` for all five scales.
-The optional external picker uses `OLO_OTALK_EXTERNAL_REX=1` and the
-protocol 5 `Do::Otalk` request. Build `olo-rex` alongside the host for
-`/usr/bin/python3 -IB tools/dev/otalk-rex`, which sets that option.
-Build `olo-deskbar` and `olo-palette` beside the host and add
-`--desktop-menus` to `tools/dev/otalk-embedded` to test the desktop entry
-points. This test also works without Rex. Use
-`/usr/bin/python3 -IB tools/dev/otalk-embedded --game` for the embedded
-request that adds a course to Sam. Use
+`/usr/bin/python3 -IB tools/dev/otalk-embedded` to ask for a change and
+build a new app. The test uses Bubblewrap, a private Rex server and a
+stand-in for Claude Code. The stand-in draws screens recorded from
+Claude Code 2.1.358 and runs the commands that OTalk allows. The test
+checks the exact bytes it receives. Use `--stops` to see everything a
+request's window can say and `--open-in-rex` to follow the tab into the
+OTalk Rex client and back. Add `--pictures --fractional` for all five
+scales. Build `olo-deskbar` and `olo-palette` beside the host and use
+`--desktop-menus` to test the desktop entry points. Build `olo-session`
+too for the next two. `--reload` restarts the desktop on each page of a
+request and of New App, and `--update` asks about a new version of an
+app. Use `--game` for the request that adds a course to Sam. The script
+runs one of these six at a time and needs no `olo-rex`. Use
 `/usr/bin/python3 -IB tools/dev/otalk-game --tiles --menus` to play the
 game before and after adding the layer. Run
 `/usr/bin/python3 -IB tools/dev/otalk-layouts --matrix --tiles --small --all-sizes`
@@ -2551,7 +2606,8 @@ and exercises the Collector menus without moving or deleting files.
 Run `/usr/bin/python3 -IB tools/dev/otalk-collector --case context` to check
 that both standalone DiskUsage and OTalk collect Photos after you dismiss
 the Music menu and select Photos.
-See the [pilot guide](otalk/PILOT.md#ask-an-agent) for the user steps.
+See the [pilot guide](otalk/PILOT.md#ask-for-a-change) for the user
+steps.
 
 The command-line editor watcher uses `olo_watch::follow_saves` on
 the layer directory. It subscribes before reading. It reads again
@@ -2768,12 +2824,14 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   running copy's looper takes it (olo-kit does that as it hands it to
   the handler; 0.2 ms); a copy ending (its last window closed), or one
   with no handler, drops it unanswered and `forward` returns false, so
-  the new process opens it itself rather than it being lost. The
-  handler doesn't take it again: it has it because the kit did
-  (`Launch::take` answers as it first did however often it is asked;
-  Rex asked twice and lost a launch in thirty when the listening
-  thread let go of its end in between, 2026-11-22). A launch a program
-  makes for itself is `Launch::new(args, cwd)`. The
+  the new process opens it itself rather than it being lost. `forward`
+  gives up after 3 seconds, and the running copy then drops the launch.
+  (A copy that had been stopped opened a window for each try when it
+  went on, until 2027-01-01.) The handler doesn't take a launch again:
+  it has it because the kit did (`Launch::take` answers as it first did
+  however often it is asked; Rex asked twice and lost a launch in thirty
+  when the listening thread let go of its end in between, 2026-11-22). A
+  launch a program makes for itself is `Launch::new(args, cwd)`. The
   socket is named for the display (`olo_xdg::display_name()`:
   `wayland-1` also when `WAYLAND_DISPLAY` names the socket by its full
   path; use it for any file kept per display).
@@ -4901,7 +4959,11 @@ keyboard back to the window as soon as its last popup is destroyed
 (ending Smithay's popup grab first, which ignores a focus change until
 the popup's surface has gone too; and, the popup gone, its window found
 from what had the keyboard when the grab began), so Escape or an item
-chosen leaves the window typing again at once.
+chosen leaves the window typing again at once. The window under an open
+menu has no keyboard, but it counts as active until the command chosen
+in the menu has run (`WindowCx::is_window_active`). Until 2027-01-01 it
+didn't for the command itself. OTalk's **Stop…**, **Open in Rex** and
+**Go to Tab** ask first whether their window is active, and did nothing.
 
 Alerts: the icons are BeOS's `warning`, `stop`, `info` and `idea`; the
 last button is the default and Escape picks the first. The kit makes an
@@ -7771,6 +7833,15 @@ it.
   Use `app_menu::clear_about(cx)` to restore that alert if a live
   edit removes a window’s handler. The otalk host does this when
   a revision removes `on about`.
+  An app that has a Preferences window of its own registers it once with
+  `app_menu::on_settings(open)`. `open` gets the target, `PANEL` or
+  `PANEL/TAB`, and says whether it opened that window. If it says no, the
+  desktop's Preferences opens. The kit asks it for the menu item, its
+  keys, an agent's command and `app_menu::open_settings`. Both Rex
+  clients register one (`open_own_settings` in
+  `apps/rex/src/alternate.rs`). OTalk's has a window for its own profile.
+  The standalone client has one only while another client answers at the
+  ordinary manage socket.
   `app_menu::review(menus)` is what the window review
   (`review::review_window`, so `tsession review`, the live and the
   built-in layout lint) finds wrong with a bar, as errors of kind
@@ -8942,7 +9013,29 @@ it.
   points wide in amber (`AMBER_RING`), so it isn't read as `On` or
   `Down` by its color alone. A light drawn by hand (in a list's cell,
   a canvas) is `widgets::paint_light(g, centre, across, light)`, the
-  same pixels.
+  same pixels. A thing that is finished has a check in its light's
+  place, `widgets::paint_check`, in the secondary ink.
+- `widgets::Steps`, `StatusHeader` and `step_row` (`widgets/steps.rs`):
+  a job in a few steps, some of them not the person's. OTalk's Ask for a
+  Change is “Describe the change › Claude Code writes a draft › Review
+  the draft”. `Steps::new(steps, now, room)` is a band for the top of
+  the window, as tall as the menu bar over it (`STEPS_HEIGHT`), with
+  the step the job is at in bold. Each step has a `StepState`, and each
+  state has a mark of its own shape: `Done` a check, `Yours` a slate dot,
+  `Working` the turning ring, `Asking` and `Stopped` the waiting and down
+  lights, `Later` a gray ring. Where the steps don't all fit in `room`,
+  the band shows only the one the job is at, with “Step 2 of 3” at the
+  right. No step's words are cut. `StatusHeader::new(icon, title, said)`
+  goes under it: a 32-point icon, a bold title that says how the job
+  stands and a sentence that says what comes next. It is as tall as its
+  words, and the icon's picture starts level with the title's capitals
+  however many lines there are. Where the job stopped, give it the
+  `warning` icon. `step_row(state, said, when)` is a line in a list of
+  what has been done, `LIST_ROW` tall. Agents read the header, each step
+  and each row as one `Status` with a name and a value (“Claude Code
+  writes a draft”, “Working · Step 2 of 3”). A window with this header
+  needs no status line besides. `polish steps` in the kit's examples
+  shows all of them.
 - `widgets::Indicator::new(name, mark).on(bool).says(tip)`: a small
   mark that is on or off, for a status bar: what a thing has or
   hasn't, at a glance (Rex's: Olo's typing helper, its bridge, the
@@ -9654,7 +9747,11 @@ only when their `OnlyShowIn` names Olo: Olo says it is GNOME too, and
 GNOME's settings daemons, keyring components and applets would
 otherwise start and fight Olo over power, keys and displays (none of
 Fedora's name Olo). A session resumed after an upgrade doesn't start
-them again.
+them again. olo-session sets `OLO_LOGIN_ITEM` to its own process ID for
+each of them. `olo_xdg::started_at_login()` compares that with the parent
+process, so it is false in a program that a login item starts. It stays
+true when the app runs itself again in place. Nobody is waiting for a
+login item's window, so an app can ask this before it shows an alert.
 
 App scopes (`xdg/src/scope.rs`): a program started from a desktop entry
 (Deskbar, the palette, opening a file, Open With, login items) goes in a
@@ -36100,9 +36197,10 @@ Rex's three forms hold for a note from either Rex client. `rex_client`
 knows the Rex app that ships with OTalk by its desktop entry
 (`olo_rex_manage::open::entry_client`), and `run_what`, called on a
 worker, opens the note's place ("Opening it from another program" says
-in which client). The desktop can't start a personal app, a preview or
-another profile's Rex again, so their notes name no place
-(`Attention::reopens`) and act only while the app runs.
+in which client). If that fails, an alert says why. The desktop can't
+start a personal app, a preview or another profile's Rex again, so their
+notes name no place (`Attention::reopens`) and act only while the app
+runs.
 
 **Open at its app only while its sender is** (Ben, 2026-11-18: a
 click on a waiting tab's note "only took me to the last active
@@ -37813,13 +37911,13 @@ deferred so the Tracker can update the window back):
     backed by `olo-rex-link fs` (`list`, `stat`, `mkdir`, `rename`, `copy`,
     `remove`, `read`, `write` + `statvfs` free space) and `olo-rex-sync`
     streaming transfers (`upload`, `download` with live progress & Stop).
-    The client that serves the desktop answers there (“One client serves
-    the desktop”, under Olo Rex Client). It passes a request for a host
-    that only the other client is connected to on to that client's own
-    socket. A file link from a pane names the SSH account, address and
-    host key it was made on. Any client connected to that computer opens
-    it, and none opens it on another computer that has the host's name by
-    then.
+    The client that runs answers there (“One Rex client at a time”,
+    under Olo Rex Client). A file link from a pane names the client that
+    made it, and the SSH account, address and host key it was made on.
+    Any client connected to that computer opens it, and none opens it on
+    another computer that has the host's name by then. If the client
+    that runs isn't connected to that computer, it passes the request on
+    to the one that made the link. That can be a personal app.
     **A file is put in its place only where all of it came**: Rex says
     how long it is (`fs write PATH --len N`) and the helper, which
     writes beside the file and renames, removes the part and leaves the
@@ -49136,44 +49234,67 @@ and keep its network plugins beside it. Set `OLO_REX_LINK_BIN` to the
 matching Olo helper built with QUIC and screens. Never point the
 fixture at a running desktop or an account.
 
-**One client serves the desktop.** Tracker, Preferences, Agent Screens
-and Command Palette look for Rex under one set of names: the files,
-manage and screens sockets and
-`~/.local/state/olo/rex/palette-index.json`. The standalone client or
-the Rex app that ships with OTalk has them, whichever locks
-`$XDG_RUNTIME_DIR/olo-rex-serving-DISPLAY.lock` first
-(`olo_rex_manage::serving`). `serving::current()` says which one it is,
-and `serving::last_used()` which one the person started last.
+**One Rex client at a time.** Olo has two Rex clients, the standalone
+one (`olo-rex`) and the Rex app that ships with OTalk. Only one of them
+runs on a display at a time. (The owner, 2027-01-01: "just don't allow
+two running at the same time. if user tries to open a second one then
+just show an error dialog explaining only one can be open at a time.")
+Each takes the role as it starts, before it reads or changes anything
+else (`apps/rex/src/one_client.rs`). The role is a lock on
+`$XDG_RUNTIME_DIR/olo-rex-serving-DISPLAY.lock`
+(`olo_rex_manage::serving`), so a crash frees it. It ends when the app
+quits, also if its process runs on for the clipboard
+(`HubRuntime::new`). `serving::current()` says which client runs, and
+`serving::last_used()` which one the person started last.
 
-The other client waits for the lock on a thread of its own
-(`alternate::serve`). It takes the names over when the first one quits,
-crashes or runs itself again after an upgrade. The role ends when the
-app quits, also if its process runs on for the clipboard
-(`HubRuntime::new`). Nobody deletes a socket that another process
-answers, and one left by a crash is replaced.
+A client that finds the other one running ends (`Elsewhere::finish`).
+How it does that depends on what it was started for:
 
-A personal app, a client in another OTalk profile and the demo never
-serve. Every client also answers at names of its own, for the
-Preferences and Agent Screens windows it opens (`--otalk-rex=ID`).
-Each row of the palette's index names the client that opens it. Start
-what only the serving client does in `RexHub::serve_shared_names`, and
-ask `alternate::serving()` elsewhere.
+- A link, a folder, a place on a host or Quick Terminal opens in the
+  client that runs. The standalone client takes few `rex://` links. It
+  comes to the front for the others, and the launch fails.
+- If a person only opened the app, an alert names the client to quit.
+- If Olo started it, at login or again for an upgrade, it ends without
+  an alert. After an upgrade it keeps its windows and which hosts were
+  connected, and has them the next time it opens.
+
+After an upgrade from a release that let both run, the standalone client
+stays. A second launch of the same client goes to the copy that runs. If
+that copy is stuck, an alert says so after about 15 seconds. The
+`one_client` tests of `apps/rex` and `apps/otalk` each run the real
+program beside a stand-in for the other client.
+
+The client that runs serves the desktop. Tracker, Preferences, Agent
+Screens and Command Palette look for Rex under one set of names, and it
+has them: the files, manage and screens sockets and
+`~/.local/state/olo/rex/palette-index.json`. A client of an older
+release, or one on another display of the account, can still have one of
+those names, so a thread waits for it (`alternate::serve`). Nobody
+deletes a socket that another process answers, and one left by a crash
+is replaced.
+
+A personal app with Rex in it, a client in another OTalk profile, a
+preview and the demo can run beside either client. They never serve.
+Every client also answers at names of its own (`--otalk-rex=ID`). The
+Preferences windows of OTalk's client use those, and so do the windows
+of a client that doesn't serve. Start what only the serving client does
+in `RexHub::serve_shared_names`, and ask `alternate::serving()`
+elsewhere.
 
 **Opening it from another program.** Use `olo_rex_manage::open`. Never
-start `olo-rex` or `olo-otalk` by name. A host, session or pane opens in
-a running client that is connected to its host. `open` asks each client
-for its `hosts` page once to find out. If both are connected, or neither
-is, the client that serves the desktop gets it. With none running,
-`open` starts the one used last, else OTalk's if OTalk is on and its app
-is installed, else the standalone one. Where there is no standalone
-client, OTalk's installs itself as it opens.
+start `olo-rex` or `olo-otalk` by name. A request opens in the client
+that runs, whichever one listed the session or sent the note. Both know
+a host by the same key. With none running, `open` starts the one used
+last, else OTalk's if OTalk is on and its app is installed, else the
+standalone one. Where there is no standalone client, OTalk's installs
+itself as it opens. Ask `can_start` whether a client can open here.
 
-A row or a note goes back to the client that listed it (`open_in`), or
-to `open` while that client can't start (`can_start`). A window that a
-client opened goes back to that client alone (`open_for`). Call them on
-a worker. They wait up to 1.5 seconds for the client to take the
-request, and `open` waits up to two seconds more if the running clients
-don't answer. Show `Error::message` through `words::tr`. In tests,
+A window that either client opened goes on with the one that runs now
+(`open::endpoint`), and `open_for` opens a place for it. `open_for`
+refuses for a window of a personal app or another OTalk profile, because
+only the client that opened such a window can answer it. Call `open` and
+`open_for` on a worker. They wait up to 1.5 seconds for the client to
+take the request. Show `Error::message` through `words::tr`. In tests,
 `crates/rex-manage/src/open/stand_in.rs` stands in for both clients.
 
 **App icons in Deskbar.** A native app can publish
@@ -49485,10 +49606,10 @@ over what was kept). What is read is taken for the panes this window has
 no word of its own for, or only the every-agent setting's; a question
 the person stopped (`Help::theirs`) isn't kept; a pane not seen for two
 weeks is forgotten (not one merely absent at a look: a session's panes
-aren't there while it is being connected to). Two Olo Rex Clients on one
-host: the last to change a choice writes what it has. A host reached
-another way than over SSH has no file (nothing is run there), nor has
-the demo or a test.
+aren't there while it is being connected to). If two desktops, or Olo
+Rex Client and a personal app, are on one host, the last to change a
+choice writes what it has. A host reached another way than over SSH has
+no file (nothing is run there), nor has the demo or a test.
 
 *Keep It Going's counts are kept there too* (`said`: `agent::Said`,
 `{row, session, at, pid}`: the times in a row and to the session, when
@@ -50759,14 +50880,16 @@ the world": quinn, rustls with aws-lc, rcgen).
   confirmation. Rex checks the space for the selected folders before
   the copy. It stops the source's programs before the second pass.
   The journal says `stopping` before anything on the source is
-  stopped. Both clients follow the journals (`moving::held`,
-  `hub/held.rs`). Each one lets go of the source, shows “It is being
-  moved to NAME.” as its state and connects again only after an undo,
-  since connecting starts a stopped server. A client at work on a move
-  shares the lock `moves/.lock`, so the other one doesn't take the
-  move up. If the first one quits or crashes, the other one shows the
-  move with **Try Again** and **Undo Move**. The person's own
-  **Connect** goes ahead when no client is at work on the move.
+  stopped. Every client of the account follows the journals
+  (`moving::held`, `hub/held.rs`), whichever one makes the move. It
+  lets go of the source, shows “It is being moved to NAME.” as its
+  state and connects again only after an undo, since connecting starts
+  a stopped server. A client at work on a move shares the lock
+  `moves/.lock`, so no other one takes the move up. If it quits or
+  crashes, Rex shows the move with **Try Again** and **Undo Move**: in
+  a client that waits for the source, such as a personal app, or in the
+  Olo Rex Client that opens next. The person's own **Connect** goes
+  ahead when no client is at work on the move.
   A journal names one saved host, so a second saved host for the same
   account isn't held. If the person connects to the stopped host and then
   chooses Try Again, its Rex server stays running, because Rex doesn't
@@ -51476,14 +51599,15 @@ Rex server, as every Rex client offers its own
   too; where the desktop answered, its answer and status are the
   command's. (Every refusal for a permission that is off carries that
   status: `BridgeResponse::refused`, `bridge::REFUSED`, and the hub's
-  for send, sync and forward. Until 2026-11-27 those for links,
-  passwords, screens and files came back as 1, so with the permission
-  off a host's `xdg-open` failed instead of being the host's own. And
-  what `op` is given on its input is kept by the stand-in itself
-  before anyone reads it, in a file with no name: made in the bridge's
-  folder (this account's alone, or nothing is kept), opened and
-  unlinked before a byte is written, and read again through its
-  descriptor (`/dev/fd/3`). `olo` is given it as its input and keeps
+  for send, sync and forward. It names the permission as Preferences
+  does and ends its line (`bridge::may_not`). Until 2026-11-27 the
+  refusals for links, passwords, screens and files came back as 1, so
+  with the permission off a host's `xdg-open` failed instead of being
+  the host's own. And what `op` is given on its input is kept by the
+  stand-in itself before anyone reads it, in a file with no name: made
+  in the bridge's folder (this account's alone, or nothing is kept),
+  opened and unlinked before a byte is written, and read again through
+  its descriptor (`/dev/fd/3`). `olo` is given it as its input and keeps
   its own copy for olo.lua the same way; on 69 the host's own `op`
   gets it whole as its input, and no other descriptor. Nothing of a
   secret has a name on disk at any moment, so nothing is left however
@@ -51523,11 +51647,12 @@ Rex server, as every Rex client offers its own
   the output. (Rex's Lua has no `os.execute`: a piece of a picture is
   decoded by the host's `base64` through `rex.exec`; decoded in Lua
   itself, a piece of 600 kB overflowed its stack.)
-- *Which client a host asks.* A desktop's two clients each declare an
-  `olo.desktop` entry that names the desktop and says since when the
-  client serves it. If all attached clients name one desktop and have
-  one account, the host asks the one that serves, else the last to
-  connect. Otherwise the command refuses (`olo` with status 69). The
+- *Which client a host asks.* A desktop can have several clients
+  attached to a host, such as Olo Rex Client and a personal app. Each
+  declares an `olo.desktop` entry that names the desktop and says since
+  when the client serves it. If all attached clients name one desktop
+  and have one account, the host asks the one that serves, else the last
+  to connect. Otherwise the command refuses (`olo` with status 69). The
   rule is in `crates/rex-link/src/desktop.rs`, which `olo agent` and
   `olo-op` use. `bridge_olo.lua` has a copy for the other commands, and
   `crates/rex-link/tests/desktop.rs` compares the two.
@@ -52026,10 +52151,10 @@ forwarded to it, natively, over the SSH connection Rex keeps:
 - *Given at each connection and when the permission changes*
   (`follow_shared`): taken back, the relay goes, the kept channel
   with it, and nothing answers on the host.
-- *Several clients can give one account the keys*: both Rex apps on a
-  desktop, or two desktops. Each connection's script has a link of its
-  own, `active.PID`, and `agent.sock` leads to the newest one. When a
-  client leaves, its script points `agent.sock` at a client that is
+- *Several clients can give one account the keys*: two desktops, or Olo
+  Rex Client and a personal app. Each connection's script has a link of
+  its own, `active.PID`, and `agent.sock` leads to the newest one. When
+  a client leaves, its script points `agent.sock` at a client that is
   left. An older Rex links `agent.sock` straight to its own socket and
   can't hand it back. If it connects last and leaves first, the others'
   keys are missing at that path until they forward again.
@@ -52642,9 +52767,11 @@ grants no permissions. See the [bridge guide](../apps/rex/src/bridge_skill.md).
 **Open in Agent Screens** launches the viewer with `watch NAME` for a
 local screen or `watch KEY:NAME` for a host screen. Rex sets
 `OLO_REX_WATCH_KEY` to the remote host's key and clears it for a local
-screen. Older viewers accept both forms from desktop Rex. OTalk Rex
-adds `--otalk-rex=ID` even for a local screen so the viewer lists that
-profile's hosts. A viewer that cannot select the profile rejects the
+screen. Older viewers accept both forms. The client that serves the
+desktop sends nothing else, and its viewer goes on with the client that
+runs next. A personal app and a client of another OTalk profile add
+`--otalk-rex=ID`, even for a local screen, so the viewer lists that
+client's hosts. A viewer that cannot select the profile rejects the
 request before forwarding it.
 The viewer keeps the key when forwarding the request or restoring a
 pending launch. If the host disappears, a matching label cannot take
@@ -53541,8 +53668,8 @@ agents through the night, could not move to it.
     verify its host. For older references, the label must identify
     exactly one saved host, including disconnected hosts.
     If several Olo desktops are attached, set `REX_CLIENT` to the
-    client ID from `rex client ls --json`. The two clients of one
-    desktop count as one.
+    client ID from `rex client ls --json`. Clients of one desktop count
+    as one.
     A bare block ID must identify one pane across this server's
     sessions. The target list omits ambiguous addresses and keeps the
     sessions. Before each write, the receiving service checks the
@@ -54816,12 +54943,17 @@ comes back connects only the hosts that were being connected to
 (`wanted_back`: it connected every host that wasn't, one never
 connected too), and over an upgrade in place the hosts let go of are
 kept with the windows (`SavedAppState::let_go`), so one that is to be
-connected "as Rex starts" isn't by the reload. (`tools/dev/rex-slow/try.py disconnect`: the app with a
-far host, and its pane in Preferences beside it, over the test
-desktop's own manage socket: the pane's Disconnect and the app's
-command leave no SSH connection to the host, none comes back by
-itself, Connect brings it back, and the pane says each, on the host's
-line and in its row, without being asked.) Under the state's line, in
+connected "as Rex starts" isn't by the reload. The hosts that were
+connected are kept too (`connected`), so one that the person connected
+by hand is connected again. v2027.01.01 and earlier don't say which ones
+were. After an upgrade from one of those, Rex connects to the hosts whose
+sessions its windows show (`restore_connections`).
+(`tools/dev/rex-slow/try.py disconnect`: the app with a far host, and its
+pane in Preferences beside it, over the test desktop's own manage
+socket: the pane's Disconnect and the app's command leave no SSH
+connection to the host, none comes back by itself, Connect brings it
+back, and the pane says each, on the host's line and in its row, without
+being asked.) Under the state's line, in
 the detail size and with two lines' room always (so nothing under it
 moves), is what it means, on one pattern (`host_line`): its sessions,
 then its ports, in short sentences, the state's own word not said again
