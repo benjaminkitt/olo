@@ -51440,9 +51440,10 @@ Rex server, as every Rex client offers its own
   when this Olo's differ, by a stamp of the script, `olo` and the names
   (`bridge::commands_stamp`). Only in a Rex session: one line in
   `~/.profile` (and `~/.bashrc`, `~/.zshrc` where they are; a file of
-  its own for fish) puts the folder first on PATH where `REX_SESSION`
-  is set, and nothing else of those files is touched, on install or on
-  removal. A shell opened before it goes on without them (a new tab, or
+  its own for fish) puts the folder first on PATH where `REX_BLOCK` or
+  `REX_SESSION` is set, and nothing else of those files is touched, on
+  install or on removal. (Rex 1.0.1 sets only the first. The line looked
+  for the second alone, so the commands did nothing there.) A shell opened before it goes on without them (a new tab, or
   `exec $SHELL`). Where the desktop can't be asked (no Olo desktop
   connected, or not what the host may do: `olo` exits 69 then), each is
   the host's own command of its name, given what it was given, its input

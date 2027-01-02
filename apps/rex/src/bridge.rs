@@ -1224,10 +1224,11 @@ pub const COMMANDS: [&str; 11] = ["xdg-open", "x-www-browser", "sensible-browser
 pub const COMMANDS_DIR: &str = ".local/share/olo/rex-commands";
 /// The line each shell's startup file is given (and only that line is
 /// taken off again): the folder first on PATH, and `$BROWSER` its
-/// `xdg-open`, in a Rex session alone.
-const COMMANDS_LINE: &str = r#"[ -n "${REX_SESSION:-}" ] && [ -d "$HOME/.local/share/olo/rex-commands" ] && case ":$PATH:" in *":$HOME/.local/share/olo/rex-commands:"*) ;; *) PATH="$HOME/.local/share/olo/rex-commands:$PATH"; BROWSER=xdg-open; export PATH BROWSER ;; esac # Olo Rex: desktop commands"#;
+/// `xdg-open`, in a Rex session alone. (Rex 1.0.1 sets `REX_BLOCK` in a
+/// pane and no longer `REX_SESSION`.)
+const COMMANDS_LINE: &str = r#"[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ] && [ -d "$HOME/.local/share/olo/rex-commands" ] && case ":$PATH:" in *":$HOME/.local/share/olo/rex-commands:"*) ;; *) PATH="$HOME/.local/share/olo/rex-commands:$PATH"; BROWSER=xdg-open; export PATH BROWSER ;; esac # Olo Rex: desktop commands"#;
 /// The same for fish, in a file of its own.
-const COMMANDS_FISH: &str = "if set -q REX_SESSION; and test -d $HOME/.local/share/olo/rex-commands; and not contains $HOME/.local/share/olo/rex-commands $PATH; set -gx PATH $HOME/.local/share/olo/rex-commands $PATH; set -gx BROWSER xdg-open; end # Olo Rex: desktop commands\n";
+const COMMANDS_FISH: &str = "if set -q REX_BLOCK; or set -q REX_SESSION; and test -d $HOME/.local/share/olo/rex-commands; and not contains $HOME/.local/share/olo/rex-commands $PATH; set -gx PATH $HOME/.local/share/olo/rex-commands $PATH; set -gx BROWSER xdg-open; end # Olo Rex: desktop commands\n";
 
 /// Which desktop commands this Olo carries (what the install leaves
 /// beside them, `.olo-commands`): a host with another Olo's is given
@@ -1236,7 +1237,7 @@ pub fn commands_stamp() -> String {
     let mut hash = 0xcbf29ce484222325u64;
     // (Its names too: one added is put on every host as it connects.)
     let names = COMMANDS.join(" ");
-    for byte in SHIM.bytes().chain(SKILL_OLO.bytes()).chain(SKILL_LUA.bytes()).chain(COMMANDS_LINE.bytes()).chain(names.bytes()) {
+    for byte in SHIM.bytes().chain(SKILL_OLO.bytes()).chain(SKILL_LUA.bytes()).chain(COMMANDS_LINE.bytes()).chain(COMMANDS_FISH.bytes()).chain(names.bytes()) {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
     }
     format!("{hash:016x}")
@@ -2092,19 +2093,18 @@ mod commands_tests {
         assert_eq!(bashrc.matches("# Olo Rex: desktop commands").count(), 1, "{bashrc}");
         assert_eq!(std::fs::read_to_string(home.join(".profile")).unwrap().matches("# Olo Rex: desktop commands").count(), 1);
         assert!(!home.join(".zshrc").exists(), "a startup file the shell there doesn't have isn't made");
-        // (In a Rex session alone, the folder first on PATH.)
-        let path_in = |session: bool| {
+        // (In a Rex session alone, the folder first on PATH. Rex 1.0.1
+        // names the pane there, and an older one the session too.)
+        let path_in = |rex: Option<(&str, &str)>| {
             let mut c = std::process::Command::new("sh");
-            c.arg("-c").arg(". \"$HOME/.profile\"; printf %s \"$PATH\"").env("HOME", &home).env("PATH", "/usr/bin:/bin");
-            if session {
-                c.env("REX_SESSION", "session:1");
-            } else {
-                c.env_remove("REX_SESSION");
-            }
+            c.arg("-c").arg(". \"$HOME/.profile\"; printf %s \"$PATH\"").env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin").envs(rex);
             String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned()
         };
-        assert!(path_in(true).starts_with(&format!("{}/{COMMANDS_DIR}:", home.display())), "{}", path_in(true));
-        assert_eq!(path_in(false), "/usr/bin:/bin");
+        for rex in [("REX_BLOCK", "block:1"), ("REX_SESSION", "session:1")] {
+            let path = path_in(Some(rex));
+            assert!(path.starts_with(&format!("{}/{COMMANDS_DIR}:", home.display())), "{rex:?}: {path}");
+        }
+        assert_eq!(path_in(None), "/usr/bin:/bin");
         // (Another Olo's are seen not to be this one's.)
         std::fs::write(home.join(COMMANDS_DIR).join(".olo-commands"), "0000\n").unwrap();
         assert_eq!(commands_there(&run(PRESENT).1), (true, false));
@@ -2418,11 +2418,11 @@ mod commands_tests {
                 .env("PATH", format!("{}:{}:/usr/bin:/bin", shims.display(), own.display()))
                 .env("LOG", &log)
                 .env("OLO_STATUS", status.to_string())
-                .env("OLO_PASTED", "from the desktop");
+                .env("OLO_PASTED", "from the desktop")
+                .env_remove("REX_SESSION")
+                .env_remove("REX_BLOCK");
             if session {
-                c.env("REX_SESSION", "session:1");
-            } else {
-                c.env_remove("REX_SESSION");
+                c.env("REX_BLOCK", "block:1");
             }
             c.stdin(if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() }).stdout(std::process::Stdio::piped());
             let mut child = c.spawn().unwrap();

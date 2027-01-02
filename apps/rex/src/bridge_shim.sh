@@ -2,7 +2,8 @@
 # A desktop command on this host done on the Olo desktop it is used from,
 # through Rex: xdg-open (and $BROWSER), notify-send, wl-copy, wl-paste,
 # xclip, xsel, op and olo-screen, under each of those names beside `olo` in this
-# folder. Only in a Rex session (REX_SESSION) shown in Olo's Rex, and only
+# folder. Only in a Rex session (REX_BLOCK, or REX_SESSION before Rex 1.0.1)
+# shown in Olo's Rex, and only
 # what the host may do there (Preferences ▸ Rex); otherwise, or where the
 # desktop can't be asked, the host's own command of the name, as if this
 # weren't here. Put here by Olo's Rex and taken off from its Host window
@@ -131,7 +132,7 @@ op_takes_input() {
 	return 0
 }
 
-[ -n "${REX_SESSION:-}" ] || real "$@"
+[ -n "${REX_BLOCK:-}${REX_SESSION:-}" ] || real "$@"
 
 case $me in
 xdg-open | x-www-browser | sensible-browser | www-browser)
