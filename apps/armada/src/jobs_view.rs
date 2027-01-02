@@ -2687,12 +2687,14 @@ impl ArmadaApp {
         }
         buttons = buttons.child(more);
 
-        // Its name and how it stands, bold, with its mark. Where the name would have less
-        // than 48 points, the word gives way: the mark and the lines below say it too.
+        // Its name and how it stands, bold, with its mark. The name is cut to its room. Where
+        // that would be less than 48 points, the word gives way: the mark says it too.
         let word = format!("· {}", olo_kit::words::tr(word));
         let word_w = f32::from(style::text_width(word.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
-        let title_w = w - buttons_w - m::TIGHT - if back { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
-        let said = title_w >= 8.0 + m::TIGHT + 48.0 + m::TIGHT + word_w;
+        let name_w = f32::from(style::text_width(job.name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
+        let room = w - buttons_w - 2.0 * m::TIGHT - 8.0 - if back { m::CONTROL_HEIGHT + m::TIGHT } else { 0.0 };
+        let said = room - m::TIGHT - word_w >= name_w.min(48.0);
+        let name_w = name_w.min(room - if said { m::TIGHT + word_w } else { 0.0 }).max(0.0);
         let title = div()
             .flex()
             .flex_row()
@@ -2701,7 +2703,7 @@ impl ArmadaApp {
             .flex_1()
             .min_w_0()
             .child(status_mark_el(mark, p.panel_background))
-            .child(div().min_w_0().child(StringView::new(job.name.clone()).bold(true).height(m::LABEL_ROW)))
+            .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(job.name.clone()).bold(true).cut(true).height(m::LABEL_ROW)))
             .children(said.then(|| div().flex_shrink_0().child(StringView::new(word).dim(true).height(m::LABEL_ROW))));
         top = top.child(title).child(buttons);
 
@@ -2945,6 +2947,11 @@ impl ArmadaApp {
             HoldKind::Slot => olo_kit::tr!("Slot {}", name),
             HoldKind::Lock => olo_kit::tr!("Lock {}", name),
         };
+        // (Its name cut to what the back arrow and how many hold it leave.)
+        let said = format!("· {said}");
+        let said_w = f32::from(style::text_width(said.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
+        let name_w = f32::from(style::text_width(kind_said.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
+        let name_w = name_w.min(w - m::CONTROL_HEIGHT - 2.0 * m::TIGHT - said_w).max(0.0);
         let title = div()
             .flex()
             .flex_row()
@@ -2953,8 +2960,8 @@ impl ArmadaApp {
             .flex_1()
             .min_w_0()
             .h(px(m::CONTROL_HEIGHT))
-            .child(div().min_w_0().child(StringView::new(kind_said).bold(true).height(m::LABEL_ROW)))
-            .child(div().flex_shrink_0().child(StringView::new(format!("· {said}")).dim(true).height(m::LABEL_ROW)));
+            .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(kind_said).bold(true).cut(true).height(m::LABEL_ROW)))
+            .child(div().flex_shrink_0().child(StringView::new(said).dim(true).height(m::LABEL_ROW)));
         let top = top.child(title);
         // (Who as wide as the widest said, within half the pane: "dana’s command, not a job"
         // whole beside a command cut, whose tip has it; since when as its widest words.)
