@@ -63,6 +63,30 @@ fn answer(listener: &std::os::unix::net::UnixListener, reply: serde_json::Value)
     request
 }
 
+/// Presses the button called `name`.
+fn press(window: &WindowHandle<FolderWin>, name: &str) {
+    let button = lint::nodes(window).into_iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no “{name}” to press"));
+    let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.), olo_kit::px(button.y + button.height / 2.));
+    lint::drawn(window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+}
+
+/// Tracker in this program: each folder window as it opens, and when the
+/// last one has closed.
+fn tracker() -> (std::sync::mpsc::Receiver<WindowHandle<FolderWin>>, std::sync::mpsc::Receiver<()>) {
+    let (opened, windows) = std::sync::mpsc::channel();
+    let ended = lint::program_that_ends(move |app| {
+        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
+        olo_kit::message_handler(app, move |message, _| {
+            let before = hub.windows.len();
+            hub.message(message);
+            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
+                opened.send(window.clone()).unwrap();
+            }
+        });
+    });
+    (windows, ended)
+}
+
 #[test]
 fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
     let setup = |child: &mut std::process::Command, home: &Path| {
@@ -80,9 +104,7 @@ fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
         let named = |words: &str| nodes.iter().find(|n| n.name.as_deref() == Some(words)).unwrap_or_else(|| panic!("{path} has no “{words}”"));
         named("Olo Rex Client isn’t running");
         named("Open it to browse files on remote hosts.");
-        let button = named("Open Olo Rex Client");
-        let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.), olo_kit::px(button.y + button.height / 2.));
-        lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        press(&window, "Open Olo Rex Client");
         assert_eq!(stand_in::starts(), format!("otalk|open|rex|{asked}"));
         window.close();
     }
@@ -90,6 +112,60 @@ fn a_host_folder_offers_the_persons_own_rex_client_while_none_runs() {
     let folder = fs::home().join("Notes");
     fs::open_in_rex([folder.clone()]);
     assert_eq!(stand_in::starts(), format!("otalk|open|rex|{}", folder.display()));
+}
+
+#[test]
+fn a_host_folder_is_read_again_when_the_client_it_opened_has_connected() {
+    use serde_json::json;
+    use std::{
+        io::{BufRead as _, BufReader, Write as _},
+        os::unix::net::UnixListener,
+    };
+    let setup = |child: &mut std::process::Command, home: &Path| {
+        child.env("PATH", home.join("bin"));
+    };
+    let Some(listener) = private_rex_with(setup) else { return };
+    drop(listener);
+    stand_in::otalk_client();
+    let (windows, ended) = tracker();
+    to_hub(FolderAsk::Open { path: "rex://Build/docs".into(), from: None });
+    let window = windows.recv_timeout(lint::DRAWN_GUARD).expect("a window for the folder");
+    lint::until_drawn(&window, "the answer that no client runs", |view, _| !view.loading);
+    press(&window, "Open Olo Rex Client");
+    assert_eq!(stand_in::starts(), "otalk|open|rex|rex://show?host=Build");
+
+    // The client is up after a moment. A client renames its sockets into
+    // place, so they answer from the moment they are there.
+    let home = std::env::current_dir().unwrap();
+    let listen = |name: &str| {
+        let socket = UnixListener::bind(home.join("beside")).unwrap();
+        std::fs::rename(home.join("beside"), home.join(name)).unwrap();
+        socket
+    };
+    let (files, manage) = (listen("files"), listen("olo-rex-manage.sock"));
+    assert!(pending(&manage, 10000), "nothing follows the client that was opened");
+    let (mut client, _) = manage.accept().unwrap();
+    client.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let mut shows = String::new();
+    BufReader::new(&client).read_line(&mut shows).unwrap();
+    assert_eq!(shows.trim(), r#"{"show":["hosts"]}"#);
+    let answers = |op: &str, reply: serde_json::Value| {
+        assert!(pending(&files, 10000), "waiting for {op}");
+        assert_eq!(answer(&files, reply)["op"], op);
+    };
+    let hosts = json!({"hosts": {"rows": []}});
+    // Its host takes a moment longer.
+    let connecting = json!({"ok": true, "found": true, "state": "connecting"});
+    writeln!(client, "{hosts}").unwrap();
+    answers("host_state", connecting.clone());
+    answers("list", json!({"ok": false, "error": "Connecting to “Build”…"}));
+    answers("host_state", connecting);
+    writeln!(client, "{hosts}").unwrap();
+    answers("host_state", json!({"ok": true, "found": true, "state": "connected"}));
+    answers("list", json!({"ok": true, "host": "Build", "entries": [{"name": "Project", "is_dir": true}]}));
+    lint::until_drawn(&window, "the host's files", |view, _| view.entries.iter().any(|entry| entry.name == "Project"));
+    window.close();
+    ended.recv_timeout(lint::DRAWN_GUARD).expect("Tracker closed");
 }
 
 #[test]
@@ -528,17 +604,7 @@ fn the_rex_browser_keeps_hosts_with_the_same_label_distinct() {
     assert_eq!(answer(&listener, json!({"ok": true, "hosts": hosts}))["op"], "hosts");
     let entries = listing.join().unwrap().unwrap();
     assert_eq!(entries.len(), 5);
-    let (opened, next) = std::sync::mpsc::channel();
-    let ended = lint::program_that_ends(move |app| {
-        let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
-        olo_kit::message_handler(app, move |message, _| {
-            let before = hub.windows.len();
-            hub.message(message);
-            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.get(before) {
-                opened.send(window.clone()).unwrap();
-            }
-        });
-    });
+    let (next, ended) = tracker();
     let mut windows = Vec::new();
     for (label, authority) in [("Build", "id:Prod"), ("Build", "id:prod"), ("Local", "id:far"), ("local", "id:other"), ("Old server", "Old server")] {
         let row = entries.iter().find(|e| e.path == fs::RexPath::new(authority, "/").to_path_buf()).unwrap_or_else(|| panic!("missing host {authority}"));

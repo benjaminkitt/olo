@@ -5,12 +5,15 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    time::SystemTime,
+    sync::mpsc,
+    time::{Duration, Instant, SystemTime},
 };
 
 use olo_kit::SharedString;
 use olo_kit_base::files::display_basename;
 use olo_xdg::{mime, open as opener};
+
+use crate::remote::HostState;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -1188,10 +1191,71 @@ pub fn rex_stopped() -> &'static str {
     olo_kit::tr!("Olo Rex Client isn’t running. Open it to browse files on remote hosts.")
 }
 
+/// How long the folder windows follow a client that was opened for one of
+/// them. The host can wait there for a password, or for the person to
+/// press Connect.
+const FOLLOWED_FOR: Duration = Duration::from_secs(600);
+
+/// How the client stands to the host of `dir`, or to the list of hosts.
+fn client_state(dir: &Path) -> HostState {
+    match rex_path(dir) {
+        Some(at) => crate::remote::host_state(&at),
+        None if crate::remote::hosts().is_ok() => HostState::Connected,
+        None => HostState::RexNotRunning,
+    }
+}
+
+/// Has the folder windows read again each time the client says that the
+/// host of `dir` stands otherwise than it `was`, until it is connected.
+/// None: the client has gone, or the time is up.
+fn follow_client(dir: &Path, mut was: HostState) -> Option<()> {
+    use olo_rex_manage::{Ask, Client, Page, Tell};
+    let until = Instant::now() + FOLLOWED_FOR;
+    let left = || until.saturating_duration_since(Instant::now());
+    // A client that is starting has no socket yet.
+    let socket = olo_rex_manage::socket_path();
+    let (came, comes) = mpsc::channel();
+    let watch = olo_kit::watch::watch([socket.clone()], move |_| drop(came.send(())));
+    let (tell, told) = mpsc::channel();
+    let client = loop {
+        let tell = tell.clone();
+        let heard = move |said: Tell| {
+            if let Tell::Hosts(_) = said {
+                let _ = tell.send(());
+            }
+        };
+        match Client::connect_at(&socket, heard, || {}) {
+            Some(client) => break client,
+            None => comes.recv_timeout(left()).ok()?,
+        }
+    };
+    drop((tell, watch));
+    client.say(&Ask::Show(vec![Page::Hosts]));
+    loop {
+        told.recv_timeout(left()).ok()?;
+        let now = client_state(dir);
+        if now == was {
+            continue;
+        }
+        crate::ask(crate::FolderAsk::ReloadAll);
+        if now.is_connected() {
+            return Some(());
+        }
+        was = now;
+    }
+}
+
 /// Each of `dirs` in a new session of Olo Rex Client, whichever client
 /// the person uses. For a folder on a host, the client shows that host.
+/// A window that couldn't show its folder there shows it once it can.
 pub fn open_in_rex(dirs: impl IntoIterator<Item = PathBuf>) {
     use olo_rex_manage::open::{Request, open as open_in_client};
+    let dirs: Vec<PathBuf> = dirs.into_iter().collect();
+    // (A window asks for its own folder alone.)
+    let own = match &dirs[..] {
+        [dir] if is_remote(dir) => Some(dir.clone()),
+        _ => None,
+    };
     let mut requests: Vec<_> = dirs
         .into_iter()
         .map(|dir| match rex_path(&dir) {
@@ -1204,6 +1268,7 @@ pub fn open_in_rex(dirs: impl IntoIterator<Item = PathBuf>) {
     requests.dedup();
     // One after another, on a worker: the first may have to start the client.
     std::thread::spawn(move || {
+        let waits = own.map(|dir| (client_state(&dir), dir)).filter(|(state, _)| !state.is_connected());
         let mut failed = None;
         for request in &requests {
             failed = open_in_client(request).err().or(failed);
@@ -1211,6 +1276,8 @@ pub fn open_in_rex(dirs: impl IntoIterator<Item = PathBuf>) {
         if let Some(why) = failed {
             tracing::warn!("Olo Rex Client: {why}");
             crate::ask(crate::FolderAsk::Said(olo_kit::words::tr(why.message()).to_owned()));
+        } else if let Some((state, dir)) = waits {
+            follow_client(&dir, state);
         }
     });
 }
