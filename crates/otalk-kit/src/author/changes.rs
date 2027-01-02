@@ -690,7 +690,7 @@ impl Author {
                     }
                 })
             };
-            let follow = || client.question_paths(&app, &request.id).ok().and_then(&watched);
+            let follow = || client.question_paths(&app, &request.id).ok().and_then(watched);
             // Start before the first look. A draft that can’t be opened now
             // can still be put right.
             let mut watch = follow();

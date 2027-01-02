@@ -165,7 +165,7 @@ fn one_press_saves_the_words_and_asks_claude_code() -> Result<()> {
 fn the_page_follows_claude_code_while_it_works() -> Result<()> {
     let Some(home) = alone() else { return Ok(()) };
     let counter = Installed::counter(&home)?;
-    counter.from_january(&format!("{WORDS} ").repeat(20), true)?;
+    counter.left_by_january(&format!("{WORDS} ").repeat(20), true)?;
     let window = open(&counter, "otalk-ask", None);
     lint::drawn(&window, |cx| cx.resize_window(size(px(400.0), px(340.0))));
     shows(&window, "Your request is saved");
@@ -423,7 +423,7 @@ fn a_request_from_an_earlier_release_keeps_its_words() -> Result<()> {
     let Some(home) = alone() else { return Ok(()) };
     let counter = Installed::counter(&home)?;
     for (sent, title) in [(false, "What should change in Counter?"), (true, "Your request is saved")] {
-        counter.from_january(WORDS, sent)?;
+        counter.left_by_january(WORDS, sent)?;
         let window = open(&counter, "otalk-ask", None);
         shows(&window, title);
         shows(&window, WORDS);

@@ -154,7 +154,7 @@ pub fn auto_approve_unseen_in_pane(width: f32, edit: bool) -> olo_interface::Ele
         let sentence = crate::words::tr("Auto Approve can’t see all of this question, so it’s yours to answer.");
         [sentence, sentence, crate::words::tr("Too long for Auto Approve")]
     };
-    let said = [all, sentence].into_iter().find(|said| wide(*said) <= room).unwrap_or(short);
+    let said = [all, sentence].into_iter().find(|said| wide(said) <= room).unwrap_or(short);
     let mark_of = olo_interface::canvas(move |g, b| {
         let p = theme::palette();
         mark(g, b.center(), 5.0, style::c(p.hue(olo_theme::Hue::Orange)), style::c(p.panel_background), Glyph::Bang, style::c([0x2b, 0x16, 0x00, 0xff]));

@@ -20,7 +20,7 @@ fn gone<V: View>(window: &WindowHandle<V>) {
 fn a_bar_says_that_a_draft_arrived_while_no_window_showed_the_request() -> Result<()> {
     let Some(home) = alone() else { return Ok(()) };
     let counter = Installed::counter(&home)?;
-    let question = counter.from_january("Say what each press does.", true)?;
+    let question = counter.left_by_january("Say what each press does.", true)?;
     let registry = counter.registry.clone();
     let desktop = Desktop::new("olo.otalk-test", "Counter", move || Ok(otalk_runtime::Runtime::new(Arc::new(registry.launch("counter", false)?.compile(&[])?))?))
         .authoring(&counter.profile, "counter")

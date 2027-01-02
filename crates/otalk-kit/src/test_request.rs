@@ -99,7 +99,7 @@ impl Installed {
 
     /// What the release of January 1, 2027 left in the profile: a request
     /// that an agent can have, or only the words for one.
-    pub(crate) fn from_january(&self, words: &str, sent: bool) -> Result<String> {
+    pub(crate) fn left_by_january(&self, words: &str, sent: bool) -> Result<String> {
         let (id, base) = ("window-4-5-6", self.revision());
         if sent {
             requests::ask(&self.registry, &self.app, id, &base, None, words)?;
