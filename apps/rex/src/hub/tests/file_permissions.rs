@@ -245,8 +245,11 @@ fn a_link_is_followed_only_to_read_and_with_leave() {
         std::fs::remove_file(&link).unwrap();
     }
 
-    // With a folder in the link's place, the next sync takes it up again.
+    // With a folder in the link's place, Try Again takes it up again. The
+    // window calls this from its own thread, where it once ended Rex.
     std::fs::create_dir(own.join("notes")).unwrap();
+    hub.retry_kept("Studio", "/srv/notes");
+    until(&hub, "Try Again did nothing", || !row().contains(unread));
     let answer = sync();
     assert!(answer["ok"] == true, "{answer}");
     if crate::link::syncs() {

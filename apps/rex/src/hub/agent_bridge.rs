@@ -330,7 +330,7 @@ impl RexHubInner {
     pub(super) fn tell_agent(self: &Arc<Self>, host: &str, ctrl: &ControlClient, req: ClientPerformRequested) {
         let Some(delivery) = Delivery::receive(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()), host, ctrl, &req) else { return };
         let (inner, ctrl) = (self.clone(), ctrl.clone());
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let result = match delivery {
                 Err(why) => json!(refusal(why)),
                 Ok(delivery) => {

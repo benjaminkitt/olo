@@ -11287,7 +11287,7 @@ impl RexHubInner {
         };
         let (hub, host_key) = (self.clone(), host_key.to_owned());
         let mut net_rx = hub.agent_net_gen.subscribe();
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             use olo_rex_client::AgentForwardEnd;
             struct Cleanup {
                 hub: Arc<RexHubInner>,
@@ -11481,7 +11481,7 @@ impl RexHubInner {
         let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return };
         let (target, pool, askpass) = (target.clone(), pool.clone(), askpass.clone());
         let (hub, host_key) = (self.clone(), host_key.to_owned());
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             hub.ask_what_the_host_has(&host_key, inst_id, &pool, &target, askpass.clone(), true).await;
             // (And how its Token Manager and backup service stand: the status
             // bar's marks, said without Preferences opened.)
@@ -11768,7 +11768,7 @@ impl RexHubInner {
         }
         let local = self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(host_key).is_some_and(|h| h.is_local);
         let (hub, host_key, endpoint) = (self.clone(), host_key.to_owned(), endpoint.clone());
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let text = match &endpoint {
                 _ if local => tokio::task::spawn_blocking(|| std::fs::read_to_string(olo_xdg::state_dir().join(kept_panes::FILE)).unwrap_or_default()).await.unwrap_or_default(),
                 RexEndpoint::Ssh { target, pool, askpass } => match pool.exec(target, askpass.clone(), &format!("sh -c {}", shell_quote(kept_panes::READ)), &mut |_| {}).await {
@@ -12961,7 +12961,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         };
         for (kf, sid) in pending {
             let (inner, ctrl, ep) = (self.clone(), ctrl.clone(), ep.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let key = kept_forward_key(&kf);
                 let made = maker_to_made(kf.made);
                 let result = start_local_forward(ctrl.clone(), ep, sid, kf.remote_host.clone(), kf.remote_port, kf.local_port).await;
@@ -13058,7 +13058,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 continue;
             }
             let (inner, hk, lock) = (self.clone(), host_key.to_owned(), entry.1.clone());
-            entry.0 = Some(tokio::spawn(async move { inner.keep(hk, spec, lock).await }).abort_handle());
+            entry.0 = Some(self.rt_handle.spawn(async move { inner.keep(hk, spec, lock).await }).abort_handle());
         }
     }
 
@@ -13490,10 +13490,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         let mine: Vec<_> = SAVED_FORWARDS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|r| r.saved.host_key == host_key).cloned().collect();
         let resuming: Vec<String> = mine.iter().map(|r| r.saved.block_id.clone()).collect();
         let (inner, lost_ctrl, host) = (self.clone(), ctrl.clone(), host_key.to_owned());
-        tokio::spawn(async move { inner.close_lost_forwards(&host, &lost_ctrl, &resuming).await });
+        self.rt_handle.spawn(async move { inner.close_lost_forwards(&host, &lost_ctrl, &resuming).await });
         for pending in mine {
             let (inner, ctrl, ep) = (self.clone(), ctrl.clone(), ep.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let _attempt = pending.attempt.lock().await;
                 let f = &pending.saved;
                 let current = |st: &HubState| !ctrl.is_closed() && st.hosts.get(&f.host_key).and_then(|h| h.control.as_ref()).is_some_and(|c| c.same_connection(&ctrl));
@@ -13592,7 +13592,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             let reconnect = f.handle.reconnect(ctrl.clone(), ep.clone());
             let (block, target, there, here) = (f.handle.block_id.clone(), f.remote_host.clone(), f.remote_port, f.local_addr.port());
             let (id, sid, hk, ctrl, ep, inner, kept) = (f.id.clone(), f.handle.session_id.clone(), host_key.to_owned(), ctrl.clone(), ep.clone(), self.clone(), f.kept);
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let result = async {
                     listeners::verify_dial(&ctrl, &hk, &sid, &block, &target, there, here).await?;
                     reconnect.await
@@ -14965,7 +14965,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         // (One opened beforehand for this connection, where the host is
         // being connected to.)
         let spare = self.take_spare(&bk.host_key, &ctrl);
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             let (mut pre_ticket, mut spare) = (pre_ticket, spare);
             let session_endpoint = ep;
             let mut owner = owner;
@@ -17242,7 +17242,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
     fn follow_agents(self: &Arc<Self>, host_key: &str) {
         let epoch = self.invalidate_agents_follower(host_key, true);
         let (inner, hk) = (self.clone(), host_key.to_owned());
-        let task = tokio::spawn(async move {
+        let task = self.rt_handle.spawn(async move {
             let mut wait = Duration::from_secs(1);
             while inner.host_connected(&hk) {
                 inner.hand_over_kept_children(&hk).await;

@@ -260,7 +260,7 @@ impl RexHubInner {
         self.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), owned);
         let Some(done) = done else { return };
         let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
+        self.rt_handle.spawn(async move {
             done.await;
             let Some(inner) = weak.upgrade() else { return };
             let confirmed = {
@@ -329,7 +329,7 @@ impl RexHubInner {
         let saved: Vec<_> = PENDING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|r| r.key == key).cloned().collect();
         for previous in saved {
             let (inner, ctrl, ep) = (self.clone(), control.clone(), endpoint.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let id = BlockKey { host_key: previous.key.clone(), session_id: previous.listener.session().into(), block_id: previous.listener.block().into() };
                 let same_peer = |state: &super::HubState| {
                     let host = state.hosts.get(&id.host_key)?;
@@ -394,7 +394,7 @@ impl RexHubInner {
                 continue;
             }
             let (handle, inner, id, ep, control) = (owned.handle.clone(), self.clone(), id.clone(), endpoint.clone(), control.clone());
-            tokio::spawn(async move {
+            self.rt_handle.spawn(async move {
                 let result = tokio::select! {
                     biased;
                     _ = control.disconnected() => return,
