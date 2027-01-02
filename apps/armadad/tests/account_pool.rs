@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use olo_armada_proto::provider_accounts::{Action, Command as Ask, Conflict, Eligibility, Mode, ModeCause, Phase, Preview, Program, REVISION, Reason};
-use olo_armada_proto::{AgentManifest, AgentView, AuthLevel, CallerContext, CliKind, EventKind, Request, ResponseData, RpcEnvelope, UserIdentity};
+use olo_armada_proto::{AgentManifest, AgentState, AgentView, AuthLevel, CallerContext, CliKind, EventKind, Request, ResponseData, RpcEnvelope, UserIdentity};
 use serde_json::json;
 
 const PROGRAMS: [CliKind; 3] = [CliKind::Claude, CliKind::Codex, CliKind::Antigravity];
@@ -38,7 +38,8 @@ const ROOT: &str = "OLO_ACCOUNT_POOL_ROOT";
 /// ends there. One that finds its `job` starts one that goes on for longer than any test.
 /// Where `claude.talks` is, Claude Code's has a conversation: it reports its turns by its
 /// hooks, hears its messages by `claude-wait` and does as a request for a handoff says. It
-/// writes the handoff once it has acknowledged the request and `busy` is gone.
+/// writes the handoff once it has acknowledged the request and `busy` is gone. One that finds
+/// `claude.leaves` after a turn waits until that file is gone, and ends by itself.
 const CLIENT: &str = r#"#!/bin/sh
 name=@NAME@ root=@ROOT@
 case " $* " in
@@ -104,6 +105,11 @@ if [ $name = claude ] && [ -e $root/claude.talks ]; then
         esac
         # (The daemon can answer the end of a turn with a message. The turn goes on with it.)
         more=$(hook claude Stop) answer="I have read it."
+        if [ -e $root/claude.leaves ]; then
+            echo >> $root/claude.turns
+            while [ -e $root/claude.leaves ]; do sleep 0.05; done
+            exit
+        fi
         echo >> $root/claude.turns
         heard=${more:-$(hook claude-wait Stop 2>&1)}
     done
@@ -989,11 +995,13 @@ fn a_change_of_the_sign_in_mode_goes_on_in_the_next_daemon() {
 /// The faults: a daemon on which nothing had run yet did not know where the transcript of an
 /// agent at rest is, so the sign-in mode never changed. Where Claude Code had deleted that
 /// transcript, it never changed either, and a change of the account kept the whole project
-/// from ever starting again.
+/// from ever starting again. An agent whose program had ended by itself, before a change of
+/// the account or while the change waited for it, could not start afterward, because its
+/// transcript stayed with the old account.
 #[test]
 #[ignore = "live: the daemon, Token Manager and stand-in programs in a PID namespace"]
 fn an_agent_at_rest_keeps_no_change_waiting() {
-    use CliKind::Claude;
+    use CliKind::{Claude, Codex};
     let Some(mut host) = sealed(an_agent_at_rest_keeps_no_change_waiting) else { return };
     host.up();
     host.talks(Claude);
@@ -1012,15 +1020,42 @@ fn an_agent_at_rest_keeps_no_change_waiting() {
     host.stop(Claude);
     host.forgets();
     host.add(Claude, "kim");
-    host.change_account(Claude);
-    host.until("the change to end", || matches!(host.accounts(Claude).phase, Phase::Ready));
+
+    // One agent's program ends by itself before the change, another's while the change waits for it.
+    let leaves = host.root.join("claude.leaves");
+    for (handle, before) in [("pat", true), ("sam", false)] {
+        let (tree_id, handle) = (project(Codex), handle.to_owned());
+        let agent = || host.agents(Some(project(Codex))).unwrap().into_iter().find(|agent| agent.handle == handle).unwrap();
+        fs::write(&leaves, "").unwrap();
+        let turns = host.noted(Claude, "turns");
+        let manifest = AgentManifest::minimal(tree_id.clone(), handle.clone(), Claude, host.work(Codex));
+        host.begin(Claude, Request::AgentUpsert { manifest, start_now: true }).unwrap();
+        host.turned(Claude, turns + 1);
+        host.until("its conversation to be confirmed", || agent().lineage.conversation_id.is_some() && !agent().lineage.fresh_unconfirmed);
+        if before {
+            fs::remove_file(&leaves).unwrap();
+            host.until("its program to end", || !agent().state.is_live());
+        }
+        host.change_account(Claude);
+        if !before {
+            host.until("the change to wait for it", || matches!(agent().state, AgentState::Paused { .. }));
+            fs::remove_file(&leaves).unwrap();
+        }
+        host.until("the change to end", || matches!(host.accounts(Claude).phase, Phase::Ready));
+        host.begin(Claude, Request::AgentStart { tree_id: tree_id.clone(), handle: handle.clone() }).unwrap();
+        let starts = host.starts(Claude);
+        assert_ne!(starts[starts.len() - 2], starts[starts.len() - 1], "it runs with the account it had");
+        let told = format!("You are taking over as {handle}.");
+        let said = || agent().lineage.transcript_path.and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+        host.until("its next session to be told of its transcript", || said().contains(&told));
+        host.ask(Request::AgentStop { tree_id, handle, tree_subtree: false }).unwrap();
+    }
     // A person decides about a conversation that is gone.
     host.resume(Claude).unwrap_err();
     host.begins_anew(Claude);
+    let turns = host.noted(Claude, "turns");
     host.resume(Claude).unwrap();
-    let starts = host.starts(Claude);
-    assert_ne!(starts[1], starts[2], "it runs with the account it had");
-    host.turned(Claude, 4);
+    host.turned(Claude, turns + 1);
     host.stop(Claude);
     host.forgets();
     host.mode(Claude, Mode::TokenPool);

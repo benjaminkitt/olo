@@ -2659,8 +2659,9 @@ impl ArmadaEngine {
         let root = source.selection(NO_RUN).root(&self.pool, &self.home_dir)?;
         for agent in self.db.list_stored_agents(None)? {
             let m = &agent.manifest;
-            // (One that was stopped before its first prompt has nothing to hand over.)
-            if m.cli != source.program || !matches!(agent.state, olo_armada_proto::AgentState::Stopped) || agent.lineage.fresh_unconfirmed
+            // (At rest is stopped, or ended by itself. The terminal says so a moment before the
+            // saved state does. One that never had a prompt has nothing to hand over.)
+            if m.cli != source.program || self.ptys.get(&m.tree_id, &m.handle).is_some_and(|pty| pty.is_alive()) || agent.lineage.fresh_unconfirmed
                 || change.interrupted().any(|(r, _)| r.agent == agent.agent_id) { continue }
             let Some(id) = agent.lineage.conversation_id.as_deref().filter(|id| !id.is_empty()) else { continue };
             let Some(path) = agent.lineage.transcript_path.as_deref() else { continue };
@@ -2740,7 +2741,8 @@ impl ArmadaEngine {
             let m = &old.manifest;
             let _held = self.hold_run_queued(&m.tree_id, &m.handle, crate::engine::RunWork::Start);
             let Some(agent) = lookup()? else { continue };
-            if agent.manifest.tree_id != m.tree_id || agent.manifest.handle != m.handle || self.ptys.get(&m.tree_id, &m.handle).is_some() {
+            // (One that ended by itself keeps its terminal in the table.)
+            if agent.manifest.tree_id != m.tree_id || agent.manifest.handle != m.handle || self.ptys.get(&m.tree_id, &m.handle).is_some_and(|pty| pty.is_alive()) {
                 return Err(no(Why::Moved));
             }
             if !change.current(db)? { return self.return_anew(&change) }
