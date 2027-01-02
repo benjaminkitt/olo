@@ -9,6 +9,7 @@ use olo_kit::widgets::{button_width_of, TextView};
 pub(super) struct Standing {
     run: Run,
     pub(super) request: ApprovalBox,
+    part: Option<Part>,
     focus: olo_kit::FocusHandle,
 }
 
@@ -19,9 +20,49 @@ impl Standing {
 
     // A hook reports the whole call. A screen reader must say
     // explicitly that it saw all of it. Older hosts cannot say that.
-    fn complete(&self) -> bool {
+    // Where Codex leaves a part out, the window says so.
+    fn answerable(&self) -> bool {
         let b = &self.request;
-        !b.unread && !b.choices.is_empty() && (b.shown_whole || b.words_from == "hook")
+        !b.unread && !b.choices.is_empty() && (b.shown_whole || b.words_from == "hook" || self.part.is_some())
+    }
+
+    // What the window shows over the answers.
+    fn call(&self) -> &str {
+        self.part.as_ref().map(|part| part.shown.as_str()).or(self.request.command.as_deref()).unwrap_or_default()
+    }
+}
+
+/// Codex's question about an edit names the files and never shows the
+/// change. Its question about a tool shows three of the arguments at
+/// most. The host says such a box isn't shown whole, which keeps Auto
+/// Approve and the allow rules from it. A person can still answer it
+/// here. The host compares the box's key with the screen before it
+/// presses the answer.
+struct Part {
+    /// The files or the arguments, as the question shows them.
+    shown: String,
+    edit: bool,
+}
+
+impl Part {
+    fn of(cli: CliKind, b: &ApprovalBox) -> Option<Self> {
+        if cli != CliKind::Codex || b.unread || b.shown_whole || b.words_from == "hook" || b.command.is_some() || b.screen_key.is_empty() {
+            return None;
+        }
+        let codex = olo_agent_screen::Agent::Codex;
+        let edit = olo_agent_screen::codex_edit(codex, &b.summary);
+        // A question about many files can begin above the rows kept
+        // with the box. The window then has no files to show.
+        let shown = olo_agent_screen::parse_approval(codex, &b.raw_box).and_then(|asked| asked.subject);
+        (edit || shown.is_some()).then(|| Self { shown: shown.unwrap_or_default(), edit })
+    }
+
+    fn missing(&self) -> &'static str {
+        if self.edit {
+            olo_kit::words::tr("Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.")
+        } else {
+            olo_kit::words::tr("Codex’s question may not show everything the tool is given.")
+        }
     }
 }
 
@@ -42,7 +83,7 @@ impl ArmadaApp {
         if let Some(action) = self.quick.action(0) {
             self.quick_control(quick_answers::panel::Command::Open(action, false), cx);
         } else if let Some(q) = self.standing.clone() {
-            if q.complete() {
+            if q.answerable() {
                 self.open_review(q, cx);
             } else {
                 self.focus_request(cx);
@@ -52,7 +93,7 @@ impl ArmadaApp {
 
     pub(super) fn focus_request(&mut self, cx: &mut Cx<Self>) {
         if let Some(q) = self.standing.as_ref().filter(|q| self.request_here(q)) {
-            if q.complete() {
+            if q.answerable() {
                 self.request_focus = true;
                 q.focus.focus(cx);
                 cx.invalidate();
@@ -80,7 +121,7 @@ impl ArmadaApp {
     }
 
     pub(super) fn answer(&mut self, question: Arc<Standing>, index: usize, cx: &mut Cx<Self>) {
-        if !self.request_here(&question) || !question.complete() {
+        if !self.request_here(&question) || !question.answerable() {
             return;
         }
         let Some(choice) = question.request.choices.iter().find(|c| c.index == index) else { return };
@@ -123,15 +164,15 @@ pub(super) struct Review {
 
 impl ArmadaApp {
     pub(super) fn open_review(&mut self, which: Arc<Standing>, cx: &mut Cx<Self>) {
-        if !self.request_here(&which) || !which.complete() || olo_kit::raise(self.review.as_ref()) {
+        if !self.request_here(&which) || !which.answerable() || olo_kit::raise(self.review.as_ref()) {
             return;
         }
         self.request_focus = false;
         self.give_agent_keyboard(cx);
         let answer = cx.messenger();
         self.review = Some(open_window(WindowOptions::new(olo_kit::tr!("Review Request"), 700.0, 1.0).dialog().child(), move |cx| {
-            let command = which.request.command.clone().unwrap_or_default();
-            let call = olo_kit::widgets::text_view(cx, |t| t.panel_well(true).mono(true).auto_hide(true).clear_top(true).clear_foot(true).with_text(command, None));
+            let shown = which.call().to_owned();
+            let call = olo_kit::widgets::text_view(cx, |t| t.panel_well(true).mono(true).auto_hide(true).clear_top(true).clear_foot(true).with_text(shown, None));
             Review { request: which, answer, call }
         }));
     }
@@ -158,13 +199,17 @@ impl View for Review {
                 }
             }))
             .child(StringView::new(title).bold(true).wrap(true));
-        if let Some(command) = b.command.as_deref().filter(|s| !s.is_empty()) {
-            let lines = command.lines().count();
+        let shown = self.request.call();
+        if !shown.is_empty() {
+            let lines = shown.lines().count();
             let height = lines.clamp(3, 16) as f32 * TextView::line_height_at(style::MONO_SIZE) + 2.0 * TextView::MARGINS.1 + 4.0;
             body = body.child(div().w_full().h(px(height)).child(self.call.element()));
             if lines > 16 {
                 body = body.child(StringView::new(olo_kit::words::count((lines - 16) as u64, "… and 1 more line", "… and {n} more lines")).small(true));
             }
+        }
+        if let Some(part) = &self.request.part {
+            body = body.child(StringView::new(part.missing()).wrap(true));
         }
         let mut actions = button_row().flex_wrap();
         for (choice, label) in answers(b) {
@@ -188,12 +233,12 @@ impl ArmadaApp {
             _ => {
                 self.retire_request(cx);
                 let Some(run) = Run::new(self, a) else { return div().into_element() };
-                let new = Arc::new(Standing { run, request: b.clone(), focus: olo_kit::FocusHandle::new() });
+                let new = Arc::new(Standing { run, request: b.clone(), part: Part::of(a.cli, b), focus: olo_kit::FocusHandle::new() });
                 self.standing = Some(new.clone());
                 new
             }
         };
-        if !which.complete() {
+        if !which.answerable() {
             return self.unread_box_card(a, which, page, short, single, cx);
         }
         let shell = matches!(b.tool.as_deref(), Some("Bash" | "bash")) || (b.tool.is_none() && a.cli == CliKind::Codex);
@@ -212,7 +257,8 @@ impl ArmadaApp {
             f32::from(style::text_width(t.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::SPACING
         });
         // Only measure single lines. Longer requests go straight to Review.
-        let (fits, stacked) = if !conditions.is_empty() || title.is_empty() || b.summary.chars().any(char::is_control)
+        // So does one with a part missing, which only the window mentions.
+        let (fits, stacked) = if which.part.is_some() || !conditions.is_empty() || title.is_empty() || b.summary.chars().any(char::is_control)
             || command.chars().any(char::is_control) || choices.iter().any(|(_, label)| label.chars().any(char::is_control))
         {
             (false, false)
@@ -283,5 +329,79 @@ impl ArmadaApp {
             strip = strip.child(StringView::new(said).small(true).beside(style::PLAIN_SIZE).height(HEAD_ROW));
         }
         olo_card_alert_compact("approval-box-card", None, Some(edge), strip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::projects::test_host::{WAIT, ask, comes, drawn_until, requested};
+    use olo_kit::{MouseButton, WindowHandle};
+
+    fn press<V: View>(window: &WindowHandle<V>, name: &'static str) {
+        let at = drawn_until(window, move |nodes| {
+            let n = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name))?;
+            Some(olo_kit::point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0)))
+        }).unwrap_or_else(|| panic!("no button “{name}”"));
+        ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).unwrap();
+        // (An answer closes its window as the button is let go.)
+        window.update(move |_, cx| drop(cx.headless_button(at, MouseButton::Left, false)));
+    }
+
+    /// Codex never shows the change in its question about an edit, and can
+    /// leave out arguments in one about a tool. The host says neither is
+    /// shown whole, and the card then offered only the terminal.
+    #[test]
+    fn a_person_answers_a_codex_question_that_leaves_a_part_out() {
+        let _lint = olo_kit::lint::Lint::new();
+        let recorded = |name: &str| {
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/agent-screen/tests/fixtures").join(name);
+            std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+        };
+        let (window, asked, _dir) = crate::tree_rows::app_on_a_host(1060.0, 680.0);
+        for (handle, screen, shown, missing) in [
+            (
+                "sam",
+                recorded("codex-0.180.0-edit-behind-a-link.txt"),
+                "Destination: /home/kg/work/linked/list.txt",
+                "Codex’s question doesn’t show the change. To see it, press Ctrl+A in the terminal.",
+            ),
+            (
+                "ana",
+                recorded("codex-0.180.0-mcp.txt").replace("  crate: north", "  crate: north\n  row: two\n  shelf: three"),
+                "crate: north\nrow: two\nshelf: three",
+                "Codex’s question may not show everything the tool is given.",
+            ),
+        ] {
+            // The box as a host reads it off the agent's screen.
+            let question = olo_agent_screen::parse_approval(olo_agent_screen::Agent::Codex, &screen).unwrap();
+            let request = olo_armada_core::harness::approval_box(&question, &screen);
+            let id = request.approval_id.clone();
+            let mut agent = crate::tree_rows::agent(handle, AgentState::WaitingApproval(request));
+            agent.cli = CliKind::Codex;
+            ask(&window, move |app, cx| {
+                app.agents = vec![agent];
+                app.choose_agent(handle.to_owned());
+                app.sync_terminal_for_selected(cx);
+                cx.invalidate();
+            });
+            press(&window, "Review Request…");
+            let review = comes(&window, |app| app.review.clone()).expect("the button opens the request");
+            let said = drawn_until(&review, move |nodes| {
+                // (It opens one point tall. Its last row shows once the display has sized it.)
+                nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Allow Once"))?;
+                let call = nodes.iter().find(|n| n.role == "Document")?;
+                Some((call.value.clone(), nodes.iter().any(|n| n.name.as_deref() == Some(missing) || n.value.as_deref() == Some(missing))))
+            });
+            assert_eq!(said, Some((Some(shown.to_owned()), true)), "{handle}");
+            press(&review, "Allow Once");
+            let answers = requested(&asked, "the answer", |request| match request {
+                Request::Approve { approval_id, choice_index, allow_mode_change, .. } => Some((approval_id, choice_index, allow_mode_change)),
+                _ => None,
+            });
+            assert_eq!(answers, [(id, 1, false)], "{handle}");
+        }
+        window.close();
     }
 }
