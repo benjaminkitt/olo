@@ -66,7 +66,8 @@ impl View for AllowedView {
             // (An app's ID tells it from another of the same name. A long
             // name is cut before it, not with it.)
             let id = allowed.app.as_ref().map_or_else(String::new, |app| format!(" ({})", app.app_id));
-            let item = format!("{}, {}", a.reference_named(&allowed.reference), since(&allowed.since));
+            let what = a.reference_named(&allowed.reference);
+            let item = format!("{what}, {}", since(&allowed.since));
             let allowed = allowed.clone();
             rows = rows.child(
                 div()
@@ -79,7 +80,7 @@ impl View for AllowedView {
                     .gap(px(m::SPACING))
                     .child({
                         let short: SharedString = name.strip_suffix(&id).unwrap_or(&name).to_owned().into();
-                        let (name, id, item): (SharedString, SharedString, SharedString) = (name.into(), id.into(), item.into());
+                        let (name, id, what, item): (SharedString, SharedString, SharedString, SharedString) = (name.into(), id.into(), what.into(), item.into());
                         let key = style::key((&name, &id, &item));
                         canvas(move |g, b| {
                             let p = theme::palette();
@@ -93,7 +94,13 @@ impl View for AllowedView {
                             if !id.is_empty() {
                                 t = t.union(&style::label_fit(g, t.right(), y, style::Align::Left, id.clone(), style::PLAIN_SIZE, font.clone(), ink, b.right() - t.right()));
                             }
-                            let d = style::label_fit(g, b.left(), b.center().y + px(9.0), style::Align::Left, item.clone(), style::SMALL_SIZE, font, style::disabled_text(&p), width);
+                            // (The day is shown whole, or in the tip alone.)
+                            let whole = style::text_width(item.clone(), style::SMALL_SIZE, font.clone()) <= width;
+                            let shown = if whole { &item } else { &what };
+                            let d = style::label_fit(g, b.left(), b.center().y + px(9.0), style::Align::Left, shown.clone(), style::SMALL_SIZE, font, style::disabled_text(&p), width);
+                            if !whole {
+                                g.note_cut(item.clone(), d);
+                            }
                             agent::record(g, agent::Node { role: "ListItem", name: Some(name.clone()), value: Some(item.clone()), bounds: t.union(&d), enabled: true, ..Default::default() });
                         })
                         .paint_key(key)
