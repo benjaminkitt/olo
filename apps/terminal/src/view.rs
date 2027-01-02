@@ -740,8 +740,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> Pa
                 continue;
             }
             used[col] = true;
-            if is_box(c) {
-                draw_box(&mut shapes, (x, 0.0, cw, ch), c, style.fg, m.scale);
+            if is_box(c) && draw_box(&mut shapes, (x, 0.0, cw, ch), c, style.fg, m.scale) {
                 continue;
             }
             let mut cluster = String::from(c);
@@ -984,10 +983,44 @@ fn paint_shapes(g: &mut Painter, shapes: &[Shape], (ox, oy): (f32, f32)) {
     }
 }
 
-/// Box-drawing (U+2500–257F), blocks (U+2580–259F) and the Powerline
-/// arrows, drawn to the cell (`x, y, w, h`) so adjacent cells connect
-/// exactly.
-fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) {
+/// The arms of each line from U+2500 to U+254B: left, right, up and down
+/// (0 none, 1 light, 2 heavy). The dashed ones have none here.
+#[rustfmt::skip]
+const LINES: [[u8; 4]; 76] = [
+    [1, 1, 0, 0], [2, 2, 0, 0], [0, 0, 1, 1], [0, 0, 2, 2], // ─ ━ │ ┃
+    [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], [0; 4], // ┄ ┅ ┆ ┇ ┈ ┉ ┊ ┋
+    [0, 1, 0, 1], [0, 2, 0, 1], [0, 1, 0, 2], [0, 2, 0, 2], // ┌ ┍ ┎ ┏
+    [1, 0, 0, 1], [2, 0, 0, 1], [1, 0, 0, 2], [2, 0, 0, 2], // ┐ ┑ ┒ ┓
+    [0, 1, 1, 0], [0, 2, 1, 0], [0, 1, 2, 0], [0, 2, 2, 0], // └ ┕ ┖ ┗
+    [1, 0, 1, 0], [2, 0, 1, 0], [1, 0, 2, 0], [2, 0, 2, 0], // ┘ ┙ ┚ ┛
+    [0, 1, 1, 1], [0, 2, 1, 1], [0, 1, 2, 1], [0, 1, 1, 2], // ├ ┝ ┞ ┟
+    [0, 1, 2, 2], [0, 2, 2, 1], [0, 2, 1, 2], [0, 2, 2, 2], // ┠ ┡ ┢ ┣
+    [1, 0, 1, 1], [2, 0, 1, 1], [1, 0, 2, 1], [1, 0, 1, 2], // ┤ ┥ ┦ ┧
+    [1, 0, 2, 2], [2, 0, 2, 1], [2, 0, 1, 2], [2, 0, 2, 2], // ┨ ┩ ┪ ┫
+    [1, 1, 0, 1], [2, 1, 0, 1], [1, 2, 0, 1], [2, 2, 0, 1], // ┬ ┭ ┮ ┯
+    [1, 1, 0, 2], [2, 1, 0, 2], [1, 2, 0, 2], [2, 2, 0, 2], // ┰ ┱ ┲ ┳
+    [1, 1, 1, 0], [2, 1, 1, 0], [1, 2, 1, 0], [2, 2, 1, 0], // ┴ ┵ ┶ ┷
+    [1, 1, 2, 0], [2, 1, 2, 0], [1, 2, 2, 0], [2, 2, 2, 0], // ┸ ┹ ┺ ┻
+    [1, 1, 1, 1], [2, 1, 1, 1], [1, 2, 1, 1], [2, 2, 1, 1], // ┼ ┽ ┾ ┿
+    [1, 1, 2, 1], [1, 1, 1, 2], [1, 1, 2, 2], [2, 1, 2, 1], // ╀ ╁ ╂ ╃
+    [1, 2, 2, 1], [2, 1, 1, 2], [1, 2, 1, 2], [2, 2, 2, 1], // ╄ ╅ ╆ ╇
+    [2, 2, 1, 2], [2, 1, 2, 2], [1, 2, 2, 2], [2, 2, 2, 2], // ╈ ╉ ╊ ╋
+];
+
+/// The same for U+2574 to U+257F: half lines, and lines that are light in
+/// one half and heavy in the other.
+#[rustfmt::skip]
+const HALVES: [[u8; 4]; 12] = [
+    [1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1], // ╴ ╵ ╶ ╷
+    [2, 0, 0, 0], [0, 0, 2, 0], [0, 2, 0, 0], [0, 0, 0, 2], // ╸ ╹ ╺ ╻
+    [1, 2, 0, 0], [0, 0, 1, 2], [2, 1, 0, 0], [0, 0, 2, 1], // ╼ ╽ ╾ ╿
+];
+
+/// Box drawing (U+2500 to U+257F), blocks (U+2580 to U+259F) and the
+/// Powerline arrows, drawn to the cell (`x, y, w, h`) so adjacent cells
+/// connect exactly. False for a character that isn't drawn here (a double
+/// line that meets a single one, a diagonal), which the font draws.
+fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: char, color: Hsla, scale: f32) -> bool {
     let one = 1.0 / scale;
     let snap = |v: f32| (v * scale).round() / scale;
     let light = (rw / 8.0 * scale).round().max(1.0) / scale;
@@ -1016,33 +1049,46 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
         }
     };
     let (n, h) = (light, heavy);
+    // Dashes, two to four in a cell, where the solid line of their weight
+    // is. Each end of the cell has half a gap, so a run of cells is one
+    // even line. (Light then heavy across, then light and heavy down.)
+    let dashed = match code {
+        0x2504..=0x250b => Some((3 + (code - 0x2504) / 4, (code - 0x2504) % 4)),
+        0x254c..=0x254f => Some((2, code - 0x254c)),
+        _ => None,
+    };
+    if let Some((count, kind)) = dashed {
+        let t = if kind % 2 == 0 { n } else { h };
+        let across = kind < 2;
+        let (from, len) = if across { (rx, rw) } else { (ry, rh) };
+        // (No more dashes than fit with a pixel between them, and no gap
+        // wider than a dash.)
+        let count = count.min(((len * scale).round() / 2.0).floor().max(1.0) as u32);
+        let part = (len * scale).round() / count as f32;
+        let gap = (n * scale).round().max(1.0).min((part / 2.0).floor());
+        let at = |v: f32| snap(v - t / 2.0);
+        for i in 0..count {
+            let a = from + ((i as f32 * part).round() + (gap / 2.0).floor()) / scale;
+            let b = from + (((i + 1) as f32 * part).round() - (gap / 2.0).ceil()) / scale;
+            if across {
+                fill(a, at(cy), b, at(cy) + t);
+            } else {
+                fill(at(cx), a, at(cx) + t, b);
+            }
+        }
+        return true;
+    }
+    let arms = match code {
+        0x2500..=0x254b => Some(LINES[(code - 0x2500) as usize]),
+        0x2574..=0x257f => Some(HALVES[(code - 0x2574) as usize]),
+        _ => None,
+    };
+    if let Some(arms) = arms {
+        let [left, right, up, down] = arms.map(|arm| [0.0, n, h][usize::from(arm)]);
+        seg(&mut fill, left, right, up, down);
+        return true;
+    }
     match code {
-        0x2500 => seg(&mut fill, n, n, 0.0, 0.0),
-        0x2501 => seg(&mut fill, h, h, 0.0, 0.0),
-        0x2502 => seg(&mut fill, 0.0, 0.0, n, n),
-        0x2503 => seg(&mut fill, 0.0, 0.0, h, h),
-        0x250c => seg(&mut fill, 0.0, n, 0.0, n),
-        0x250f => seg(&mut fill, 0.0, h, 0.0, h),
-        0x2510 => seg(&mut fill, n, 0.0, 0.0, n),
-        0x2513 => seg(&mut fill, h, 0.0, 0.0, h),
-        0x2514 => seg(&mut fill, 0.0, n, n, 0.0),
-        0x2517 => seg(&mut fill, 0.0, h, h, 0.0),
-        0x2518 => seg(&mut fill, n, 0.0, n, 0.0),
-        0x251b => seg(&mut fill, h, 0.0, h, 0.0),
-        0x251c => seg(&mut fill, 0.0, n, n, n),
-        0x2523 => seg(&mut fill, 0.0, h, h, h),
-        0x2524 => seg(&mut fill, n, 0.0, n, n),
-        0x252b => seg(&mut fill, h, 0.0, h, h),
-        0x252c => seg(&mut fill, n, n, 0.0, n),
-        0x2533 => seg(&mut fill, h, h, 0.0, h),
-        0x2534 => seg(&mut fill, n, n, n, 0.0),
-        0x253b => seg(&mut fill, h, h, h, 0.0),
-        0x253c => seg(&mut fill, n, n, n, n),
-        0x254b => seg(&mut fill, h, h, h, h),
-        0x2574 => seg(&mut fill, n, 0.0, 0.0, 0.0),
-        0x2575 => seg(&mut fill, 0.0, 0.0, n, 0.0),
-        0x2576 => seg(&mut fill, 0.0, n, 0.0, 0.0),
-        0x2577 => seg(&mut fill, 0.0, 0.0, 0.0, n),
         // Rounded corners: straight arms meeting a quarter circle.
         0x256d..=0x2570 => {
             let (hx, vy) = match code {
@@ -1133,9 +1179,9 @@ fn draw_box(out: &mut Vec<Shape>, (rx, ry, rw, rh): (f32, f32, f32, f32), c: cha
         0xe0b2 => out.push(Shape::Poly(vec![(x1, ry), (x1, y1), (rx, cy)], color)),
         0xe0b1 => out.push(Shape::Line(vec![(rx, ry), (x1 - one, cy), (rx, y1)], light, color)),
         0xe0b3 => out.push(Shape::Line(vec![(x1, ry), (rx + one, cy), (x1, y1)], light, color)),
-        // Anything else in the range: a light box, as nothing better is known.
-        _ => seg(&mut fill, n, n, n, n),
+        _ => return false,
     }
+    true
 }
 
 // ---- images and links -------------------------------------------------------
@@ -2271,25 +2317,70 @@ mod tests {
         .is_none()
     }
 
+    /// A terminal's screen in a window, and the rows it last painted.
+    struct Screen(Source, Arc<std::sync::Mutex<Pane>>);
+
+    impl olo_kit::View for Screen {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> olo_kit::Element {
+            use olo_kit::Styled as _;
+            cx.canvas(|screen, g, bounds| {
+                let p = Paint { source: &screen.0, scheme: &Scheme::light(), metrics: mouse_link_point().0, font: &Fonts::default(), focused: false, hover: None, preedit: None };
+                paint(g, bounds, p, &screen.1.lock().unwrap());
+            })
+            .size_full()
+        }
+    }
+
+    // Claude Code draws `╌` across its questions, and Rich draws `┡━╇━┩`
+    // under a table's head. Terminal drew each of those as a cross.
     #[test]
-    fn terminal_highlights_both_cells_of_a_copied_wide_character() {
-        use olo_kit::{Element, MouseButton, Styled as _, View, WindowOptions, lint};
-        use std::sync::Mutex;
+    fn terminal_draws_dashed_and_mixed_weight_lines_as_themselves() {
+        use olo_kit::{WindowOptions, lint};
 
         if !in_terminal_window_test() {
             return;
         }
-        struct Screen(Source, Arc<Mutex<Pane>>);
-        impl View for Screen {
-            type Message = ();
+        let _lint = lint::Lint::new();
+        let (session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "─│╌┊┡╇┩╱");
+        let screen = Screen(session.source(), Arc::default());
+        let pane = screen.1.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Lines", 700., 80.), move |_| screen);
+        lint::drawn(&window, |_| ());
+        window.close();
 
-            fn body(&mut self, cx: &mut olo_kit::Cx<Self>) -> Element {
-                cx.canvas(|screen, g, bounds| {
-                    let p = Paint { source: &screen.0, scheme: &Scheme::light(), metrics: mouse_link_point().0, font: &Fonts::default(), focused: false, hover: None, preedit: None };
-                    paint(g, bounds, p, &screen.1.lock().unwrap());
-                })
-                .size_full()
-            }
+        let pane = pane.lock().unwrap();
+        let rows = pane.rows.borrow();
+        let row = rows.rows[0].as_ref().unwrap();
+        // The pixels of a cell that its shapes cover, 8 across and 16 down.
+        let inked = |col: usize, x: usize, y: usize| {
+            let (x, y) = ((col * 8 + x) as f32 + 0.5, y as f32 + 0.5);
+            row.shapes.iter().any(|s| matches!(*s, Shape::Rect(left, top, w, h, _) if (left..left + w).contains(&x) && (top..top + h).contains(&y)))
+        };
+        let (across, down) = ((0..16).find(|&y| inked(0, 0, y)).unwrap(), (0..8).find(|&x| inked(1, x, 0)).unwrap());
+        for (x, y) in (0..8).flat_map(|x| (0..16).map(move |y| (x, y))) {
+            assert!(!inked(2, x, y) || y == across, "╌ has a stroke at {x}, {y}, off the line ─ is on");
+            assert!(!inked(3, x, y) || x == down, "┊ has a stroke at {x}, {y}, off the line │ is on");
+        }
+        let dashes = [(0..8).map(|x| inked(2, x, across)).collect::<Vec<_>>(), (0..16).map(|y| inked(3, down, y)).collect()];
+        assert!(dashes.iter().all(|line| line.contains(&true) && line.contains(&false)), "╌ and ┊ aren't dashed: {dashes:?}");
+        // How thick the line at each edge is: left, right, top and bottom.
+        let edges = |col| {
+            let (side, end) = (|x| (0..16).filter(|&y| inked(col, x, y)).count(), |y| (0..8).filter(|&x| inked(col, x, y)).count());
+            [side(0), side(7), end(0), end(15)]
+        };
+        assert_eq!([4, 5, 6].map(edges), [[0, 2, 2, 1], [2, 2, 2, 1], [2, 0, 2, 1]], "the edges of ┡, ╇ and ┩");
+        assert!(edges(7) == [0; 4] && !row.glyphs.is_empty(), "the font draws ╱");
+    }
+
+    #[test]
+    fn terminal_highlights_both_cells_of_a_copied_wide_character() {
+        use olo_kit::{MouseButton, WindowOptions, lint};
+
+        if !in_terminal_window_test() {
+            return;
         }
 
         let _lint = lint::Lint::new();
