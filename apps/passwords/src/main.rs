@@ -412,26 +412,37 @@ fn approval_ends(host: Option<&OpHost>) -> String {
     }
 }
 
-/// The question for a host's `op`, with what else allows it (`ways`).
-fn allow_host_op_message(op: &HostOp, ways: Option<String>) -> String {
-    let (host, carrier) = (op_host_named(op), op_carrier(op));
-    let mut m = match op.host {
-        Some(_) => olo_kit::tr!("Allow programs on “{}” to use your passwords? A program there asks with op, through {}.", host, carrier),
-        None => olo_kit::tr!("Allow one op command on “{}” to use your passwords? It asks through {}.", host, carrier),
+/// Who asks with a host's `op`, and through what.
+fn asked_by_host(op: &HostOp) -> String {
+    olo_kit::tr!("Asked by “{}” through {}.", olo_kit::tr!("op on {}", op_host_named(op)), op_carrier(op))
+}
+
+/// Where a host's `op` comes from, and the SSH key the host proved there,
+/// by the word of one of Rex's own clients.
+fn op_key(op: &HostOp) -> Option<((String, u16), [u8; 32])> {
+    match (&op.host, &op.carrier) {
+        (Some(OpHost::Ssh { hostname, port, key, .. }), Carrier::Rex) => Some(((hostname.clone(), *port), *key)),
+        _ => None,
+    }
+}
+
+/// Said where the person allowed a host before, and its address now has
+/// another key.
+fn another_key() -> &'static str {
+    olo_kit::words::tr("The SSH key at this address isn’t the one you allowed before. The host may have been reinstalled, or another computer may be answering in its place.")
+}
+
+/// The question for a host's `op`, then who asks, whether its key is
+/// another one (`new_key`), what an answer covers and what else allows
+/// it (`ways`), each in a paragraph of its own.
+fn allow_host_op_message(op: &HostOp, new_key: bool, ways: Option<String>) -> String {
+    let host = if op.label.is_empty() { op_host_named(op) } else { op.label.clone() };
+    let (question, covers) = match &op.host {
+        Some(at) => (olo_kit::tr!("Allow programs on “{}” to use your passwords?", host), format!("{} {}", olo_kit::words::tr("This approval covers that host only."), approval_ends(Some(at)))),
+        None => (olo_kit::tr!("Allow one op command on “{}” to use your passwords?", host), each_request().to_owned()),
     };
-    if let Some(ways) = ways {
-        m.push(' ');
-        m.push_str(&ways);
-    }
-    m.push(' ');
-    if op.host.is_none() {
-        m.push_str(each_request());
-        return m;
-    }
-    m.push_str(olo_kit::words::tr("This approval covers that host only."));
-    m.push(' ');
-    m.push_str(&approval_ends(op.host.as_ref()));
-    m
+    let key = new_key.then(|| another_key().to_owned());
+    [Some(question), Some(asked_by_host(op)), key, Some(covers), ways].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// What the person answered to a change `op` asked for.
@@ -877,6 +888,10 @@ pub struct Passwords {
     writing_shown: HashMap<cli::Session, Question>,
     /// Approved terminal sessions and SSH hosts.
     grants: cli::Grants,
+    /// The key each address had when the person last allowed its `op`,
+    /// while Passwords runs. It allows nothing: the next question says
+    /// when the key is another one.
+    op_keys: HashMap<(String, u16), [u8; 32]>,
     /// The programs allowed an item for good (Approve Always), as the
     /// vault keeps them (File ▸ Apps Allowed… shows and takes them back).
     pub allowed: Vec<vault::Allowed>,
@@ -2230,9 +2245,18 @@ impl Passwords {
         self.finish_cli(session, allow);
     }
 
+    /// Whether the person allowed the `op` of this host's address when it
+    /// had another key.
+    fn new_key(&self, op: &HostOp) -> bool {
+        op_key(op).is_some_and(|(at, key)| self.op_keys.get(&at).is_some_and(|known| *known != key))
+    }
+
     fn finish_cli(&mut self, session: cli::Session, allow: bool) {
         let (theirs, rest) = std::mem::take(&mut self.cli_waiting).into_iter().partition::<Vec<_>, _>(|(s, _)| *s == session);
         self.cli_waiting = rest;
+        if allow {
+            self.op_keys.extend(theirs.iter().filter_map(|(_, i)| op_key(i.host_op.as_ref()?)));
+        }
         let mut theirs = theirs.into_iter();
         if allow && session.lasts() {
             self.grants.allow(session);
@@ -2281,7 +2305,7 @@ impl Passwords {
         }
         message.push_str("\n\n");
         message.push_str(&match (&host, cli::asker(incoming.pid)) {
-            (Some(op), _) => olo_kit::tr!("Asked by “{}” through {}.", olo_kit::tr!("op on {}", op_host_named(op)), op_carrier(op)),
+            (Some(op), _) => asked_by_host(op),
             (None, a) => {
                 let command = command_name(&a.command);
                 let place = |d: &str| if d == "~" { olo_kit::words::tr("your home folder").to_owned() } else { d.to_owned() };
@@ -2292,6 +2316,10 @@ impl Passwords {
                 }
             }
         });
+        if host.as_ref().is_some_and(|op| self.new_key(op)) {
+            message.push_str("\n\n");
+            message.push_str(another_key());
+        }
         let question = self.questions.begin();
         self.writing_shown.insert(session, question);
         let window = if asked.removes() {
@@ -2396,6 +2424,9 @@ impl Passwords {
         }
         let (theirs, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.cli_writing).into_iter().partition(|(s, _)| *s == session);
         self.cli_writing = rest;
+        if answer != WriteAnswer::Deny {
+            self.op_keys.extend(theirs.iter().filter_map(|(_, i)| op_key(i.host_op.as_ref()?)));
+        }
         let mut theirs = theirs.into_iter();
         match answer {
             WriteAnswer::Terminal => {
@@ -2486,7 +2517,7 @@ impl Passwords {
         // Allowed by its button, or by what unlocks Passwords.
         let (command, message) = match (&host, &op, own) {
             (Some((origin, carrier)), ..) => (host_named(origin), allow_host_message(origin, carrier, ways.sentence())),
-            (None, Some(op), _) => (olo_kit::tr!("op on {}", op_host_named(op)), allow_host_op_message(op, ways.sentence())),
+            (None, Some(op), _) => (olo_kit::tr!("op on {}", op_host_named(op)), allow_host_op_message(op, self.new_key(op), ways.sentence())),
             (None, None, Some(app)) => (app.to_owned(), allow_own_message(app, ways.sentence())),
             (None, None, None) => {
                 let asker = cli::asker(pid);
@@ -5215,6 +5246,7 @@ fn main() {
             allowed_window: None,
             reference_waiting: Vec::new(),
             grants: cli::Grants::default(),
+            op_keys: HashMap::new(),
             asking: HashMap::new(),
             questions: Questions::default(),
             clients,
@@ -5723,7 +5755,7 @@ mod tests {
         let text = shown(&connected(1), change());
         assert!(text.contains("Allow This Host") && text.contains(ends), "{text}");
         let text = shown(&build, CliQuery::Vaults);
-        assert!(text.contains("Allow programs on “build (sam@build.example)” to use your passwords?") && text.contains("through Olo Rex Client"), "{text}");
+        assert!(text.contains("Allow programs on “build” to use your passwords?") && text.contains("“op on build (sam@build.example)” through Olo Rex Client"), "{text}");
         let text = shown(&build, change());
         assert!(text.contains("Allow op on build to") && text.contains("“op on build (sam@build.example)” through Olo Rex Client") && text.contains("Allow This Host"), "{text}");
 
@@ -5800,6 +5832,27 @@ mod tests {
         }
         assert!(matches!(read_reply(&passwords), Some(Response::Cli { .. })));
         assert!(matches!(read_reply(&keys), Some(Response::SshKeys { .. })));
+        drop(a);
+
+        // The changes above were answered without their alerts' buttons, so
+        // the alerts are still open. Put them away.
+        let keep = main.id();
+        olo_kit::all_windows(move |cx| {
+            if cx.window_id() != keep {
+                cx.close_window();
+            }
+        });
+
+        // Another machine at an address the person allowed: both questions
+        // say that its key is another one. A second host entry with the
+        // same key, and an address never allowed, have nothing to say.
+        for (op, another) in [(&others[4], true), (&others[0], false), (&others[2], false)] {
+            for query in [CliQuery::Vaults, change()] {
+                let text = shown(op, query);
+                assert!(text.contains("op on build"), "{text}");
+                assert_eq!(text.contains("isn’t the one you allowed before"), another, "{text}");
+            }
+        }
     }
 
     /// Every OTalk app runs one program. An approval belongs to the app

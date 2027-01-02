@@ -5,7 +5,8 @@
 //! not until the next restart … make it so the dialog has both an
 //! 'Approve Always' and 'Approve Once' with 'Approve Always' the primary
 //! choice"). Kept in the vault (`vault::Allowed`), so across restarts and
-//! upgrades; taken back, the program is asked again the next time.
+//! upgrades; taken back, the person is asked again the next time the
+//! program wants it.
 
 use chrono::{DateTime, Utc};
 use olo_kit::{
@@ -55,13 +56,16 @@ impl View for AllowedView {
         agent::protect(cx, !a.app_login.grants.is_empty());
         let message = match (a.allowed.is_empty(), a.app_login.grants.is_empty()) {
             (true, true) => olo_kit::words::tr("No app may have an item without asking. When one asks for an item, Approve Always allows it for good, and it’s listed here to take back."),
-            (false, true) => olo_kit::words::tr("These apps may have these items whenever they ask. Take one back and the app is asked again the next time."),
+            (false, true) => olo_kit::words::tr("These apps may have these items whenever they ask. Take one back and Passwords asks you again the next time."),
             (true, false) => olo_kit::words::tr("Saved logins"),
             (false, false) => olo_kit::words::tr("App permissions"),
         };
         let mut rows = div().w_full().flex().flex_col();
         for allowed in &a.allowed {
             let name = crate::asker_name(allowed);
+            // (An app's ID tells it from another of the same name. A long
+            // name is cut before it, not with it.)
+            let id = allowed.app.as_ref().map_or_else(String::new, |app| format!(" ({})", app.app_id));
             let item = format!("{}, {}", a.reference_named(&allowed.reference), since(&allowed.since));
             let allowed = allowed.clone();
             rows = rows.child(
@@ -74,13 +78,21 @@ impl View for AllowedView {
                     .items_center()
                     .gap(px(m::SPACING))
                     .child({
-                        let (name, item): (SharedString, SharedString) = (name.into(), item.into());
-                        let key = style::key((&name, &item));
+                        let short: SharedString = name.strip_suffix(&id).unwrap_or(&name).to_owned().into();
+                        let (name, id, item): (SharedString, SharedString, SharedString) = (name.into(), id.into(), item.into());
+                        let key = style::key((&name, &id, &item));
                         canvas(move |g, b| {
                             let p = theme::palette();
                             let width = b.size.width;
                             let font = style::ui_font(FontWeight::NORMAL);
-                            let t = style::label_fit(g, b.left(), b.center().y - px(8.0), style::Align::Left, name.clone(), style::PLAIN_SIZE, font.clone(), style::c(p.list_item_text), width);
+                            let (y, ink) = (b.center().y - px(8.0), style::c(p.list_item_text));
+                            // (With a point to spare, as each part begins on a
+                            // device pixel.)
+                            let left = if id.is_empty() { width } else { width - style::text_width(id.clone(), style::PLAIN_SIZE, font.clone()) - px(1.0) };
+                            let mut t = style::label_fit(g, b.left(), y, style::Align::Left, short.clone(), style::PLAIN_SIZE, font.clone(), ink, left.max(width * 0.25));
+                            if !id.is_empty() {
+                                t = t.union(&style::label_fit(g, t.right(), y, style::Align::Left, id.clone(), style::PLAIN_SIZE, font.clone(), ink, b.right() - t.right()));
+                            }
                             let d = style::label_fit(g, b.left(), b.center().y + px(9.0), style::Align::Left, item.clone(), style::SMALL_SIZE, font, style::disabled_text(&p), width);
                             agent::record(g, agent::Node { role: "ListItem", name: Some(name.clone()), value: Some(item.clone()), bounds: t.union(&d), enabled: true, ..Default::default() });
                         })

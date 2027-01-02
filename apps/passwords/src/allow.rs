@@ -44,11 +44,12 @@ impl Ways {
 
     /// The sentence the alert ends with, saying what there is.
     pub fn sentence(&self) -> Option<String> {
-        let ways: Vec<&str> = [(self.finger, "use Touch ID"), (self.key, "touch your security key"), (self.face, "look at the camera")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
+        let ways = [(self.finger, olo_kit::words::tr("use Touch ID")), (self.key, olo_kit::words::tr("touch your security key")), (self.face, olo_kit::words::tr("look at the camera"))];
+        let ways: Vec<&str> = ways.into_iter().filter(|(on, _)| *on).map(|(_, w)| w).collect();
         let list = match ways.as_slice() {
             [] => return None,
             [one] => (*one).to_owned(),
-            [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+            [rest @ .., last] => olo_kit::tr!("{} or {}", rest.join(", "), last),
         };
         Some(olo_kit::tr!("To allow it, you can also {}.", list))
     }
