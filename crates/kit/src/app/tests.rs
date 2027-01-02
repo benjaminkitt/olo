@@ -69,12 +69,20 @@ fn keys_meant_for_another_window_never_give_access() {
         assert!(!ready(&question), "{key} left the buttons working");
         std::thread::sleep(Duration::from_millis(150));
     }
-    // A pause in the middle of a line, and one before the last command is
-    // repeated.
-    for first in ["x", "up"] {
+    // A pause in the middle of a line, one before the last command is
+    // repeated, and one before Tab completes a command.
+    for [first, then] in [["x", "enter"], ["up", "enter"], ["tab", "enter"], ["tab", "space"]] {
         wait(&question);
         press(&question, first);
-        press(&question, "enter");
+        press(&question, then);
+        assert!(!ready(&question), "{first} and {then} left the buttons working");
+    }
+    // Clicks that were meant for what the question covers.
+    let allow = drawn(&question, |cx| crate::agent::tree(cx).nodes.into_iter().find(|n| n.name.as_deref() == Some("Allow"))).unwrap();
+    let at = olo_interface::point(crate::px(allow.x + allow.width / 2.0), crate::px(allow.y + allow.height / 2.0));
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(600));
+        drawn(&question, move |cx| cx.headless_click(at)).recv_timeout(WAIT).unwrap();
     }
     // A click on the question above this one closed it.
     wait(&question);
@@ -82,7 +90,10 @@ fn keys_meant_for_another_window_never_give_access() {
     active(&question, true);
     press(&question, "enter");
     assert!(answers.try_recv().is_err(), "a key meant for another window answered");
+    // The person's own keys.
     wait(&question);
+    press(&question, "tab");
+    std::thread::sleep(Duration::from_millis(600));
     press(&question, "enter");
     assert_eq!(answers.recv_timeout(WAIT), Ok(Some(1)));
 }

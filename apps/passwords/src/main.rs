@@ -426,6 +426,14 @@ fn op_key(op: &HostOp) -> Option<((String, u16), [u8; 32])> {
     }
 }
 
+/// Where a request for the SSH keys comes from, and the key that host proved.
+fn host_key(i: &Incoming) -> Option<((String, &'static str), String)> {
+    match &i.request {
+        Request::SshKeysFor { origin } | Request::SshSignFor { origin, .. } => Some(((origin.address.clone(), host_carrier(i).unwrap_or(REX)), origin.key.clone()?)),
+        _ => None,
+    }
+}
+
 /// Said where the person allowed a host before, and its address now has
 /// another key.
 fn another_key() -> &'static str {
@@ -538,40 +546,34 @@ fn host_named(origin: &SshOrigin) -> String {
 }
 
 /// The question for letting a host's terminals sign with the SSH keys
-/// (asked through `carrier`, Olo Rex Client or Olo Agent Armada), with what
-/// else allows it (`ways`).
-fn allow_host_message(origin: &SshOrigin, carrier: &str, ways: Option<String>) -> String {
+/// (asked through `carrier`, Olo Rex Client or Olo Agent Armada), whether
+/// the host's own key is another one (`new_key`), and what else allows it
+/// (`ways`).
+fn allow_host_message(origin: &SshOrigin, new_key: bool, carrier: &str, ways: Option<String>) -> String {
     // (A terminal of Olo Agent Armada's asks the desktop of whoever typed in it last: what is
     // asked for is the terminals there the person types in. Its agents run as the host's
     // account with no sandbox, so what is allowed is in reach of every program there, the
     // agents among them, and the words say so. The host's name in its quotes, its address
     // after them: the two in one quoted run broke across lines inside it.)
     let named = !origin.host.is_empty() && origin.host != origin.address;
-    let mut m = match origin.terminal.as_deref() {
+    let question = match origin.terminal.as_deref() {
         Some(terminal) if named => {
             olo_kit::tr!("Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}, from {}.", origin.host, terminal, carrier, origin.address)
         }
         Some(terminal) => olo_kit::tr!("Allow the terminals you type in on “{}” to sign in with your SSH keys? Its terminal “{}” asks, through {}.", origin.address, terminal, carrier),
         None => olo_kit::tr!("Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.", host_named(origin), carrier),
     };
-    if let Some(ways) = ways {
-        m.push(' ');
-        m.push_str(&ways);
-    }
-    m.push(' ');
-    if !cli::Session::of_host(origin).lasts() {
-        m.push_str(each_request());
-        return m;
-    }
-    m.push_str(match origin.terminal {
+    let covers = match origin.terminal {
+        _ if !cli::Session::of_host(origin).lasts() => each_request(),
         _ if carrier == ARMADA => {
             olo_kit::tr!("Programs on that host, its agents included, can then use your keys until Passwords locks, or for 10 minutes after their last use. The keys themselves stay on this computer.")
         }
         // (Not "they … with them": two pronouns, the terminals' and the keys'.)
         Some(_) => olo_kit::tr!("Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer."),
         None => olo_kit::tr!("Programs on that host can then use them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."),
-    });
-    m
+    };
+    let rest = ways.as_deref().into_iter().chain([covers]).collect::<Vec<_>>().join(" ");
+    if new_key { format!("{question}\n\n{}\n\n{rest}", another_key()) } else { format!("{question} {rest}") }
 }
 
 /// Olo Agent Armada, by the name [`carrier_of`] gives it.
@@ -892,6 +894,9 @@ pub struct Passwords {
     /// while Passwords runs. It allows nothing: the next question says
     /// when the key is another one.
     op_keys: HashMap<(String, u16), [u8; 32]>,
+    /// The same of the SSH keys, by the address and the program it asked
+    /// through. Two programs can be shown different keys of one host.
+    host_keys: HashMap<(String, &'static str), String>,
     /// The programs allowed an item for good (Approve Always), as the
     /// vault keeps them (File ▸ Apps Allowed… shows and takes them back).
     pub allowed: Vec<vault::Allowed>,
@@ -2257,11 +2262,17 @@ impl Passwords {
         op_key(op).is_some_and(|(at, key)| self.op_keys.get(&at).is_some_and(|known| *known != key))
     }
 
+    /// The same where a host asks for the SSH keys.
+    fn new_host_key(&self, i: &Incoming) -> bool {
+        host_key(i).is_some_and(|(at, key)| self.host_keys.get(&at).is_some_and(|known| *known != key))
+    }
+
     fn finish_cli(&mut self, session: cli::Session, allow: bool) {
         let (theirs, rest) = std::mem::take(&mut self.cli_waiting).into_iter().partition::<Vec<_>, _>(|(s, _)| *s == session);
         self.cli_waiting = rest;
         if allow {
             self.op_keys.extend(theirs.iter().filter_map(|(_, i)| op_key(i.host_op.as_ref()?)));
+            self.host_keys.extend(theirs.iter().filter_map(|(_, i)| host_key(i)));
         }
         let mut theirs = theirs.into_iter();
         if allow && session.lasts() {
@@ -2520,10 +2531,11 @@ impl Passwords {
         ways.face &= host.is_none() && op.is_none();
         let ssh = host.is_some() || self.cli_waiting.iter().any(|(s, i)| *s == session && matches!(i.request, Request::SshSign { .. }));
         let own = if let cli::Session::Olo(app) = session { Some(app) } else { None };
+        let new_key = self.cli_waiting.iter().any(|(s, i)| *s == session && (self.new_host_key(i) || i.host_op.as_ref().is_some_and(|op| self.new_key(op))));
         // Allowed by its button, or by what unlocks Passwords.
         let (command, message) = match (&host, &op, own) {
-            (Some((origin, carrier)), ..) => (host_named(origin), allow_host_message(origin, carrier, ways.sentence())),
-            (None, Some(op), _) => (olo_kit::tr!("op on {}", op_host_named(op)), allow_host_op_message(op, self.new_key(op), ways.sentence())),
+            (Some((origin, carrier)), ..) => (host_named(origin), allow_host_message(origin, new_key, carrier, ways.sentence())),
+            (None, Some(op), _) => (olo_kit::tr!("op on {}", op_host_named(op)), allow_host_op_message(op, new_key, ways.sentence())),
             (None, None, Some(app)) => (app.to_owned(), allow_own_message(app, ways.sentence())),
             (None, None, None) => {
                 let asker = cli::asker(pid);
@@ -2533,7 +2545,7 @@ impl Passwords {
         };
         let waits = allow::Waits::start(ways, self.lock.user(), session, question, &self.proxy);
         // (Another computer may answer in the host's place: Return denies.)
-        let (buttons, allow) = if op.as_ref().is_some_and(|op| self.new_key(op)) { (["Allow", "Deny"], 0) } else { (["Deny", "Allow"], 1) };
+        let (buttons, allow) = if new_key { (["Allow", "Deny"], 0) } else { (["Deny", "Allow"], 1) };
         let window = open_access_alert("Passwords", "warning", &message, &buttons, 1 - allow, move |choice| app().answer_cli(session, question, choice == Some(allow), None));
         self.allow_shown.insert(session, Allowing { question, window, _waits: waits, command, ssh });
     }
@@ -5255,6 +5267,7 @@ fn main() {
             reference_waiting: Vec::new(),
             grants: cli::Grants::default(),
             op_keys: HashMap::new(),
+            host_keys: HashMap::new(),
             asking: HashMap::new(),
             questions: Questions::default(),
             clients,
@@ -5632,8 +5645,15 @@ mod tests {
             assert!(matches!((&reply, shipped), (Some(Response::SshKeys { .. }), true) | (Some(Response::Error { .. }), false)), "{reply:?}");
         }
 
-        // Another machine at that address has another key.
+        // Another machine at that address has another key. The question
+        // says so, and Return takes its last button.
         let (socket, session, question) = ask(&mut a, &origin("sam@build.example", "ssh-ed25519 BBBB"));
+        let window = a.allow_shown[&session].window.clone();
+        drop(a);
+        test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
+        let text = said(test_app::nodes(&window, |_| true));
+        assert!(text.contains("isn’t the one you allowed before") && text.contains("Allow Deny"), "{text}");
+        a = app();
         a.answer_cli(session, question, false, None);
         assert!(!listed(&socket));
         // Any machine can answer for a host that gave no key. An answer

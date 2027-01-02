@@ -17,8 +17,8 @@ use std::{
 };
 
 use olo_interface::{
-    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, LocalWindow, ParentElement, SharedString, Styled as _, View, WindowCx, WindowHandle,
-    WindowId, canvas, div, point, px, size,
+    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, LocalWindow, MouseDownEvent, ParentElement, SharedString, Styled as _, View, WindowCx,
+    WindowHandle, WindowId, canvas, div, point, px, size,
 };
 use olo_kit_base::metrics as m;
 use smallvec::SmallVec;
@@ -551,7 +551,7 @@ pub struct Alert {
 }
 
 /// How long a question from another program must have been in front, with
-/// no key pressed, before its buttons work.
+/// no key or mouse button pressed, before its buttons work.
 const HOLD: Duration = Duration::from_secs(1);
 
 /// A question from another program can open while the person types or
@@ -566,6 +566,8 @@ struct Hold {
     over: bool,
     /// A wake for `until` is set.
     waking: bool,
+    /// Tab was the last key, then.
+    tab: Option<Instant>,
 }
 
 struct AlertWording {
@@ -639,7 +641,7 @@ impl Alert {
     }
 
     /// Whether the buttons wait until the question has been in front for a
-    /// moment with no key pressed. [`open_access_alert`] and the protected
+    /// moment with no key or mouse button pressed. [`open_access_alert`] and the protected
     /// alerts that open over no window of the program start that way. Turn
     /// it off for a question that the person's own action opened.
     pub fn hold(&mut self, on: bool, cx: &mut Cx<Self>) {
@@ -664,13 +666,27 @@ impl Alert {
 
     /// Take a key that was meant for another window. Once the buttons
     /// work, only the keys that choose one of them are this question's. An
-    /// arrow isn't: Up and Return repeat a command in a terminal.
+    /// arrow isn't: Up and Return repeat a command in a terminal. Nor are
+    /// Tab and a quick Return, which complete a command there and run it.
     fn hold_key(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
-        let Some(hold) = &self.hold else { return };
-        let chooses = matches!(e.keystroke.key.as_str(), "enter" | "space" | "tab" | "escape");
+        let Some(hold) = &mut self.hold else { return };
+        let key = e.keystroke.key.as_str();
+        let tab = std::mem::replace(&mut hold.tab, (key == "tab").then(Instant::now));
+        let chooses = match key {
+            "enter" | "space" => tab.is_none_or(|tab| tab.elapsed() >= HOLD / 2),
+            _ => matches!(key, "tab" | "escape"),
+        };
         if !hold.over || e.is_held || !chooses {
             self.hold_again(cx);
             cx.stop_propagation();
+        }
+    }
+
+    /// Someone who clicks again and again where a button comes up hasn't
+    /// read the question.
+    fn hold_click(&mut self, _: &MouseDownEvent, cx: &mut Cx<Self>) {
+        if self.hold.as_ref().is_some_and(|hold| !hold.over) {
+            self.hold_again(cx);
         }
     }
 
@@ -790,6 +806,7 @@ impl View for Alert {
             .size_full()
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::hold_key))
+            .on_any_mouse_down(cx.listener(Self::hold_click))
             // Escape takes Cancel where there is one, else the first, when
             // there's more than one (`alert`).
             .on_key_down(cx.listener(move |alert: &mut Self, e: &KeyDownEvent, cx| {

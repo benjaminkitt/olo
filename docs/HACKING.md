@@ -5357,10 +5357,11 @@ Cancel when present. Put Cancel last so both keys decline the request.
 Another program's question can open while the person types or clicks
 in another window. Ask it with `widgets::alert::open_access_alert`, or
 with a protected alert that opens over no window of yours. Its buttons
-work once the question has been in front for a second with no key
-pressed. Each key starts that second again, and so does a question
-above it that closes. Return in a terminal once allowed another host to
-use Passwords. Call `Alert::hold(true, cx)` on any other alert that
+work once the question has been in front for a second with no key or
+mouse button pressed. Each key or click starts that second again, and so
+does a question above it that closes. Later, an arrow or Tab with a quick
+Return does too, because those repeat and complete commands in a
+terminal. Return there once allowed another host to use Passwords. Call `Alert::hold(true, cx)` on any other alert that
 asks for a program, and `hold(false, cx)` on a protected alert that the
 person's own action opened.
 
