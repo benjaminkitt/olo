@@ -110,6 +110,9 @@ pub fn thread_text_system() -> Arc<WindowTextSystem> {
 #[derive(Default)]
 pub(crate) struct Windows {
     map: HashMap<WindowId, Box<WindowCore>>,
+    /// The menus in use, each with the window it belongs to. They are out
+    /// of `map` until they have handled what they are at.
+    menus: Vec<(WindowId, WindowId)>,
     /// Keys already sent to a window when a shortcut opened its dialog.
     opening: Option<(WindowId, WindowId)>,
     /// A popup can close before its last keystrokes reach the looper.
@@ -544,11 +547,17 @@ impl<V: View> LocalWindow<V> {
 /// itself: a window that's taking something is out, and None comes
 /// back).
 pub(crate) fn with_window<R>(looper: &mut Looper, id: WindowId, f: impl FnOnce(&mut WindowCx) -> R) -> Option<R> {
-    let mut core = looper.state_mut::<Windows>()?.map.remove(&id)?;
+    let windows = looper.state_mut::<Windows>()?;
+    let mut core = windows.map.remove(&id)?;
+    let menu = core.owner.filter(|_| core.menu);
+    windows.menus.extend(menu.map(|owner| (id, owner)));
     let outer = (SCALE.with(|s| s.replace(core.gfx.scale_factor)), SIZE.with(|s| s.replace(core.size)));
     let previous = COLORS.replace(core.control_colors);
     core.entered = Instant::now();
     let result = f(&mut WindowCx { core: &mut core, looper });
+    if let (Some(_), Some(windows)) = (menu, looper.state_mut::<Windows>()) {
+        windows.menus.pop();
+    }
     core.busy += core.entered.elapsed();
     COLORS.set(previous);
     SCALE.with(|s| s.set(outer.0));
@@ -3934,13 +3943,15 @@ impl<'a> WindowCx<'a> {
     }
 
     /// Whether a menu of this window's (or a menu of that one's) is open.
+    /// It still is while it hands over what the person chose.
     fn has_menu_open(&self) -> bool {
         let Some(windows) = self.looper.state::<Windows>() else { return false };
         let mut owners = vec![self.core.id];
         let mut found = false;
         // (Menus of menus: a few deep at most.)
         for _ in 0..8 {
-            let next: Vec<WindowId> = windows.map.values().filter(|c| c.menu && !c.closed && c.owner.is_some_and(|o| owners.contains(&o))).map(|c| c.id).collect();
+            let open = windows.map.values().filter(|c| c.menu && !c.closed).filter_map(|c| Some((c.id, c.owner?)));
+            let next: Vec<WindowId> = open.chain(windows.menus.iter().copied()).filter(|(_, owner)| owners.contains(owner)).map(|(id, _)| id).collect();
             if next.is_empty() {
                 break;
             }
