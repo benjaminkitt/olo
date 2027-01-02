@@ -273,8 +273,9 @@ impl PartialEq for GroupTitle {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Space {
-    pixels: i32,
-    font: f32,
+    /// In points, as `title_width` measures a name. In whole pixels it came
+    /// out narrower than the tab at some scales and cut a name that fits.
+    room: f32,
     limit: usize,
     generation: u64,
 }
@@ -286,7 +287,7 @@ impl GroupTitle {
         {
             return label.clone();
         }
-        let fits = |s: &str| text::measure(s, space.font, true) <= space.pixels as f32;
+        let fits = |s: &str| text::measure(s, fonts::TAB_SIZE, true) <= space.room;
         let label = if self.name.graphemes(true).nth(space.limit).is_none() && fits(&self.name) { self.name.clone() } else { self.difference.shorten(&self.name, Some(space.limit), fits) };
         *self.fit.lock().unwrap() = Some((space, label.clone()));
         label
@@ -1275,12 +1276,10 @@ fn draw_tab(palette: &Palette, key: &TabKey, tab: &TabLayout, s: f64) -> Pixmap 
         let centre = top as f32 + px(BOX_SIZE) as f32 / 2.0;
         let advance = if space >= 13 { key.mark.draw(&mut pixmap, px(tab.title_x()), centre, s, text_color) } else { 0 };
         let font_px = fonts::TAB_SIZE * s as f32;
+        let room = (space as f32 - advance as f32 / s as f32).max(0.);
         let title = match &key.title {
-            Title::Single(name) => text::ellipsize(name, fonts::TAB_SIZE, true, (space as f32 - advance as f32 / s as f32).max(0.)),
-            Title::Grouped(name, limit) => {
-                let pixels = px(tab.title_x() + space) - px(tab.title_x()) - advance;
-                name.label(Space { pixels, font: font_px, limit: *limit, generation: key.generation })
-            }
+            Title::Single(name) => text::ellipsize(name, fonts::TAB_SIZE, true, room),
+            Title::Grouped(name, limit) => name.label(Space { room, limit: *limit, generation: key.generation }),
         };
         let tx = (px(tab.title_x()) + advance) as f32;
         // Level with the boxes.
@@ -1536,15 +1535,29 @@ mod look_tests {
         let tab = TabLayout { x, width, zoom: true, dot: false, locked: false };
         for (name, difference) in names.into_iter().zip(olo_kit_base::names::differences(names.into_iter())) {
             let title = GroupTitle { name: name.into(), difference, fit: Default::default() };
-            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
-                let px = |pt: i32| (pt as f64 * scale).round() as i32;
-                let pixels = px(tab.title_x() + tab.title_space()) - px(tab.title_x());
-                for (pixels, limit) in [(pixels, 100), (px(48), 4)] {
-                    let space = Space { pixels, font: fonts::TAB_SIZE * scale as f32, limit, generation: 1 };
-                    let label = title.label(space);
-                    let readable = if name == "legacy.txt" { label.contains("y.") || label.contains(".t") } else { label.contains("y-") || label.contains("-b") };
-                    assert!(readable && label.graphemes(true).count() <= limit && text::measure(&label, space.font, true) <= pixels as f32, "{name} became {label} at {scale}× in {pixels} pixels");
-                }
+            for (room, limit) in [(tab.title_space() as f32, 100), (48., 4)] {
+                let label = title.label(Space { room, limit, generation: 1 });
+                let readable = if name == "legacy.txt" { label.contains("y.") || label.contains(".t") } else { label.contains("y-") || label.contains("-b") };
+                assert!(readable && label.graphemes(true).count() <= limit && text::measure(&label, fonts::TAB_SIZE, true) <= room, "{name} became {label} in {room} points");
+            }
+        }
+    }
+
+    // At 1.5× the windows “First” and “Second” of one app lost the end of
+    // their names in tabs that were made for them.
+    #[test]
+    fn a_grouped_tab_shows_all_of_the_name_it_was_made_for() {
+        let palette = theme::palette();
+        let titles = ["First", "Second", "Third", "Budget", "Field guide", "Notes", "Preview", "Recipes"];
+        let hints = olo_kit_base::names::differences(titles.into_iter());
+        for (title, difference) in titles.into_iter().zip(hints) {
+            let name = Arc::new(GroupTitle { name: title.into(), difference, fit: Default::default() });
+            let tab = TabLayout { x: 0, width: Decoration::default().wanted_tab_width(title), zoom: true, dot: false, locked: false };
+            for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                let phys = ((tab.width as f64 * s).round() as i32, (TAB_HEIGHT as f64 * s).round() as i32);
+                let grouped = TabKey { title: Title::Grouped(name.clone(), 100), ..key(title, true, phys) };
+                let [grouped, alone] = [grouped, key(title, true, phys)].map(|k| draw_tab(&palette, &k, &tab, s));
+                assert!(grouped.data() == alone.data(), "{title} is cut in a group at {s}×");
             }
         }
     }

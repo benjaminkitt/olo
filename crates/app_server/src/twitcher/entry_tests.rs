@@ -37,29 +37,32 @@ fn turn_on_otalk(rig: &mut Rig) {
 }
 
 /// ⌘Tab held, with a window of the app and one of Terminal's.
-fn switcher(rig: &mut Rig) -> ([Window; 2], Shown) {
+fn switcher(rig: &mut Rig) -> [Window; 2] {
     let mut windows = [Window::framed(rig, 0), Window::framed(rig, 2)];
     windows[0].app_id(rig, HOURS);
     windows[1].app_id(rig, "olo.terminal");
     for (key, pressed) in [(COMMAND, true), (TAB, true), (TAB, false)] {
         assert!(rig.state.synthetic_input(SyntheticEvent::Key { key, pressed }));
     }
-    let shown = rig.state.twitcher_entries().expect("the switcher did not open");
-    // (A keyboard hint covers a corner of its cell's icon.)
-    (windows, Shown { letters: false, ..shown })
+    windows
 }
 
 /// What the switcher at `scale` calls the app when it is chosen, and the
-/// app's icon when it isn't, since a chosen one has a plate behind it.
-fn seen(shown: &Shown, scale: f64) -> (String, Pixmap) {
-    let places = cell_places(shown, &layout(shown));
+/// app's icon when it isn't, since a chosen one has a plate behind it. It
+/// is asked what it shows each time, as for every frame of a display.
+fn seen(rig: &Rig, scale: f64) -> (String, Pixmap) {
+    let shown = rig.state.twitcher_entries().expect("the switcher did not open");
+    // (A keyboard hint covers a corner of its cell's icon.)
+    let shown = Shown { letters: false, ..shown };
+    let lay = layout(&shown, 1280);
+    let places = cell_places(&shown, &lay);
     let at = places.iter().position(|&((r, i), _)| shown.rows[r].entries[i].app_id == HOURS).expect("the app has no cell");
     let (chosen, (x, y)) = places[at];
     let (other, _) = places[(at + 1) % places.len()];
     let choose = |(row, index)| Shown { row, index, ..shown.clone() };
     let device = |l: i32| ((l + (CELL - ICON) / 2) as f64 * scale).round() as i32;
     let icon = IntRect::from_xywh(device(x), device(y), icon_px(scale), icon_px(scale)).unwrap();
-    (label(&choose(chosen)).unwrap(), draw(&theme::palette(), &choose(other), None, scale).clone_rect(icon).unwrap())
+    (label(&choose(chosen)).unwrap(), draw(&theme::palette(), &choose(other), &lay, None, scale).clone_rect(icon).unwrap())
 }
 
 /// Icon `name` at `scale` with each of its pixels on one of the display's.
@@ -82,18 +85,18 @@ fn an_app_gets_its_name_and_icon_from_an_entry_written_after_its_window_opened()
     isolated("twitcher::entry_tests::an_app_gets_its_name_and_icon_from_an_entry_written_after_its_window_opened", || {
         let mut rig = Rig::start();
         turn_on_otalk(&mut rig);
-        let (_windows, shown) = switcher(&mut rig);
+        let _windows = switcher(&mut rig);
         let generic = exact(GENERIC, 1.0);
         rig.until("an app with no entry was left without an icon", |rig| {
             rig.state.tick();
-            seen(&shown, 1.0).1 == generic
+            seen(rig, 1.0).1 == generic
         });
         assert!(!desktop_entry::otalk_windows_dir().exists());
         for (name, icon) in [("Hours", "otalk-hours"), ("Clatter", "otalk-clatter")] {
             let wanted = (name.to_owned(), exact(icon, 1.0));
             rig.state.backend_data.woken.clear();
             write_entry(name, icon);
-            rig.until("the displays never drew the new name and icon", |rig| rig.state.backend_data.woken.len() == 2 && seen(&shown, 1.0) == wanted);
+            rig.until("the displays never drew the new name and icon", |rig| rig.state.backend_data.woken.len() == 2 && seen(rig, 1.0) == wanted);
         }
     });
 }
@@ -106,12 +109,16 @@ fn an_otalk_icon_is_drawn_for_the_displays_own_scale() {
     isolated("twitcher::entry_tests::an_otalk_icon_is_drawn_for_the_displays_own_scale", || {
         write_entry("Hours", "otalk-hours");
         let mut rig = Rig::start();
-        let (_windows, shown) = switcher(&mut rig);
-        let unknown = ("0123456789abcdef01234567".to_owned(), exact(GENERIC, 1.0));
+        let mut windows = switcher(&mut rig);
+        // With no entry to name it, the app is called what its window is.
+        windows[0].title(&mut rig, "This week");
+        let unknown = ("This week".to_owned(), exact(GENERIC, 1.0));
         rig.until("an OTalk entry counted with OTalk off", |rig| {
             rig.state.tick();
-            seen(&shown, 1.0) == unknown
+            seen(rig, 1.0) == unknown
         });
+        windows[0].title(&mut rig, "");
+        assert_eq!(seen(&rig, 1.0).0, "OTalk");
         turn_on_otalk(&mut rig);
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             for panel in &rig.panels {
@@ -120,7 +127,7 @@ fn an_otalk_icon_is_drawn_for_the_displays_own_scale() {
             let wanted = ("Hours".to_owned(), exact("otalk-hours", scale));
             rig.until(&format!("the icon was never drawn pixel for pixel at {scale}"), |rig| {
                 rig.state.tick();
-                seen(&shown, scale) == wanted
+                seen(rig, scale) == wanted
             });
         }
         let known = known().lock().unwrap();

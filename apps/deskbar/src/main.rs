@@ -1913,8 +1913,8 @@ impl Deskbar {
         // And one of Olo's own, a copy of its own beside it (what choosing
         // it from the menu with ⌘ held does, which nothing said was there),
         // where it can run beside one: not Mail's, not Tracker's, not
-        // Chrome's.
-        if can_launch && app.starts_with("olo.") && !runs_once(&app) {
+        // Chrome's, nor a service's.
+        if can_launch && our_app(&app).is_some() && !runs_once(&app) {
             if !another {
                 m = m.separator();
             }
@@ -3030,12 +3030,18 @@ fn desktop_shell(app_id: &str) -> bool {
 /// Apps of Olo's that run once, so nothing starts a second copy of them
 /// beside themselves: Mail, whose Quit marker is shared and whose service
 /// one copy's Quit would stop under another; Tracker, whose desktop role
-/// is one process's; Chrome, one program to a profile. A launch of one
+/// is one process's; Chrome, one program to a profile; Olo Rex Client, one
+/// to a desktop. A launch of one
 /// goes to the copy running (opens its window) as any click does. OTalk
 /// runs each app, preview and tool once too, and an app opened from the
 /// OTalk Apps menu has an entry with no command to start another copy.
+/// The session runs one copy of each of its services, whose windows are
+/// their alerts and questions: a second Performance, started from its
+/// alert's row, would limit the same processes beside the first. An OTalk
+/// Rex client alone can open Preferences for its own hosts.
 fn runs_once(app_id: &str) -> bool {
-    matches!(app_id, "olo.mail" | "olo.tracker" | "olo.chrome") || is_otalk_id(app_id)
+    let service = matches!(app_id, "olo.supervisor" | "olo.polkit-agent" | "olo.notifications" | "olo.portal");
+    matches!(app_id, "olo.mail" | "olo.tracker" | "olo.chrome" | "olo.rex") || service || is_otalk_id(app_id) || olo_xdg::apps::is_rex_preferences(app_id)
 }
 
 /// `runs_once` for a program word (`olo-mail`, or its path): its Olo app
@@ -7931,13 +7937,14 @@ mod tests {
             "/usr/lib/olo/olo-mail --new-window",
             "/usr/bin/olo-tracker %U",
             "/opt/olo/olo-chrome",
+            "/usr/bin/olo-rex",
             r#""/usr/bin/olo-mail" %U"#,
             r#""/opt/Olo Apps/olo-mail" %U"#,
             r#"/opt/Olo\ Apps/olo-tracker %U"#,
         ] {
             assert!(entry_runs_once(&with_exec(exec)), "{exec} should run once");
         }
-        for exec in ["olo-terminal", "/usr/bin/olo-terminal %U", "/usr/bin/olo-rex", "/usr/bin/firefox %u", r#""/opt/Olo Apps/olo-terminal" %U"#] {
+        for exec in ["olo-terminal", "/usr/bin/olo-terminal %U", "/usr/bin/firefox %u", r#""/opt/Olo Apps/olo-terminal" %U"#] {
             assert!(!entry_runs_once(&with_exec(exec)), "{exec} can have a second copy");
         }
         assert!(!entry_runs_once(&DesktopEntry::default()), "an entry with no Exec can't start a second copy");
@@ -8031,7 +8038,9 @@ mod tests {
     }
 
     /// Nothing can start a preview or one of OTalk's own windows again,
-    /// so New Instance did nothing for them.
+    /// so New Instance did nothing for them. Nor did it for a window with
+    /// an app id of its own and no program of that name. For a service's
+    /// alert it started the service a second time.
     #[test]
     fn new_instance_is_offered_only_where_it_starts_something() {
         let mut bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
@@ -8049,6 +8058,28 @@ mod tests {
         for app in ["olo.otalk.0123456789abcdef01234567", "olo.otalk.new-app", "olo.otalk.preview.0123456789abcdef01234567"] {
             assert!(!offered(app), "{app}");
         }
+        for app in ["olo.supervisor", "olo.polkit-agent", "olo.notifications", "olo.screenshot-library"] {
+            assert!(!offered(app), "{app}");
+        }
+    }
+
+    /// An OTalk Rex client opens Preferences under an ID of its own. Its
+    /// row was called by the digits in that ID, beside a plain box. New
+    /// Instance can start the desktop's Preferences again, and not this.
+    #[test]
+    fn preferences_for_an_otalk_rex_client_has_its_name_and_icon() {
+        let mut bar = Deskbar::new(Vec::new(), Spot::TopRight, glances::Glances::default(), home::Home::default(), sni::Host::none());
+        let window = |id: u64, app: &str| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "app_id": app, "title": "Rex", "workspace": 0, "minimized": false, "focused": false
+            }))
+            .unwrap()
+        };
+        bar.set_windows(vec![window(1, "olo.prefs.rex.0b7bb7ed07566148"), window(2, "olo.preferences")]);
+        let teams = bar.teams(None, Some(0));
+        let again = |team: &Team| commands(&bar.team_menu(team, None)).iter().any(|(_, command)| command == "new-instance");
+        let rows: Vec<_> = teams.iter().map(|team| (team.name.as_str(), team.icon.as_deref(), again(team))).collect();
+        assert_eq!(rows, [("Preferences", Some("preferences"), false), ("Preferences", Some("preferences"), true)]);
     }
 
     #[test]

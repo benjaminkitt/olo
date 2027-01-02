@@ -3663,7 +3663,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 .filter_map(|id| self.window_by_id(*id))
                 .map(|w| crate::twitcher::Entry {
                     app_id: w.app_id(),
-                    title: (!t.apps).then(|| w.window_label()),
+                    title: (!t.apps || crate::twitcher::named_by_window(&w.app_id())).then(|| w.window_label()).filter(|title| !title.trim().is_empty()),
                     mark: if t.apps { Default::default() } else { w.decoration().mark.clone() },
                     display: t.on.get(&w.id()).copied().unwrap_or(0),
                 })

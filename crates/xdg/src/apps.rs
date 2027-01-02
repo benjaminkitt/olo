@@ -190,9 +190,17 @@ pub fn app_name(app_id: &str, entry: Option<&crate::desktop_entry::DesktopEntry>
     }
 }
 
+/// Whether `app_id` is Preferences as an OTalk Rex client opens it, for its
+/// own hosts: `Profile::preferences_id` in olo-rex-manage, whose 16 hex
+/// digits are the client's. No program has that name, so only the client
+/// can start it.
+pub fn is_rex_preferences(app_id: &str) -> bool {
+    app_id.strip_prefix("olo.prefs.rex.").is_some_and(|client| client.len() == 16 && client.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 /// App ids of our own apps map straight to names and icons.
 pub fn our_app(app_id: &str) -> Option<(&'static str, &'static str)> {
-    let short = app_id.strip_prefix("olo.").unwrap_or(app_id);
+    let short = if is_rex_preferences(app_id) { "preferences" } else { app_id.strip_prefix("olo.").unwrap_or(app_id) };
     OUR_APPS.iter().find(|(bin, _, _)| bin.strip_prefix("olo-") == Some(short)).map(|(_, name, icon)| (*name, *icon)).or(match short {
         "preferences" => Some(("Preferences", "preferences")),
         "notifications" => Some(("Notifications", "notifications")),
@@ -204,7 +212,7 @@ pub fn our_app(app_id: &str) -> Option<(&'static str, &'static str)> {
         // OTalk's own windows. An app it runs is named by the entry OTalk
         // keeps for its window (`desktop_entry::otalk_windows_dir`).
         "otalk.new-app" => Some(("New App", "development")),
-        "otalk.packages" => Some(("otalk Packages", "archive")),
+        "otalk.packages" => Some(("OTalk Packages", "archive")),
         "otalk.inspector" => Some(("Inspector", "database")),
         // Its windows are the questions about what an app may use.
         "otalk.permission" => Some(("OTalk Access", "security")),

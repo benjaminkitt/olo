@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(dialog.row(0).unwrap().id, "copy");
         // One of OTalk's own windows follows the same switch.
         let packages = dialog.row(1).unwrap();
-        assert_eq!((packages.id.as_str(), packages.name.as_str()), ("olo.otalk.packages", "otalk Packages"));
+        assert_eq!((packages.id.as_str(), packages.name.as_str()), ("olo.otalk.packages", "OTalk Packages"));
         assert_eq!(string(&choice(Some(packages.clone()), true).1, "choice"), "olo.otalk.packages");
         let held = [dialog.row(0).cloned(), dialog.row(1).cloned()];
         dialog.list.state_mut().select(0);

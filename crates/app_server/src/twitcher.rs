@@ -86,6 +86,10 @@ const PLATE_RADIUS: f64 = 5.0;
 /// The icon of an app that has none of its own.
 const GENERIC: &str = "application";
 
+/// What an OTalk app is called while it has no entry. Its ID ends in a
+/// hash, which says nothing to a person.
+const OTALK: &str = "OTalk";
+
 /// What an app is called, and its icon's name.
 #[derive(Clone, PartialEq)]
 struct App {
@@ -192,7 +196,16 @@ pub(crate) fn app_generation() -> u64 {
     LOOKED_UP.load(Ordering::Relaxed)
 }
 
+/// Whether the title of its window says more about the app than its ID
+/// and its entry do.
+pub(crate) fn named_by_window(app_id: &str) -> bool {
+    olo_xdg::experimental::is_otalk_id(app_id) && app_label(app_id) == OTALK
+}
+
 fn fallback_name(app_id: &str) -> String {
+    if olo_xdg::experimental::is_otalk_id(app_id) {
+        return OTALK.into();
+    }
     let last = app_id.rsplit('.').next().unwrap_or(app_id);
     let mut c = last.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
@@ -376,7 +389,8 @@ impl<B: Backend + 'static> AnvilState<B> {
 pub struct Entry {
     pub(crate) mark: crate::window_name::Mark,
     pub app_id: String,
-    /// The window title for ⌘\`; the app's name is used for ⌘Tab and ⌥Tab.
+    /// The window's title for ⌘\`. ⌘Tab and ⌥Tab use the app's name, and
+    /// the title only for an OTalk app that has no entry.
     pub title: Option<String>,
     /// Its display's place in [`Shown::displays`] (0 when not grouped).
     pub display: usize,
@@ -455,7 +469,8 @@ struct Key {
     looked_up: u64,
     scale_milli: i64,
     generation: u64,
-    /// The display's width (logical): how wide the label's tip may be.
+    /// The display's width (logical): how wide the panel and the label's
+    /// tip may be.
     width: i32,
 }
 
@@ -510,9 +525,11 @@ impl Overlay {
             self.cached.insert(0, looked);
         } else {
             let p = theme::palette();
-            let panel = gpu(&draw(&p, shown, here, scale));
-            let tip =
-                cut_label(shown, scale).and_then(|label| crate::tabtip::plate(&p, &label, &shown.selected()?.mark, ((output_size.w as f64 - 2.0 * crate::tabtip::MARGIN) * scale).floor() as i32, scale)).map(|pm| gpu(&pm));
+            let lay = layout(shown, output_size.w);
+            let panel = gpu(&draw(&p, shown, &lay, here, scale));
+            let tip = cut_label(shown, &lay, scale)
+                .and_then(|label| crate::tabtip::plate(&p, &label, &shown.selected()?.mark, ((output_size.w as f64 - 2.0 * crate::tabtip::MARGIN) * scale).floor() as i32, scale))
+                .map(|pm| gpu(&pm));
             self.cached.insert(0, (key, panel, tip));
             self.cached.truncate(LOOKS * shown.displays.len().max(1));
         }
@@ -535,27 +552,49 @@ struct Layout {
     /// Each column's left edge and width: one across the panel, or a box
     /// for each display.
     columns: Vec<(i32, i32)>,
-    /// The first row's top.
-    top: i32,
+    /// Each row's top and height.
+    rows: Vec<(i32, i32)>,
+    /// The most cells on a line. A row with more goes on in lines below.
+    line: usize,
     /// Each display's name, cut to fit its box.
     names: Vec<String>,
 }
 
-fn layout(shown: &Shown) -> Layout {
-    let rows = shown.rows.len().max(1) as i32;
-    let cells_h = rows * CELL + (rows - 1) * ROW_GAP;
+/// The panel on a display `width` wide: each row on one line, or if that
+/// is too wide, with as many cells on a line as fit.
+fn layout(shown: &Shown, width: i32) -> Layout {
+    let longest = shown.rows.iter().map(|r| r.entries.len()).max().unwrap_or(0);
+    let room = width - 2 * crate::tabtip::MARGIN as i32;
+    (2..=longest).rev().map(|line| layout_with(shown, line)).find(|lay| lay.size.0 <= room).unwrap_or_else(|| layout_with(shown, 1))
+}
+
+/// How many of a row's `cells` go on each of its lines, which are about as
+/// long as each other.
+fn per_line(cells: usize, line: usize) -> usize {
+    cells.div_ceil(cells.div_ceil(line).max(1))
+}
+
+fn layout_with(shown: &Shown, line: usize) -> Layout {
+    let grouped = !shown.displays.is_empty();
+    let cells = |row: &Row, d: usize| row.entries.iter().filter(|e| e.display == d || !grouped).count();
+    let widest = |d: usize| shown.rows.iter().map(|r| per_line(cells(r, d), line)).max().unwrap_or(0) as i32 * CELL;
+    let (mut rows, mut bottom) = (Vec::new(), if grouped { PAD + CAPTION } else { PAD });
+    for row in &shown.rows {
+        let lines = (0..shown.displays.len().max(1)).map(|d| cells(row, d).div_ceil(line)).max().unwrap_or(1);
+        let (top, height) = (if rows.is_empty() { bottom } else { bottom + ROW_GAP }, lines as i32 * CELL);
+        rows.push((top, height));
+        bottom = top + height;
+    }
     let gutter = if shown.rows.len() > 1 { GUTTER } else { 0 };
-    if shown.displays.is_empty() {
-        let widest = shown.rows.iter().map(|r| r.entries.len()).max().unwrap_or(0) as i32;
-        let w = (2 * PAD + gutter + widest * CELL).max(MIN_WIDTH);
+    if !grouped {
+        let w = (2 * PAD + gutter + widest(0)).max(MIN_WIDTH);
         let columns = vec![(PAD + gutter, w - 2 * PAD - gutter)];
-        return Layout { size: (w, PAD + cells_h + LABEL + PAD), columns, top: PAD, names: Vec::new() };
+        return Layout { size: (w, bottom + LABEL + PAD), columns, rows, line, names: Vec::new() };
     }
     let (mut columns, mut names, mut x) = (Vec::new(), Vec::new(), 0);
     let label = NAME_IN + SCREEN.0 + SCREEN_GAP;
     for (d, display) in shown.displays.iter().enumerate() {
-        let most = shown.rows.iter().map(|r| r.entries.iter().filter(|e| e.display == d).count()).max().unwrap_or(0);
-        let cells = most as i32 * CELL + 2 * BOX_PAD;
+        let cells = widest(d) + 2 * BOX_PAD;
         // A name may make a box wider, up to three cells' worth.
         let room = cells.max(3 * CELL + 2 * BOX_PAD) - label - NAME_IN;
         let name = text::ellipsize(&display.name, NAME_FONT, true, room as f32);
@@ -570,20 +609,20 @@ fn layout(shown: &Shown) -> Layout {
     for c in &mut columns {
         c.0 += left;
     }
-    Layout { size: (w, PAD + CAPTION + cells_h + BOX_PAD + LABEL + PAD), columns, top: PAD + CAPTION, names }
+    Layout { size: (w, bottom + BOX_PAD + LABEL + PAD), columns, rows, line, names }
 }
 
 /// Each cell (row, index) and its top left in the panel (logical): each
-/// row's cells of each column centred in it.
+/// row's cells of each column centred in it, line under line.
 fn cell_places(shown: &Shown, lay: &Layout) -> Vec<((usize, usize), (i32, i32))> {
     let grouped = !shown.displays.is_empty();
     let mut out = Vec::new();
-    for (r, row) in shown.rows.iter().enumerate() {
-        let top = lay.top + r as i32 * (CELL + ROW_GAP);
+    for (r, (row, &(top, _))) in shown.rows.iter().zip(&lay.rows).enumerate() {
         for (d, &(x, cw)) in lay.columns.iter().enumerate() {
             let cells: Vec<usize> = (0..row.entries.len()).filter(|&i| row.entries[i].display == d || !grouped).collect();
-            let x0 = x + (cw - cells.len() as i32 * CELL) / 2;
-            out.extend(cells.iter().enumerate().map(|(k, &i)| ((r, i), (x0 + k as i32 * CELL, top))));
+            let across = per_line(cells.len(), lay.line);
+            let x0 = x + (cw - across as i32 * CELL) / 2;
+            out.extend(cells.iter().enumerate().map(|(k, &i)| ((r, i), (x0 + (k % across) as i32 * CELL, top + (k / across) as i32 * CELL))));
         }
     }
     out
@@ -596,7 +635,7 @@ pub fn cell_at(shown: &Shown, output_size: (i32, i32), at: (f64, f64)) -> Option
     if shown.cells() < 2 {
         return None;
     }
-    let lay = layout(shown);
+    let lay = layout(shown, output_size.0);
     let (x, y) = (at.0 - (output_size.0 - lay.size.0) as f64 / 2.0, at.1 - (output_size.1 - lay.size.1) as f64 / 2.0);
     cell_places(shown, &lay).into_iter().find_map(|(cell, (cx, cy))| ((cx as f64..(cx + CELL) as f64).contains(&x) && (cy as f64..(cy + CELL) as f64).contains(&y)).then_some(cell))
 }
@@ -616,16 +655,15 @@ fn label(shown: &Shown) -> Option<String> {
 }
 
 /// The chosen cell's label, whole, if the panel at `s` cuts it short.
-fn cut_label(shown: &Shown, s: f64) -> Option<String> {
+fn cut_label(shown: &Shown, lay: &Layout, s: f64) -> Option<String> {
     let label = label(shown)?;
-    let room = (layout(shown).size.0 - 2 * PAD) as f64 * s - shown.selected()?.mark.advance(s) as f64;
+    let room = (lay.size.0 - 2 * PAD) as f64 * s - shown.selected()?.mark.advance(s) as f64;
     (text::measure(&label, FONT * s as f32, true) > room.round() as f32).then_some(label)
 }
 
 /// Twitcher at `s` device pixels per logical one, on display `here` of
 /// `shown.displays`.
-fn draw(p: &Palette, shown: &Shown, here: Option<usize>, s: f64) -> Pixmap {
-    let lay = layout(shown);
+fn draw(p: &Palette, shown: &Shown, lay: &Layout, here: Option<usize>, s: f64) -> Pixmap {
     let (lw, lh) = lay.size;
     let px = |l: i32| (l as f64 * s).round() as i32;
     let u = px(1).max(1);
@@ -640,9 +678,8 @@ fn draw(p: &Palette, shown: &Shown, here: Option<usize>, s: f64) -> Pixmap {
     fill(&mut pm, w - 2 * u, u, u, h - 2 * u, p.shadow);
 
     let grouped = !shown.displays.is_empty();
-    let rows = shown.rows.len().max(1) as i32;
-    let bottom = lay.top + rows * CELL + (rows - 1) * ROW_GAP;
     if grouped {
+        let bottom = lay.rows.last().map_or(0, |(top, height)| top + height);
         for (d, &(x, cw)) in lay.columns.iter().enumerate() {
             display_box(&mut pm, p, (x, cw), (PAD + CAPTION / 2, bottom + BOX_PAD), &lay.names[d], here == Some(d), s);
         }
@@ -651,8 +688,7 @@ fn draw(p: &Palette, shown: &Shown, here: Option<usize>, s: f64) -> Pixmap {
     let numbered = shown.rows.len() > 1;
     let icon_px = icon_px(s);
     let size = FONT * s as f32;
-    for (r, row) in shown.rows.iter().enumerate() {
-        let top = lay.top + r as i32 * (CELL + ROW_GAP);
+    for (r, (row, &(top, height))) in shown.rows.iter().zip(&lay.rows).enumerate() {
         if r > 0 {
             // An etched line between workspaces, across each box when
             // grouped.
@@ -668,11 +704,11 @@ fn draw(p: &Palette, shown: &Shown, here: Option<usize>, s: f64) -> Pixmap {
             let n = (row.workspace + 1).to_string();
             let tw = text::measure(&n, size, true);
             let color = if r == shown.row { p.panel_text } else { p.tab_text_unfocused };
-            let y = text::top_for_centre(px(top) as f32 + px(CELL) as f32 / 2.0, size, true);
+            let y = text::top_for_centre(px(top) as f32 + px(height) as f32 / 2.0, size, true);
             text::draw(&mut pm, &n, (px(PAD) as f32 + (px(GUTTER) as f32 - tw) / 2.0).round(), y, (size, s), true, color);
         }
     }
-    for (cell, at) in cell_places(shown, &lay) {
+    for (cell, at) in cell_places(shown, lay) {
         draw_cell(&mut pm, p, shown, cell, at, icon_px, s);
     }
 
@@ -797,7 +833,7 @@ fn display_box(pm: &mut Pixmap, p: &Palette, (x, bw): (i32, i32), (top, bottom):
 /// Aim the pointer at the cells as drawn, in logical coordinates on the display.
 #[cfg(test)]
 pub(crate) fn cell_centres(shown: &Shown, output_size: (i32, i32)) -> impl ExactSizeIterator<Item = ((usize, usize), (f64, f64))> {
-    let lay = layout(shown);
+    let lay = layout(shown, output_size.0);
     let origin = ((output_size.0 - lay.size.0) as f64 / 2.0, (output_size.1 - lay.size.1) as f64 / 2.0);
     cell_places(shown, &lay).into_iter().map(move |(cell, (x, y))| (cell, (origin.0 + x as f64 + CELL as f64 / 2.0, origin.1 + y as f64 + CELL as f64 / 2.0)))
 }
@@ -816,15 +852,15 @@ mod tests {
         let e = |a: &str, display| Entry { mark: Default::default(), app_id: a.into(), title: None, display };
         let row = |workspace, entries| Row { workspace, entries };
         let shown = |rows, displays| Shown { rows, displays, row: 0, index: 0, letters: false };
-        assert_eq!(layout(&shown(vec![row(0, vec![e("a", 0); 2])], vec![])).size, (MIN_WIDTH, PAD + CELL + LABEL + PAD));
-        assert_eq!(layout(&shown(vec![row(0, vec![e("a", 0); 10])], vec![])).size.0, 2 * PAD + 10 * CELL);
+        assert_eq!(layout(&shown(vec![row(0, vec![e("a", 0); 2])], vec![]), 1280).size, (MIN_WIDTH, PAD + CELL + LABEL + PAD));
+        assert_eq!(layout(&shown(vec![row(0, vec![e("a", 0); 10])], vec![]), 1280).size.0, 2 * PAD + 10 * CELL);
         // More than one workspace: numbered rows.
         let two = vec![row(0, vec![e("a", 0); 10]), row(1, vec![e("a", 0); 3])];
-        assert_eq!(layout(&shown(two, vec![])).size, (2 * PAD + GUTTER + 10 * CELL, PAD + 2 * CELL + ROW_GAP + LABEL + PAD));
+        assert_eq!(layout(&shown(two, vec![]), 1280).size, (2 * PAD + GUTTER + 10 * CELL, PAD + 2 * CELL + ROW_GAP + LABEL + PAD));
         // By display: a box each, as wide as its most cells in a row.
         let d = |n: &str| Display { output: n.into(), name: "D".into() };
         let rows = vec![row(0, vec![e("a", 0), e("b", 0), e("c", 0), e("d", 0), e("e", 1)]), row(1, vec![e("a", 1), e("b", 1), e("c", 1), e("f", 1)])];
-        let lay = layout(&shown(rows, vec![d("A"), d("B")]));
+        let lay = layout(&shown(rows, vec![d("A"), d("B")]), 1280);
         let boxed = 4 * CELL + 2 * BOX_PAD;
         assert_eq!(lay.columns, vec![(PAD + GUTTER, boxed), (PAD + GUTTER + boxed + BOX_GAP, boxed)]);
         assert_eq!(lay.size, (2 * PAD + GUTTER + 2 * boxed + BOX_GAP, PAD + CAPTION + 2 * CELL + ROW_GAP + BOX_PAD + LABEL + PAD));
@@ -835,8 +871,8 @@ mod tests {
         let entry = |display| Entry { mark: Default::default(), app_id: "olo.terminal".into(), title: None, display };
         let shown =
             Shown { rows: vec![Row { workspace: 0, entries: vec![entry(0), entry(0)] }, Row { workspace: 2, entries: vec![entry(0)] }], displays: Vec::new(), row: 0, index: 0, letters: false };
-        let lay = layout(&shown);
         let out = (1600, 1000);
+        let lay = layout(&shown, out.0);
         let origin = ((out.0 - lay.size.0) as f64 / 2.0, (out.1 - lay.size.1) as f64 / 2.0);
         let cells = cell_centres(&shown, out);
         assert_eq!(cells.len(), 3);
@@ -847,14 +883,39 @@ mod tests {
         assert_eq!(cell_at(&shown, out, (5.0, 5.0)), None);
     }
 
+    // With 26 apps the strip was wider than the display. The first and the
+    // last of them were off its edges, where nobody could see or click them.
+    #[test]
+    fn every_app_is_on_the_display_however_many_there_are() {
+        let out = (1280, 800);
+        let row = |workspace, apps: &[usize]| Row {
+            workspace,
+            entries: apps.iter().enumerate().flat_map(|(display, n)| vec![Entry { mark: Default::default(), app_id: "olo.terminal".into(), title: None, display }; *n]).collect(),
+        };
+        let screen = |name: &str| Display { output: name.into(), name: format!("D1 {name}") };
+        let rows = [vec![row(0, &[26])], vec![row(0, &[26]), row(1, &[19]), row(4, &[2])], vec![row(0, &[14, 12]), row(1, &[1, 30])]];
+        for (rows, displays) in rows.into_iter().zip([vec![], vec![], vec![screen("Studio Display"), screen("Built-in Display")]]) {
+            let apps: usize = rows.iter().map(|r| r.entries.len()).sum();
+            let shown = Shown { rows, displays, row: 0, index: 0, letters: false };
+            let cells = cell_centres(&shown, out);
+            assert_eq!(cells.len(), apps);
+            for (cell, (x, y)) in cells {
+                let half = CELL as f64 / 2.0;
+                assert!(x >= half && x + half <= out.0 as f64 && y >= half && y + half <= out.1 as f64, "{cell:?} of {apps} is off the display, at {x}, {y}");
+                assert_eq!(cell_at(&shown, out, (x, y)), Some(cell));
+            }
+        }
+    }
+
     #[test]
     fn a_cut_label_shows_whole_under_the_panel() {
         let e = |title: &str| Entry { mark: Default::default(), app_id: "olo.terminal".into(), title: Some(title.into()), display: 0 };
         let shown = |title| Shown { rows: vec![Row { workspace: 0, entries: vec![e(title), e("b")] }], displays: Vec::new(), row: 0, index: 0, letters: false };
         let long = "cargo build --release --workspace — ~/src/olo/crates/app_server";
+        let cut = |title, s| cut_label(&shown(title), &layout(&shown(title), 1280), s);
         for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            assert_eq!(cut_label(&shown("Terminal"), s), None);
-            assert_eq!(cut_label(&shown(long), s).as_deref(), Some(long));
+            assert_eq!(cut("Terminal", s), None);
+            assert_eq!(cut(long, s).as_deref(), Some(long));
         }
     }
 

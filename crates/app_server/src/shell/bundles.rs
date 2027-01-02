@@ -49,7 +49,7 @@ struct Tab {
 // Some apps show a protected view in an ordinary resizable window.
 // Until the app can distinguish that view, leave the window exposed.
 // Chrome's installer uses olo.chrome. Its browser windows use Chrome's
-// own app ID.
+// own app ID. Preferences for an OTalk Rex client has an ID of its own.
 fn protected(app: &str) -> bool {
     matches!(
         app,
@@ -72,7 +72,7 @@ fn protected(app: &str) -> bool {
             | "olo.palette"
             | "olo.emoji-picker"
             | "olo.screenshot"
-    )
+    ) || olo_xdg::apps::is_rex_preferences(app)
 }
 
 impl Tab {
@@ -545,12 +545,13 @@ mod tests {
             Tab::new(10, "olo.passwords".into(), true, false),
             Tab::new(11, "olo.screen".into(), true, false),
             Tab::new(12, "olo.doctor.pqc".into(), true, false),
+            Tab::new(14, "olo.prefs.rex.0b7bb7ed07566148".into(), true, false),
         ]);
         let ids = frame.candidates(None).unwrap();
         assert_eq!(ids, [33, 13, 97]);
         let mut bundle = frame.bundle(&mut session, &ids).unwrap();
         assert_eq!(bundle.automatic_name(name), "Mixed 1");
-        for id in [8, 10, 11, 12] {
+        for id in [8, 10, 11, 12, 14] {
             assert_eq!(bundle.put(&frame, id), Err(Block::KeepVisible));
         }
         frame.front = 9;
