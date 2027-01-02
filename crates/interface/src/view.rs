@@ -574,8 +574,13 @@ impl<'a, 'b, V: View> Cx<'a, 'b, V> {
     /// seen as soon as with [`Cx::invalidate`]; while one waits, when
     /// the compositor asks for the next, so however much changes
     /// meanwhile is laid out and painted once, as it is then. (A window
-    /// that isn't shown is asked for no frame: its views run again when
-    /// it is, or within a second.)
+    /// that isn't shown is asked for no frame. Its views run again when
+    /// it is back, when it is read (`WindowCx::flush_now`), or when its
+    /// looper next has something to do after a second.)
+    ///
+    /// A `body` that asks for itself runs again when the next frame
+    /// starts, so once a frame for as long as it asks. One that calls
+    /// [`Cx::invalidate`] runs again before this frame is drawn.
     pub fn invalidate_at_frame(&mut self) {
         let view = self.view;
         self.window.core.invalidate_view_at_frame(view);

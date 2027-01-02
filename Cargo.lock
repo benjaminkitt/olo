@@ -10208,6 +10208,7 @@ dependencies = [
  "ironrdp-tokio",
  "rustls",
  "sha2 0.11.1",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "x509-cert",
@@ -10273,6 +10274,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-rustls",
+ "wayland-protocols 0.32.13",
+ "wayland-server",
  "zeroize",
 ]
 

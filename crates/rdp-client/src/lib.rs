@@ -7,7 +7,7 @@ mod session;
 
 use sha2::{Digest as _, Sha256};
 use std::net::{IpAddr, SocketAddr};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use zeroize::Zeroizing;
 
 /// The computer and account from the native form and the certificate
@@ -179,6 +179,7 @@ pub enum Event {
 
 pub struct Client {
     input: mpsc::Sender<Input>,
+    shown: watch::Sender<bool>,
     _cancel: oneshot::Sender<()>,
 }
 
@@ -187,6 +188,7 @@ impl Client {
     /// should hand the event to the view without waiting for it to draw.
     pub fn start(options: Options, mut emit: impl FnMut(Event) + Send + 'static) -> Result<Self, String> {
         let (input, receiver) = mpsc::channel(256);
+        let (shown, sight) = watch::channel(true);
         let (cancel, mut cancelled) = oneshot::channel();
         std::thread::Builder::new()
             .name("rdp-client".into())
@@ -200,7 +202,7 @@ impl Client {
                             result = connect::connect(options, &mut emit) => result?,
                         };
                         let Some((stream, connection)) = connected else { return Ok(()) };
-                        let session = session::run(stream, connection, receiver, &mut emit);
+                        let session = session::run(stream, connection, receiver, sight, &mut emit);
                         tokio::pin!(session);
                         // Closing the input channel asks the server to disconnect.
                         // Bound the wait if a write or resize is already stuck.
@@ -219,7 +221,15 @@ impl Client {
                 emit(Event::Disconnected(result));
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { input, _cancel: cancel })
+        Ok(Self { input, shown, _cancel: cancel })
+    }
+
+    /// Say whether anyone can see the desktop, which a new client assumes.
+    /// Out of sight, the worker sends no frames and asks the server to
+    /// stop drawing. On the return, a frame follows at once if the screen
+    /// changed meanwhile. This never waits for the network.
+    pub fn set_shown(&self, shown: bool) {
+        self.shown.send_if_modified(|current| std::mem::replace(current, shown) != shown);
     }
 
     /// End the connection on failure. Dropping a key release alone can

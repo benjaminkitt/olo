@@ -918,13 +918,16 @@ impl BladeRenderer {
     /// shows (which is the compositor's to keep), and made again as its
     /// next frame begins (`wake`). An idle window filling a 5K display
     /// held three or four images of 50 MiB each whether or not it drew;
-    /// twelve such windows, 2.1 GiB (2026-11-16).
+    /// twelve such windows, 2.1 GiB (2026-11-16). The atlas gives back what
+    /// it keeps to copy pictures from as well.
     pub fn rest(&mut self) {
         if self.resting || self.begun.is_some() || !self.wait_for_gpu() {
             return;
         }
         self.gpu.release_surface(&mut self.surface);
         self.images.clear();
+        #[cfg(not(gles))]
+        self.atlas.rest();
         self.recovery.reconfigure = false;
         self.resting = true;
     }

@@ -360,6 +360,9 @@ pub(crate) struct WindowCore {
     /// Views invalidated for the next frame (`Cx::invalidate_at_frame`),
     /// kept while the stage waits to draw one, and since when.
     pub(crate) at_frame: Vec<ViewId>,
+    /// A view asked for its next frame as the last one was made, and the
+    /// stage is to say when that frame starts. What's kept waits for it.
+    frame_asked: bool,
     /// Sight watches marked since the last commit
     /// (`WindowCx::mark_sight`): they go with the next one.
     pub(crate) sight_marks: Vec<u64>,
@@ -971,6 +974,7 @@ impl WindowCore {
             after_flush: Vec::new(),
             after_bounds: Vec::new(),
             at_frame: Vec::new(),
+            frame_asked: false,
             sight_marks: Vec::new(),
             held_since: None,
             pace: opened.pace,
@@ -1000,8 +1004,10 @@ impl WindowCore {
     }
 
     /// What was kept for the next frame is laid out and drawn now, if a
-    /// frame can be drawn now (`due`: the stage says so), or it has been
-    /// kept long enough; else the stage is told there is something.
+    /// frame can be drawn now (`due`: the stage says so, or the window is
+    /// about to be read), or it has been kept long enough; else the stage
+    /// is told there is something. The stage of a window out of sight is
+    /// told nothing, since it can't draw a frame.
     fn release_at_frame(&mut self, due: bool) {
         use std::sync::atomic::Ordering::SeqCst;
         if self.at_frame.is_empty() {
@@ -1013,19 +1019,29 @@ impl WindowCore {
             // (Something else is laid out now: what's kept goes with
             // it, not a frame behind it.)
             || !self.dirty_views.is_empty()
-            || !pace.waiting.load(SeqCst)
             // (A window that isn't shown is never asked for a frame, and
             // what watches it, an agent reading it, isn't left with what
             // it showed then for ever.)
             || self.held_since.is_some_and(|since| since.elapsed() >= HELD_AT_MOST)
-            || {
-                pace.held.store(true, SeqCst);
-                // (The stage began a frame just then, and never saw
-                // that: taken back, unless it did after all and asks.)
-                !pace.waiting.load(SeqCst) && pace.held.swap(false, SeqCst)
-            };
+            // (A window out of sight waits for that second whatever its
+            // stage says. The stage can't draw there, and clears `waiting`
+            // after every commit. With `held` set it would also ask for
+            // what's kept after each frame it failed to draw.)
+            || (!self.state.hidden
+                // (A view asked in its own `body`, and the stage says when
+                // the frame it asked for starts. The stage clears `waiting`
+                // before that if it has nothing to draw, and then any
+                // message would have the view made again too soon.)
+                && !self.frame_asked
+                && (!pace.waiting.load(SeqCst) || {
+                    pace.held.store(true, SeqCst);
+                    // (The stage began a frame just then, and never saw
+                    // that: taken back, unless it did after all and asks.)
+                    !pace.waiting.load(SeqCst) && pace.held.swap(false, SeqCst)
+                }));
         if now {
             self.held_since = None;
+            self.frame_asked = false;
             for view in std::mem::take(&mut self.at_frame) {
                 self.invalidate_view(view);
             }
@@ -2407,6 +2423,17 @@ impl<'a> WindowCx<'a> {
             core.next_frame.push(Box::new(|cx| cx.wind_clock()));
             core.needs_commit = true;
         }
+        // A view asked for its next frame as this one was made, usually in
+        // its `body`, which is too late for the look at what's kept above.
+        // The stage is asked for that frame even if this one shows nothing
+        // new, so the view is made again then and no sooner. A window out
+        // of sight or with no display gets no frames, and keeps this as it
+        // keeps the rest.
+        if core.held_since.is_none() && !core.at_frame.is_empty() {
+            core.held_since = Some(Instant::now());
+            core.frame_asked = !core.state.hidden && !core.pace.unpaced;
+            core.needs_commit |= core.frame_asked;
+        }
         let paint_done = flushing.elapsed();
         if !core.needs_commit {
             // (Nothing to show came of it: no frame's work.)
@@ -2523,7 +2550,7 @@ impl<'a> WindowCx<'a> {
                 work
             },
             everything: std::mem::take(&mut core.everything),
-            animating: !core.next_frame.is_empty(),
+            animating: !core.next_frame.is_empty() || core.frame_asked,
             externals,
             noted,
             answered: core.answered,
@@ -3862,8 +3889,16 @@ impl<'a> WindowCx<'a> {
     /// and from inside one of the window's own views (its handler or its
     /// body running): the view is out of its place then, and the window
     /// is drawn once it is back.
+    ///
+    /// A window out of sight also draws what it keeps for the next frame
+    /// (`Cx::invalidate_at_frame`), so whoever reads it gets its latest
+    /// changes. A caller that ran at every change would have them all
+    /// drawn there, where nobody sees them.
     #[must_use = "Use flush_then to read the layout if it cannot be drawn yet"]
     pub fn flush_now(&mut self) -> bool {
+        if self.core.state.hidden {
+            self.core.release_at_frame(true);
+        }
         self.flush()
     }
 

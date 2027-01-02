@@ -521,6 +521,18 @@ and carries its licence:
   remaining fences when it goes away.
 - **blade-util 0.3.0** (MIT, same authors): its buffer belt (per-frame
   GPU buffers): chunks are made a power of two in size, so a frame that
-  grows reuses them rather than making a new one every frame (none is
-  ever freed). `BufferBelt::take` moves a belt's chunks into a belt of
-  their own, for whoever destroys them once the GPU is done with them.
+  grows reuses them rather than making a new one every frame (none that
+  `alloc` makes is ever freed). `BufferBelt::take` moves a belt's chunks
+  into a belt of their own, for whoever destroys them once the GPU is
+  done with them.
+
+  The atlas's uploads last for different times, so a belt also has
+  staging chunks. An upload can be let go before any frame reads it, or
+  wait for a later frame than the next. `stage_bytes` copies it in, and
+  the atlas settles it with `submitted` when a frame that reads it was
+  submitted, or with `abandoned` when none will be. A staging chunk is
+  used again once all its pieces are settled and the GPU is done with the
+  frames that read them. One that 240 such frames in a row had no use for
+  is destroyed if the belt holds over 4 MB. `trim_all` destroys every one
+  that nothing needs, for a window that rests. `held_bytes` is what a
+  belt holds, for tests.

@@ -809,6 +809,9 @@ impl Platform {
         if let Some(Session::Workspace(p)) = &self.session {
             p.active().shown(shown, cx);
         }
+        if let Some(Session::RemoteDisplay(p)) = &self.session {
+            p.update(cx, |p, cx| p.window_shown(shown, cx));
+        }
     }
 
     // Keep secondary documents with their own permissions and buffers

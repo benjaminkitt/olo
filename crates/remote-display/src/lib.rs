@@ -280,7 +280,10 @@ impl RemoteDisplay {
             });
         });
         match result {
-            Ok(client) => self.client = Some(client),
+            Ok(client) => {
+                client.set_shown(cx.is_window_shown());
+                self.client = Some(client);
+            }
             Err(why) => self.disconnect(Some(why), cx),
         }
     }
@@ -388,6 +391,17 @@ impl View for RemoteDisplay {
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
         if !active {
             self.release_input(cx);
+        }
+    }
+
+    /// Forward this here when the display is embedded. The connection and
+    /// the desktop then rest while their window is out of sight.
+    fn window_shown(&mut self, shown: bool, cx: &mut Cx<Self>) {
+        if let Some(client) = &self.client {
+            client.set_shown(shown);
+        }
+        if let State::Desktop(surface, ..) = &self.state {
+            surface.update(cx, |v, cx| v.window_shown(shown, cx));
         }
     }
 

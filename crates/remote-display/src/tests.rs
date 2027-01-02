@@ -1,7 +1,7 @@
 //! Exercise native sign-in and frame handling without opening a socket.
 
 use olo_kit::{
-    TextInputEvent, WindowOptions,
+    TextInputEvent, View, WindowHandle, WindowOptions,
     lint::{self, drawn},
     parts::Part,
     point, px,
@@ -19,6 +19,13 @@ fn model(viewer: bool) -> Part {
     let mut screen = leaf("RemoteScreen");
     screen.props.insert("view_only".to_owned(), json!(viewer));
     Part { children: vec![login, bar, screen], ..leaf("DisplayModel") }
+}
+
+/// Put the window out of sight or bring it back, as the display server
+/// does. Its view has heard by the time this returns.
+pub(crate) fn set_shown<V: View>(window: &WindowHandle<V>, shown: bool) {
+    window.with(move |cx| cx.headless_suspended(!shown));
+    lint::until_drawn(window, "the window to go out of sight or return", move |_, cx| cx.is_window_shown() == shown);
 }
 
 #[test]
@@ -151,8 +158,40 @@ fn a_viewer_keeps_certificate_review_and_cannot_gain_control_from_a_layout_edit(
 }
 
 #[test]
+fn a_display_out_of_sight_draws_nothing_and_shows_the_newest_screen_on_its_return() {
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Remote Desktop", 800., 580.), |cx| {
+        let mut display = RemoteDisplay::new(cx);
+        display.receive(Event::Authenticating, cx);
+        display
+    });
+    // The first time, the window goes out of sight during the sign-in.
+    // The second time, the remote computer changes its resolution.
+    for (width, height) in [(640, 320), (800, 600)] {
+        set_shown(&window, false);
+        window.update(move |v, cx| v.receive(Event::Connected { width, height }, cx));
+        let before = drawn(&window, |cx| cx.commit_count());
+        for _ in 0..2 {
+            window.update(move |v, cx| {
+                v.receive(Event::CursorHidden(true), cx);
+                let State::Desktop(surface, ..) = &v.state else { panic!("Expected a desktop") };
+                surface.update(cx, |s, cx| s.set_frame(Frame { width, height, bgra: vec![255; usize::from(width) * usize::from(height) * 4] }, cx));
+            });
+        }
+        assert_eq!(drawn(&window, |cx| cx.commit_count()), before, "The desktop drew while nobody could see it");
+
+        // No other picture comes, as from an idle remote screen.
+        set_shown(&window, true);
+        let nodes = drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let picture = nodes.iter().find(|n| n.role == "Image").expect("The return showed no screen");
+        assert_eq!(picture.value.as_deref(), Some(format!("{width} × {height}").as_str()));
+    }
+    window.close();
+}
+
+#[test]
 fn remembered_certificates_match_only_one_app_destination_and_mode() {
-    use olo_kit::{LocalWindow, WindowHandle, app_access::RememberedAccess, widgets::Alert};
+    use olo_kit::{LocalWindow, app_access::RememberedAccess, widgets::Alert};
     use std::{os::unix::fs::DirBuilderExt, time::Instant};
     if !lint::own_program_in_own_state("tests::remembered_certificates_match_only_one_app_destination_and_mode", |cmd| {
         cmd.env("OLO_LANGUAGE", "en");

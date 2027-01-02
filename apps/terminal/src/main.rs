@@ -109,11 +109,16 @@ pub(crate) fn group_menu(g: usize, t: &TermWin, to_window: Menu) -> Menu {
 }
 
 /// Refresh the tab labels after a program or group changes its name.
-fn retitle(cx: &mut Cx, win: WindowId, t: &mut TermWin) {
+/// True if one changed.
+fn retitle(cx: &mut Cx, win: WindowId, t: &mut TermWin) -> bool {
+    let mut changed = false;
     for tab in &mut t.tabs {
-        tab.title = tab.current_title();
+        let title = tab.current_title();
+        changed |= tab.title != title;
+        tab.title = title;
     }
     t.show_title(cx, win);
+    changed
 }
 
 /// The most of a selection a question asked from a tab carries.
@@ -4046,8 +4051,15 @@ impl Terminal {
             session::TITLES_DUE.store(false, std::sync::atomic::Ordering::Release);
             let ids: Vec<WindowId> = t.windows.keys().copied().collect();
             for id in ids {
-                if let Some(Win::Term(w)) = t.windows.get_mut(&id) {
-                    retitle(cx, id, w);
+                // A shell's output draws the panes again and not the strip,
+                // which names every tab. It is drawn again only for a name
+                // that changed, so a tab that prints on costs it nothing.
+                // Where a title is due, `title_changed` draws it soon.
+                if let Some(Win::Term(w)) = t.windows.get_mut(&id)
+                    && retitle(cx, id, w)
+                    && !w.title_due
+                {
+                    cx.redraw(id);
                 }
             }
             t.remember_soon(cx);

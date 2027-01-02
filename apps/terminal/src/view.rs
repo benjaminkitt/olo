@@ -2375,6 +2375,78 @@ mod tests {
         Cx.close_window(id);
     }
 
+    // A tab whose program sets no title is named after the program in front.
+    // Nothing draws the screen of a tab behind another, and the strip still
+    // has to follow it. A tab left with a build kept the build's name long
+    // after it had ended.
+    #[test]
+    fn a_background_tab_is_named_after_its_program_only_while_it_runs() {
+        use alacritty_terminal::event::WindowSize;
+        use olo_kit::lint;
+        use std::time::Instant;
+
+        if !in_terminal_window_test() {
+            return;
+        }
+
+        // Terminal takes its messages and keeps its timers on the app's
+        // looper here, as main.rs has it do.
+        let ended = lint::program_that_ends(|app| {
+            olo_kit::message_handler(app, |message, app| match message.downcast::<crate::ui::Later>() {
+                Ok(later) => crate::ui::set_timer(app, *later),
+                Err(message) => crate::ui::terminal().message(&mut Cx, message),
+            });
+        });
+        let link = Link::test_offline();
+        let mut terminal = terminal_for_undo(link.clone());
+        terminal.remembering = true;
+        crate::ui::set_terminal(terminal);
+
+        let until = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = Instant::now() + lint::DRAWN_GUARD;
+            while !ready() {
+                assert!(Instant::now() < end, "hit the hang guard waiting for {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // `set -m` has the shell give its program the terminal, as at a
+        // prompt. The program ends by itself in a minute if the test never
+        // ends it. The shell then waits until its pty closes with this test.
+        let command = ["/bin/sh", "-c", "set -m; /usr/bin/sleep 60; read -r line"].map(str::to_owned);
+        let size = WindowSize { num_cols: 80, num_lines: 4, cell_width: 8, cell_height: 16 };
+        let pty = crate::pty::Pty::spawn(Some(&command), None, None, size, &[]).unwrap();
+        let session = Session::start(olo_kit::proxy(), &link, Size { cols: 80, rows: 4 }, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let (shell, shared) = (session.id, session.shared.clone());
+        shared.pid.store(pty.pid, Ordering::Relaxed);
+        *shared.pty.lock().unwrap() = Some(pty.master);
+        until("the program to start", &|| session.foreground().as_deref() == Some("sleep"));
+
+        let mut front = Tab::new(mouse_link_session_on(&link).0);
+        front.session.title = Some("Field guide".into());
+        let id = Cx.open_window(crate::ui::WindowOptions::new("Terminal", 720, 320));
+        let window = Cx.test_window(id);
+        let t = TermWin::new(vec![front, Tab::new(session)], 0, None, Vec::new());
+        crate::ui::terminal().windows.insert(id, Win::Term(Box::new(t)));
+        Cx.redraw(id);
+
+        let named = |behind: &'static str| {
+            lint::until_drawn(&window, &format!("the tab behind to be named {behind}"), move |_, cx| {
+                cx.agent_nodes().iter().filter(|n| n.role == "Tab").filter_map(|n| n.name.as_ref().map(AsRef::<str>::as_ref)).eq(["Field guide", behind])
+            });
+        };
+        link.test_output(shell, "Compiling");
+        named("sleep");
+
+        // SAFETY: the process group of the program started above.
+        unsafe { libc::kill(-shared.foreground().unwrap(), libc::SIGTERM) };
+        until("the shell to have its terminal back", &|| shared.shell_in_front());
+        link.test_output(shell, "\r\n$ ");
+        named("Terminal");
+
+        Cx.close_window(id);
+        ended.recv_timeout(lint::DRAWN_GUARD).expect("Terminal ran on with no window open");
+    }
+
     #[test]
     fn terminal_kitty_releases_follow_the_press_across_repeats_and_tab_changes() {
         use olo_kit::{Element, KeyDownEvent, KeyUpEvent, Keystroke, View, WindowOptions, div, lint};

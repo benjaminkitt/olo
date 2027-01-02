@@ -292,6 +292,14 @@ fn otalk_checks_the_certificate_before_sharing_the_desktop() {
                 }
 
                 check_input(&client, &mut input).await;
+                // Out of sight, OTalk keeps up with the desktop and draws
+                // nothing. Its first frame on the return is current.
+                client.set_shown(false);
+                display.send(patch(400, 300)).unwrap();
+                assert!(timeout(Duration::from_millis(200), events.recv()).await.is_err(), "OTalk drew a desktop nobody could see");
+                client.set_shown(true);
+                let Event::Frame(frame) = next(&mut events, "the desktop on the return").await else { panic!("OTalk did not draw the desktop on the return") };
+                assert_eq!(pixel(&frame, 400, 300), [19, 37, 163, 255]);
                 if matches!(review, Review::Accept) {
                     disconnect_during_drag(client, input).await;
                 } else {
